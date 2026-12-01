@@ -454,10 +454,14 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
         changed = true;
       }
 
-      if (record.status !== 'idle' && now - record.updatedAt >= this.staleMs) {
+      if (
+        (record.status === 'thinking' ||
+          record.status === 'working' ||
+          record.status === 'maybe-waiting') &&
+        now - record.updatedAt >= this.staleMs
+      ) {
         record.status = 'idle';
         record.pendingTools.clear();
-        record.permission = undefined;
         record.postInvocationAt = undefined;
         if (!record.unread) {
           record.retireSince = now;

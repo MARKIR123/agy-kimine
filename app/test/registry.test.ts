@@ -210,11 +210,68 @@ describe('SessionRegistry', () => {
     reg.tick(4000 + MAYBE_WAITING_MS + 1000);
     expect(reg.get('c-pre')?.status).toBe('thinking');
 
-    // Any active state goes idle after STALE_MS without events
+    // Any active in-progress state goes idle after STALE_MS without events
+    reg.applyHook(
+      makeEvent({
+        ev: 'PreToolUse',
+        conversationId: 'c-work',
+        t: 4000,
+        store: 'desktop',
+        tool: { id: 'tw1', name: 'read_file', label: '读 a.ts' },
+      }),
+    );
     reg.tick(4000 + STALE_MS - 1);
     expect(reg.get('c-pre')?.status).toBe('thinking');
+    expect(reg.get('c-work')?.status).toBe('working');
     reg.tick(4000 + STALE_MS);
     expect(reg.get('c-pre')?.status).toBe('idle');
+    expect(reg.get('c-work')?.status).toBe('idle');
+  });
+
+  it('keeps unread done, error, and waiting sessions out of the STALE_MS fallback', () => {
+    const reg = new SessionRegistry();
+
+    reg.applyHook(
+      makeEvent({
+        ev: 'Stop',
+        conversationId: 'c-done',
+        t: 1000,
+        store: 'desktop',
+        fullyIdle: true,
+      }),
+    );
+    reg.applyHook(
+      makeEvent({
+        ev: 'Stop',
+        conversationId: 'c-err',
+        t: 1000,
+        store: 'desktop',
+        error: 'boom',
+        terminationReason: 'ERROR',
+        fullyIdle: true,
+      }),
+    );
+    reg.registerHosted('h-wait', 'hosted');
+    reg.setPermission('h-wait', {
+      requestId: 42,
+      toolName: 'run_command',
+      summary: '运行 deploy',
+      options: [{ optionId: 'allow-once', kind: 'allow_once', name: '允许一次' }],
+    });
+
+    reg.tick(1000 + STALE_MS + 60000);
+
+    expect(reg.get('c-done')?.status).toBe('done');
+    expect(reg.get('c-done')?.unread).toBe(true);
+    expect(reg.get('c-err')?.status).toBe('error');
+    expect(reg.get('c-err')?.unread).toBe(true);
+    expect(reg.get('h-wait')?.status).toBe('waiting');
+    expect(reg.get('h-wait')?.permission?.requestId).toBe(42);
+    expect(reg.visible().shown.map((s) => s.id)).toEqual([
+      'c-done',
+      'c-err',
+      'h-wait',
+    ]);
   });
 
   it('retires read done/idle sessions after MINI_RETIRE_MS while keeping unread sessions visible', () => {
