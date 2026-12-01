@@ -289,7 +289,7 @@ export interface SessionView {
   }
   class SpritePlayer { constructor(atlas: AtlasJson, img: HTMLImageElement|ImageBitmap); play(anim: string, opts?: { restart?: boolean }): void; update(now: number): void; draw(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, flip?: boolean): void; alphaAt(px: number, py: number): number; readonly current: string; onEnd(cb: (anim: string) => void): void }
   ```
-- 动作名固定（和设计文档 6.2 对应）：大氖猫 `idle`、`doze`、`pet_enjoy`、`pet_annoyed`、`hiss`、`sulk`、`wave_oh`、`cheer`、`shocked`、`cry`、`listen`、`think`、`dragged`；小氖猫 `walk`、`work`、`think`、`wait`、`run_report`、`leave`、`idle`。
+- 动作名固定（和设计文档 6.2 对应）：大氖猫 `idle`、`doze`、`pet_enjoy`、`pet_annoyed`、`hiss`、`sulk`、`wave_oh`、`cheer`、`shocked`、`cry`、`listen`、`think`、`dragged`；小氖猫 `walk`、`work`、`think`、`wait`、`shocked`（对话出错：震惊、心虚、呆住）、`run_report`、`leave`、`idle`。
 - Produces: `layoutMinis(count: number, bigW: number, miniW: number, gap: number): { xs: number[]; width: number }`。
 
 - [ ] **Step 1: 写失败测试**：`ms` 为数组时逐帧时长正确；`loop:false` 播完触发 `onEnd` 并在有 `next` 时切过去；`alphaAt` 在透明像素返回 0；`layoutMinis(0,…)` 宽度等于大氖猫宽；7 只时 `xs` 长度为 7（截断由登记表负责）。
@@ -314,7 +314,7 @@ export interface SessionView {
   - `report('waiting')` 优先于撸猫反应；`report('error')` 播 `shocked` 再接 `cry` 再回 `idle`；`report('done')` 播 `cheer`。同时来多个汇报时排队，`waiting` 插到队首。
   - 60 秒无事件 → 偶尔出现眨眼/甩尾的待机变体（用注入的随机数），10 分钟 → `doze`；任何事件唤醒。
   - `setListening(true)` → `listen`；`setThinking(true)` → `think`。
-- [ ] **Step 2: 写失败测试 `minicat.test.ts`**：状态从 `working` 变 `done` → `run_report`，`reporting:true`，跑到位后汇报结束回 `idle`；`waiting`/`maybe-waiting` → `wait`；离场时 `leave`。
+- [ ] **Step 2: 写失败测试 `minicat.test.ts`**：状态从 `working` 变 `done` → `run_report`，`reporting:true`，跑到位后汇报结束回 `idle`；`waiting`/`maybe-waiting` → `wait`；`error` → `shocked`（呆住几秒后再跑去汇报）；离场时 `leave`。
 - [ ] **Step 3: 运行，预期 FAIL；实现；再运行，预期 PASS**
 - [ ] **Step 4: Commit** `feat(app): big and mini cat behaviour`
 
