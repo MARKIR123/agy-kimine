@@ -274,7 +274,7 @@
     "keys": [
       {
         "t": 0,
-        "eyes": "startled",
+        "eyes": null,
         "mouth": "hiss_small",
         "blush": null,
         "ears": "back",
@@ -337,7 +337,7 @@
     "keys": [
       {
         "t": 0,
-        "eyes": "startled",
+        "eyes": "stare",
         "mouth": "hiss_small",
         "blush": null,
         "ears": "back",
@@ -441,12 +441,12 @@
       },
       {
         "t": 920,
-        "eyes": "eyeroll",
+        "eyes": "stare",
         "mouth": "flat",
         "blush": null,
         "ears": "flick_r",
         "tail": "sway_l",
-        "dx": 0,
+        "dx": -1,
         "dy": 0,
         "shake": null
       }
@@ -459,7 +459,7 @@
     "keys": [
       {
         "t": 0,
-        "eyes": "startled",
+        "eyes": null,
         "mouth": "hiss_small",
         "blush": null,
         "ears": "back",
@@ -522,7 +522,7 @@
     "keys": [
       {
         "t": 0,
-        "eyes": "startled",
+        "eyes": "stare",
         "mouth": "hiss_small",
         "blush": null,
         "ears": "back",
