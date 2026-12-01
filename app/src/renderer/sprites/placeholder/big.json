@@ -1,0 +1,276 @@
+{
+  "image": "big.png",
+  "nativeSize": {
+    "w": 77,
+    "h": 122
+  },
+  "baseline": 120,
+  "frames": {
+    "idle_0": {
+      "x": 0,
+      "y": 0,
+      "w": 77,
+      "h": 122
+    },
+    "idle_1": {
+      "x": 77,
+      "y": 0,
+      "w": 77,
+      "h": 122
+    },
+    "doze_0": {
+      "x": 0,
+      "y": 122,
+      "w": 77,
+      "h": 122
+    },
+    "doze_1": {
+      "x": 77,
+      "y": 122,
+      "w": 77,
+      "h": 122
+    },
+    "pet_enjoy_0": {
+      "x": 0,
+      "y": 244,
+      "w": 77,
+      "h": 122
+    },
+    "pet_enjoy_1": {
+      "x": 77,
+      "y": 244,
+      "w": 77,
+      "h": 122
+    },
+    "pet_annoyed_0": {
+      "x": 0,
+      "y": 366,
+      "w": 77,
+      "h": 122
+    },
+    "pet_annoyed_1": {
+      "x": 77,
+      "y": 366,
+      "w": 77,
+      "h": 122
+    },
+    "hiss_0": {
+      "x": 0,
+      "y": 488,
+      "w": 77,
+      "h": 122
+    },
+    "hiss_1": {
+      "x": 77,
+      "y": 488,
+      "w": 77,
+      "h": 122
+    },
+    "sulk_0": {
+      "x": 0,
+      "y": 610,
+      "w": 77,
+      "h": 122
+    },
+    "sulk_1": {
+      "x": 77,
+      "y": 610,
+      "w": 77,
+      "h": 122
+    },
+    "wave_oh_0": {
+      "x": 0,
+      "y": 732,
+      "w": 77,
+      "h": 122
+    },
+    "wave_oh_1": {
+      "x": 77,
+      "y": 732,
+      "w": 77,
+      "h": 122
+    },
+    "cheer_0": {
+      "x": 0,
+      "y": 854,
+      "w": 77,
+      "h": 122
+    },
+    "cheer_1": {
+      "x": 77,
+      "y": 854,
+      "w": 77,
+      "h": 122
+    },
+    "shocked_0": {
+      "x": 0,
+      "y": 976,
+      "w": 77,
+      "h": 122
+    },
+    "shocked_1": {
+      "x": 77,
+      "y": 976,
+      "w": 77,
+      "h": 122
+    },
+    "cry_0": {
+      "x": 0,
+      "y": 1098,
+      "w": 77,
+      "h": 122
+    },
+    "cry_1": {
+      "x": 77,
+      "y": 1098,
+      "w": 77,
+      "h": 122
+    },
+    "listen_0": {
+      "x": 0,
+      "y": 1220,
+      "w": 77,
+      "h": 122
+    },
+    "listen_1": {
+      "x": 77,
+      "y": 1220,
+      "w": 77,
+      "h": 122
+    },
+    "think_0": {
+      "x": 0,
+      "y": 1342,
+      "w": 77,
+      "h": 122
+    },
+    "think_1": {
+      "x": 77,
+      "y": 1342,
+      "w": 77,
+      "h": 122
+    },
+    "dragged_0": {
+      "x": 0,
+      "y": 1464,
+      "w": 77,
+      "h": 122
+    },
+    "dragged_1": {
+      "x": 77,
+      "y": 1464,
+      "w": 77,
+      "h": 122
+    }
+  },
+  "anims": {
+    "idle": {
+      "frames": [
+        "idle_0",
+        "idle_1"
+      ],
+      "ms": 650,
+      "loop": true
+    },
+    "doze": {
+      "frames": [
+        "doze_0",
+        "doze_1"
+      ],
+      "ms": 900,
+      "loop": true
+    },
+    "pet_enjoy": {
+      "frames": [
+        "pet_enjoy_0",
+        "pet_enjoy_1"
+      ],
+      "ms": 320,
+      "loop": true
+    },
+    "pet_annoyed": {
+      "frames": [
+        "pet_annoyed_0",
+        "pet_annoyed_1"
+      ],
+      "ms": 220,
+      "loop": true
+    },
+    "hiss": {
+      "frames": [
+        "hiss_0",
+        "hiss_1"
+      ],
+      "ms": [
+        180,
+        220
+      ],
+      "loop": false,
+      "next": "sulk"
+    },
+    "sulk": {
+      "frames": [
+        "sulk_0",
+        "sulk_1"
+      ],
+      "ms": 500,
+      "loop": true
+    },
+    "wave_oh": {
+      "frames": [
+        "wave_oh_0",
+        "wave_oh_1"
+      ],
+      "ms": 240,
+      "loop": true
+    },
+    "cheer": {
+      "frames": [
+        "cheer_0",
+        "cheer_1"
+      ],
+      "ms": 220,
+      "loop": true
+    },
+    "shocked": {
+      "frames": [
+        "shocked_0",
+        "shocked_1"
+      ],
+      "ms": 200,
+      "loop": true
+    },
+    "cry": {
+      "frames": [
+        "cry_0",
+        "cry_1"
+      ],
+      "ms": 300,
+      "loop": true
+    },
+    "listen": {
+      "frames": [
+        "listen_0",
+        "listen_1"
+      ],
+      "ms": 650,
+      "loop": true
+    },
+    "think": {
+      "frames": [
+        "think_0",
+        "think_1"
+      ],
+      "ms": 500,
+      "loop": true
+    },
+    "dragged": {
+      "frames": [
+        "dragged_0",
+        "dragged_1"
+      ],
+      "ms": 180,
+      "loop": true
+    }
+  }
+}

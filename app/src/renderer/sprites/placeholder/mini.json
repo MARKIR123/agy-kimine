@@ -1,0 +1,172 @@
+{
+  "image": "mini.png",
+  "nativeSize": {
+    "w": 48,
+    "h": 64
+  },
+  "baseline": 62,
+  "frames": {
+    "walk_0": {
+      "x": 0,
+      "y": 0,
+      "w": 48,
+      "h": 64
+    },
+    "walk_1": {
+      "x": 48,
+      "y": 0,
+      "w": 48,
+      "h": 64
+    },
+    "work_0": {
+      "x": 0,
+      "y": 64,
+      "w": 48,
+      "h": 64
+    },
+    "work_1": {
+      "x": 48,
+      "y": 64,
+      "w": 48,
+      "h": 64
+    },
+    "think_0": {
+      "x": 0,
+      "y": 128,
+      "w": 48,
+      "h": 64
+    },
+    "think_1": {
+      "x": 48,
+      "y": 128,
+      "w": 48,
+      "h": 64
+    },
+    "wait_0": {
+      "x": 0,
+      "y": 192,
+      "w": 48,
+      "h": 64
+    },
+    "wait_1": {
+      "x": 48,
+      "y": 192,
+      "w": 48,
+      "h": 64
+    },
+    "shocked_0": {
+      "x": 0,
+      "y": 256,
+      "w": 48,
+      "h": 64
+    },
+    "shocked_1": {
+      "x": 48,
+      "y": 256,
+      "w": 48,
+      "h": 64
+    },
+    "run_report_0": {
+      "x": 0,
+      "y": 320,
+      "w": 48,
+      "h": 64
+    },
+    "run_report_1": {
+      "x": 48,
+      "y": 320,
+      "w": 48,
+      "h": 64
+    },
+    "leave_0": {
+      "x": 0,
+      "y": 384,
+      "w": 48,
+      "h": 64
+    },
+    "leave_1": {
+      "x": 48,
+      "y": 384,
+      "w": 48,
+      "h": 64
+    },
+    "idle_0": {
+      "x": 0,
+      "y": 448,
+      "w": 48,
+      "h": 64
+    },
+    "idle_1": {
+      "x": 48,
+      "y": 448,
+      "w": 48,
+      "h": 64
+    }
+  },
+  "anims": {
+    "walk": {
+      "frames": [
+        "walk_0",
+        "walk_1"
+      ],
+      "ms": 200,
+      "loop": true
+    },
+    "work": {
+      "frames": [
+        "work_0",
+        "work_1"
+      ],
+      "ms": 350,
+      "loop": true
+    },
+    "think": {
+      "frames": [
+        "think_0",
+        "think_1"
+      ],
+      "ms": 450,
+      "loop": true
+    },
+    "wait": {
+      "frames": [
+        "wait_0",
+        "wait_1"
+      ],
+      "ms": 240,
+      "loop": true
+    },
+    "shocked": {
+      "frames": [
+        "shocked_0",
+        "shocked_1"
+      ],
+      "ms": 180,
+      "loop": true
+    },
+    "run_report": {
+      "frames": [
+        "run_report_0",
+        "run_report_1"
+      ],
+      "ms": 160,
+      "loop": true
+    },
+    "leave": {
+      "frames": [
+        "leave_0",
+        "leave_1"
+      ],
+      "ms": 300,
+      "loop": false
+    },
+    "idle": {
+      "frames": [
+        "idle_0",
+        "idle_1"
+      ],
+      "ms": 650,
+      "loop": true
+    }
+  }
+}
