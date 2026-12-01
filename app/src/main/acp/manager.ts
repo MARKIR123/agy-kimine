@@ -29,6 +29,7 @@ export interface AcpManagerOptions {
   registry: SessionRegistry;
   mcpServer?: AcpMcpServerConfig;
   homeDir?: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface AcpSessionSummary {
@@ -185,6 +186,20 @@ function quoteWinArg(arg: string): string {
   return `"${arg.replace(/"/g, '\\"')}"`;
 }
 
+const STRIPPED_ENV_PREFIX = /^(ORCA_|CLAUDE_CODE_)/i;
+
+export function sanitizeAcpEnv(
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value === undefined) continue;
+    if (STRIPPED_ENV_PREFIX.test(key)) continue;
+    clean[key] = value;
+  }
+  return clean;
+}
+
 function buildSystemPromptMeta(persona?: string): Record<string, unknown> | undefined {
   if (!persona) return undefined;
   return {
@@ -202,6 +217,7 @@ export class AcpManager {
   private readonly registry: SessionRegistry;
   private readonly mcpServer?: AcpMcpServerConfig;
   private readonly homeDir: string;
+  private readonly baseEnv?: NodeJS.ProcessEnv;
 
   private child: ChildProcess | null = null;
   private peer: JsonRpcPeer | null = null;
@@ -210,6 +226,7 @@ export class AcpManager {
   private shuttingDown = false;
 
   private brainId: string | null = null;
+  private brainModel: string | null = null;
   private readonly sessions = new Map<string, ManagedSessionMeta>();
   private readonly loadedSessions = new Set<string>();
   private readonly activePrompts = new Map<string, ActivePrompt>();
@@ -222,6 +239,7 @@ export class AcpManager {
     this.registry = opts.registry;
     this.mcpServer = opts.mcpServer;
     this.homeDir = opts.homeDir ?? os.homedir();
+    this.baseEnv = opts.env;
   }
 
   private getBrainInfoPath(): string {
@@ -271,6 +289,7 @@ export class AcpManager {
       shell: true,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
+      env: sanitizeAcpEnv(this.baseEnv ?? process.env),
     });
 
     if (!child.stdin || !child.stdout) {
@@ -536,7 +555,37 @@ export class AcpManager {
     }
   }
 
-  async ensureBrain(persona: string): Promise<string> {
+  private async applyBrainModel(
+    peer: JsonRpcPeer,
+    sessionId: string,
+    modelId?: string,
+    currentModelId?: string,
+  ): Promise<void> {
+    if (!modelId || modelId === currentModelId) return;
+    try {
+      await peer.request('session/set_model', { sessionId, modelId });
+    } catch {
+      // Ignore if agent does not support session/set_model or rejects the model id.
+    }
+  }
+
+  async setBrainModel(modelId: string): Promise<void> {
+    this.brainModel = modelId;
+    if (
+      this.brainId &&
+      this.loadedSessions.has(this.brainId) &&
+      this.peer &&
+      !this.peer.isClosed
+    ) {
+      await this.applyBrainModel(this.peer, this.brainId, modelId);
+    }
+  }
+
+  async ensureBrain(persona: string, modelId?: string): Promise<string> {
+    const desiredModel = modelId ?? this.brainModel ?? undefined;
+    if (desiredModel) {
+      this.brainModel = desiredModel;
+    }
     const brainCwd = this.getBrainCwdPath();
     fs.mkdirSync(brainCwd, { recursive: true });
     const mcpServers = this.mcpServer ? [toWireMcpServer(this.mcpServer)] : [];
@@ -545,6 +594,9 @@ export class AcpManager {
       const meta = this.sessions.get(this.brainId);
       if (meta) {
         meta.persona = persona;
+      }
+      if (desiredModel) {
+        await this.applyBrainModel(this.peer, this.brainId, desiredModel);
       }
       return this.brainId;
     }
@@ -563,7 +615,9 @@ export class AcpManager {
         if (_meta) {
           loadParams._meta = _meta;
         }
-        await peer.request('session/load', loadParams);
+        const loaded = await peer.request<{
+          models?: { currentModelId?: string };
+        }>('session/load', loadParams);
         this.brainId = savedId;
         this.sessions.set(savedId, {
           source: 'brain',
@@ -573,6 +627,12 @@ export class AcpManager {
         });
         this.loadedSessions.add(savedId);
         this.registry.registerHosted(savedId, 'brain');
+        await this.applyBrainModel(
+          peer,
+          savedId,
+          desiredModel,
+          loaded?.models?.currentModelId,
+        );
         return savedId;
       } catch {
         // Saved brain conversation no longer exists; fall through to create a new one.
@@ -587,7 +647,10 @@ export class AcpManager {
       newParams._meta = _meta;
     }
 
-    const created = await peer.request<{ sessionId: string }>('session/new', newParams);
+    const created = await peer.request<{
+      sessionId: string;
+      models?: { currentModelId?: string };
+    }>('session/new', newParams);
     const sessionId = created.sessionId;
     this.saveBrainId(sessionId);
     this.brainId = sessionId;
@@ -599,6 +662,12 @@ export class AcpManager {
     });
     this.loadedSessions.add(sessionId);
     this.registry.registerHosted(sessionId, 'brain');
+    await this.applyBrainModel(
+      peer,
+      sessionId,
+      desiredModel,
+      created?.models?.currentModelId,
+    );
     return sessionId;
   }
 

@@ -27,6 +27,7 @@ interface AgentLogEntry {
   params?: Record<string, unknown>;
   sessionId?: string;
   response?: { outcome?: { outcome: string; optionId?: string } };
+  env?: Record<string, string | undefined>;
 }
 
 function readAgentLog(logFile: string): AgentLogEntry[] {
@@ -292,5 +293,43 @@ describe('AcpManager', () => {
     expect(sessions.some((s) => s.sessionId === 'listed-external-1' && s.title === 'External Listed Session')).toBe(
       true,
     );
+  });
+
+  it('strips ORCA_ and CLAUDE_CODE_ env vars from spawned ACP child process', async () => {
+    const registry = new SessionRegistry();
+    const homeDir = makeTempDir('agy-acp-home-');
+    const logFile = path.join(homeDir, 'agent-env.log');
+    process.env.FAKE_AGENT_LOG = logFile;
+
+    const manager = new AcpManager({
+      command: 'node',
+      args: [FAKE_AGENT_PATH],
+      registry,
+      homeDir,
+      env: {
+        ...process.env,
+        FAKE_AGENT_LOG: logFile,
+        ORCA_TERMINAL_HANDLE: 'term_parent_123',
+        ORCA_WORKTREE: 'C:\\orca\\wt',
+        CLAUDE_CODE_ENTRYPOINT: 'cli',
+        CLAUDE_CODE_SESSION_ID: 'cc_456',
+        AGY_TEST_KEEP: 'still-here',
+      },
+    });
+    managers.push(manager);
+
+    await manager.listAll();
+
+    const logs = readAgentLog(logFile);
+    const snap = logs.find((e) => e.kind === 'env_snapshot');
+    expect(snap?.env).toBeDefined();
+    expect(snap?.env?.AGY_TEST_KEEP).toBe('still-here');
+    expect(snap?.env?.ORCA_TERMINAL_HANDLE).toBeUndefined();
+    expect(snap?.env?.ORCA_WORKTREE).toBeUndefined();
+    expect(snap?.env?.CLAUDE_CODE_ENTRYPOINT).toBeUndefined();
+    expect(snap?.env?.CLAUDE_CODE_SESSION_ID).toBeUndefined();
+    expect(
+      Object.keys(snap?.env ?? {}).some((k) => /^(ORCA_|CLAUDE_CODE_)/i.test(k)),
+    ).toBe(false);
   });
 });

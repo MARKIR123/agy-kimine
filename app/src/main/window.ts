@@ -1,0 +1,744 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  BrowserWindow,
+  Menu,
+  Tray,
+  app,
+  clipboard,
+  globalShortcut,
+  nativeImage,
+  nativeTheme,
+  screen,
+  shell,
+  systemPreferences,
+  type Display,
+  type MenuItemConstructorOptions,
+} from 'electron';
+import {
+  BRAIN_MODEL,
+  BRAIN_MODEL_HYDROGEN,
+  BRAIN_MODEL_NEON,
+  STAGE_MARGIN_BOTTOM,
+  STAGE_MARGIN_TOP,
+  STAGE_MARGIN_X,
+  STAGE_MINI_GAP,
+  TOGGLE_SHORTCUT,
+} from '../shared/config.js';
+import type {
+  DisplayWorkArea,
+  SessionSource,
+  Settings,
+  WindowPosition,
+} from '../shared/types.js';
+import { layoutMinis } from '../renderer/stage/layout.js';
+import { clampToDisplays, isDrag } from './window-geometry.js';
+
+export { clampToDisplays, isDrag };
+
+const windowModuleDir = path.dirname(fileURLToPath(import.meta.url));
+
+const DEFAULT_BIG_NATIVE_W = 77;
+const DEFAULT_BIG_NATIVE_H = 122;
+const DEFAULT_MINI_NATIVE_W = 48;
+const SETTINGS_FILENAME = 'settings.json';
+
+interface StoredSettings {
+  scale?: 1 | 2 | 3 | 4;
+  brainModel?: string;
+  reducedMotion?: boolean;
+  position?: WindowPosition;
+}
+
+function isValidScale(value: unknown): value is 1 | 2 | 3 | 4 {
+  return value === 1 || value === 2 || value === 3 || value === 4;
+}
+
+function isValidPosition(value: unknown): value is WindowPosition {
+  if (!value || typeof value !== 'object') return false;
+  const p = value as Record<string, unknown>;
+  return (
+    typeof p.x === 'number' &&
+    Number.isFinite(p.x) &&
+    typeof p.y === 'number' &&
+    Number.isFinite(p.y) &&
+    typeof p.displayId === 'number' &&
+    Number.isFinite(p.displayId)
+  );
+}
+
+function getSettingsPath(): string {
+  return path.join(app.getPath('userData'), SETTINGS_FILENAME);
+}
+
+function readStoredSettings(): StoredSettings {
+  try {
+    const raw = fs.readFileSync(getSettingsPath(), 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const obj = parsed as Record<string, unknown>;
+    const out: StoredSettings = {};
+    if (isValidScale(obj.scale)) out.scale = obj.scale;
+    if (typeof obj.brainModel === 'string' && obj.brainModel.trim().length > 0) {
+      out.brainModel = obj.brainModel.trim();
+    }
+    if (typeof obj.reducedMotion === 'boolean') {
+      out.reducedMotion = obj.reducedMotion;
+    }
+    if (isValidPosition(obj.position)) {
+      out.position = {
+        x: obj.position.x,
+        y: obj.position.y,
+        displayId: obj.position.displayId,
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredSettings(stored: StoredSettings): void {
+  try {
+    const filePath = getSettingsPath();
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(stored, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[window] Failed to save settings.json:', err);
+  }
+}
+
+function getOrderedDisplays(): DisplayWorkArea[] {
+  const primary = screen.getPrimaryDisplay();
+  const all = screen.getAllDisplays();
+  const ordered: Display[] = [
+    primary,
+    ...all.filter((d) => d.id !== primary.id),
+  ];
+  return ordered.map((d) => ({ id: d.id, workArea: d.workArea }));
+}
+
+export function computeStageSize(
+  miniCount: number,
+  scale: 1 | 2 | 3 | 4,
+): { width: number; height: number } {
+  const { width: catsW } = layoutMinis(
+    miniCount,
+    DEFAULT_BIG_NATIVE_W,
+    DEFAULT_MINI_NATIVE_W,
+    STAGE_MINI_GAP,
+  );
+  const nativeW = catsW + STAGE_MARGIN_X * 2;
+  const nativeH = DEFAULT_BIG_NATIVE_H + STAGE_MARGIN_TOP + STAGE_MARGIN_BOTTOM;
+  return {
+    width: Math.max(1, Math.ceil(nativeW * scale)),
+    height: Math.max(1, Math.ceil(nativeH * scale)),
+  };
+}
+
+/**
+ * Generate a crisp 16x16 pixel neon-cat tray icon (BGRA bitmap on Windows)
+ * with no external asset file dependency.
+ */
+function createTrayIcon() {
+  const w = 16;
+  const h = 16;
+  const buf = Buffer.alloc(w * h * 4, 0);
+
+  const setPx = (x: number, y: number, r: number, g: number, b: number, a = 255) => {
+    if (x < 0 || y < 0 || x >= w || y >= h) return;
+    const i = (y * w + x) * 4;
+    // Electron nativeImage.createFromBitmap uses BGRA on Windows/Linux.
+    buf[i] = b;
+    buf[i + 1] = g;
+    buf[i + 2] = r;
+    buf[i + 3] = a;
+  };
+
+  // Cat head silhouette (purple hair / pink inner ears / heterochromia eyes)
+  const hair = [148, 86, 224] as const;
+  const outline = [66, 36, 108] as const;
+  const face = [255, 236, 232] as const;
+  const pink = [244, 132, 188] as const;
+  const eyeLeft = [224, 58, 128] as const;
+  const eyeRight = [238, 168, 48] as const;
+
+  // Ears
+  for (const earX of [2, 11]) {
+    setPx(earX + 1, 1, ...outline);
+    setPx(earX, 2, ...outline);
+    setPx(earX + 1, 2, ...hair);
+    setPx(earX + 2, 2, ...outline);
+    setPx(earX, 3, ...hair);
+    setPx(earX + 1, 3, ...pink);
+    setPx(earX + 2, 3, ...hair);
+  }
+  // Head box
+  for (let y = 4; y <= 13; y++) {
+    for (let x = 2; x <= 13; x++) {
+      const border = x === 2 || x === 13 || y === 4 || y === 13;
+      if (border) {
+        setPx(x, y, ...outline);
+      } else if (y <= 6) {
+        setPx(x, y, ...hair);
+      } else {
+        setPx(x, y, ...face);
+      }
+    }
+  }
+  // Side hair bangs
+  for (let y = 7; y <= 12; y++) {
+    setPx(3, y, ...hair);
+    setPx(12, y, ...hair);
+  }
+  // Heterochromia eyes (left rose-red, right amber)
+  setPx(5, 9, ...eyeLeft);
+  setPx(6, 9, ...eyeLeft);
+  setPx(9, 9, ...eyeRight);
+  setPx(10, 9, ...eyeRight);
+  // Subtle blush
+  setPx(4, 11, ...pink);
+  setPx(11, 11, ...pink);
+
+  return nativeImage.createFromBitmap(buf, { width: w, height: h });
+}
+
+const ACTIVATE_ANTIGRAVITY_PS = `
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+public static class AgyWinActivate {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+
+  public static bool FocusAntigravity() {
+    var pids = new HashSet<uint>();
+    foreach (var p in Process.GetProcesses()) {
+      string name = p.ProcessName;
+      if (string.Equals(name, "Antigravity", StringComparison.OrdinalIgnoreCase) ||
+          string.Equals(name, "Antigravity IDE", StringComparison.OrdinalIgnoreCase)) {
+        pids.Add((uint)p.Id);
+      }
+    }
+    if (pids.Count == 0) return false;
+    IntPtr target = IntPtr.Zero;
+    EnumWindows((hWnd, lParam) => {
+      uint pid;
+      GetWindowThreadProcessId(hWnd, out pid);
+      if (pids.Contains(pid) && IsWindowVisible(hWnd)) {
+        target = hWnd;
+        return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+    if (target == IntPtr.Zero) return false;
+
+    uint fgPid;
+    IntPtr fg = GetForegroundWindow();
+    uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out fgPid) : 0;
+    uint curThread = GetCurrentThreadId();
+    bool attached = false;
+    if (fgThread != 0 && fgThread != curThread) {
+      attached = AttachThreadInput(curThread, fgThread, true);
+    }
+    try {
+      if (IsIconic(target)) {
+        ShowWindow(target, 9); // SW_RESTORE
+      } else {
+        ShowWindow(target, 5); // SW_SHOW
+      }
+      SetForegroundWindow(target);
+    } finally {
+      if (attached) {
+        AttachThreadInput(curThread, fgThread, false);
+      }
+    }
+    return true;
+  }
+}
+'@
+if ([AgyWinActivate]::FocusAntigravity()) {
+  Write-Output "FOCUSED"
+} else {
+  Write-Output "NOT_FOUND"
+}
+`;
+
+export function bringAntigravityDesktopToFront(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-Command',
+        ACTIVATE_ANTIGRAVITY_PS,
+      ],
+      {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+
+    let out = '';
+    child.stdout?.on('data', (chunk: Buffer | string) => {
+      out += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    });
+
+    child.on('error', () => resolve(false));
+    child.on('exit', (code) => {
+      resolve(code === 0 && out.includes('FOCUSED'));
+    });
+  });
+}
+
+export async function goLookSession(
+  id: string,
+  source?: SessionSource,
+): Promise<void> {
+  if (source === 'desktop') {
+    const focused = await bringAntigravityDesktopToFront();
+    if (!focused) {
+      // Fallback: wake Antigravity Desktop via its registered antigravity:// protocol handler
+      await shell.openExternal('antigravity://').catch((err) => {
+        console.warn('[goLook] Failed to open antigravity:// fallback:', err);
+      });
+    }
+    return;
+  }
+
+  // external-cli (and fallback): copy conversation ID to clipboard (toast UI comes in Task 10)
+  clipboard.writeText(id);
+}
+
+export interface PetWindowOptions {
+  onQuit(): void;
+  onSettingsChanged?(settings: Settings): void;
+}
+
+export interface PetWindowController {
+  readonly window: BrowserWindow;
+  getSettings(): Settings;
+  updateSettings(partial: Partial<Settings>): Settings;
+  setInteractive(on: boolean): void;
+  setFocusable(on: boolean): void;
+  setStageSize(width: number, height: number): void;
+  updateMiniCount(count: number): void;
+  moveBy(dx: number, dy: number): void;
+  dragEnd(): void;
+  openContextMenu(): void;
+  toggleVisible(): void;
+  show(): void;
+  send(channel: string, ...args: unknown[]): void;
+  dispose(): void;
+}
+
+function getSystemReducedMotion(): boolean {
+  try {
+    return Boolean(systemPreferences.getAnimationSettings().prefersReducedMotion);
+  } catch {
+    return false;
+  }
+}
+
+export function createPetWindow(opts: PetWindowOptions): PetWindowController {
+  const stored = readStoredSettings();
+  let miniCount = 0;
+
+  const currentSettings = (): Settings => ({
+    scale: stored.scale ?? 2,
+    brainModel: stored.brainModel ?? BRAIN_MODEL,
+    reducedMotion: Boolean(stored.reducedMotion) || getSystemReducedMotion(),
+    ...(stored.position ? { position: { ...stored.position } } : {}),
+  });
+
+  let stageSize = computeStageSize(miniCount, currentSettings().scale);
+
+  const displays = getOrderedDisplays();
+  const initialPos = (() => {
+    if (stored.position) {
+      return clampToDisplays(stored.position, stageSize, displays);
+    }
+    const primaryWork = displays[0]?.workArea ?? {
+      x: 0,
+      y: 0,
+      width: 1920,
+      height: 1040,
+    };
+    return clampToDisplays(
+      {
+        x: primaryWork.x + primaryWork.width - stageSize.width - 32,
+        y: primaryWork.y + primaryWork.height - stageSize.height - 16,
+        displayId: displays[0]?.id,
+      },
+      stageSize,
+      displays,
+    );
+  })();
+
+  let posX = initialPos.x;
+  let posY = initialPos.y;
+  let interactive = false;
+  let visible = true;
+
+  const preloadPath = path.resolve(windowModuleDir, '../preload/index.cjs');
+
+  const win = new BrowserWindow({
+    x: Math.round(posX),
+    y: Math.round(posY),
+    width: stageSize.width,
+    height: stageSize.height,
+    transparent: true,
+    frame: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    focusable: false,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    show: false,
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setIgnoreMouseEvents(true, { forward: true });
+
+  win.once('ready-to-show', () => {
+    if (!win.isDestroyed() && visible) {
+      win.showInactive();
+    }
+  });
+
+  const devUrl = process.env.ELECTRON_RENDERER_URL;
+  if (devUrl) {
+    void win.loadURL(devUrl);
+  } else {
+    void win.loadFile(path.resolve(windowModuleDir, '../renderer/index.html'));
+  }
+
+  const send = (channel: string, ...args: unknown[]): void => {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send(channel, ...args);
+    }
+  };
+
+  const applyBounds = (nextX: number, nextY: number, width: number, height: number): void => {
+    const prevW = stageSize.width;
+    const prevH = stageSize.height;
+    posX = nextX;
+    posY = nextY;
+    stageSize = { width, height };
+    if (!win.isDestroyed()) {
+      const sizeChanged = width !== prevW || height !== prevH;
+      if (sizeChanged) {
+        win.setResizable(true);
+      }
+      win.setBounds({
+        x: Math.round(nextX),
+        y: Math.round(nextY),
+        width: Math.max(1, Math.round(width)),
+        height: Math.max(1, Math.round(height)),
+      });
+      if (sizeChanged) {
+        win.setResizable(false);
+      }
+    }
+  };
+
+  const persistCurrentPosition = (): void => {
+    if (win.isDestroyed()) return;
+    const bounds = win.getBounds();
+    const display = screen.getDisplayMatching(bounds);
+    const ordered = getOrderedDisplays();
+    const clamped = clampToDisplays(
+      { x: bounds.x, y: bounds.y, displayId: display.id },
+      stageSize,
+      ordered,
+    );
+    if (clamped.x !== bounds.x || clamped.y !== bounds.y) {
+      applyBounds(clamped.x, clamped.y, stageSize.width, stageSize.height);
+    } else {
+      posX = bounds.x;
+      posY = bounds.y;
+    }
+    stored.position = {
+      x: Math.round(posX),
+      y: Math.round(posY),
+      displayId: display.id,
+    };
+    writeStoredSettings(stored);
+  };
+
+  const reclampToVisibleDisplays = (): void => {
+    if (win.isDestroyed()) return;
+    const bounds = win.getBounds();
+    const displayId = stored.position?.displayId ?? screen.getDisplayMatching(bounds).id;
+    const clamped = clampToDisplays(
+      { x: posX, y: posY, displayId },
+      stageSize,
+      getOrderedDisplays(),
+    );
+    applyBounds(clamped.x, clamped.y, stageSize.width, stageSize.height);
+  };
+
+  const setStageSize = (width: number, height: number): void => {
+    const nextW = Math.max(1, Math.ceil(width));
+    const nextH = Math.max(1, Math.ceil(height));
+    if (nextW === stageSize.width && nextH === stageSize.height) return;
+
+    // Anchor bottom-left so big cat's feet stay planted on the same ground line.
+    const oldBottom = posY + stageSize.height;
+    const nextY = oldBottom - nextH;
+    const nextX = posX;
+
+    const ordered = getOrderedDisplays();
+    const currentDisplay = !win.isDestroyed()
+      ? screen.getDisplayMatching(win.getBounds())
+      : undefined;
+    const clamped = clampToDisplays(
+      { x: nextX, y: nextY, displayId: currentDisplay?.id },
+      { width: nextW, height: nextH },
+      ordered,
+    );
+    applyBounds(clamped.x, clamped.y, nextW, nextH);
+  };
+
+  const updateMiniCount = (count: number): void => {
+    miniCount = Math.max(0, Math.floor(count));
+    const next = computeStageSize(miniCount, currentSettings().scale);
+    setStageSize(next.width, next.height);
+  };
+
+  let tray: Tray | null = null;
+
+  const notifySettings = (): void => {
+    const snapshot = currentSettings();
+    send('pet:settings', snapshot);
+    opts.onSettingsChanged?.(snapshot);
+    refreshTrayMenu();
+  };
+
+  const updateSettings = (partial: Partial<Settings>): Settings => {
+    let scaleChanged = false;
+    if (partial.scale !== undefined && isValidScale(partial.scale)) {
+      if (stored.scale !== partial.scale) {
+        stored.scale = partial.scale;
+        scaleChanged = true;
+      }
+    }
+    if (
+      typeof partial.brainModel === 'string' &&
+      partial.brainModel.trim().length > 0
+    ) {
+      stored.brainModel = partial.brainModel.trim();
+    }
+    if (typeof partial.reducedMotion === 'boolean') {
+      stored.reducedMotion = partial.reducedMotion;
+    }
+    if (partial.position && isValidPosition(partial.position)) {
+      stored.position = { ...partial.position };
+    }
+
+    writeStoredSettings(stored);
+
+    if (scaleChanged) {
+      const next = computeStageSize(miniCount, currentSettings().scale);
+      setStageSize(next.width, next.height);
+      persistCurrentPosition();
+    }
+
+    notifySettings();
+    return currentSettings();
+  };
+
+  const show = (): void => {
+    visible = true;
+    if (!win.isDestroyed()) {
+      win.showInactive();
+      win.setAlwaysOnTop(true, 'screen-saver');
+    }
+    refreshTrayMenu();
+  };
+
+  const hide = (): void => {
+    visible = false;
+    if (!win.isDestroyed()) {
+      win.hide();
+    }
+    refreshTrayMenu();
+  };
+
+  const toggleVisible = (): void => {
+    if (visible && !win.isDestroyed() && win.isVisible()) {
+      hide();
+    } else {
+      show();
+    }
+  };
+
+  const buildPetMenu = (): Menu => {
+    const cfg = currentSettings();
+    const scales: Array<1 | 2 | 3 | 4> = [1, 2, 3, 4];
+    const template: MenuItemConstructorOptions[] = [
+      {
+        label: visible ? '隐藏氖猫' : '显示氖猫',
+        click: () => toggleVisible(),
+      },
+      { type: 'separator' },
+      {
+        label: '缩放倍数',
+        submenu: scales.map((s) => ({
+          label: `${s}×`,
+          type: 'radio',
+          checked: cfg.scale === s,
+          click: () => {
+            updateSettings({ scale: s });
+          },
+        })),
+      },
+      {
+        label: '大脑模型',
+        submenu: [
+          {
+            label: 'Hydrogen（快速）',
+            type: 'radio',
+            checked: cfg.brainModel === BRAIN_MODEL_HYDROGEN,
+            click: () => {
+              updateSettings({ brainModel: BRAIN_MODEL_HYDROGEN });
+            },
+          },
+          {
+            label: 'Neon（强力）',
+            type: 'radio',
+            checked: cfg.brainModel === BRAIN_MODEL_NEON,
+            click: () => {
+              updateSettings({ brainModel: BRAIN_MODEL_NEON });
+            },
+          },
+        ],
+      },
+      { type: 'separator' },
+      {
+        label: '退出',
+        click: () => opts.onQuit(),
+      },
+    ];
+    return Menu.buildFromTemplate(template);
+  };
+
+  const refreshTrayMenu = (): void => {
+    if (tray && !tray.isDestroyed()) {
+      tray.setContextMenu(buildPetMenu());
+    }
+  };
+
+  try {
+    tray = new Tray(createTrayIcon());
+    tray.setToolTip('氖猫桌宠 (agy-mascot)');
+    tray.setContextMenu(buildPetMenu());
+    tray.on('click', () => toggleVisible());
+  } catch (err) {
+    console.warn('[window] Failed to create system tray:', err);
+  }
+
+  let shortcutRegistered = false;
+  try {
+    shortcutRegistered = globalShortcut.register(TOGGLE_SHORTCUT, () => {
+      toggleVisible();
+    });
+    if (!shortcutRegistered) {
+      console.warn(`[window] Global shortcut ${TOGGLE_SHORTCUT} could not be registered`);
+    }
+  } catch (err) {
+    console.warn(`[window] Failed to register global shortcut ${TOGGLE_SHORTCUT}:`, err);
+  }
+
+  const onDisplayChanged = (): void => {
+    reclampToVisibleDisplays();
+  };
+  screen.on('display-removed', onDisplayChanged);
+  screen.on('display-metrics-changed', onDisplayChanged);
+
+  const onNativeThemeUpdated = (): void => {
+    notifySettings();
+  };
+  nativeTheme.on('updated', onNativeThemeUpdated);
+
+  return {
+    window: win,
+    getSettings: currentSettings,
+    updateSettings,
+    setInteractive(on: boolean): void {
+      if (win.isDestroyed()) return;
+      if (on === interactive) return;
+      interactive = on;
+      if (on) {
+        win.setIgnoreMouseEvents(false);
+      } else {
+        win.setIgnoreMouseEvents(true, { forward: true });
+      }
+    },
+    setFocusable(on: boolean): void {
+      if (win.isDestroyed()) return;
+      win.setFocusable(on);
+      if (on) {
+        win.focus();
+      } else {
+        win.blur();
+      }
+    },
+    setStageSize,
+    updateMiniCount,
+    moveBy(dx: number, dy: number): void {
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      applyBounds(posX + dx, posY + dy, stageSize.width, stageSize.height);
+    },
+    dragEnd(): void {
+      persistCurrentPosition();
+    },
+    openContextMenu(): void {
+      if (win.isDestroyed()) return;
+      const menu = buildPetMenu();
+      menu.popup({ window: win });
+    },
+    toggleVisible,
+    show,
+    send,
+    dispose(): void {
+      screen.removeListener('display-removed', onDisplayChanged);
+      screen.removeListener('display-metrics-changed', onDisplayChanged);
+      nativeTheme.removeListener('updated', onNativeThemeUpdated);
+      if (shortcutRegistered) {
+        try {
+          globalShortcut.unregister(TOGGLE_SHORTCUT);
+        } catch {
+          // Ignore unregister errors on shutdown
+        }
+        shortcutRegistered = false;
+      }
+      if (tray && !tray.isDestroyed()) {
+        tray.destroy();
+      }
+      tray = null;
+    },
+  };
+}

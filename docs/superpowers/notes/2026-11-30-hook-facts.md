@@ -60,3 +60,12 @@ The user runs Antigravity in turbo mode: commands auto-run, approvals almost nev
   - `mcp_pet-tools_propose_send`
   - `mcp_pet-tools_propose_new_session`
 - **清理**：已执行 `agy plugin uninstall agy-mascot-probe` 卸载探针插件，并执行 `agy conversations clean --yes ca6ba390-aa33-476d-bb38-7f4f0720e1e8` 仅删除本次实测对话。未修改 `~/.gemini/config/hooks.json`。
+
+## Task 7 `goLook(id)` 桌面端跳转调查（2026-12-01）
+- **本机协议与进程观察**：
+  - Windows 注册表已注册 `antigravity://`（`"C:\Users\Administrator\AppData\Local\Programs\antigravity\Antigravity.exe" "%1"`）与 `antigravity-ide://`（`"E:\Program Files\Antigravity IDE\Antigravity IDE.exe" "--open-url" "--" "%1"`）。
+  - Antigravity 桌面端进程名为 `Antigravity`（IDE 为 `Antigravity IDE`）。
+- **直达指定对话调查结论**：查阅公开文档与内置 `antigravity-guide` / `conversations` 技能，Antigravity 未公开按 `conversationId` 直接打开桌面端特定对话的 `antigravity://` 深度链接路由（遵循项目约束，不修改/探测安装文件及私有数据库）。
+- **实现方案**（`app/src/main/window.ts` `goLookSession`）：
+  - `desktop` 对话：通过 PowerShell + Win32 P/Invoke（`EnumWindows` 匹配 `Antigravity` / `Antigravity IDE` 可见窗口 + `IsIconic`/`ShowWindow` + `AttachThreadInput`/`SetForegroundWindow`）将 Antigravity 桌面端带到前台；若无可见窗口（如最小化到托盘），回退调用 `shell.openExternal('antigravity://')` 唤起。
+  - `external-cli` 对话：通过 Electron `clipboard.writeText(id)` 将对话 ID 复制到剪贴板（提示气泡由 Task 10 补齐）。

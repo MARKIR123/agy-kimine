@@ -1,0 +1,80 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  PetApi,
+  Proposal,
+  SessionsPayload,
+  Settings,
+} from '../shared/types.js';
+
+const petApi: PetApi = {
+  onSessions(cb: (v: SessionsPayload) => void): void {
+    ipcRenderer.on('pet:sessions', (_event, payload: SessionsPayload) => {
+      cb(payload);
+    });
+  },
+  onProposals(cb: (p: Proposal[]) => void): void {
+    ipcRenderer.on('pet:proposals', (_event, proposals: Proposal[]) => {
+      cb(proposals);
+    });
+  },
+  onBrainChunk(cb: (s: string, done: boolean) => void): void {
+    ipcRenderer.on('pet:brain-chunk', (_event, chunk: string, done: boolean) => {
+      cb(chunk, done);
+    });
+  },
+  onSettings(cb: (s: Settings) => void): void {
+    ipcRenderer.on('pet:settings', (_event, settings: Settings) => {
+      cb(settings);
+    });
+  },
+  getSessions(): Promise<SessionsPayload> {
+    return ipcRenderer.invoke('pet:get-sessions') as Promise<SessionsPayload>;
+  },
+  askBrain(text: string): void {
+    ipcRenderer.send('pet:ask-brain', text);
+  },
+  send(id: string, text: string): Promise<void> {
+    return ipcRenderer.invoke('pet:send', id, text) as Promise<void>;
+  },
+  acceptProposal(id: string): void {
+    ipcRenderer.send('pet:accept-proposal', id);
+  },
+  rejectProposal(id: string): void {
+    ipcRenderer.send('pet:reject-proposal', id);
+  },
+  answerPermission(id: string, optionId: string | null): void {
+    ipcRenderer.send('pet:answer-permission', id, optionId);
+  },
+  markRead(id: string): void {
+    ipcRenderer.send('pet:mark-read', id);
+  },
+  goLook(id: string): void {
+    ipcRenderer.send('pet:go-look', id);
+  },
+  setInteractive(on: boolean): void {
+    ipcRenderer.send('pet:set-interactive', on);
+  },
+  setFocusable(on: boolean): void {
+    ipcRenderer.send('pet:set-focusable', on);
+  },
+  setStageSize(width: number, height: number): void {
+    ipcRenderer.send('pet:set-stage-size', width, height);
+  },
+  openContextMenu(): void {
+    ipcRenderer.send('pet:open-context-menu');
+  },
+  moveBy(dx: number, dy: number): void {
+    ipcRenderer.send('pet:move-by', dx, dy);
+  },
+  dragEnd(): void {
+    ipcRenderer.send('pet:drag-end');
+  },
+  getSettings(): Promise<Settings> {
+    return ipcRenderer.invoke('pet:get-settings') as Promise<Settings>;
+  },
+  setSettings(s: Partial<Settings>): void {
+    ipcRenderer.send('pet:set-settings', s);
+  },
+};
+
+contextBridge.exposeInMainWorld('pet', petApi);

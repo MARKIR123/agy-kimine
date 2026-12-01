@@ -1,0 +1,291 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { app, ipcMain } from 'electron';
+import {
+  APPROVAL_TOOLS,
+  MAX_MINIS,
+  MAYBE_WAITING_MS,
+  MINI_RETIRE_MS,
+  STALE_MS,
+} from '../shared/config.js';
+import type { SessionsPayload, Settings } from '../shared/types.js';
+import { AcpManager } from './acp/manager.js';
+import { PERSONA } from './brain/persona.js';
+import { createBrainHandlers, type BrainAcpClient } from './brain/tools.js';
+import { SessionRegistry } from './registry.js';
+import { startStateServer, type StateServerHandle } from './state-server.js';
+import {
+  createPetWindow,
+  goLookSession,
+  type PetWindowController,
+} from './window.js';
+
+const mainModuleDir = path.dirname(fileURLToPath(import.meta.url));
+
+function resolvePetToolsPath(): string {
+  const candidates = [
+    path.resolve(mainModuleDir, '../../mcp/pet-tools.mjs'),
+    path.resolve(app.getAppPath(), 'mcp/pet-tools.mjs'),
+    path.resolve(process.cwd(), 'mcp/pet-tools.mjs'),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  let petWindow: PetWindowController | null = null;
+  let stateServer: StateServerHandle | null = null;
+  let acpManager: AcpManager | null = null;
+  let tickTimer: NodeJS.Timeout | null = null;
+  let cleaningUp = false;
+  let cleanedUp = false;
+
+  app.on('second-instance', () => {
+    petWindow?.show();
+  });
+
+  const cleanup = async (): Promise<void> => {
+    if (cleaningUp || cleanedUp) return;
+    cleaningUp = true;
+    try {
+      if (tickTimer) {
+        clearInterval(tickTimer);
+        tickTimer = null;
+      }
+      petWindow?.dispose();
+      if (acpManager) {
+        acpManager.dispose();
+        acpManager = null;
+      }
+      if (stateServer) {
+        await stateServer.close();
+        stateServer = null;
+      }
+    } catch (err) {
+      console.error('[main] Error during shutdown cleanup:', err);
+    } finally {
+      cleanedUp = true;
+    }
+  };
+
+  app.on('before-quit', (event) => {
+    if (!cleanedUp) {
+      event.preventDefault();
+      void cleanup().finally(() => {
+        app.exit(0);
+      });
+    }
+  });
+
+  app.on('window-all-closed', () => {
+    // Keep app running until explicitly quit via tray/context menu.
+  });
+
+  process.once('SIGINT', () => {
+    void cleanup().finally(() => app.exit(0));
+  });
+  process.once('SIGTERM', () => {
+    void cleanup().finally(() => app.exit(0));
+  });
+
+  app
+    .whenReady()
+    .then(async () => {
+      // 1. SessionRegistry (maybeWaiting default on, thresholds from config;
+      //    desktopStopFallbackMs stays off per hook-facts.md).
+      const registry = new SessionRegistry({
+        maybeWaiting: true,
+        maybeWaitingMs: MAYBE_WAITING_MS,
+        miniRetireMs: MINI_RETIRE_MS,
+        staleMs: STALE_MS,
+        maxMinis: MAX_MINIS,
+        approvalTools: APPROVAL_TOOLS,
+      });
+
+      // 2. Lazy AcpManager — never spawns `agy acp` during pet startup.
+      const getAcpManager = (): AcpManager => {
+        if (!acpManager) {
+          const mcpServer = stateServer
+            ? {
+                name: 'pet-tools',
+                command: 'node',
+                args: [resolvePetToolsPath()],
+                env: {
+                  AGY_MASCOT_PORT: String(stateServer.port),
+                  AGY_MASCOT_TOKEN: stateServer.token,
+                },
+              }
+            : undefined;
+          acpManager = new AcpManager({
+            registry,
+            mcpServer,
+          });
+        }
+        return acpManager;
+      };
+
+      const lazyAcpClient: BrainAcpClient = {
+        send: (id, text) => getAcpManager().send(id, text),
+        newHosted: (cwd, text) => getAcpManager().newHosted(cwd, text),
+      };
+
+      // 3. Brain tool handlers + proposal queue
+      const brain = createBrainHandlers({
+        registry,
+        acp: lazyAcpClient,
+      });
+
+      // 4. Local state server (guard onHook with try/catch so HTTP never crashes)
+      stateServer = await startStateServer({
+        onHook(event) {
+          try {
+            registry.applyHook(event);
+          } catch (err) {
+            console.error('[state-server] registry.applyHook threw:', err);
+          }
+        },
+        brain,
+      });
+
+      // 5. 1-second registry tick
+      tickTimer = setInterval(() => {
+        try {
+          registry.tick(Date.now());
+        } catch (err) {
+          console.error('[registry] tick error:', err);
+        }
+      }, 1000);
+
+      // 6. Create transparent click-through pet window + tray
+      petWindow = createPetWindow({
+        onQuit: () => {
+          app.quit();
+        },
+        onSettingsChanged: (settings) => {
+          if (acpManager) {
+            void acpManager.setBrainModel(settings.brainModel);
+          }
+        },
+      });
+
+      const buildSessionsPayload = (): SessionsPayload => {
+        const { shown, overflow } = registry.visible();
+        return {
+          shown,
+          overflow,
+          aggregate: registry.aggregate(),
+        };
+      };
+
+      const pushSessions = (): void => {
+        const payload = buildSessionsPayload();
+        petWindow?.updateMiniCount(payload.shown.length);
+        petWindow?.send('pet:sessions', payload);
+      };
+
+      registry.on('change', () => {
+        pushSessions();
+      });
+
+      brain.proposals.on('change', (proposals) => {
+        petWindow?.send('pet:proposals', proposals);
+      });
+
+      petWindow.window.webContents.on('did-finish-load', () => {
+        pushSessions();
+        petWindow?.send('pet:proposals', brain.proposals.list());
+        petWindow?.send('pet:settings', petWindow.getSettings());
+      });
+
+      // Serialize brain turns so ensureBrain / askBrain never race.
+      let brainTurnChain: Promise<void> = Promise.resolve();
+
+      ipcMain.handle('pet:get-sessions', () => buildSessionsPayload());
+
+      ipcMain.handle('pet:get-settings', () => petWindow?.getSettings());
+
+      ipcMain.on('pet:set-settings', (_event, partial: Partial<Settings>) => {
+        petWindow?.updateSettings(partial);
+      });
+
+      ipcMain.on('pet:ask-brain', (_event, text: string) => {
+        if (typeof text !== 'string' || !text.trim()) return;
+        brainTurnChain = brainTurnChain.then(async () => {
+          const acp = getAcpManager();
+          const model = petWindow?.getSettings().brainModel;
+          try {
+            await acp.ensureBrain(PERSONA, model);
+            await acp.askBrain(text, (chunk) => {
+              petWindow?.send('pet:brain-chunk', chunk, false);
+            });
+            petWindow?.send('pet:brain-chunk', '', true);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.error('[brain] askBrain failed:', msg);
+            petWindow?.send('pet:brain-chunk', `（出错了：${msg}）`, true);
+          }
+        });
+      });
+
+      ipcMain.handle('pet:send', async (_event, id: string, text: string) => {
+        await getAcpManager().send(id, text);
+      });
+
+      ipcMain.on('pet:accept-proposal', (_event, id: string) => {
+        brain.proposals.accept(id).catch((err) => {
+          console.error('[brain] acceptProposal failed:', err);
+        });
+      });
+
+      ipcMain.on('pet:reject-proposal', (_event, id: string) => {
+        brain.proposals.reject(id);
+      });
+
+      ipcMain.on(
+        'pet:answer-permission',
+        (_event, id: string, optionId: string | null) => {
+          acpManager?.answerPermission(id, optionId);
+        },
+      );
+
+      ipcMain.on('pet:mark-read', (_event, id: string) => {
+        registry.markRead(id);
+      });
+
+      ipcMain.on('pet:go-look', (_event, id: string) => {
+        const view = registry.get(id);
+        void goLookSession(id, view?.source);
+      });
+
+      ipcMain.on('pet:set-interactive', (_event, on: boolean) => {
+        petWindow?.setInteractive(Boolean(on));
+      });
+
+      ipcMain.on('pet:set-focusable', (_event, on: boolean) => {
+        petWindow?.setFocusable(Boolean(on));
+      });
+
+      ipcMain.on('pet:set-stage-size', (_event, width: number, height: number) => {
+        petWindow?.setStageSize(width, height);
+      });
+
+      ipcMain.on('pet:open-context-menu', () => {
+        petWindow?.openContextMenu();
+      });
+
+      ipcMain.on('pet:move-by', (_event, dx: number, dy: number) => {
+        petWindow?.moveBy(dx, dy);
+      });
+
+      ipcMain.on('pet:drag-end', () => {
+        petWindow?.dragEnd();
+      });
+    })
+    .catch((err) => {
+      console.error('[main] Fatal startup error:', err);
+      void cleanup().finally(() => app.exit(1));
+    });
+}

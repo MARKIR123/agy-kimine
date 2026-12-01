@@ -45,6 +45,14 @@ async function handleRequest(msg) {
 
   switch (method) {
     case 'initialize': {
+      logEvent({
+        kind: 'env_snapshot',
+        env: Object.fromEntries(
+          Object.entries(process.env).filter(([k]) =>
+            /^(ORCA_|CLAUDE_CODE_|AGY_TEST_KEEP)/i.test(k),
+          ),
+        ),
+      });
       sendResult(id, {
         protocolVersion: 1,
         agentCapabilities: {

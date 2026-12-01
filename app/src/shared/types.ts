@@ -76,3 +76,57 @@ export interface BrainHttpHandlers {
   proposeSend(id: string, text: string): Proposal;
   proposeNewSession(cwd: string, text: string): Proposal;
 }
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DisplayWorkArea {
+  id: number;
+  workArea: Rect;
+}
+
+export interface WindowPosition {
+  x: number;
+  y: number;
+  displayId: number;
+}
+
+export interface Settings {
+  scale: 1 | 2 | 3 | 4;
+  brainModel: string;
+  reducedMotion: boolean;
+  position?: WindowPosition;
+}
+
+export interface SessionsPayload {
+  shown: SessionView[];
+  overflow: number;
+  aggregate: SessionStatus;
+}
+
+export interface PetApi {
+  onSessions(cb: (v: SessionsPayload) => void): void;
+  onProposals(cb: (p: Proposal[]) => void): void;
+  onBrainChunk(cb: (s: string, done: boolean) => void): void;
+  onSettings(cb: (s: Settings) => void): void;
+  getSessions(): Promise<SessionsPayload>;
+  askBrain(text: string): void;
+  send(id: string, text: string): Promise<void>;
+  acceptProposal(id: string): void;
+  rejectProposal(id: string): void;
+  answerPermission(id: string, optionId: string | null): void;
+  markRead(id: string): void;
+  goLook(id: string): void;
+  setInteractive(on: boolean): void;
+  setFocusable(on: boolean): void;
+  setStageSize(width: number, height: number): void;
+  openContextMenu(): void;
+  moveBy(dx: number, dy: number): void;
+  dragEnd(): void;
+  getSettings(): Promise<Settings>;
+  setSettings(s: Partial<Settings>): void;
+}
