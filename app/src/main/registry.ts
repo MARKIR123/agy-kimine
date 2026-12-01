@@ -488,14 +488,19 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
   }
 
   visible(): { shown: SessionView[]; overflow: number } {
+    const active = this.listActive();
+    const shown = active.slice(0, this.maxMinis);
+    const overflow = Math.max(0, active.length - this.maxMinis);
+    return { shown, overflow };
+  }
+
+  listActive(): SessionView[] {
     const active: SessionView[] = [];
     for (const record of this.sessions.values()) {
       if (record.source === 'brain' || record.retired) continue;
       active.push(toView(record));
     }
-    const shown = active.slice(0, this.maxMinis);
-    const overflow = Math.max(0, active.length - this.maxMinis);
-    return { shown, overflow };
+    return active;
   }
 
   aggregate(): SessionStatus {

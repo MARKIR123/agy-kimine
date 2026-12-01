@@ -1,0 +1,265 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from 'vitest';
+import type { Proposal, SessionView } from '../src/shared/types.js';
+import { PixelToast, ProposalBubble } from '../src/renderer/ui/bubble.js';
+import { StatusCardView } from '../src/renderer/ui/card.js';
+import { HoverBar, OverflowBadge } from '../src/renderer/ui/hoverbar.js';
+import { InputBubble } from '../src/renderer/ui/input.js';
+import { SessionTray } from '../src/renderer/ui/tray.js';
+
+function makeSession(overrides: Partial<SessionView> & { id: string }): SessionView {
+  return {
+    source: 'desktop',
+    title: '示例任务',
+    status: 'working',
+    label: '读 server.mjs',
+    startedAt: 1000,
+    updatedAt: 2000,
+    unread: false,
+    commandable: (overrides.source ?? 'desktop') === 'hosted',
+    ...overrides,
+  };
+}
+
+describe('InputBubble DOM & streaming flow', () => {
+  const sessions: SessionView[] = [
+    makeSession({ id: 's1', source: 'desktop', title: '桌面端代码', commandable: false }),
+    makeSession({ id: 's2', source: 'hosted', title: '子代理B', commandable: true }),
+  ];
+
+  it('toggles open/listening, shows @ candidates with disabled non-commandable hint, routes @ vs askBrain, and streams reply', async () => {
+    const onSendDirect = vi.fn().mockResolvedValue(undefined);
+    const onAskBrain = vi.fn();
+    const onOpenChange = vi.fn();
+    const onThinkingChange = vi.fn();
+    const onLayoutChange = vi.fn();
+
+    const bubble = new InputBubble({
+      onSendDirect,
+      onAskBrain,
+      onOpenChange,
+      onThinkingChange,
+      onLayoutChange,
+    });
+    bubble.setSessions(sessions);
+    bubble.open();
+
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+    expect(bubble.isOpen).toBe(true);
+
+    const input = bubble.element.querySelector('input') as HTMLInputElement;
+    expect(input).not.toBeNull();
+
+    // Typing @ shows candidate dropdown with read-only hint on desktop session
+    input.value = '@';
+    input.dispatchEvent(new Event('input'));
+
+    const items = bubble.element.querySelectorAll('.px-mention-item');
+    expect(items).toHaveLength(2);
+    expect((items[0] as HTMLButtonElement).disabled).toBe(true);
+    expect(items[0].textContent).toContain('只能去看看');
+    expect((items[1] as HTMLButtonElement).disabled).toBe(false);
+
+    // Submitting @1号 (desktop) shows inline error without calling send or askBrain
+    input.value = '@1号 停一下';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(onSendDirect).not.toHaveBeenCalled();
+    expect(onAskBrain).not.toHaveBeenCalled();
+    expect(bubble.element.querySelector('.px-input-notice')?.textContent).toBe(
+      '这个对话只能去看看',
+    );
+
+    // Submitting @2号 跑测试 calls onSendDirect directly
+    input.value = '@2号 跑测试';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(onSendDirect).toHaveBeenCalledWith('s2', '跑测试', '2号');
+    expect(onAskBrain).not.toHaveBeenCalled();
+
+    // Submitting without @ calls askBrain + sets thinking(true), then streams chunks until done
+    input.value = '大家干得怎么样';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(onAskBrain).toHaveBeenCalledWith('大家干得怎么样');
+    expect(onThinkingChange).toHaveBeenCalledWith(true);
+
+    bubble.appendBrainChunk('2 号还在跑测试，', false);
+    bubble.appendBrainChunk('1 号已经搞定啦。', true);
+    expect(bubble.element.querySelector('.px-brain-reply-text')?.textContent).toBe(
+      '2 号还在跑测试，1 号已经搞定啦。',
+    );
+    expect(onThinkingChange).toHaveBeenLastCalledWith(false);
+
+    bubble.close();
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+    expect(bubble.isOpen).toBe(false);
+  });
+});
+
+describe('StatusCardView DOM & permission actions', () => {
+  it('renders permission card with pixel SVG icon and approve/reject/goLook buttons', () => {
+    const onApprove = vi.fn();
+    const onReject = vi.fn();
+    const onGoLook = vi.fn();
+    const onMarkRead = vi.fn();
+
+    const session = makeSession({
+      id: 'h1',
+      source: 'hosted',
+      title: '托管任务',
+      status: 'waiting',
+      commandable: true,
+      permission: {
+        requestId: 'r1',
+        toolName: 'run_command',
+        summary: 'npm test',
+        options: [
+          { optionId: 'allow-once', kind: 'allow_once', name: '允许一次' },
+          { optionId: 'allow-always', kind: 'allow_always', name: '总是允许' },
+        ],
+      },
+    });
+
+    const card = new StatusCardView(
+      {
+        session,
+        slotIndex: 2,
+        expanded: false,
+        progress: null,
+        loadingProgress: false,
+        pinnableClose: false,
+      },
+      {
+        onReply: vi.fn(),
+        onApprove,
+        onReject,
+        onGoLook,
+        onReadProgress: vi.fn().mockResolvedValue(null),
+        onMarkRead,
+        onClose: vi.fn(),
+        onHoverChange: vi.fn(),
+        onLayoutChange: vi.fn(),
+      },
+    );
+
+    expect(card.element.querySelector('svg')).not.toBeNull();
+    expect(card.element.textContent).toContain('run_command · npm test');
+
+    const buttons = Array.from(card.element.querySelectorAll('.px-card-actions button'));
+    expect(buttons.map((b) => b.textContent)).toEqual(['批准', '拒绝', '去看看', '展开']);
+
+    (buttons[0] as HTMLButtonElement).click();
+    expect(onApprove).toHaveBeenCalledWith(session, 'allow-once');
+
+    (buttons[1] as HTMLButtonElement).click();
+    expect(onReject).toHaveBeenCalledWith(session);
+
+    (buttons[2] as HTMLButtonElement).click();
+    expect(onGoLook).toHaveBeenCalledWith(session, true);
+    expect(onMarkRead).toHaveBeenCalledWith('h1');
+  });
+});
+
+describe('ProposalBubble, SessionTray, HoverBar, OverflowBadge, PixelToast', () => {
+  it('renders proposal prompt and invokes accept/reject callbacks', () => {
+    const onAccept = vi.fn();
+    const onReject = vi.fn();
+    const sessions = [
+      makeSession({ id: 's1', title: '一' }),
+      makeSession({ id: 's2', source: 'hosted', title: '二' }),
+    ];
+    const proposal: Proposal = {
+      id: 'prop-1',
+      kind: 'send',
+      targetId: 's2',
+      text: '把类型错误也修掉',
+      state: 'pending',
+    };
+
+    const bubble = new ProposalBubble({
+      onAccept,
+      onReject,
+      onLayoutChange: vi.fn(),
+    });
+    bubble.setSessions(sessions);
+    bubble.setProposals([proposal]);
+
+    expect(bubble.element.hidden).toBe(false);
+    expect(bubble.element.textContent).toContain('要转给 2 号：把类型错误也修掉？');
+
+    const [acceptBtn, rejectBtn] = Array.from(
+      bubble.element.querySelectorAll('.px-proposal-actions button'),
+    ) as HTMLButtonElement[];
+    expect(acceptBtn.textContent).toBe('好');
+    expect(acceptBtn.classList.contains('px-btn--gemini')).toBe(true);
+    expect(rejectBtn.textContent).toBe('不要');
+
+    acceptBtn.click();
+    expect(onAccept).toHaveBeenCalledWith('prop-1');
+    rejectBtn.click();
+    expect(onReject).toHaveBeenCalledWith('prop-1');
+  });
+
+  it('renders SessionTray in priority order and triggers selection', () => {
+    const onSelectSession = vi.fn();
+    const tray = new SessionTray({
+      onSelectSession,
+      onClose: vi.fn(),
+      onLayoutChange: vi.fn(),
+    });
+    const sWorking = makeSession({ id: 's1', status: 'working', title: '干活' });
+    const sError = makeSession({ id: 's2', status: 'error', title: '炸了', unread: true });
+    tray.setSessions([sWorking, sError]);
+    tray.open();
+
+    const rows = Array.from(tray.element.querySelectorAll('.px-tray-item')) as HTMLButtonElement[];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain('2号');
+    expect(rows[0].textContent).toContain('炸了');
+
+    rows[0].click();
+    expect(onSelectSession).toHaveBeenCalledWith(sError, 2);
+  });
+
+  it('renders HoverBar pixel buttons, OverflowBadge, and PixelToast', () => {
+    const onChat = vi.fn();
+    const onTray = vi.fn();
+    const onHide = vi.fn();
+    const bar = new HoverBar({
+      onChatClick: onChat,
+      onTrayClick: onTray,
+      onHideClick: onHide,
+      onHoverChange: vi.fn(),
+    });
+    bar.setVisible(true);
+    bar.setActiveState({ chatOpen: false, trayOpen: false, hasUnread: true });
+
+    const btns = Array.from(bar.element.querySelectorAll('button'));
+    expect(btns).toHaveLength(3);
+    expect(bar.element.querySelectorAll('svg')).toHaveLength(3);
+    expect((bar.element.querySelector('.px-unread-dot') as HTMLElement).hidden).toBe(false);
+
+    btns[0].click();
+    btns[1].click();
+    btns[2].click();
+    expect(onChat).toHaveBeenCalledTimes(1);
+    expect(onTray).toHaveBeenCalledTimes(1);
+    expect(onHide).toHaveBeenCalledTimes(1);
+
+    const onBadge = vi.fn();
+    const badge = new OverflowBadge(onBadge);
+    badge.setCount(3);
+    expect(badge.element.hidden).toBe(false);
+    expect(badge.element.textContent).toBe('+3');
+    badge.element.click();
+    expect(onBadge).toHaveBeenCalledTimes(1);
+
+    const toast = new PixelToast(vi.fn());
+    toast.show('已复制对话 ID', 5000);
+    expect(toast.isVisible).toBe(true);
+    expect(toast.element.textContent).toContain('已复制对话 ID');
+    toast.hide();
+    expect(toast.isVisible).toBe(false);
+  });
+});

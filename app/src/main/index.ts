@@ -175,6 +175,7 @@ if (!gotSingleInstanceLock) {
         const { shown, overflow } = registry.visible();
         return {
           shown,
+          all: registry.listActive(),
           overflow,
           aggregate: registry.aggregate(),
         };
@@ -258,6 +259,14 @@ if (!gotSingleInstanceLock) {
       ipcMain.on('pet:go-look', (_event, id: string) => {
         const view = registry.get(id);
         void goLookSession(id, view?.source);
+      });
+
+      ipcMain.on('pet:hide', () => {
+        petWindow?.hide();
+      });
+
+      ipcMain.handle('pet:read-progress', (_event, id: string) => {
+        return brain.readProgress(id);
       });
 
       ipcMain.on('pet:set-interactive', (_event, on: boolean) => {

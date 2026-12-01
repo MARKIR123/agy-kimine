@@ -1,0 +1,917 @@
+/* ==========================================================================
+   agy-mascot Pixel Purple UI Stylesheet
+   - Font: Fusion Pixel 12px Proportional (zh_hans, OFL-1.1, local bundle)
+   - Palette: Deep purple outline (#2a2238), lavender chrome, Neon Cat & Gemini accents
+   - Geometry: Strict integer scaling (--s: 1|2|3|4), 1-native-px stepped corners,
+     zero border-radius, zero blur shadows, crisp pixelated edges.
+   ========================================================================== */
+
+@font-face {
+  font-family: 'FusionPixel12';
+  src: url('../fonts/fusion-pixel-12px-proportional-zh_hans.ttf.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+:root {
+  --s: 2;
+  --px: calc(var(--s) * 1px);
+  --font-px: calc(12 * var(--px));
+
+  /* Core Purple Pixel Palette */
+  --px-outline: #2a2238;
+  --px-outline-soft: #4a3a6b;
+  --px-shadow: #32244a;
+  --px-surface: #faf7ff;
+  --px-surface-alt: #f0e9ff;
+  --px-surface-inset: #e7ddfc;
+  --px-titlebar: #ddd0fa;
+  --px-titlebar-hi: #f3ecff;
+  --px-text: #241b35;
+  --px-text-sub: #584878;
+  --px-text-muted: #8f82ab;
+
+  /* Status Colors */
+  --px-done: #34b86a;
+  --px-done-dark: #1f7a44;
+  --px-error: #e5485b;
+  --px-error-dark: #9e2538;
+  --px-waiting: #f0a528;
+  --px-waiting-dark: #a86810;
+  --px-working: #6f66f0;
+  --px-working-dark: #453db3;
+
+  /* Gemini Blue-Purple-Pink Accent (used sparingly) */
+  --px-gemini-grad: linear-gradient(90deg, #4f9cff 0%, #8a6dff 52%, #e872c8 100%);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  border-radius: 0 !important;
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+}
+
+#ui-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  font-family: 'FusionPixel12', monospace;
+  font-size: var(--font-px);
+  line-height: 1.25;
+  color: var(--px-text);
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  z-index: 10;
+}
+
+.px-interactive {
+  pointer-events: auto;
+}
+
+/* ==========================================================================
+   Restrained 2-frame Pixel Pop Animation (no opacity fade)
+   ========================================================================== */
+
+@keyframes px-pop-in {
+  0% {
+    transform: translateY(calc(2 * var(--px)));
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+.px-pop {
+  animation: px-pop-in 100ms steps(2, end) both;
+}
+
+[data-reduced-motion='true'] .px-pop,
+[data-reduced-motion='true'] * {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* ==========================================================================
+   1-Native-Pixel Stepped Border Window (BV1241 Card Frame)
+   Zero border-radius, zero blur shadow, crisp on both light and dark wallpapers
+   ========================================================================== */
+
+.px-window {
+  position: absolute;
+  background: var(--px-surface);
+  color: var(--px-text);
+  margin: var(--px);
+  box-shadow:
+    /* 1px stepped pixel border */
+    0 calc(-1 * var(--px)) 0 0 var(--px-outline),
+    0 var(--px) 0 0 var(--px-outline),
+    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
+    var(--px) 0 0 0 var(--px-outline),
+    /* Outer 1px crisp pixel bevel shadow (bottom-right) */
+    var(--px) calc(2 * var(--px)) 0 0 var(--px-shadow),
+    calc(2 * var(--px)) var(--px) 0 0 var(--px-shadow),
+    /* Inner bottom lavender lip */
+    inset 0 calc(-1 * var(--px)) 0 0 var(--px-surface-inset);
+}
+
+/* Pointer tail notch under cards & bubbles */
+.px-bubble-tail {
+  position: absolute;
+  left: 50%;
+  bottom: calc(-2 * var(--px));
+  width: calc(4 * var(--px));
+  height: calc(2 * var(--px));
+  transform: translateX(-50%);
+  background: var(--px-surface);
+  pointer-events: none;
+  box-shadow:
+    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
+    var(--px) 0 0 0 var(--px-outline),
+    0 var(--px) 0 0 var(--px-outline);
+}
+
+/* ==========================================================================
+   BV1241 Pixel Window Titlebar with 3 Dots
+   ========================================================================== */
+
+.px-titlebar {
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--px));
+  padding: calc(2 * var(--px)) calc(3 * var(--px));
+  background: var(--px-titlebar);
+  border-bottom: var(--px) solid var(--px-outline);
+  box-shadow: inset 0 var(--px) 0 0 var(--px-titlebar-hi);
+  min-height: calc(10 * var(--px));
+}
+
+.px-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(2 * var(--px));
+  flex-shrink: 0;
+}
+
+.px-dot {
+  display: block;
+  width: calc(3 * var(--px));
+  height: calc(3 * var(--px));
+  box-shadow: inset 0 0 0 var(--px) rgba(42, 34, 56, 0.35);
+}
+
+.px-dot--1 {
+  background: #e879c8;
+}
+
+.px-dot--2 {
+  background: #8c7dff;
+}
+
+.px-dot--3 {
+  background: #5ec2ff;
+}
+
+.px-titlebar-text {
+  font-size: var(--font-px);
+  line-height: 1;
+  color: var(--px-outline);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+
+.px-titlebar-close {
+  appearance: none;
+  border: none;
+  background: var(--px-surface);
+  color: var(--px-outline);
+  padding: calc(1 * var(--px));
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 var(--px-outline),
+    0 var(--px) 0 0 var(--px-outline),
+    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
+    var(--px) 0 0 0 var(--px-outline);
+}
+
+.px-titlebar-close:hover {
+  background: #ffd8e0;
+  color: var(--px-error-dark);
+}
+
+/* ==========================================================================
+   Pixel Icons (Exact Integer Grid Scaling)
+   ========================================================================== */
+
+.px-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+}
+
+.px-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  shape-rendering: crispEdges;
+}
+
+.px-icon--badge {
+  width: calc(14 * var(--px));
+  height: calc(14 * var(--px));
+}
+
+.px-icon--bar {
+  width: calc(10 * var(--px));
+  height: calc(10 * var(--px));
+}
+
+.px-icon--tray {
+  width: calc(12 * var(--px));
+  height: calc(12 * var(--px));
+}
+
+.px-icon--sm {
+  width: calc(8 * var(--px));
+  height: calc(8 * var(--px));
+}
+
+.px-icon--xs {
+  width: calc(8 * var(--px));
+  height: calc(8 * var(--px));
+}
+
+/* ==========================================================================
+   Pixel Buttons
+   ========================================================================== */
+
+.px-btn {
+  appearance: none;
+  border: none;
+  font-family: inherit;
+  font-size: var(--font-px);
+  line-height: 1;
+  padding: calc(2 * var(--px)) calc(5 * var(--px));
+  background: var(--px-surface-alt);
+  color: var(--px-outline);
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(2 * var(--px));
+  margin: var(--px);
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 var(--px-outline),
+    0 var(--px) 0 0 var(--px-outline),
+    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
+    var(--px) 0 0 0 var(--px-outline),
+    inset 0 var(--px) 0 0 #ffffff,
+    inset 0 calc(-1 * var(--px)) 0 0 #cfc0f5;
+}
+
+.px-btn:hover {
+  background: #e2d5ff;
+}
+
+.px-btn:active {
+  transform: translateY(var(--px));
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 var(--px-outline),
+    0 var(--px) 0 0 var(--px-outline),
+    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
+    var(--px) 0 0 0 var(--px-outline),
+    inset 0 var(--px) 0 0 #cfc0f5;
+}
+
+.px-btn--primary {
+  background: #7c6cf0;
+  color: #ffffff;
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 var(--px-outline),
+    0 var(--px) 0 0 var(--px-outline),
+    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
+    var(--px) 0 0 0 var(--px-outline),
+    inset 0 var(--px) 0 0 #a99eff,
+    inset 0 calc(-1 * var(--px)) 0 0 #4d3fb8;
+}
+
+.px-btn--primary:hover {
+  background: #6c5ce8;
+}
+
+.px-btn--approve {
+  background: var(--px-done);
+  color: #ffffff;
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 var(--px-outline),
+    0 var(--px) 0 0 var(--px-outline),
+    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
+    var(--px) 0 0 0 var(--px-outline),
+    inset 0 var(--px) 0 0 #6be69b,
+    inset 0 calc(-1 * var(--px)) 0 0 var(--px-done-dark);
+}
+
+.px-btn--approve:hover {
+  background: #2ca35d;
+}
+
+.px-btn--danger {
+  background: #ffe0e5;
+  color: var(--px-error-dark);
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 var(--px-outline),
+    0 var(--px) 0 0 var(--px-outline),
+    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
+    var(--px) 0 0 0 var(--px-outline),
+    inset 0 var(--px) 0 0 #ffffff,
+    inset 0 calc(-1 * var(--px)) 0 0 #f5a6b1;
+}
+
+.px-btn--danger:hover {
+  background: #ffc7d0;
+}
+
+/* Gemini accent button: used ONLY on proposal "好" and send button */
+.px-btn--gemini {
+  background: var(--px-gemini-grad);
+  color: #ffffff;
+  text-shadow: var(--px) var(--px) 0 rgba(42, 34, 56, 0.55);
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 var(--px-outline),
+    0 var(--px) 0 0 var(--px-outline),
+    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
+    var(--px) 0 0 0 var(--px-outline),
+    inset 0 var(--px) 0 0 rgba(255, 255, 255, 0.45),
+    inset 0 calc(-1 * var(--px)) 0 0 rgba(42, 34, 56, 0.35);
+}
+
+.px-btn--gemini:hover {
+  filter: brightness(1.08);
+}
+
+/* ==========================================================================
+   Status Card (BV1241 Style)
+   ========================================================================== */
+
+.px-card {
+  min-width: calc(144 * var(--px));
+  max-width: calc(176 * var(--px));
+  width: max-content;
+  z-index: 20;
+}
+
+.px-card[data-status='done'] .px-titlebar {
+  background: #d8f5e3;
+}
+
+.px-card[data-status='error'] .px-titlebar {
+  background: #ffd9df;
+}
+
+.px-card[data-status='waiting'] .px-titlebar,
+.px-card[data-status='maybe-waiting'] .px-titlebar {
+  background: #ffebc4;
+}
+
+.px-card[data-status='working'] .px-titlebar,
+.px-card[data-status='thinking'] .px-titlebar {
+  background: #ddd6ff;
+}
+
+.px-card-body {
+  display: flex;
+  align-items: center;
+  gap: calc(5 * var(--px));
+  padding: calc(4 * var(--px)) calc(5 * var(--px));
+}
+
+.px-card-icon-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.px-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--px));
+  min-width: 0;
+  flex: 1;
+}
+
+.px-card-title {
+  color: var(--px-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.px-card-label {
+  color: var(--px-text-sub);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.px-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(3 * var(--px));
+  padding: 0 calc(4 * var(--px)) calc(4 * var(--px));
+  justify-content: flex-end;
+}
+
+/* Expanded recent transcript log inside card */
+.px-card-progress {
+  border-top: var(--px) solid #cfc2ed;
+  border-bottom: var(--px) solid #cfc2ed;
+  background: var(--px-surface-alt);
+  padding: calc(3 * var(--px)) calc(4 * var(--px));
+  margin-bottom: calc(3 * var(--px));
+  max-height: calc(64 * var(--px));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--px));
+}
+
+.px-progress-row {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(3 * var(--px));
+  word-break: break-word;
+}
+
+.px-progress-role {
+  flex-shrink: 0;
+  padding: 0 calc(2 * var(--px));
+  background: #d8cbfa;
+  color: var(--px-outline);
+}
+
+.px-progress-row--user .px-progress-role {
+  background: #d3e5ff;
+}
+
+.px-progress-row--tool .px-progress-role {
+  background: #fce4b8;
+}
+
+.px-progress-text {
+  color: var(--px-text-sub);
+  flex: 1;
+  min-width: 0;
+}
+
+.px-progress-empty {
+  color: var(--px-text-muted);
+  text-align: center;
+  padding: calc(2 * var(--px)) 0;
+}
+
+/* ==========================================================================
+   Hover Control Bar (✏️ / 🔔 / 👁 under Big Cat's feet)
+   ========================================================================== */
+
+.px-hoverbar {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(2 * var(--px));
+  padding: calc(2 * var(--px));
+  background: var(--px-surface);
+  z-index: 25;
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 var(--px-outline),
+    0 var(--px) 0 0 var(--px-outline),
+    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
+    var(--px) 0 0 0 var(--px-outline),
+    var(--px) calc(2 * var(--px)) 0 0 var(--px-shadow),
+    calc(2 * var(--px)) var(--px) 0 0 var(--px-shadow),
+    inset 0 var(--px) 0 0 #ffffff,
+    inset 0 calc(-1 * var(--px)) 0 0 var(--px-titlebar);
+}
+
+.px-hoverbar-btn {
+  position: relative;
+  appearance: none;
+  border: none;
+  background: var(--px-surface-alt);
+  padding: calc(2 * var(--px)) calc(3 * var(--px));
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 var(--px) 0 0 #ffffff;
+}
+
+.px-hoverbar-btn:hover,
+.px-hoverbar-btn--active {
+  background: #d9c8ff;
+  box-shadow:
+    inset 0 0 0 var(--px) var(--px-outline-soft);
+}
+
+.px-hoverbar-btn:active {
+  transform: translateY(var(--px));
+}
+
+.px-unread-dot {
+  position: absolute;
+  top: var(--px);
+  right: var(--px);
+  width: calc(3 * var(--px));
+  height: calc(3 * var(--px));
+  background: var(--px-error);
+  box-shadow: 0 0 0 var(--px) var(--px-surface);
+}
+
+/* ==========================================================================
+   "+N" Overflow Badge next to last Mini Cat
+   ========================================================================== */
+
+.px-overflow-badge {
+  position: absolute;
+  appearance: none;
+  border: none;
+  font-family: inherit;
+  font-size: var(--font-px);
+  line-height: 1;
+  padding: calc(2 * var(--px)) calc(4 * var(--px));
+  background: var(--px-titlebar);
+  color: var(--px-outline);
+  cursor: pointer;
+  z-index: 22;
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 var(--px-outline),
+    0 var(--px) 0 0 var(--px-outline),
+    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
+    var(--px) 0 0 0 var(--px-outline),
+    var(--px) calc(2 * var(--px)) 0 0 var(--px-shadow),
+    inset 0 var(--px) 0 0 #ffffff;
+}
+
+.px-overflow-badge:hover {
+  background: #c8b2ff;
+}
+
+/* ==========================================================================
+   Session Tray (🔔 Priority List)
+   ========================================================================== */
+
+.px-tray {
+  width: calc(164 * var(--px));
+  z-index: 30;
+}
+
+.px-tray-count {
+  padding: 0 calc(3 * var(--px));
+  background: var(--px-outline);
+  color: var(--px-surface);
+  line-height: 1.1;
+}
+
+.px-tray-list {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(112 * var(--px));
+  overflow-y: auto;
+  padding: calc(2 * var(--px));
+  gap: calc(2 * var(--px));
+}
+
+.px-tray-empty {
+  padding: calc(6 * var(--px)) calc(4 * var(--px));
+  color: var(--px-text-muted);
+  text-align: center;
+}
+
+.px-tray-item {
+  appearance: none;
+  border: none;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  font-size: var(--font-px);
+  line-height: 1.2;
+  background: var(--px-surface-alt);
+  color: var(--px-text);
+  padding: calc(3 * var(--px)) calc(4 * var(--px));
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--px));
+  border-left: calc(2 * var(--px)) solid #b8a6e8;
+}
+
+.px-tray-item:hover {
+  background: #e4d8ff;
+}
+
+.px-tray-item[data-status='waiting'],
+.px-tray-item[data-status='maybe-waiting'] {
+  border-left-color: var(--px-waiting);
+}
+
+.px-tray-item[data-status='error'] {
+  border-left-color: var(--px-error);
+}
+
+.px-tray-item[data-status='done'] {
+  border-left-color: var(--px-done);
+}
+
+.px-tray-item[data-status='working'],
+.px-tray-item[data-status='thinking'] {
+  border-left-color: var(--px-working);
+}
+
+.px-tray-item--unread {
+  background: #f4eeff;
+}
+
+.px-tray-item-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(1 * var(--px));
+}
+
+.px-tray-item-head {
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--px));
+  min-width: 0;
+}
+
+.px-tray-slot {
+  color: var(--px-working-dark);
+  flex-shrink: 0;
+}
+
+.px-tray-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.px-tray-source {
+  flex-shrink: 0;
+  padding: 0 calc(2 * var(--px));
+  background: var(--px-titlebar);
+  color: var(--px-text-sub);
+}
+
+.px-tray-sub {
+  color: var(--px-text-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==========================================================================
+   Input Bubble & Streaming Brain Reply
+   ========================================================================== */
+
+.px-input-bubble {
+  width: calc(168 * var(--px));
+  z-index: 35;
+}
+
+.px-brain-reply {
+  padding: calc(4 * var(--px)) calc(5 * var(--px));
+  background: var(--px-surface-alt);
+  border-bottom: var(--px) solid #cfc2ed;
+  max-height: calc(80 * var(--px));
+  overflow-y: auto;
+}
+
+.px-brain-reply-text {
+  color: var(--px-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.px-brain-reply-text--thinking {
+  color: var(--px-working-dark);
+}
+
+.px-input-notice {
+  padding: calc(2 * var(--px)) calc(5 * var(--px));
+  border-bottom: var(--px) solid #d6cbf0;
+}
+
+.px-input-notice--error {
+  background: #ffe0e5;
+  color: var(--px-error-dark);
+}
+
+.px-input-notice--ok {
+  background: #d8f5e3;
+  color: var(--px-done-dark);
+}
+
+.px-mention-list {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(74 * var(--px));
+  overflow-y: auto;
+  border-bottom: var(--px) solid var(--px-outline);
+  background: var(--px-surface);
+  padding: calc(2 * var(--px));
+  gap: var(--px);
+}
+
+.px-mention-item {
+  appearance: none;
+  border: none;
+  width: 100%;
+  font-family: inherit;
+  font-size: var(--font-px);
+  line-height: 1.15;
+  padding: calc(2 * var(--px)) calc(3 * var(--px));
+  background: transparent;
+  color: var(--px-text);
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--px));
+  cursor: pointer;
+  text-align: left;
+}
+
+.px-mention-item:hover:not(:disabled),
+.px-mention-item--active {
+  background: #e1d4ff;
+}
+
+.px-mention-item--disabled {
+  color: var(--px-text-muted);
+  cursor: not-allowed;
+  background: #f5f2fa;
+}
+
+.px-mention-slot {
+  flex-shrink: 0;
+  color: var(--px-working-dark);
+}
+
+.px-mention-item--disabled .px-mention-slot {
+  color: var(--px-text-muted);
+}
+
+.px-mention-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.px-mention-hint {
+  flex-shrink: 0;
+  padding: 0 calc(2 * var(--px));
+  background: #e9e4f2;
+  color: var(--px-text-muted);
+}
+
+.px-input-row {
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--px));
+  padding: calc(4 * var(--px));
+}
+
+.px-text-input {
+  flex: 1;
+  min-width: 0;
+  font-family: inherit;
+  font-size: var(--font-px);
+  line-height: 1.2;
+  color: var(--px-text);
+  background: #ffffff;
+  border: var(--px) solid var(--px-outline);
+  padding: calc(2 * var(--px)) calc(3 * var(--px));
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.px-text-input::placeholder {
+  color: var(--px-text-muted);
+}
+
+/* Gemini accent ONLY on input focus */
+.px-text-input:focus {
+  border-color: #7c6cf0;
+  box-shadow:
+    0 0 0 var(--px) #8a6dff,
+    inset 0 calc(-1 * var(--px)) 0 0 #e872c8;
+}
+
+.px-send-btn {
+  padding: calc(2 * var(--px)) calc(4 * var(--px));
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Proposal Confirmation Bubble ("要转给 2 号：……？" + 好 / 不要)
+   ========================================================================== */
+
+.px-proposal-bubble {
+  width: calc(164 * var(--px));
+  z-index: 36;
+}
+
+.px-proposal-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.px-proposal-item {
+  padding: calc(4 * var(--px)) calc(5 * var(--px));
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--px));
+}
+
+.px-proposal-item + .px-proposal-item {
+  border-top: var(--px) solid #d5c8f2;
+}
+
+.px-proposal-text {
+  color: var(--px-text);
+  word-break: break-word;
+}
+
+.px-proposal-actions {
+  display: flex;
+  gap: calc(4 * var(--px));
+  justify-content: flex-end;
+}
+
+/* ==========================================================================
+   Pixel Toast ("已复制对话 ID")
+   ========================================================================== */
+
+.px-toast {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--px));
+  padding: calc(2 * var(--px)) calc(5 * var(--px));
+  background: var(--px-outline);
+  color: var(--px-surface);
+  z-index: 45;
+  white-space: nowrap;
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 #6f66f0,
+    0 var(--px) 0 0 #6f66f0,
+    calc(-1 * var(--px)) 0 0 0 #6f66f0,
+    var(--px) 0 0 0 #6f66f0,
+    var(--px) calc(2 * var(--px)) 0 0 rgba(42, 34, 56, 0.55);
+}
+
+/* ==========================================================================
+   Crisp Pixel Scrollbars (for long replies, tray, progress drawer)
+   ========================================================================== */
+
+.px-brain-reply::-webkit-scrollbar,
+.px-tray-list::-webkit-scrollbar,
+.px-card-progress::-webkit-scrollbar,
+.px-mention-list::-webkit-scrollbar {
+  width: calc(4 * var(--px));
+}
+
+.px-brain-reply::-webkit-scrollbar-track,
+.px-tray-list::-webkit-scrollbar-track,
+.px-card-progress::-webkit-scrollbar-track,
+.px-mention-list::-webkit-scrollbar-track {
+  background: var(--px-surface-inset);
+}
+
+.px-brain-reply::-webkit-scrollbar-thumb,
+.px-tray-list::-webkit-scrollbar-thumb,
+.px-card-progress::-webkit-scrollbar-thumb,
+.px-mention-list::-webkit-scrollbar-thumb {
+  background: #8e7cd6;
+  border-left: var(--px) solid var(--px-outline);
+}

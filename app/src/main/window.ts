@@ -343,6 +343,7 @@ export interface PetWindowController {
   openContextMenu(): void;
   toggleVisible(): void;
   show(): void;
+  hide(): void;
   send(channel: string, ...args: unknown[]): void;
   dispose(): void;
 }
@@ -394,6 +395,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   let posY = initialPos.y;
   let interactive = false;
   let visible = true;
+  let rendererControlledSize = false;
 
   const preloadPath = path.resolve(windowModuleDir, '../preload/index.cjs');
 
@@ -524,6 +526,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   const updateMiniCount = (count: number): void => {
     miniCount = Math.max(0, Math.floor(count));
+    if (rendererControlledSize) return;
     const next = computeStageSize(miniCount, currentSettings().scale);
     setStageSize(next.width, next.height);
   };
@@ -706,7 +709,10 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
         win.blur();
       }
     },
-    setStageSize,
+    setStageSize(width: number, height: number): void {
+      rendererControlledSize = true;
+      setStageSize(width, height);
+    },
     updateMiniCount,
     moveBy(dx: number, dy: number): void {
       if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
@@ -722,6 +728,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     },
     toggleVisible,
     show,
+    hide,
     send,
     dispose(): void {
       screen.removeListener('display-removed', onDisplayChanged);

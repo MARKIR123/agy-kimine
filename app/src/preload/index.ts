@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   PetApi,
+  ProgressView,
   Proposal,
   SessionsPayload,
   Settings,
@@ -50,6 +51,12 @@ const petApi: PetApi = {
   },
   goLook(id: string): void {
     ipcRenderer.send('pet:go-look', id);
+  },
+  hide(): void {
+    ipcRenderer.send('pet:hide');
+  },
+  readProgress(id: string): Promise<ProgressView> {
+    return ipcRenderer.invoke('pet:read-progress', id) as Promise<ProgressView>;
   },
   setInteractive(on: boolean): void {
     ipcRenderer.send('pet:set-interactive', on);

@@ -104,6 +104,7 @@ export interface Settings {
 
 export interface SessionsPayload {
   shown: SessionView[];
+  all?: SessionView[];
   overflow: number;
   aggregate: SessionStatus;
 }
@@ -121,6 +122,8 @@ export interface PetApi {
   answerPermission(id: string, optionId: string | null): void;
   markRead(id: string): void;
   goLook(id: string): void;
+  hide?(): void;
+  readProgress?(id: string): Promise<ProgressView>;
   setInteractive(on: boolean): void;
   setFocusable(on: boolean): void;
   setStageSize(width: number, height: number): void;
