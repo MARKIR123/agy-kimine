@@ -1,0 +1,72 @@
+import type { MenuAction, Settings } from '../shared/types.js';
+
+export interface MenuActionHandlers {
+  hide(): void;
+  toggleVisible(): void;
+  updateSettings(partial: Partial<Settings>): Settings;
+  quit(): void;
+}
+
+export type ParsedMenuAction =
+  | { kind: 'hide' }
+  | { kind: 'toggleVisible' }
+  | { kind: 'setScale'; scale: 1 | 2 | 3 | 4 }
+  | { kind: 'setBrainModel'; model: string }
+  | { kind: 'quit' };
+
+export function parseMenuAction(action: string): ParsedMenuAction | null {
+  if (action === 'hide') {
+    return { kind: 'hide' };
+  }
+  if (action === 'toggleVisible') {
+    return { kind: 'toggleVisible' };
+  }
+  if (action === 'quit') {
+    return { kind: 'quit' };
+  }
+  if (action.startsWith('setScale:')) {
+    const raw = Number(action.slice('setScale:'.length));
+    if (raw === 1 || raw === 2 || raw === 3 || raw === 4) {
+      return { kind: 'setScale', scale: raw };
+    }
+    return null;
+  }
+  if (action.startsWith('setBrainModel:')) {
+    const model = action.slice('setBrainModel:'.length).trim();
+    if (model.length > 0) {
+      return { kind: 'setBrainModel', model };
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Shared menu action dispatcher used by both the native system tray menu
+ * and the renderer-drawn pixel context menu IPC channel.
+ */
+export function dispatchMenuAction(
+  action: MenuAction | 'toggleVisible' | string,
+  handlers: MenuActionHandlers,
+): boolean {
+  const parsed = parseMenuAction(action);
+  if (!parsed) return false;
+
+  switch (parsed.kind) {
+    case 'hide':
+      handlers.hide();
+      return true;
+    case 'toggleVisible':
+      handlers.toggleVisible();
+      return true;
+    case 'setScale':
+      handlers.updateSettings({ scale: parsed.scale });
+      return true;
+    case 'setBrainModel':
+      handlers.updateSettings({ brainModel: parsed.model });
+      return true;
+    case 'quit':
+      handlers.quit();
+      return true;
+  }
+}

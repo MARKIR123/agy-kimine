@@ -7,6 +7,7 @@ import {
   STAGE_MINI_GAP,
 } from '../shared/config.js';
 import type {
+  MenuState,
   ProgressView,
   Proposal,
   SessionsPayload,
@@ -33,6 +34,7 @@ import {
   ProposalBubble,
 } from './ui/bubble.js';
 import { StatusCardView } from './ui/card.js';
+import { PixelContextMenu } from './ui/context-menu.js';
 import { HoverBar, OverflowBadge } from './ui/hoverbar.js';
 import { InputBubble } from './ui/input.js';
 import {
@@ -130,6 +132,9 @@ async function boot(): Promise<void> {
 
   let devPreviewPanel: DevPreviewPanel | null = null;
   let devPreviewAnim: string | null = null;
+  let contextMenuAnchorNativeX = 0;
+  let contextMenuAnchorContentY = 0;
+  let contextMenuOpenSeq = 0;
 
   const minis: MiniEntry[] = [];
   let allSessions: SessionView[] = [];
@@ -228,14 +233,23 @@ async function boot(): Promise<void> {
       window.pet?.askBrain(text);
     },
     onOpenChange: (open) => {
-      window.pet?.setFocusable(open);
-      bigCat.setListening(open, performance.now());
       if (open) {
+        if (contextMenu.isVisible) {
+          contextMenuOpenSeq++;
+          contextMenu.close({ immediate: true });
+        }
         if (sessionTray.isOpen) {
           sessionTray.close();
         }
+        if (devPreviewPanel?.isOpen) {
+          devPreviewPanel.close();
+        }
         closeAllStatusCards();
+        window.pet?.setFocusable(true);
+      } else if (!contextMenu.isOpen) {
+        window.pet?.setFocusable(false);
       }
+      bigCat.setListening(open, performance.now());
       syncStatusCards(performance.now());
       refreshHoverBarState();
       scheduleLayoutSync();
@@ -287,8 +301,15 @@ async function boot(): Promise<void> {
       if (sessionTray.isOpen) {
         sessionTray.close();
       } else {
+        if (contextMenu.isVisible) {
+          contextMenuOpenSeq++;
+          contextMenu.close({ immediate: true });
+        }
         if (inputBubble.isOpen) {
           inputBubble.close();
+        }
+        if (devPreviewPanel?.isOpen) {
+          devPreviewPanel.close();
         }
         closeAllStatusCards();
         sessionTray.open();
@@ -298,8 +319,15 @@ async function boot(): Promise<void> {
     },
     onHideClick: () => {
       hoverBar.setVisible(false);
+      if (contextMenu.isVisible) {
+        contextMenuOpenSeq++;
+        contextMenu.close({ immediate: true });
+      }
       inputBubble.close();
       sessionTray.close();
+      if (devPreviewPanel?.isOpen) {
+        devPreviewPanel.close();
+      }
       closeAllStatusCards();
       window.pet?.hide?.();
     },
@@ -310,8 +338,15 @@ async function boot(): Promise<void> {
   });
 
   const overflowBadge = new OverflowBadge(() => {
+    if (contextMenu.isVisible) {
+      contextMenuOpenSeq++;
+      contextMenu.close({ immediate: true });
+    }
     if (inputBubble.isOpen) {
       inputBubble.close();
+    }
+    if (devPreviewPanel?.isOpen) {
+      devPreviewPanel.close();
     }
     if (!sessionTray.isOpen) {
       closeAllStatusCards();
@@ -321,6 +356,42 @@ async function boot(): Promise<void> {
     refreshHoverBarState();
   });
 
+  const contextMenu = new PixelContextMenu({
+    onAction: (action) => {
+      window.pet?.menuAction(action);
+    },
+    onOpenChange: (open) => {
+      const now = performance.now();
+      bigCat.setMenuOpen(open, now);
+      if (open) {
+        if (inputBubble.isOpen) {
+          inputBubble.close();
+        }
+        if (sessionTray.isOpen) {
+          sessionTray.close();
+        }
+        if (devPreviewPanel?.isOpen) {
+          devPreviewPanel.close();
+        }
+        closeAllStatusCards();
+        hoverBar.setVisible(false);
+        hoverOverBigFeet = false;
+        hoverOverBar = false;
+        window.pet?.setFocusable(true);
+      } else if (!inputBubble.isOpen) {
+        window.pet?.setFocusable(false);
+      }
+      syncStatusCards(now);
+      refreshHoverBarState();
+      syncStageDimensions();
+      positionUiElements();
+    },
+    onLayoutChange: () => scheduleLayoutSync(),
+  });
+  contextMenu.element.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
+
   uiRoot.append(
     hoverBar.element,
     overflowBadge.element,
@@ -328,6 +399,7 @@ async function boot(): Promise<void> {
     inputBubble.element,
     proposalBubble.element,
     toast.element,
+    contextMenu.element,
   );
 
   // Dev-only animation preview panel (Ctrl+Alt+P); tree-shaken in production builds
@@ -347,6 +419,10 @@ async function boot(): Promise<void> {
       },
       onToggle: (open) => {
         if (open) {
+          if (contextMenu.isVisible) {
+            contextMenuOpenSeq++;
+            contextMenu.close({ immediate: true });
+          }
           if (inputBubble.isOpen) inputBubble.close();
           if (sessionTray.isOpen) sessionTray.close();
           closeAllStatusCards();
@@ -498,6 +574,7 @@ async function boot(): Promise<void> {
       trayOpen: sessionTray.isOpen,
       hasProposals: proposalBubble.hasProposals,
       candidateCardId,
+      contextMenuOpen: contextMenu.isOpen,
     });
 
     proposalBubble.setDisplayAllowed(visibility.showProposal);
@@ -650,6 +727,41 @@ async function boot(): Promise<void> {
         topPadNative,
         measureTopFromBig(devPreviewPanel.element, 128, 170) + 4,
       );
+    }
+
+    // Pixel Context Menu (expand stage temporarily so menu + submenu fit cleanly; restores on close)
+    if (contextMenu.isVisible) {
+      const { main, maxSubmenu } = contextMenu.measureSizes(scale);
+      const mainNativeW = Math.ceil(main.width / scale);
+      const mainNativeH = Math.ceil(main.height / scale);
+      const subNativeW = Math.ceil(maxSubmenu.width / scale);
+      const subNativeH = Math.ceil(maxSubmenu.height / scale);
+      const marginNative = 4;
+      const minBothW = mainNativeW + subNativeW + marginNative * 3;
+      const desiredRightW =
+        Math.ceil(contextMenuAnchorNativeX) + mainNativeW + subNativeW + marginNative * 2;
+      const catsSpanNativeW =
+        lastLayoutXs.length > 0
+          ? lastLayoutXs[lastLayoutXs.length - 1] + miniAtlas.nativeSize.w + STAGE_MARGIN_X * 2
+          : bigAtlas.nativeSize.w + STAGE_MARGIN_X * 2;
+      const menuTargetW =
+        contextMenuAnchorNativeX <= bigAtlas.nativeSize.w + STAGE_MARGIN_X * 2
+          ? Math.max(minBothW, desiredRightW)
+          : Math.max(minBothW, catsSpanNativeW);
+      minTotalWidthNative = Math.max(minTotalWidthNative, menuTargetW);
+
+      const neededMenuH = Math.max(mainNativeH, subNativeH) + marginNative * 2;
+      const baseStageH =
+        Math.max(
+          bigAtlas.nativeSize.h,
+          bigAtlas.baseline - miniAtlas.baseline + miniAtlas.nativeSize.h,
+        ) +
+        STAGE_MARGIN_TOP +
+        STAGE_MARGIN_BOTTOM +
+        HOVER_BAR_SPACE;
+      if (neededMenuH > baseStageH) {
+        topPadNative = Math.max(topPadNative, neededMenuH - baseStageH);
+      }
     }
 
     // Status Cards above Mini Cats (only visible when input/tray/proposal are closed)
@@ -930,6 +1042,20 @@ async function boot(): Promise<void> {
       );
       applyPlacedRect(toast.element, placed);
     }
+
+    // 7. Pixel Context Menu anchored at right-click pointer (with edge flip/clamp)
+    if (contextMenu.isVisible) {
+      const pointer = {
+        x: Math.round(contextMenuAnchorNativeX * scale),
+        y: Math.round(stageOffsetY + contextMenuAnchorContentY * scale),
+      };
+      const menuBounds: StageBounds = {
+        width: lastStageW,
+        height: lastStageH,
+        margin: 4 * scale,
+      };
+      contextMenu.updateLayout(pointer, menuBounds, scale);
+    }
   };
 
   const applySettings = (next: Settings): void => {
@@ -1126,6 +1252,10 @@ async function boot(): Promise<void> {
     const hit = hitTest(e.clientX, e.clientY);
     setInteractive(hit !== null);
 
+    if (contextMenu.isOpen) {
+      return;
+    }
+
     hoverOverBigFeet = isInBigFeetZone(e.clientX, e.clientY);
     updateHoverBarVisibility();
 
@@ -1188,6 +1318,10 @@ async function boot(): Promise<void> {
       });
     } else if (allowClick && state.hit !== 'big') {
       // Clicking a mini cat closes competing floating panels and toggles its status card.
+      if (contextMenu.isVisible) {
+        contextMenuOpenSeq++;
+        contextMenu.close({ immediate: true });
+      }
       if (inputBubble.isOpen) inputBubble.close();
       if (sessionTray.isOpen) sessionTray.close();
       pinnedCardId = pinnedCardId === state.hit ? null : state.hit;
@@ -1218,11 +1352,65 @@ async function boot(): Promise<void> {
     }
   });
 
+  window.addEventListener(
+    'pointerdown',
+    (e: PointerEvent) => {
+      if (!contextMenu.isOpen) return;
+      if (e.target instanceof Node && contextMenu.element.contains(e.target)) {
+        return;
+      }
+      contextMenuOpenSeq++;
+      contextMenu.close();
+      if (e.button === 0) {
+        e.stopPropagation();
+      }
+    },
+    true,
+  );
+
+  window.addEventListener('blur', () => {
+    if (contextMenu.isOpen) {
+      contextMenuOpenSeq++;
+      contextMenu.close({ immediate: true });
+    }
+  });
+
   canvas.addEventListener('contextmenu', (e: MouseEvent) => {
     e.preventDefault();
     const hit = hitTest(e.clientX, e.clientY);
-    if (hit !== null) {
-      window.pet?.openContextMenu();
+    if (hit === null) {
+      if (contextMenu.isOpen) {
+        contextMenuOpenSeq++;
+        contextMenu.close();
+      }
+      return;
+    }
+
+    const scale = settings.scale;
+    contextMenuAnchorNativeX = e.clientX / scale;
+    contextMenuAnchorContentY = (e.clientY - stageOffsetY) / scale;
+    const pointer = { x: Math.round(e.clientX), y: Math.round(e.clientY) };
+    const seq = ++contextMenuOpenSeq;
+
+    const fallbackState: MenuState = {
+      visible: true,
+      scale: settings.scale,
+      brainModel: settings.brainModel,
+    };
+
+    if (window.pet?.getMenuState) {
+      void window.pet
+        .getMenuState()
+        .then((state) => {
+          if (seq !== contextMenuOpenSeq) return;
+          contextMenu.open(state ?? fallbackState, pointer);
+        })
+        .catch(() => {
+          if (seq !== contextMenuOpenSeq) return;
+          contextMenu.open(fallbackState, pointer);
+        });
+    } else {
+      contextMenu.open(fallbackState, pointer);
     }
   });
 

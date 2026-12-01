@@ -1,0 +1,418 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from 'vitest';
+import {
+  BRAIN_MODEL_HYDROGEN,
+  BRAIN_MODEL_NEON,
+} from '../src/shared/config.js';
+import type { MenuAction, MenuState, Settings } from '../src/shared/types.js';
+import {
+  dispatchMenuAction,
+  parseMenuAction,
+  type MenuActionHandlers,
+} from '../src/main/menu-actions.js';
+import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
+import {
+  buildContextMenuModel,
+  createInitialNavState,
+  PixelContextMenu,
+  placeContextMenu,
+  placeContextSubmenu,
+  reduceContextMenuKey,
+  type ContextMenuSubmenuItem,
+} from '../src/renderer/ui/context-menu.js';
+import {
+  fitsInBounds,
+  resolveFloatingPanels,
+  type StageBounds,
+} from '../src/renderer/ui/layout.js';
+
+describe('buildContextMenuModel', () => {
+  it('builds menu items matching the native tray menu with active checkmarks for scale and brainModel', () => {
+    const state: MenuState = {
+      visible: true,
+      scale: 3,
+      brainModel: BRAIN_MODEL_NEON,
+    };
+    const model = buildContextMenuModel(state);
+
+    expect(model.map((e) => e.id)).toEqual([
+      'hide',
+      'scale',
+      'brainModel',
+      'sep-quit',
+      'quit',
+    ]);
+
+    expect(model[0]).toMatchObject({
+      kind: 'action',
+      label: '隐藏氖猫',
+      icon: 'eyeClosed',
+      action: 'hide',
+    });
+
+    const scaleItem = model[1] as ContextMenuSubmenuItem;
+    expect(scaleItem.kind).toBe('submenu');
+    expect(scaleItem.icon).toBe('magnifier');
+    expect(scaleItem.children.map((c) => [c.label, c.action, c.checked])).toEqual([
+      ['1×', 'setScale:1', false],
+      ['2×', 'setScale:2', false],
+      ['3×', 'setScale:3', true],
+      ['4×', 'setScale:4', false],
+    ]);
+
+    const brainItem = model[2] as ContextMenuSubmenuItem;
+    expect(brainItem.kind).toBe('submenu');
+    expect(brainItem.icon).toBe('brain');
+    expect(brainItem.children.map((c) => [c.label, c.action, c.checked])).toEqual([
+      ['Hydrogen（快速）', `setBrainModel:${BRAIN_MODEL_HYDROGEN}`, false],
+      ['Neon（强力）', `setBrainModel:${BRAIN_MODEL_NEON}`, true],
+    ]);
+
+    expect(model[3]).toMatchObject({ kind: 'separator' });
+    expect(model[4]).toMatchObject({
+      kind: 'action',
+      label: '退出',
+      icon: 'door',
+      action: 'quit',
+      danger: true,
+    });
+  });
+
+  it('marks Hydrogen checked when brainModel is hydrogen and scale 1 checked when scale is 1', () => {
+    const model = buildContextMenuModel({
+      visible: true,
+      scale: 1,
+      brainModel: BRAIN_MODEL_HYDROGEN,
+    });
+
+    const scaleItem = model[1] as ContextMenuSubmenuItem;
+    const brainItem = model[2] as ContextMenuSubmenuItem;
+    expect(scaleItem.children.filter((c) => c.checked).map((c) => c.id)).toEqual([
+      'scale-1',
+    ]);
+    expect(brainItem.children.filter((c) => c.checked).map((c) => c.id)).toEqual([
+      'model-hydrogen',
+    ]);
+  });
+});
+
+describe('placeContextMenu & placeContextSubmenu (positioning & edge flip)', () => {
+  const bounds: StageBounds = { width: 520, height: 320, margin: 6 };
+
+  it('opens root menu down-right from pointer when space permits', () => {
+    const placed = placeContextMenu(
+      { x: 100, y: 80 },
+      { width: 180, height: 150 },
+      bounds,
+    );
+    expect(placed).toEqual({
+      left: 100,
+      top: 80,
+      width: 180,
+      height: 150,
+      flippedX: false,
+      flippedY: false,
+    });
+    expect(fitsInBounds(placed, bounds)).toBe(true);
+  });
+
+  it('flips horizontally to the left near the right edge and vertically upward near the bottom edge', () => {
+    const placed = placeContextMenu(
+      { x: 460, y: 280 },
+      { width: 180, height: 150 },
+      bounds,
+    );
+    expect(placed.flippedX).toBe(true);
+    expect(placed.flippedY).toBe(true);
+    expect(placed.left).toBe(460 - 180);
+    expect(placed.top).toBe(280 - 150);
+    expect(fitsInBounds(placed, bounds)).toBe(true);
+  });
+
+  it('clamps cleanly inside stage margins when pointer is too tight on both sides', () => {
+    const tight: StageBounds = { width: 220, height: 180, margin: 6 };
+    const placed = placeContextMenu(
+      { x: 140, y: 120 },
+      { width: 180, height: 150 },
+      tight,
+    );
+    expect(placed.left).toBeGreaterThanOrEqual(tight.margin);
+    expect(placed.left + placed.width).toBeLessThanOrEqual(
+      tight.width - tight.margin,
+    );
+    expect(placed.top).toBeGreaterThanOrEqual(tight.margin);
+    expect(placed.top + placed.height).toBeLessThanOrEqual(
+      tight.height - tight.margin,
+    );
+  });
+
+  it('opens submenu on the right when space permits and flips to the left when right edge is tight', () => {
+    const rightSpace = placeContextSubmenu(
+      { left: 60, top: 90, width: 180, height: 32 },
+      { width: 210, height: 96 },
+      bounds,
+      4,
+      4,
+    );
+    expect(rightSpace.side).toBe('right');
+    expect(rightSpace.left).toBe(60 + 180 + 4);
+    expect(rightSpace.top).toBe(86);
+    expect(fitsInBounds(rightSpace, bounds)).toBe(true);
+
+    const tightRight = placeContextSubmenu(
+      { left: 320, top: 250, width: 180, height: 32 },
+      { width: 210, height: 110 },
+      bounds,
+      4,
+      4,
+    );
+    expect(tightRight.side).toBe('left');
+    expect(tightRight.left).toBe(320 - 210 - 4);
+    expect(tightRight.top + tightRight.height).toBeLessThanOrEqual(
+      bounds.height - bounds.margin,
+    );
+    expect(fitsInBounds(tightRight, bounds)).toBe(true);
+  });
+});
+
+describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
+  const entries = buildContextMenuModel({
+    visible: true,
+    scale: 3,
+    brainModel: BRAIN_MODEL_HYDROGEN,
+  });
+
+  it('moves up/down skipping separators and wrapping around', () => {
+    let nav = createInitialNavState(entries);
+    expect(nav.activeIndex).toBe(0); // hide
+
+    // ArrowUp from 0 wraps to quit (index 4), skipping separator (index 3)
+    nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
+    expect(nav.activeIndex).toBe(4);
+
+    // ArrowUp from quit (4) skips separator (3) and lands on brainModel (2)
+    nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
+    expect(nav.activeIndex).toBe(2);
+
+    // ArrowDown from brainModel (2) skips separator (3) and lands on quit (4)
+    nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
+    expect(nav.activeIndex).toBe(4);
+
+    // ArrowDown from quit (4) wraps back to hide (0)
+    nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
+    expect(nav.activeIndex).toBe(0);
+  });
+
+  it('opens submenu with ArrowRight focusing the checked child, navigates inside, and exits with ArrowLeft', () => {
+    let nav = createInitialNavState(entries);
+    nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
+    expect(nav.activeIndex).toBe(1); // scale submenu
+
+    // ArrowRight opens scale submenu with checked scale=3 (sub index 2) focused
+    nav = reduceContextMenuKey(entries, nav, 'ArrowRight').state;
+    expect(nav.openSubmenuIndex).toBe(1);
+    expect(nav.subActiveIndex).toBe(2);
+
+    // ArrowDown moves to 4× (sub index 3), then wraps to 1× (sub index 0)
+    nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
+    expect(nav.subActiveIndex).toBe(3);
+    nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
+    expect(nav.subActiveIndex).toBe(0);
+
+    // Enter confirms setScale:1 and closes
+    const confirm = reduceContextMenuKey(entries, nav, 'Enter');
+    expect(confirm.triggerAction).toBe('setScale:1');
+    expect(confirm.close).toBe(true);
+
+    // ArrowLeft closes submenu and keeps focus on scale parent item
+    const back = reduceContextMenuKey(entries, nav, 'ArrowLeft');
+    expect(back.state).toEqual({
+      activeIndex: 1,
+      openSubmenuIndex: null,
+      subActiveIndex: -1,
+    });
+  });
+
+  it('triggers top-level actions on Enter and closes on Escape', () => {
+    const initial = createInitialNavState(entries);
+    const hideRes = reduceContextMenuKey(entries, initial, 'Enter');
+    expect(hideRes.triggerAction).toBe('hide');
+    expect(hideRes.close).toBe(true);
+
+    const escRes = reduceContextMenuKey(entries, initial, 'Escape');
+    expect(escRes.close).toBe(true);
+    expect(escRes.triggerAction).toBeUndefined();
+  });
+});
+
+describe('main menu-actions dispatcher', () => {
+  function makeHandlers() {
+    let currentSettings: Settings = {
+      scale: 2,
+      brainModel: BRAIN_MODEL_HYDROGEN,
+      reducedMotion: false,
+    };
+    const handlers: MenuActionHandlers = {
+      hide: vi.fn(),
+      toggleVisible: vi.fn(),
+      updateSettings: vi.fn((partial: Partial<Settings>) => {
+        currentSettings = { ...currentSettings, ...partial };
+        return currentSettings;
+      }),
+      quit: vi.fn(),
+    };
+    return handlers;
+  }
+
+  it('dispatches hide, toggleVisible, setScale, setBrainModel, and quit via shared handlers', () => {
+    const h = makeHandlers();
+
+    expect(dispatchMenuAction('hide', h)).toBe(true);
+    expect(h.hide).toHaveBeenCalledTimes(1);
+
+    expect(dispatchMenuAction('toggleVisible', h)).toBe(true);
+    expect(h.toggleVisible).toHaveBeenCalledTimes(1);
+
+    expect(dispatchMenuAction('setScale:4', h)).toBe(true);
+    expect(h.updateSettings).toHaveBeenCalledWith({ scale: 4 });
+
+    expect(dispatchMenuAction(`setBrainModel:${BRAIN_MODEL_NEON}`, h)).toBe(true);
+    expect(h.updateSettings).toHaveBeenCalledWith({
+      brainModel: BRAIN_MODEL_NEON,
+    });
+
+    expect(dispatchMenuAction('quit', h)).toBe(true);
+    expect(h.quit).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects malformed or unknown menu actions without invoking handlers', () => {
+    const h = makeHandlers();
+    expect(parseMenuAction('setScale:5')).toBeNull();
+    expect(parseMenuAction('setScale:0')).toBeNull();
+    expect(parseMenuAction('setBrainModel:   ')).toBeNull();
+    expect(dispatchMenuAction('unknown', h)).toBe(false);
+    expect(dispatchMenuAction('setScale:99', h)).toBe(false);
+    expect(h.hide).not.toHaveBeenCalled();
+    expect(h.updateSettings).not.toHaveBeenCalled();
+    expect(h.quit).not.toHaveBeenCalled();
+  });
+});
+
+describe('floating panel mutual exclusion with context menu', () => {
+  it('hides input, tray, proposals, and status cards whenever contextMenuOpen is true', () => {
+    expect(
+      resolveFloatingPanels({
+        inputOpen: true,
+        trayOpen: true,
+        hasProposals: true,
+        candidateCardId: 'mini-1',
+        contextMenuOpen: true,
+      }),
+    ).toEqual({
+      showInput: false,
+      showTray: false,
+      showProposal: false,
+      activeCardId: null,
+    });
+  });
+});
+
+describe('BigCatBrain.setMenuOpen reaction', () => {
+  it('plays listen when context menu opens from idle/doze and returns to idle on close', () => {
+    const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
+    expect(brain.update(0)).toBe('idle');
+
+    brain.setMenuOpen(true, 100);
+    expect(brain.update(100)).toBe('listen');
+
+    brain.setMenuOpen(false, 500);
+    expect(brain.update(500)).toBe('idle');
+
+    // Wakes from doze to listen when menu opens
+    expect(brain.update(700_000)).toBe('doze');
+    brain.setMenuOpen(true, 700_100);
+    expect(brain.update(700_100)).toBe('listen');
+    brain.setMenuOpen(false, 700_500);
+    expect(brain.update(700_500)).toBe('idle');
+  });
+
+  it('does not interrupt petting, hissing, sulking, or active reports when menu opens', () => {
+    const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
+
+    // During pet_enjoy
+    brain.pet(100);
+    expect(brain.update(100)).toBe('pet_enjoy');
+    brain.setMenuOpen(true, 200);
+    expect(brain.update(200)).toBe('pet_enjoy');
+    // Once pet_enjoy finishes while menu is still open, transitions smoothly to listen
+    expect(brain.update(1400)).toBe('listen');
+    brain.setMenuOpen(false, 1500);
+
+    // During hiss & sulk
+    for (let i = 0; i < 7; i++) {
+      brain.pet(2000 + i * 100);
+    }
+    expect(brain.update(2600)).toBe('hiss');
+    brain.setMenuOpen(true, 2700);
+    expect(brain.update(2700)).toBe('hiss');
+    expect(brain.update(3500)).toBe('sulk');
+    brain.setMenuOpen(false, 3600);
+
+    // During active report
+    brain.report('done', 10_000);
+    expect(brain.update(10_000)).toBe('cheer');
+    brain.setMenuOpen(true, 10_100);
+    expect(brain.update(10_100)).toBe('cheer');
+    brain.setMenuOpen(false, 10_200);
+  });
+});
+
+describe('PixelContextMenu DOM interactions', () => {
+  it('renders icons and checkmarks, supports hover & keyboard submenus, and closes cleanly', () => {
+    document.documentElement.dataset.reducedMotion = 'true';
+    const actions: MenuAction[] = [];
+    const openChanges: boolean[] = [];
+
+    const menu = new PixelContextMenu({
+      onAction: (action) => actions.push(action),
+      onOpenChange: (open) => openChanges.push(open),
+      onLayoutChange: vi.fn(),
+    });
+    document.body.appendChild(menu.element);
+
+    menu.open(
+      { visible: true, scale: 2, brainModel: BRAIN_MODEL_HYDROGEN },
+      { x: 60, y: 40 },
+    );
+    menu.updateLayout(
+      { x: 60, y: 40 },
+      { width: 520, height: 320, margin: 6 },
+      2,
+    );
+
+    expect(menu.isOpen).toBe(true);
+    expect(openChanges).toEqual([true]);
+    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(4);
+    expect(menu.menuEl.querySelectorAll('.px-menu-sep').length).toBe(1);
+
+    // Keyboard: ArrowDown -> scale -> ArrowRight -> ArrowDown -> Enter (setScale:3)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(menu.submenuEl.hidden).toBe(false);
+    expect(
+      menu.submenuEl.querySelector('[data-menu-id="scale-2"]')?.getAttribute('aria-checked'),
+    ).toBe('true');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    expect(actions).toEqual(['setScale:3']);
+    expect(menu.isOpen).toBe(false);
+    expect(menu.element.hidden).toBe(true);
+    expect(openChanges).toEqual([true, false]);
+
+    menu.dispose();
+    menu.element.remove();
+    delete document.documentElement.dataset.reducedMotion;
+  });
+});

@@ -37,6 +37,7 @@ export interface FloatingPanelState {
   trayOpen: boolean;
   hasProposals: boolean;
   candidateCardId: string | null;
+  contextMenuOpen?: boolean;
 }
 
 export interface FloatingPanelVisibility {
@@ -48,13 +49,21 @@ export interface FloatingPanelVisibility {
 
 /**
  * Enforce single-floating-panel exclusivity:
- * - Only one of: Input Bubble / Session Tray / Proposal Card / Mini Cat Status Card is shown.
+ * - Only one of: Context Menu / Input Bubble / Session Tray / Proposal Card / Mini Cat Status Card is shown.
  * - Exception: Proposal Card may stack adjacent to Input Bubble (never overlapping).
- * - Whenever Input Bubble, Session Tray, or Proposal Card is visible, all Status Cards are hidden.
+ * - Whenever Context Menu, Input Bubble, Session Tray, or Proposal Card is visible, all Status Cards are hidden.
  */
 export function resolveFloatingPanels(
   state: FloatingPanelState,
 ): FloatingPanelVisibility {
+  if (state.contextMenuOpen) {
+    return {
+      showInput: false,
+      showTray: false,
+      showProposal: false,
+      activeCardId: null,
+    };
+  }
   if (state.inputOpen) {
     return {
       showInput: true,

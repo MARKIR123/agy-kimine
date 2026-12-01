@@ -102,6 +102,18 @@ export interface Settings {
   position?: WindowPosition;
 }
 
+export interface MenuState {
+  visible: boolean;
+  scale: 1 | 2 | 3 | 4;
+  brainModel: string;
+}
+
+export type MenuAction =
+  | 'hide'
+  | `setScale:${1 | 2 | 3 | 4}`
+  | `setBrainModel:${string}`
+  | 'quit';
+
 export interface SessionsPayload {
   shown: SessionView[];
   all?: SessionView[];
@@ -128,6 +140,8 @@ export interface PetApi {
   setFocusable(on: boolean): void;
   setStageSize(width: number, height: number): void;
   openContextMenu(): void;
+  getMenuState(): Promise<MenuState>;
+  menuAction(action: MenuAction): void;
   moveBy(dx: number, dy: number): void;
   dragEnd(): void;
   getSettings(): Promise<Settings>;

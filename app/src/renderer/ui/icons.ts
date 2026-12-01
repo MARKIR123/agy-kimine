@@ -19,7 +19,13 @@ export type PixelIconName =
   | 'star'
   | 'copy'
   | 'chevronDown'
-  | 'chevronUp';
+  | 'chevronUp'
+  | 'chevronRight'
+  | 'check'
+  | 'eyeClosed'
+  | 'magnifier'
+  | 'brain'
+  | 'door';
 
 const ICON_SVG: Record<PixelIconName, string> = {
   // 12x12 green pixel circle + white pixel checkmark (BV1241 style)
@@ -137,6 +143,49 @@ const ICON_SVG: Record<PixelIconName, string> = {
   // 8x8 pixel chevron up
   chevronUp: `<svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">
     <path fill="currentColor" d="M3 2h2v1h1v1h1v2H5V5H3v1H1V4h1V3h1z"/>
+  </svg>`,
+
+  // 8x8 pixel right-pointing submenu triangle
+  chevronRight: `<svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">
+    <path fill="currentColor" d="M2 1h1v6H2zm1 1h1v4H3zm1 1h1v2H4z"/>
+  </svg>`,
+
+  // 8x8 bold pixel checkmark for active menu options
+  check: `<svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">
+    <path fill="currentColor" d="M7 1h1v1H7zM6 2h2v1H6zM5 3h2v1H5zM0 4h2v1H0zM4 4h2v1H4zM1 5h4v1H1zM2 6h2v1H2z"/>
+  </svg>`,
+
+  // 10x10 pixel closed eye with lashes (context menu: hide neon cat)
+  eyeClosed: `<svg viewBox="0 0 10 10" shape-rendering="crispEdges" aria-hidden="true">
+    <path fill="#e4dbff" d="M2 2h6v1H2z"/>
+    <path fill="#bfaef5" d="M1 3h8v1H2v1h6V4h1V3H1z"/>
+    <path fill="#2a2238" d="M0 3h1v1H0zm9 0h1v1H9zM1 4h1v1H1zm7 0h1v1H8zM2 5h6v1H2zM1 6h1v1H1zm2 0h1v2H3zm3 0h1v2H6zm2 0h1v1H8z"/>
+  </svg>`,
+
+  // 10x10 pixel magnifying glass (context menu: scale)
+  magnifier: `<svg viewBox="0 0 10 10" shape-rendering="crispEdges" aria-hidden="true">
+    <path fill="#e8e4ff" d="M2 1h3v1h1v3H5v1H2V5H1V2h1z"/>
+    <path fill="#ffffff" d="M2 2h1v1H2zM1 3h1v1H1z"/>
+    <path fill="#7c6cf5" d="M5 6h2v1h1v1h1v1H7V8H6V7H5z"/>
+    <path fill="#2a2238" d="M2 0h3v1H2zM1 1h1v1H1zm4 0h1v1H5zM0 2h1v3H0zm6 0h1v3H6zM1 5h1v1H1zm4 0h1v1H5zm1 0h1v1H6zM2 6h3v1H2zm5 0h1v1H7zM5 7h1v1H5zm3 0h1v1H8zM6 8h1v1H6zm3 0h1v1H9zM7 9h2v1H7z"/>
+  </svg>`,
+
+  // 10x10 pixel Gemini purple-pink brain (context menu: brain model)
+  brain: `<svg viewBox="0 0 10 10" shape-rendering="crispEdges" aria-hidden="true">
+    <path fill="#b28dff" d="M2 2h2v1h1v3H4v1H3V6H2V5H1V3h1z"/>
+    <path fill="#dfd0ff" d="M2 3h1v1H2z"/>
+    <path fill="#f094d8" d="M6 2h2v1h1v2H8v1H7v1H6V6H5V3h1z"/>
+    <path fill="#ffd4f2" d="M7 3h1v1H7z"/>
+    <path fill="#2a2238" d="M2 1h2v1H2zm4 0h2v1H6zM1 2h1v1H1zm3 0h2v1H4zm4 0h1v1H8zM0 3h1v3H0zm9 0h1v3H9zM2 4h1v1H2zm5 0h1v1H7zM1 6h1v1H1zm3 0h2v2H4zm4 0h1v1H8zM2 7h1v1H2zm5 0h1v1H7zM3 8h4v1H3z"/>
+  </svg>`,
+
+  // 10x10 pixel exit door with arrow (context menu: quit)
+  door: `<svg viewBox="0 0 10 10" shape-rendering="crispEdges" aria-hidden="true">
+    <path fill="#e6dcff" d="M1 1h4v8H1z"/>
+    <path fill="#ffffff" d="M1 1h1v7H1z"/>
+    <path fill="#7c6cf5" d="M3 5h1v1H3z"/>
+    <path fill="#2a2238" d="M0 0h6v1H0zM0 1h1v8H0zm5 0h1v2H5zm0 6h1v2H5zM0 9h6v1H0z"/>
+    <path fill="#e5485b" d="M7 2h1v1h1v1h1v1H9v1H8v1H7V6h1V5H4V4h4V3H7z"/>
   </svg>`,
 };
 

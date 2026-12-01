@@ -29,11 +29,14 @@ import {
 } from '../shared/config.js';
 import type {
   DisplayWorkArea,
+  MenuAction,
+  MenuState,
   SessionSource,
   Settings,
   WindowPosition,
 } from '../shared/types.js';
 import { layoutMinis } from '../renderer/stage/layout.js';
+import { dispatchMenuAction, type MenuActionHandlers } from './menu-actions.js';
 import { clampToDisplays, isDrag } from './window-geometry.js';
 
 export { clampToDisplays, isDrag };
@@ -341,6 +344,8 @@ export interface PetWindowController {
   moveBy(dx: number, dy: number): void;
   dragEnd(): void;
   openContextMenu(): void;
+  getMenuState(): MenuState;
+  menuAction(action: MenuAction): void;
   toggleVisible(): void;
   show(): void;
   hide(): void;
@@ -598,13 +603,33 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     }
   };
 
-  const buildPetMenu = (): Menu => {
+  const menuActionHandlers: MenuActionHandlers = {
+    hide,
+    toggleVisible,
+    updateSettings,
+    quit: () => opts.onQuit(),
+  };
+
+  const getMenuState = (): MenuState => {
     const cfg = currentSettings();
+    return {
+      visible,
+      scale: cfg.scale,
+      brainModel: cfg.brainModel,
+    };
+  };
+
+  const handleMenuAction = (action: MenuAction | 'toggleVisible'): void => {
+    dispatchMenuAction(action, menuActionHandlers);
+  };
+
+  const buildPetMenu = (): Menu => {
+    const state = getMenuState();
     const scales: Array<1 | 2 | 3 | 4> = [1, 2, 3, 4];
     const template: MenuItemConstructorOptions[] = [
       {
-        label: visible ? '隐藏氖猫' : '显示氖猫',
-        click: () => toggleVisible(),
+        label: state.visible ? '隐藏氖猫' : '显示氖猫',
+        click: () => handleMenuAction('toggleVisible'),
       },
       { type: 'separator' },
       {
@@ -612,9 +637,9 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
         submenu: scales.map((s) => ({
           label: `${s}×`,
           type: 'radio',
-          checked: cfg.scale === s,
+          checked: state.scale === s,
           click: () => {
-            updateSettings({ scale: s });
+            handleMenuAction(`setScale:${s}`);
           },
         })),
       },
@@ -624,17 +649,17 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
           {
             label: 'Hydrogen（快速）',
             type: 'radio',
-            checked: cfg.brainModel === BRAIN_MODEL_HYDROGEN,
+            checked: state.brainModel === BRAIN_MODEL_HYDROGEN,
             click: () => {
-              updateSettings({ brainModel: BRAIN_MODEL_HYDROGEN });
+              handleMenuAction(`setBrainModel:${BRAIN_MODEL_HYDROGEN}`);
             },
           },
           {
             label: 'Neon（强力）',
             type: 'radio',
-            checked: cfg.brainModel === BRAIN_MODEL_NEON,
+            checked: state.brainModel === BRAIN_MODEL_NEON,
             click: () => {
-              updateSettings({ brainModel: BRAIN_MODEL_NEON });
+              handleMenuAction(`setBrainModel:${BRAIN_MODEL_NEON}`);
             },
           },
         ],
@@ -642,7 +667,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       { type: 'separator' },
       {
         label: '退出',
-        click: () => opts.onQuit(),
+        click: () => handleMenuAction('quit'),
       },
     ];
     return Menu.buildFromTemplate(template);
@@ -737,6 +762,10 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       if (win.isDestroyed()) return;
       const menu = buildPetMenu();
       menu.popup({ window: win });
+    },
+    getMenuState,
+    menuAction(action: MenuAction): void {
+      handleMenuAction(action);
     },
     toggleVisible,
     show,

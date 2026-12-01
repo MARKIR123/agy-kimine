@@ -9,7 +9,7 @@ import {
   MINI_RETIRE_MS,
   STALE_MS,
 } from '../shared/config.js';
-import type { SessionsPayload, Settings } from '../shared/types.js';
+import type { MenuAction, SessionsPayload, Settings } from '../shared/types.js';
 import { AcpManager } from './acp/manager.js';
 import { PERSONA } from './brain/persona.js';
 import { createBrainHandlers, type BrainAcpClient } from './brain/tools.js';
@@ -283,6 +283,14 @@ if (!gotSingleInstanceLock) {
 
       ipcMain.on('pet:open-context-menu', () => {
         petWindow?.openContextMenu();
+      });
+
+      ipcMain.handle('pet:get-menu-state', () => petWindow?.getMenuState());
+
+      ipcMain.on('pet:menu-action', (_event, action: MenuAction) => {
+        if (typeof action === 'string') {
+          petWindow?.menuAction(action);
+        }
       });
 
       ipcMain.on('pet:move-by', (_event, dx: number, dy: number) => {

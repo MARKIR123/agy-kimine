@@ -115,6 +115,7 @@ export class BigCatBrain {
   private activeReport: ActiveReport | null = null;
 
   private listening = false;
+  private menuListening = false;
   private thinking = false;
   private dragged = false;
 
@@ -264,6 +265,16 @@ export class BigCatBrain {
     this.markWakeEvent(now);
   }
 
+  /**
+   * Lower-priority listen state used when the context menu is open:
+   * plays `listen` when idle/dozing, without interrupting petting, hissing,
+   * sulking, active reports, thinking, or dragging.
+   */
+  setMenuOpen(on: boolean, now?: number): void {
+    this.menuListening = on;
+    this.markWakeEvent(now);
+  }
+
   setThinking(on: boolean, now?: number): void {
     this.thinking = on;
     this.markWakeEvent(now);
@@ -325,6 +336,12 @@ export class BigCatBrain {
         return this.activeHissAnim;
       }
       return this.petPhase;
+    }
+
+    if (this.menuListening) {
+      this.lastActivityAt = Math.max(this.lastActivityAt, now);
+      this.clearIdleVariant();
+      return 'listen';
     }
 
     const idleElapsed = Math.max(0, now - this.lastActivityAt);

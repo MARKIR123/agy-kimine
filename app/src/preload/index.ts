@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  MenuAction,
+  MenuState,
   PetApi,
   ProgressView,
   Proposal,
@@ -69,6 +71,12 @@ const petApi: PetApi = {
   },
   openContextMenu(): void {
     ipcRenderer.send('pet:open-context-menu');
+  },
+  getMenuState(): Promise<MenuState> {
+    return ipcRenderer.invoke('pet:get-menu-state') as Promise<MenuState>;
+  },
+  menuAction(action: MenuAction): void {
+    ipcRenderer.send('pet:menu-action', action);
   },
   moveBy(dx: number, dy: number): void {
     ipcRenderer.send('pet:move-by', dx, dy);
