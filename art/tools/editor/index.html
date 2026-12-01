@@ -71,6 +71,19 @@
           title="平移 (H)：拖动画布视角（任意工具下也可中键拖动，或按住空格+左键拖动）">
           <span class="tool-name">平移</span><kbd>H</kbd>
         </button>
+        <span class="divider"></span>
+        <button id="btnFillMissing" class="action-btn action-btn-fill" type="button" disabled
+          title="把差异提示里所有红色（可能缺失）的像素从参考图恢复到精灵 (Ctrl+Shift+R)">
+          <span class="tool-name">一键补全</span><kbd>Ctrl+Shift+R</kbd>
+        </button>
+        <button id="btnClearResidue" class="action-btn action-btn-clear" type="button" disabled
+          title="把差异提示里所有黄色（疑似残留）的像素在精灵上设为透明 (Ctrl+Shift+E)">
+          <span class="tool-name">一键清残留</span><kbd>Ctrl+Shift+E</kbd>
+        </button>
+        <button id="btnFillAllFrames" class="action-btn" type="button" disabled
+          title="对所有帧执行一键补全，每帧各自进入未保存状态且各自可撤销（不自动保存）">
+          <span class="tool-name">全部帧一键补全</span>
+        </button>
       </div>
 
       <div class="tool-options">
@@ -106,7 +119,7 @@
           <span id="frameCountLabel" class="muted-meta">0 帧</span>
         </div>
         <div id="frameList" class="frame-list" role="listbox" aria-label="精灵帧列表"></div>
-        <div class="sidebar-footer-hint">点击或按 ↑ / ↓ 键切换帧</div>
+        <div class="sidebar-footer-hint">点击或按 ↑ / ↓ 切换 · 右键可全部帧补全</div>
       </aside>
 
       <!-- 中间主画布 -->
@@ -271,6 +284,20 @@
         <span id="statusMessage" class="status-toast">就绪</span>
       </div>
     </footer>
+  </div>
+
+  <!-- 帧列表右键菜单 -->
+  <div id="frameContextMenu" class="context-menu hidden" role="menu">
+    <button id="ctxFillCurrent" class="context-menu-item" type="button" role="menuitem">
+      <span>当前帧一键补全</span><kbd>Ctrl+Shift+R</kbd>
+    </button>
+    <button id="ctxClearCurrent" class="context-menu-item" type="button" role="menuitem">
+      <span>当前帧一键清残留</span><kbd>Ctrl+Shift+E</kbd>
+    </button>
+    <div class="context-menu-sep"></div>
+    <button id="ctxFillAll" class="context-menu-item" type="button" role="menuitem">
+      <span>全部帧一键补全（不自动保存）</span>
+    </button>
   </div>
 
   <script type="module" src="/editor.js"></script>

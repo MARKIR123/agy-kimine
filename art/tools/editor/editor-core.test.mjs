@@ -4,12 +4,16 @@ import assert from 'node:assert/strict';
 import {
   FrameHistory,
   applyStroke,
+  clearResidueFromDiff,
   computeBaseline,
   computeOnionSkinOffset,
   createPixelBuffer,
   erasePixel,
   extractPalette,
+  fillMissingFromDiff,
   getPixel,
+  isDiffRed,
+  isDiffYellow,
   paintPixel,
   pickColor,
   regionErase,
@@ -217,5 +221,118 @@ describe('FrameHistory undo/redo', () => {
     assert.deepEqual(Array.from(reverted), [10, 2, 3, 255]);
     assert.equal(hA.isDirty(), false);
     assert.equal(hA.canUndo(), false);
+  });
+});
+
+describe('diff one-click fill and clear residue', () => {
+  it('classifies red and yellow diff markers cleanly and mutually exclusively', () => {
+    // Red variants
+    assert.equal(isDiffRed(255, 0, 0, 255), true);
+    assert.equal(isDiffRed(255, 60, 75, 220), true);
+    assert.equal(isDiffRed(200, 40, 40, 160), true);
+    assert.equal(isDiffYellow(255, 0, 0, 255), false);
+    assert.equal(isDiffYellow(255, 60, 75, 220), false);
+
+    // Yellow variants
+    assert.equal(isDiffYellow(255, 255, 0, 255), true);
+    assert.equal(isDiffYellow(255, 212, 59, 220), true);
+    assert.equal(isDiffYellow(255, 190, 0, 180), true);
+    assert.equal(isDiffRed(255, 255, 0, 255), false);
+    assert.equal(isDiffRed(255, 212, 59, 220), false);
+    assert.equal(isDiffRed(255, 190, 0, 180), false);
+
+    // Neither red nor yellow
+    assert.equal(isDiffRed(0, 0, 0, 0), false);
+    assert.equal(isDiffYellow(0, 0, 0, 0), false);
+    assert.equal(isDiffRed(255, 255, 255, 255), false);
+    assert.equal(isDiffYellow(255, 255, 255, 255), false);
+    assert.equal(isDiffRed(0, 200, 50, 255), false);
+    assert.equal(isDiffYellow(0, 200, 50, 255), false);
+  });
+
+  it('fillMissingFromDiff restores all red positions (including orphans), preserves non-red, and undoes in one step', () => {
+    const sprite = createPixelBuffer(5, 5);
+    const ref = createPixelBuffer(5, 5);
+    const diff = createPixelBuffer(5, 5);
+
+    // Existing sprite pixels
+    setPixel(sprite, 2, 2, [40, 50, 90, 255]); // body (untouched)
+    setPixel(sprite, 4, 4, [120, 214, 152, 255]); // yellow-marked residue (must stay untouched by fill)
+
+    // Ref colors
+    setPixel(ref, 0, 0, [160, 120, 220, 255]); // isolated orphan pixel (must be restored and NOT auto-deleted)
+    setPixel(ref, 1, 2, [165, 125, 225, 255]); // missing ear pixel
+    setPixel(ref, 2, 2, [200, 200, 200, 255]); // different ref color at non-red pos (must NOT overwrite sprite)
+    setPixel(ref, 3, 0, [10, 20, 30, 255]); // non-red transparent pos (must stay transparent)
+    setPixel(ref, 4, 4, [99, 99, 99, 255]); // yellow diff pos (must NOT be touched by fill)
+
+    // Diff markers
+    setPixel(diff, 0, 0, [255, 0, 0, 255]); // pure red
+    setPixel(diff, 1, 2, [255, 60, 75, 200]); // soft red
+    setPixel(diff, 4, 4, [255, 212, 59, 220]); // yellow
+
+    const history = new FrameHistory(sprite.data, 20);
+    const res = fillMissingFromDiff(sprite, ref, diff);
+    assert.deepEqual(res, { changed: true, count: 2, matched: 2 });
+
+    // Red positions restored (including isolated pixel at 0,0)
+    assert.deepEqual(getPixel(sprite, 0, 0), [160, 120, 220, 255]);
+    assert.deepEqual(getPixel(sprite, 1, 2), [165, 125, 225, 255]);
+
+    // Non-red positions unchanged
+    assert.deepEqual(getPixel(sprite, 2, 2), [40, 50, 90, 255]);
+    assert.deepEqual(getPixel(sprite, 3, 0), [0, 0, 0, 0]);
+    assert.deepEqual(getPixel(sprite, 4, 4), [120, 214, 152, 255]);
+
+    // One push -> single undo reverts ALL restored pixels
+    assert.equal(history.push(sprite.data), true);
+    assert.equal(history.isDirty(), true);
+
+    const undone = history.undo();
+    assert.ok(undone);
+    sprite.data.set(undone);
+    assert.deepEqual(getPixel(sprite, 0, 0), [0, 0, 0, 0]);
+    assert.deepEqual(getPixel(sprite, 1, 2), [0, 0, 0, 0]);
+    assert.deepEqual(getPixel(sprite, 2, 2), [40, 50, 90, 255]);
+    assert.equal(history.isDirty(), false);
+  });
+
+  it('clearResidueFromDiff clears all yellow positions, preserves non-yellow, and undoes in one step', () => {
+    const sprite = createPixelBuffer(4, 4);
+    const diff = createPixelBuffer(4, 4);
+
+    setPixel(sprite, 0, 0, [100, 200, 120, 255]); // yellow residue 1
+    setPixel(sprite, 1, 0, [105, 205, 125, 255]); // yellow residue 2
+    setPixel(sprite, 2, 2, [40, 30, 60, 255]); // character pixel (no diff)
+    setPixel(sprite, 3, 3, [150, 100, 220, 255]); // red-marked pos (must stay untouched)
+
+    setPixel(diff, 0, 0, [255, 255, 0, 255]); // pure yellow
+    setPixel(diff, 1, 0, [255, 212, 59, 200]); // warm yellow
+    setPixel(diff, 2, 0, [255, 255, 0, 255]); // yellow over already-transparent sprite pixel
+    setPixel(diff, 3, 3, [255, 50, 50, 220]); // red
+
+    const history = new FrameHistory(sprite.data, 20);
+    const res = clearResidueFromDiff(sprite, diff);
+    assert.deepEqual(res, { changed: true, count: 2, matched: 3 });
+
+    // Yellow positions cleared
+    assert.deepEqual(getPixel(sprite, 0, 0), [0, 0, 0, 0]);
+    assert.deepEqual(getPixel(sprite, 1, 0), [0, 0, 0, 0]);
+
+    // Non-yellow positions preserved
+    assert.deepEqual(getPixel(sprite, 2, 2), [40, 30, 60, 255]);
+    assert.deepEqual(getPixel(sprite, 3, 3), [150, 100, 220, 255]);
+
+    // Single undo reverts all cleared pixels
+    assert.equal(history.push(sprite.data), true);
+    assert.equal(history.isDirty(), true);
+
+    const undone = history.undo();
+    assert.ok(undone);
+    sprite.data.set(undone);
+    assert.deepEqual(getPixel(sprite, 0, 0), [100, 200, 120, 255]);
+    assert.deepEqual(getPixel(sprite, 1, 0), [105, 205, 125, 255]);
+    assert.deepEqual(getPixel(sprite, 2, 2), [40, 30, 60, 255]);
+    assert.equal(history.isDirty(), false);
   });
 });

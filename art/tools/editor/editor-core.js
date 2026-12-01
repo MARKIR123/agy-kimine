@@ -344,6 +344,116 @@ export function regionErase(sprite, startX, startY, tolerance = 24) {
 }
 
 /**
+ * Identify "red" (likely missing) pixels in a diff hint layer.
+ * Mutually exclusive with `isDiffYellow`.
+ */
+export function isDiffRed(r, g, b, a) {
+  return a > 0 && r >= 128 && r - g >= 60 && r - b >= 60 && g < r * 0.6;
+}
+
+/**
+ * Identify "yellow" (likely leftover background residue) pixels in a diff hint layer.
+ * Mutually exclusive with `isDiffRed`.
+ */
+export function isDiffYellow(r, g, b, a) {
+  return (
+    a > 0 &&
+    r >= 128 &&
+    g >= 128 &&
+    g >= r * 0.6 &&
+    r >= g * 0.6 &&
+    Math.min(r, g) - b >= 60
+  );
+}
+
+/**
+ * Copy every pixel marked red (likely missing) in `diff` from `ref` into `sprite`.
+ * Leaves non-red pixels untouched and does not auto-clean orphan pixels.
+ */
+export function fillMissingFromDiff(sprite, ref, diff) {
+  if (!sprite || !ref || !diff) {
+    return { changed: false, count: 0, matched: 0 };
+  }
+  const { width: w, height: h } = sprite;
+  if (ref.width !== w || ref.height !== h || diff.width !== w || diff.height !== h) {
+    return { changed: false, count: 0, matched: 0 };
+  }
+
+  let matched = 0;
+  let count = 0;
+  const total = w * h * 4;
+  for (let off = 0; off < total; off += 4) {
+    if (
+      !isDiffRed(diff.data[off], diff.data[off + 1], diff.data[off + 2], diff.data[off + 3])
+    ) {
+      continue;
+    }
+    matched++;
+    const alpha = ref.data[off + 3] >= 128 ? 255 : 0;
+    const r = alpha === 255 ? ref.data[off] : 0;
+    const g = alpha === 255 ? ref.data[off + 1] : 0;
+    const b = alpha === 255 ? ref.data[off + 2] : 0;
+    if (
+      sprite.data[off] !== r ||
+      sprite.data[off + 1] !== g ||
+      sprite.data[off + 2] !== b ||
+      sprite.data[off + 3] !== alpha
+    ) {
+      sprite.data[off] = r;
+      sprite.data[off + 1] = g;
+      sprite.data[off + 2] = b;
+      sprite.data[off + 3] = alpha;
+      count++;
+    }
+  }
+  return { changed: count > 0, count, matched };
+}
+
+/**
+ * Erase every pixel marked yellow (likely residue) in `diff` on `sprite` to transparent.
+ * Leaves non-yellow pixels untouched.
+ */
+export function clearResidueFromDiff(sprite, diff) {
+  if (!sprite || !diff) {
+    return { changed: false, count: 0, matched: 0 };
+  }
+  const { width: w, height: h } = sprite;
+  if (diff.width !== w || diff.height !== h) {
+    return { changed: false, count: 0, matched: 0 };
+  }
+
+  let matched = 0;
+  let count = 0;
+  const total = w * h * 4;
+  for (let off = 0; off < total; off += 4) {
+    if (
+      !isDiffYellow(
+        diff.data[off],
+        diff.data[off + 1],
+        diff.data[off + 2],
+        diff.data[off + 3]
+      )
+    ) {
+      continue;
+    }
+    matched++;
+    if (
+      sprite.data[off] !== 0 ||
+      sprite.data[off + 1] !== 0 ||
+      sprite.data[off + 2] !== 0 ||
+      sprite.data[off + 3] !== 0
+    ) {
+      sprite.data[off] = 0;
+      sprite.data[off + 1] = 0;
+      sprite.data[off + 2] = 0;
+      sprite.data[off + 3] = 0;
+      count++;
+    }
+  }
+  return { changed: count > 0, count, matched };
+}
+
+/**
  * Pick color at (x, y) from sprite (if opaque) or fall back to ref.
  */
 export function pickColor(sprite, ref, x, y, source = 'auto') {

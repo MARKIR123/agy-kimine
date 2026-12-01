@@ -1,10 +1,12 @@
 import {
   FrameHistory,
   applyStroke,
+  clearResidueFromDiff,
   computeBaseline,
   computeOnionSkinOffset,
   createPixelBuffer,
   extractPalette,
+  fillMissingFromDiff,
   getPixel,
   hexToRgba,
   pickColor,
@@ -44,6 +46,13 @@ const els = {
   btnFitView: document.getElementById('btnFitView'),
   zoomLabel: document.getElementById('zoomLabel'),
   btnTheme: document.getElementById('btnTheme'),
+  btnFillMissing: document.getElementById('btnFillMissing'),
+  btnClearResidue: document.getElementById('btnClearResidue'),
+  btnFillAllFrames: document.getElementById('btnFillAllFrames'),
+  frameContextMenu: document.getElementById('frameContextMenu'),
+  ctxFillCurrent: document.getElementById('ctxFillCurrent'),
+  ctxClearCurrent: document.getElementById('ctxClearCurrent'),
+  ctxFillAll: document.getElementById('ctxFillAll'),
   colorPicker: document.getElementById('colorPicker'),
   colorHexLabel: document.getElementById('colorHexLabel'),
   toleranceSlider: document.getElementById('toleranceSlider'),
@@ -137,6 +146,7 @@ const state = {
 
   pendingSwitchIndex: null,
   isSaving: false,
+  isBatchRunning: false,
 
   animPlaying: true,
   animScale: 2,
@@ -959,17 +969,24 @@ function syncHeaderAndToolbar() {
     els.btnRedo.disabled = true;
     els.btnSave.disabled = true;
     els.btnCheck.disabled = true;
+    els.btnFillMissing.disabled = true;
+    els.btnClearResidue.disabled = true;
+    els.btnFillAllFrames.disabled = true;
     els.statusSize.textContent = '—';
     return;
   }
 
   const dirty = rt.history.isDirty();
+  const busy = state.isSaving || state.isBatchRunning;
   els.currentFramePath.textContent = meta.sprite;
   els.dirtyBadge.classList.toggle('hidden', !dirty);
-  els.btnUndo.disabled = !rt.history.canUndo();
-  els.btnRedo.disabled = !rt.history.canRedo();
-  els.btnSave.disabled = state.isSaving;
-  els.btnCheck.disabled = state.isSaving;
+  els.btnUndo.disabled = busy || !rt.history.canUndo();
+  els.btnRedo.disabled = busy || !rt.history.canRedo();
+  els.btnSave.disabled = busy;
+  els.btnCheck.disabled = busy;
+  els.btnFillMissing.disabled = busy || !rt.diff || !rt.ref;
+  els.btnClearResidue.disabled = busy || !rt.diff;
+  els.btnFillAllFrames.disabled = busy || state.frames.length === 0;
   els.statusSize.textContent = `${rt.sprite.width}×${rt.sprite.height}`;
   updateFrameItemState(state.activeIndex);
 }
@@ -1068,6 +1085,90 @@ function doRedo() {
   syncHeaderAndToolbar();
   updateHoverStatus();
   setToast('已重做');
+}
+
+function doFillMissingCurrentFrame() {
+  const rt = getActiveRuntime();
+  if (!rt || state.isBatchRunning) return;
+  if (!rt.diff || !rt.ref) {
+    setToast('当前帧缺少差异提示 (diff) 或参考图 (ref)，无法一键补全');
+    return;
+  }
+  const res = fillMissingFromDiff(rt.sprite, rt.ref, rt.diff);
+  if (res.changed) {
+    syncSpriteCanvasFromBuffer(rt);
+    commitEdit(rt);
+    updateHoverStatus();
+  }
+  setToast(`补全了 ${res.count} 个像素`);
+}
+
+function doClearResidueCurrentFrame() {
+  const rt = getActiveRuntime();
+  if (!rt || state.isBatchRunning) return;
+  if (!rt.diff) {
+    setToast('当前帧缺少差异提示 (diff)，无法一键清残留');
+    return;
+  }
+  const res = clearResidueFromDiff(rt.sprite, rt.diff);
+  if (res.changed) {
+    syncSpriteCanvasFromBuffer(rt);
+    commitEdit(rt);
+    updateHoverStatus();
+  }
+  setToast(`清除了 ${res.count} 个像素`);
+}
+
+async function doFillMissingAllFrames() {
+  if (state.isBatchRunning || state.frames.length === 0) return;
+  state.isBatchRunning = true;
+  syncHeaderAndToolbar();
+  setToast('正在对全部帧执行一键补全…');
+
+  let affectedFrames = 0;
+  let totalPixels = 0;
+
+  try {
+    for (let i = 0; i < state.frames.length; i++) {
+      const rt = await loadFrameRuntime(i);
+      if (!rt.diff || !rt.ref) continue;
+      const res = fillMissingFromDiff(rt.sprite, rt.ref, rt.diff);
+      if (res.changed) {
+        bufferToCanvas(rt.sprite, rt.spriteCanvas);
+        drawThumbnail(i, rt.spriteCanvas);
+        rt.history.push(rt.sprite.data);
+        updateFrameItemState(i);
+        affectedFrames += 1;
+        totalPixels += res.count;
+      }
+    }
+
+    const activeRt = getActiveRuntime();
+    if (activeRt) {
+      syncSpriteCanvasFromBuffer(activeRt);
+      refreshPalette();
+      updateHoverStatus();
+    }
+    setToast(`全部帧补全完成：${affectedFrames} 帧共补全了 ${totalPixels} 个像素（未自动保存）`);
+  } catch (err) {
+    setToast(`全部帧一键补全失败：${err.message}`);
+  } finally {
+    state.isBatchRunning = false;
+    syncHeaderAndToolbar();
+  }
+}
+
+function hideFrameContextMenu() {
+  els.frameContextMenu.classList.add('hidden');
+}
+
+function showFrameContextMenu(clientX, clientY) {
+  els.frameContextMenu.classList.remove('hidden');
+  const rect = els.frameContextMenu.getBoundingClientRect();
+  const x = Math.min(clientX, Math.max(4, window.innerWidth - rect.width - 8));
+  const y = Math.min(clientY, Math.max(4, window.innerHeight - rect.height - 8));
+  els.frameContextMenu.style.left = `${x}px`;
+  els.frameContextMenu.style.top = `${y}px`;
 }
 
 function renderCheckPanel(result) {
@@ -1364,6 +1465,38 @@ function bindEvents() {
     btn.addEventListener('click', () => setTool(btn.dataset.tool));
   }
 
+  // 一键补全 / 一键清残留 / 全部帧一键补全
+  els.btnFillMissing.addEventListener('click', doFillMissingCurrentFrame);
+  els.btnClearResidue.addEventListener('click', doClearResidueCurrentFrame);
+  els.btnFillAllFrames.addEventListener('click', () => doFillMissingAllFrames());
+
+  // 帧列表右键菜单
+  els.frameList.addEventListener('contextmenu', (e) => {
+    if (state.frames.length === 0) return;
+    e.preventDefault();
+    showFrameContextMenu(e.clientX, e.clientY);
+  });
+  els.ctxFillCurrent.addEventListener('click', () => {
+    hideFrameContextMenu();
+    doFillMissingCurrentFrame();
+  });
+  els.ctxClearCurrent.addEventListener('click', () => {
+    hideFrameContextMenu();
+    doClearResidueCurrentFrame();
+  });
+  els.ctxFillAll.addEventListener('click', () => {
+    hideFrameContextMenu();
+    doFillMissingAllFrames();
+  });
+  window.addEventListener('pointerdown', (e) => {
+    if (
+      !els.frameContextMenu.classList.contains('hidden') &&
+      !els.frameContextMenu.contains(e.target)
+    ) {
+      hideFrameContextMenu();
+    }
+  });
+
   // 画笔尺寸
   for (const btn of document.querySelectorAll('[data-size]')) {
     btn.addEventListener('click', () => {
@@ -1495,7 +1628,13 @@ function bindEvents() {
       return;
     }
 
-    // 弹窗打开时，Esc 关闭
+    // 弹窗或右键菜单打开时，Esc 关闭
+    if (e.key === 'Escape' && !els.frameContextMenu.classList.contains('hidden')) {
+      e.preventDefault();
+      hideFrameContextMenu();
+      return;
+    }
+
     if (state.pendingSwitchIndex !== null) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -1508,6 +1647,16 @@ function bindEvents() {
 
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = e.key.toLowerCase();
+      if (e.shiftKey && (k === 'r' || e.code === 'KeyR')) {
+        e.preventDefault();
+        doFillMissingCurrentFrame();
+        return;
+      }
+      if (e.shiftKey && (k === 'e' || e.code === 'KeyE')) {
+        e.preventDefault();
+        doClearResidueCurrentFrame();
+        return;
+      }
       if (k === 'z' && !e.shiftKey) {
         e.preventDefault();
         doUndo();
