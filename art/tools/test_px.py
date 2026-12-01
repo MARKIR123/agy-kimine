@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""
+Unit tests for art/tools/px.py and art/tools/pxlib/ using purely synthetic images.
+Does NOT depend on art/source/ or SAM3/PyTorch.
+
+Usage:
+    python art/tools/test_px.py
+    python -m unittest art/tools/test_px.py -v
+"""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import check as sprite_check  # noqa: E402
+import px  # noqa: E402
+from pxlib import (  # noqa: E402
+    detect_grid_params,
+    downsample_on_grid,
+    load_palette,
+    prep_reference_image,
+    quantize_to_ref_palette,
+    remove_white_background,
+    scale_sprite_checked,
+)
+
+
+INK = (27, 20, 46, 255)
+HAIR = (166, 164, 254, 255)
+SKIN = (254, 234, 225, 255)
+WHITE_CLOTH = (253, 250, 255, 255)
+ROSE = (244, 106, 158, 255)
+AMBER = (255, 218, 96, 255)
+PURE_WHITE = (255, 255, 255)
+
+
+def make_synthetic_sprite(w: int = 24, h: int = 32) -> np.ndarray:
+    """Build a crisp synthetic character with dark outline, hair, skin, eyes, and white socks."""
+    arr = np.zeros((h, w, 4), dtype=np.uint8)
+    # Head (y=4..16, x=5..18)
+    arr[4:17, 5:19] = INK
+    arr[5:16, 6:18] = SKIN
+    arr[5:10, 6:18] = HAIR
+    arr[10:12, 11:13] = HAIR  # center bang
+    # Default eyes (y=11..13)
+    arr[11:14, 7:10] = ROSE
+    arr[11:14, 14:17] = AMBER
+    # Body + white socks with a 1px doorway gap in the outline to test pinch barrier!
+    arr[17:29, 7:17] = INK
+    arr[18:24, 8:16] = HAIR
+    arr[24:28, 8:16] = WHITE_CLOTH
+    # Deliberately open a 1px white highlight doorway on the left edge of the white sock
+    arr[26, 7] = WHITE_CLOTH
+    return arr
+
+
+def render_drifting_grid(native_rgba: np.ndarray, nominal_scale: float = 8.0) -> Image.Image:
+    """
+    Render native sprite onto flat white background using slightly non-uniform
+    cell widths (alternating 7, 8, 9 px -> ~8.0 avg with subpixel drift) to test
+    edge-locked grid detection & recovery.
+    """
+    h, w = native_rgba.shape[:2]
+    pad = 3
+    pw, ph = w + pad * 2, h + pad * 2
+    full = np.full((ph, pw, 3), 255, dtype=np.uint8)
+    m = native_rgba[..., 3] > 0
+    full[pad : pad + h, pad : pad + w][m] = native_rgba[..., :3][m]
+
+    # Slightly drifting cell widths (7/8/9 cycle with mean ~8.0)
+    x_widths = [int(round(nominal_scale + ((i % 3) - 1) * 0.5)) for i in range(pw)]
+    y_widths = [int(round(nominal_scale + (((i + 1) % 3) - 1) * 0.5)) for i in range(ph)]
+    out_w = sum(x_widths)
+    out_h = sum(y_widths)
+    canvas = np.full((out_h, out_w, 3), 255, dtype=np.uint8)
+
+    cy = 0
+    for iy, ch in enumerate(y_widths):
+        cx = 0
+        for ix, cw in enumerate(x_widths):
+            canvas[cy : cy + ch, cx : cx + cw] = full[iy, ix]
+            cx += cw
+        cy += ch
+    return Image.fromarray(canvas)
+
+
+class TestPxPipeline(unittest.TestCase):
+    def test_prep_ref_integer_upscale_and_white_bg(self):
+        sp = Image.fromarray(make_synthetic_sprite())
+        ref = prep_reference_image(sp, scale=6, bg="white", pad_native=2)
+        self.assertEqual(ref.size, ((24 + 4) * 6, (32 + 4) * 6))
+        self.assertEqual(ref.mode, "RGB")
+        # Corner must be pure white
+        self.assertEqual(ref.getpixel((0, 0)), PURE_WHITE)
+        with self.assertRaises(ValueError):
+            prep_reference_image(sp, scale=0)
+
+    def test_grid_detection_and_subpixel_drift_recovery(self):
+        sp = make_synthetic_sprite()
+        drifting_im = render_drifting_grid(sp, nominal_scale=8.0)
+        ginfo = detect_grid_params(drifting_im, min_scale=5.0, max_scale=12.0)
+        self.assertAlmostEqual(ginfo["sx"], 8.0, delta=0.6)
+        self.assertAlmostEqual(ginfo["sy"], 8.0, delta=0.6)
+        sampled = downsample_on_grid(drifting_im, ginfo, search_radius=1.8)
+        # Verify rose and amber eye colors survive inner-core median sampling
+        rose_hits = np.sum(np.all(sampled == np.array(ROSE[:3], dtype=np.uint8), axis=-1))
+        amber_hits = np.sum(np.all(sampled == np.array(AMBER[:3], dtype=np.uint8), axis=-1))
+        self.assertGreaterEqual(int(rose_hits), 4)
+        self.assertGreaterEqual(int(amber_hits), 4)
+
+    def test_white_bg_removal_preserves_interior_white_via_pinch_barrier(self):
+        sp = make_synthetic_sprite()
+        # Composite onto pure white background
+        rgb = np.full((sp.shape[0], sp.shape[1], 3), 255, dtype=np.uint8)
+        m = sp[..., 3] > 0
+        rgb[m] = sp[m, :3]
+
+        cleaned = remove_white_background(rgb)
+        # Exterior border must be transparent
+        self.assertEqual(int(cleaned[0, 0, 3]), 0)
+        self.assertEqual(int(cleaned[26, 2, 3]), 0)
+        # Interior white sock (x=8..15, y=25..27) MUST stay opaque despite 1px doorway at (7,26)!
+        sock_alpha = cleaned[25:28, 9:15, 3]
+        self.assertTrue(np.all(sock_alpha == 255))
+
+    def test_palette_locking_snaps_near_and_reports_outliers(self):
+        ref_pal = np.array([INK[:3], HAIR[:3], SKIN[:3], WHITE_CLOTH[:3]], dtype=np.uint8)
+        img = np.zeros((10, 10, 4), dtype=np.uint8)
+        # Near-HAIR pixels (dist ~10) should snap to HAIR with no new color
+        img[1:5, 1:5] = (170, 160, 250, 255)
+        # Genuine bright-emerald outlier cluster (4x4 = 16 px, dist > 100) should be preserved
+        img[5:9, 5:9] = (20, 220, 90, 255)
+
+        quant, new_cols = quantize_to_ref_palette(img, ref_pal, new_color_thresh=40.0, max_colors=8)
+        self.assertTrue(np.array_equal(quant[2, 2, :3], np.array(HAIR[:3], dtype=np.uint8)))
+        self.assertEqual(len(new_cols), 1)
+        self.assertEqual(new_cols[0], (20, 220, 90))
+
+    def test_integer_scale_constraint_and_explicit_resize_warning(self):
+        sp = Image.fromarray(make_synthetic_sprite(24, 32))
+        # Exact 2x integer target -> cleanly upscaled, no warning
+        up2, w2 = scale_sprite_checked(sp, target_h=64)
+        self.assertEqual(up2.size, (48, 64))
+        self.assertIsNone(w2)
+
+        # Non-integer target_h without explicit resize_to -> keeps native 24x32 + note
+        kept, w_keep = scale_sprite_checked(sp, target_h=40, resize_to=None)
+        self.assertEqual(kept.size, (24, 32))
+        self.assertIsNotNone(w_keep)
+        self.assertIn("--resize-to 40", w_keep)
+
+        # Explicit non-integer --resize-to -> rescales AND emits warning
+        resized, w_res = scale_sprite_checked(sp, resize_to=40)
+        self.assertEqual(resized.height, 40)
+        self.assertIsNotNone(w_res)
+        self.assertIn("WARNING", w_res)
+
+    def test_cli_cut_part_writes_anchor_to_rig_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            base_arr = make_synthetic_sprite(24, 32)
+            src_arr = base_arr.copy()
+            # Replace eyes with closed ink lines
+            src_arr[11:14, 7:10] = SKIN
+            src_arr[11:14, 14:17] = SKIN
+            src_arr[12, 7:10] = INK
+            src_arr[12, 14:17] = INK
+
+            base_p = td / "idle-0.png"
+            src_p = td / "closed.png"
+            out_p = td / "parts" / "eyes" / "closed.png"
+            rig_p = td / "rig.json"
+            Image.fromarray(base_arr).save(base_p)
+            Image.fromarray(src_arr).save(src_p)
+
+            rc = px.main([
+                "cut-part", str(src_p),
+                "--slot", "eyes", "--name", "closed",
+                "--ref", str(base_p),
+                "--rig", str(rig_p),
+                "--window", "6,10,18,15",
+                "--no-align",
+                "--out", str(out_p),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertTrue(out_p.exists())
+            chk = sprite_check.check_sprite(out_p)
+            self.assertTrue(chk["pass"])
+            rig = json.loads(rig_p.read_text(encoding="utf-8"))
+            self.assertIn("eyes/closed", rig["parts"])
+            self.assertEqual(rig["parts"]["eyes/closed"]["anchor"], [6, 10])
+
+    def test_cli_from_gen_and_from_video_with_editor_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            sp = make_synthetic_sprite(24, 32)
+            ref_p = td / "idle-0.png"
+            Image.fromarray(sp).save(ref_p)
+
+            # 1. Test from-gen + --editor
+            gen_im = render_drifting_grid(sp, nominal_scale=8.0)
+            gen_p = td / "gen.png"
+            gen_im.save(gen_p)
+            ed_root = td / "source"
+            out_gen = ed_root / "big" / "test_pose-0.png"
+
+            rc_gen = px.main([
+                "from-gen", str(gen_p),
+                "--ref", str(ref_p),
+                "--canvas", "24x32",
+                "--baseline", "28",
+                "--out", str(out_gen),
+                "--editor", "--editor-root", str(ed_root),
+                "--who", "big", "--anim", "test_pose", "--frame-n", "0",
+            ])
+            self.assertEqual(rc_gen, 0)
+            self.assertTrue(out_gen.exists())
+            manifest_p = ed_root / "edit" / "manifest.json"
+            self.assertTrue(manifest_p.exists())
+            manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+            self.assertEqual(len(manifest["frames"]), 1)
+            entry = manifest["frames"][0]
+            self.assertEqual(entry["sprite"], "big/test_pose-0.png")
+            self.assertTrue((ed_root / entry["ref"]).exists())
+            self.assertTrue((ed_root / entry["diff"]).exists())
+
+            # 2. Test from-video (non-SAM path) preserving native size on non-integer target
+            vid_im = prep_reference_image(Image.fromarray(sp), scale=4, bg="white", pad_native=2)
+            vid_p = td / "frame.png"
+            vid_im.save(vid_p)
+            out_vid = td / "vid_out.png"
+            rc_vid = px.main([
+                "from-video", str(vid_p),
+                "--roi", f"0,0,{vid_im.width},{vid_im.height}",
+                "--scale", "4",
+                "--ref", str(ref_p),
+                "--target-height", "40",
+                "--out", str(out_vid),
+            ])
+            self.assertEqual(rc_vid, 0)
+            with Image.open(out_vid) as vid_out_im:
+                # Non-integer 40px target was NOT forced: native height <= 32 preserved
+                self.assertLessEqual(vid_out_im.height, 32)
+
+
+if __name__ == "__main__":
+    unittest.main()

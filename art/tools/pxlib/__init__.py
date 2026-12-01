@@ -1,0 +1,41 @@
+"""Shared pixel-art restoration, pixelization, and editor handoff library (pxlib)."""
+
+from .bg_clean import (
+    clean_native_sulk_mask,
+    clean_orphans_and_align,
+    is_shelf_or_floor_bg,
+    remove_white_background,
+)
+from .editor_handoff import register_editor_frame
+from .grid_sample import (
+    build_edge_locked_lines,
+    detect_grid_params,
+    downsample_on_grid,
+    sample_uniform_grid,
+)
+from .palette import (
+    load_palette,
+    outline_aware_pixel_rescale,
+    prep_reference_image,
+    quantize_to_ref_palette,
+    scale_sprite_checked,
+)
+from .summary import format_check_summary
+
+__all__ = [
+    "build_edge_locked_lines",
+    "clean_native_sulk_mask",
+    "clean_orphans_and_align",
+    "detect_grid_params",
+    "downsample_on_grid",
+    "format_check_summary",
+    "is_shelf_or_floor_bg",
+    "load_palette",
+    "outline_aware_pixel_rescale",
+    "prep_reference_image",
+    "quantize_to_ref_palette",
+    "register_editor_frame",
+    "remove_white_background",
+    "sample_uniform_grid",
+    "scale_sprite_checked",
+]
