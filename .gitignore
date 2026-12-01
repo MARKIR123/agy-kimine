@@ -4,3 +4,4 @@ dist/
 .superpowers/
 art/source/
 app/src/renderer/sprites/neon/
+__pycache__/
