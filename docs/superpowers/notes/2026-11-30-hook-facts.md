@@ -42,3 +42,21 @@ The user runs Antigravity in turbo mode: commands auto-run, approvals almost nev
   ```
   注意：`name` 是实际工具名（如 `run_command`），`title` 是命令内容/可读摘要。因此 `AcpManager` 在提取 `toolName` 与判断大脑隔离放行（`list_sessions`、`read_progress`、`propose_send`、`propose_new_session`）时优先依据 `toolCall.name`（并屏蔽 `kind` 为 `execute`/`edit`/`delete` 的调用），仅在无 `name` 时回退到 `toolCall.title`，避免命令行内容中包含工具名造成误放行。
 - **清理**：已用 `agy conversations clean --yes` 仅删除本次冒烟新建的 3 条对话（`154e12aa-2450-4eda-ba7a-97b07ce27b17`、`a904596b-0d96-4596-b8c5-1308805fd2f9`、`9b0e264d-227c-4733-9b5e-dd58657a6e3b`）。
+
+## Step 4b 大脑 MCP 工具 `PreToolUse` 实测（2026-12-01，真实 `agy acp`）
+使用临时只读探针插件 `agy-mascot-probe`（位于临时目录）与真实 `agy acp`（`session/new` 挂载 `mcpServers: [{ name: "pet-tools", command: node, args: ["app/mcp/pet-tools.mjs"], env: [...] }]`）新建测试对话 `ca6ba390-aa33-476d-bb38-7f4f0720e1e8`，指示其调用一次 `list_sessions` 并连通本机假状态服务 `POST /brain/list_sessions`。
+- **实测 `PreToolUse` 载荷中的 `toolCall` 形状**：
+  ```json
+  {
+    "id": "call_14999951935042577104",
+    "name": "mcp_pet-tools_list_sessions",
+    "args": { "toolSummary": "List active pet sessions" }
+  }
+  ```
+- **实测 `session/update`（ACP `tool_call`）形状**：同样为 `name: "mcp_pet-tools_list_sessions"`、`kind: "other"`、`args: { "toolSummary": "List active pet sessions" }`。
+- **结论**：经 `session/new` 的 `mcpServers` 挂载的 `pet-tools` MCP 工具，在 `PreToolUse` 中直接以 `mcp_pet-tools_<toolName>` 暴露，`args` 包含工具入参并附带 Antigravity 注入的 `toolSummary`。因此 `bridge-core.mjs` 的 `isBrainToolAllowed` 采用精确白名单匹配以下四个工具名：
+  - `mcp_pet-tools_list_sessions`
+  - `mcp_pet-tools_read_progress`
+  - `mcp_pet-tools_propose_send`
+  - `mcp_pet-tools_propose_new_session`
+- **清理**：已执行 `agy plugin uninstall agy-mascot-probe` 卸载探针插件，并执行 `agy conversations clean --yes ca6ba390-aa33-476d-bb38-7f4f0720e1e8` 仅删除本次实测对话。未修改 `~/.gemini/config/hooks.json`。

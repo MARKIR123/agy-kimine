@@ -1,6 +1,14 @@
 const MAX_USER_INPUT_LEN = 200;
 const MAX_TOOL_LABEL_LEN = 60;
 
+const BRAIN_DENY_REASON = '氖猫的大脑只能用桌宠工具';
+const BRAIN_ALLOWED_TOOLS = new Set([
+  'mcp_pet-tools_list_sessions',
+  'mcp_pet-tools_read_progress',
+  'mcp_pet-tools_propose_send',
+  'mcp_pet-tools_propose_new_session',
+]);
+
 /**
  * Truncates text to at most `maxLen` characters.
  * @param {string} text
@@ -136,13 +144,39 @@ export function toolLabel(name, args) {
 }
 
 /**
- * Returns the pass-through JSON reply required by Antigravity hooks.
- * Never returns auto_approve, deny, or continue.
+ * Checks whether a PreToolUse toolCall is one of the 4 allowed pet-tools MCP tools.
+ * Uses exact matching against observed `mcp_pet-tools_<toolName>` names.
+ * @param {{ name?: unknown; args?: unknown } | null | undefined} toolCall
+ * @returns {boolean}
+ */
+export function isBrainToolAllowed(toolCall) {
+  if (!toolCall || typeof toolCall !== 'object') return false;
+  return typeof toolCall.name === 'string' && BRAIN_ALLOWED_TOOLS.has(toolCall.name);
+}
+
+/**
+ * Returns the JSON reply required by Antigravity hooks.
+ * Pass-through for all normal conversations; only denies non-pet tools
+ * during PreToolUse when `payload.conversationId === brainId`.
  * @param {string} ev
+ * @param {Record<string, any> | null | undefined} [payload]
+ * @param {string | null | undefined} [brainId]
  * @returns {Record<string, string>}
  */
-export function hookReply(ev) {
-  if (ev === 'PreToolUse') return { decision: 'allow' };
+export function hookReply(ev, payload, brainId) {
+  if (ev === 'PreToolUse') {
+    if (
+      typeof brainId === 'string' &&
+      brainId.length > 0 &&
+      payload &&
+      typeof payload === 'object' &&
+      payload.conversationId === brainId &&
+      !isBrainToolAllowed(payload.toolCall)
+    ) {
+      return { decision: 'deny', reason: BRAIN_DENY_REASON };
+    }
+    return { decision: 'allow' };
+  }
   if (ev === 'Stop') return { decision: 'stop' };
   return {};
 }

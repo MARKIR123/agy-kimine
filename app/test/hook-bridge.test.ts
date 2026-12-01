@@ -32,6 +32,16 @@ function writeServerJson(
   );
 }
 
+function writeBrainJson(homeDir: string, sessionId: string): void {
+  const dir = path.join(homeDir, MASCOT_DATA_DIR);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'brain.json'),
+    JSON.stringify({ sessionId }),
+    'utf8',
+  );
+}
+
 function runBridge(
   eventName: string,
   stdinText: string,
@@ -212,5 +222,61 @@ describe('hook-bridge.mjs', () => {
     const stopRes = await runBridge('Stop', 'garbage', home);
     expect(stopRes.code).toBe(0);
     expect(JSON.parse(stopRes.stdout)).toEqual({ decision: 'stop' });
+  });
+
+  it('denies brain run_command within 500ms when brain.json matches, and allows pet-tools and other sessions', async () => {
+    const home = makeTempHome();
+    writeBrainJson(home, 'brain-conv-99');
+
+    const brainRunCmdPayload = JSON.stringify({
+      conversationId: 'brain-conv-99',
+      artifactDirectoryPath:
+        'C:\\Users\\x\\.gemini\\antigravity-cli\\brain\\brain-conv-99',
+      toolCall: {
+        id: 'call-deny-1',
+        name: 'run_command',
+        args: { CommandLine: 'dir' },
+      },
+    });
+
+    const denyRes = await runBridge('PreToolUse', brainRunCmdPayload, home);
+    expect(denyRes.code).toBe(0);
+    expect(JSON.parse(denyRes.stdout)).toEqual({
+      decision: 'deny',
+      reason: '氖猫的大脑只能用桌宠工具',
+    });
+    expect(denyRes.elapsedMs).toBeLessThan(500);
+
+    const brainPetToolPayload = JSON.stringify({
+      conversationId: 'brain-conv-99',
+      artifactDirectoryPath:
+        'C:\\Users\\x\\.gemini\\antigravity-cli\\brain\\brain-conv-99',
+      toolCall: {
+        id: 'call-allow-1',
+        name: 'mcp_pet-tools_list_sessions',
+        args: { toolSummary: 'List active pet sessions' },
+      },
+    });
+
+    const allowPetRes = await runBridge('PreToolUse', brainPetToolPayload, home);
+    expect(allowPetRes.code).toBe(0);
+    expect(JSON.parse(allowPetRes.stdout)).toEqual({ decision: 'allow' });
+    expect(allowPetRes.elapsedMs).toBeLessThan(500);
+
+    const otherRunCmdPayload = JSON.stringify({
+      conversationId: 'other-conv-1',
+      artifactDirectoryPath:
+        'C:\\Users\\x\\.gemini\\antigravity-cli\\brain\\other-conv-1',
+      toolCall: {
+        id: 'call-allow-2',
+        name: 'run_command',
+        args: { CommandLine: 'dir' },
+      },
+    });
+
+    const allowOtherRes = await runBridge('PreToolUse', otherRunCmdPayload, home);
+    expect(allowOtherRes.code).toBe(0);
+    expect(JSON.parse(allowOtherRes.stdout)).toEqual({ decision: 'allow' });
+    expect(allowOtherRes.elapsedMs).toBeLessThan(500);
   });
 });

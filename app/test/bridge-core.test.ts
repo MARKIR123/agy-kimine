@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   hookReply,
+  isBrainToolAllowed,
   toBridgeEvent,
   toolLabel,
 } from '../../plugin/scripts/bridge-core.mjs';
@@ -181,5 +182,92 @@ describe('hookReply', () => {
     expect(hookReply('PostToolUse')).toEqual({});
     expect(hookReply('PreInvocation')).toEqual({});
     expect(hookReply('PostInvocation')).toEqual({});
+  });
+
+  it('denies non-pet tools for the brain conversation in PreToolUse', () => {
+    const reply = hookReply(
+      'PreToolUse',
+      {
+        conversationId: 'brain-1',
+        toolCall: { name: 'run_command', args: { CommandLine: 'dir' } },
+      },
+      'brain-1',
+    );
+    expect(reply).toEqual({
+      decision: 'deny',
+      reason: '氖猫的大脑只能用桌宠工具',
+    });
+  });
+
+  it('allows the 4 exact pet-tools MCP tools for the brain conversation', () => {
+    for (const toolName of [
+      'mcp_pet-tools_list_sessions',
+      'mcp_pet-tools_read_progress',
+      'mcp_pet-tools_propose_send',
+      'mcp_pet-tools_propose_new_session',
+    ]) {
+      expect(
+        hookReply(
+          'PreToolUse',
+          {
+            conversationId: 'brain-1',
+            toolCall: { name: toolName, args: { toolSummary: 'pet tool' } },
+          },
+          'brain-1',
+        ),
+      ).toEqual({ decision: 'allow' });
+    }
+  });
+
+  it('allows non-brain conversations and allows when brainId is absent', () => {
+    expect(
+      hookReply(
+        'PreToolUse',
+        {
+          conversationId: 'other-conv',
+          toolCall: { name: 'run_command', args: { CommandLine: 'dir' } },
+        },
+        'brain-1',
+      ),
+    ).toEqual({ decision: 'allow' });
+
+    expect(
+      hookReply(
+        'PreToolUse',
+        {
+          conversationId: 'brain-1',
+          toolCall: { name: 'run_command', args: { CommandLine: 'dir' } },
+        },
+        null,
+      ),
+    ).toEqual({ decision: 'allow' });
+
+    expect(
+      hookReply(
+        'PreToolUse',
+        {
+          conversationId: 'brain-1',
+          toolCall: { name: 'run_command', args: { CommandLine: 'dir' } },
+        },
+        undefined,
+      ),
+    ).toEqual({ decision: 'allow' });
+  });
+});
+
+describe('isBrainToolAllowed', () => {
+  it('allows only exact matches of the 4 mcp_pet-tools_* names', () => {
+    expect(isBrainToolAllowed({ name: 'mcp_pet-tools_list_sessions', args: {} })).toBe(true);
+    expect(isBrainToolAllowed({ name: 'mcp_pet-tools_read_progress', args: { id: 's1' } })).toBe(true);
+    expect(isBrainToolAllowed({ name: 'mcp_pet-tools_propose_send', args: { id: 's1', text: 'hi' } })).toBe(true);
+    expect(isBrainToolAllowed({ name: 'mcp_pet-tools_propose_new_session', args: { cwd: 'C:\\a', text: 'hi' } })).toBe(true);
+
+    // Reject non-pet tools, bare names, other MCP servers, and substring lookalikes
+    expect(isBrainToolAllowed({ name: 'run_command', args: { CommandLine: 'echo mcp_pet-tools_list_sessions' } })).toBe(false);
+    expect(isBrainToolAllowed({ name: 'list_sessions', args: {} })).toBe(false);
+    expect(isBrainToolAllowed({ name: 'mcp_other_list_sessions', args: {} })).toBe(false);
+    expect(isBrainToolAllowed({ name: 'mcp_pet-tools_list_sessions_extra', args: {} })).toBe(false);
+    expect(isBrainToolAllowed({ name: 'prefix_mcp_pet-tools_list_sessions', args: {} })).toBe(false);
+    expect(isBrainToolAllowed(undefined as unknown as { name: string; args: object })).toBe(false);
   });
 });

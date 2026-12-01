@@ -71,6 +71,29 @@ function readServerInfo() {
   return null;
 }
 
+/**
+ * Reads ~/.agy-mascot/brain.json if present and valid.
+ * @returns {string | null}
+ */
+function readBrainId() {
+  try {
+    const brainPath = path.join(os.homedir(), '.agy-mascot', 'brain.json');
+    const raw = fs.readFileSync(brainPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      typeof parsed.sessionId === 'string' &&
+      parsed.sessionId.trim().length > 0
+    ) {
+      return parsed.sessionId.trim();
+    }
+  } catch {
+    // Missing or unreadable brain.json -> no brain session guard
+  }
+  return null;
+}
+
 async function main() {
   const ev = process.argv[2] || '';
   const raw = await readStdin(STDIN_TIMEOUT_MS);
@@ -103,7 +126,8 @@ async function main() {
     }
   }
 
-  const reply = JSON.stringify(hookReply(ev)) + '\n';
+  const brainId = ev === 'PreToolUse' && payload ? readBrainId() : null;
+  const reply = JSON.stringify(hookReply(ev, payload, brainId)) + '\n';
   process.stdout.write(reply, () => {
     process.exit(0);
   });
