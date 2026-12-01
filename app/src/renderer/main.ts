@@ -22,10 +22,23 @@ import miniPngUrl from './sprites/placeholder/mini.png?url';
 import { BigCatBrain } from './stage/bigcat.js';
 import { layoutMinis } from './stage/layout.js';
 import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
-import { PixelToast, ProposalBubble } from './ui/bubble.js';
+import {
+  DEFAULT_TOAST_DURATION_MS,
+  PixelToast,
+  ProposalBubble,
+} from './ui/bubble.js';
 import { StatusCardView } from './ui/card.js';
 import { HoverBar, OverflowBadge } from './ui/hoverbar.js';
 import { InputBubble } from './ui/input.js';
+import {
+  placeFloatingRect,
+  placeStackedPair,
+  placeToastAboveAnchor,
+  resolveFloatingPanels,
+  type AnchorRect,
+  type PlacedRect,
+  type StageBounds,
+} from './ui/layout.js';
 import { SessionTray } from './ui/tray.js';
 
 const bigAtlas = bigAtlasRaw as AtlasJson;
@@ -174,6 +187,21 @@ async function boot(): Promise<void> {
 
   const toast = new PixelToast(() => scheduleLayoutSync());
 
+  const closeAllStatusCards = (): void => {
+    if (cardHideTimer !== null) {
+      window.clearTimeout(cardHideTimer);
+      cardHideTimer = null;
+    }
+    hoveredMiniId = null;
+    hoveredCardId = null;
+    pinnedCardId = null;
+    autoShowUntil.clear();
+    for (const view of cardViews.values()) {
+      view.element.remove();
+    }
+    cardViews.clear();
+  };
+
   const inputBubble = new InputBubble({
     onSendDirect: async (targetId, body) => {
       await window.pet?.send(targetId, body);
@@ -184,9 +212,13 @@ async function boot(): Promise<void> {
     onOpenChange: (open) => {
       window.pet?.setFocusable(open);
       bigCat.setListening(open, performance.now());
-      if (open && sessionTray.isOpen) {
-        sessionTray.close();
+      if (open) {
+        if (sessionTray.isOpen) {
+          sessionTray.close();
+        }
+        closeAllStatusCards();
       }
+      syncStatusCards(performance.now());
       refreshHoverBarState();
       scheduleLayoutSync();
     },
@@ -203,7 +235,10 @@ async function boot(): Promise<void> {
     onReject: (id) => {
       window.pet?.rejectProposal(id);
     },
-    onLayoutChange: () => scheduleLayoutSync(),
+    onLayoutChange: () => {
+      syncStatusCards(performance.now());
+      scheduleLayoutSync();
+    },
   });
 
   const sessionTray = new SessionTray({
@@ -215,6 +250,7 @@ async function boot(): Promise<void> {
       scheduleLayoutSync();
     },
     onClose: () => {
+      syncStatusCards(performance.now());
       refreshHoverBarState();
       scheduleLayoutSync();
     },
@@ -236,7 +272,9 @@ async function boot(): Promise<void> {
         if (inputBubble.isOpen) {
           inputBubble.close();
         }
+        closeAllStatusCards();
         sessionTray.open();
+        syncStatusCards(performance.now());
       }
       refreshHoverBarState();
     },
@@ -244,6 +282,7 @@ async function boot(): Promise<void> {
       hoverBar.setVisible(false);
       inputBubble.close();
       sessionTray.close();
+      closeAllStatusCards();
       window.pet?.hide?.();
     },
     onHoverChange: (hovered) => {
@@ -256,7 +295,11 @@ async function boot(): Promise<void> {
     if (inputBubble.isOpen) {
       inputBubble.close();
     }
+    if (!sessionTray.isOpen) {
+      closeAllStatusCards();
+    }
     sessionTray.toggle();
+    syncStatusCards(performance.now());
     refreshHoverBarState();
   });
 
@@ -361,35 +404,44 @@ async function boot(): Promise<void> {
       pinnedCardId = null;
     }
 
-    // Pick a single focused status card to avoid overlapping cards across closely-spaced mini cats.
+    // Pick a single focused candidate status card, then apply global floating-panel exclusivity.
     // Priority: hovered mini/card > pinned card > pending permission > most recently triggered auto-show.
-    let chosenId: string | null = null;
+    let candidateCardId: string | null = null;
     if (hoveredMiniId && sessionById.has(hoveredMiniId)) {
-      chosenId = hoveredMiniId;
+      candidateCardId = hoveredMiniId;
     } else if (hoveredCardId && sessionById.has(hoveredCardId)) {
-      chosenId = hoveredCardId;
+      candidateCardId = hoveredCardId;
     } else if (pinnedCardId && sessionById.has(pinnedCardId)) {
-      chosenId = pinnedCardId;
+      candidateCardId = pinnedCardId;
     } else {
       for (const [id, info] of sessionById.entries()) {
         if (info.session.permission) {
-          chosenId = id;
+          candidateCardId = id;
           break;
         }
       }
-      if (!chosenId) {
+      if (!candidateCardId) {
         let latestUntil = 0;
         for (const [id, until] of autoShowUntil.entries()) {
           if (until > now && until > latestUntil && sessionById.has(id)) {
             latestUntil = until;
-            chosenId = id;
+            candidateCardId = id;
           }
         }
       }
     }
 
-    if (chosenId) {
-      activeIds.add(chosenId);
+    const visibility = resolveFloatingPanels({
+      inputOpen: inputBubble.isOpen,
+      trayOpen: sessionTray.isOpen,
+      hasProposals: proposalBubble.hasProposals,
+      candidateCardId,
+    });
+
+    proposalBubble.setDisplayAllowed(visibility.showProposal);
+
+    if (visibility.activeCardId) {
+      activeIds.add(visibility.activeCardId);
     }
 
     let changed = false;
@@ -433,7 +485,17 @@ async function boot(): Promise<void> {
           onGoLook: (session, copiesId) => {
             window.pet?.goLook(session.id);
             if (copiesId) {
-              toast.show('已复制对话 ID');
+              if (!session.permission) {
+                if (pinnedCardId === session.id) pinnedCardId = null;
+                if (hoveredCardId === session.id) hoveredCardId = null;
+                if (hoveredMiniId === session.id) hoveredMiniId = null;
+                autoShowUntil.delete(session.id);
+                syncStatusCards(performance.now());
+              }
+              toast.show('已复制对话 ID', {
+                anchorSessionId: session.id,
+                durationMs: DEFAULT_TOAST_DURATION_MS,
+              });
             }
           },
           onReadProgress: (sessionId) => toggleCardProgress(sessionId),
@@ -499,12 +561,12 @@ async function boot(): Promise<void> {
       return Math.max(minNativeH, measuredH) + 10;
     };
 
-    // Big Cat top stack (Input Bubble and/or Proposal Bubble)
+    // Big Cat top stack (Input Bubble and/or Proposal Bubble, mutually exclusive with tray & cards)
     let bigStackTop = 0;
     if (inputBubble.isOpen) {
       bigStackTop += measureTopFromBig(inputBubble.element, 66, 174);
     }
-    if (proposalBubble.hasProposals) {
+    if (proposalBubble.isVisible) {
       bigStackTop += measureTopFromBig(proposalBubble.element, 64, 170);
     }
     if (bigStackTop > 0) {
@@ -520,7 +582,7 @@ async function boot(): Promise<void> {
       );
     }
 
-    // Status Cards above Mini Cats (mini cats are shorter than big cat, so card top may or may not exceed big cat top!)
+    // Status Cards above Mini Cats (only visible when input/tray/proposal are closed)
     const miniHeadOffsetFromBigTop =
       bigAtlas.baseline - miniAtlas.baseline; // 120 - 62 = 58 native px below big cat top!
     for (const [id, card] of cardViews.entries()) {
@@ -541,12 +603,51 @@ async function boot(): Promise<void> {
     }
 
     if (toast.isVisible) {
-      topPadNative = Math.max(topPadNative, 26);
-      const toastW = toast.element.offsetWidth > 0 ? Math.ceil(toast.element.offsetWidth / scale) : 110;
-      minTotalWidthNative = Math.max(minTotalWidthNative, toastW + STAGE_MARGIN_X * 2);
+      const toastH = toast.element.offsetHeight > 0 ? Math.ceil(toast.element.offsetHeight / scale) : 20;
+      const toastW = toast.element.offsetWidth > 0 ? Math.ceil(toast.element.offsetWidth / scale) : 108;
+      const anchorId = toast.anchorSessionId;
+      const anchorCard = anchorId ? cardViews.get(anchorId) : undefined;
+      if (anchorCard) {
+        const cardH = anchorCard.element.offsetHeight > 0 ? Math.ceil(anchorCard.element.offsetHeight / scale) : 76;
+        const neededAboveBigTop = Math.max(0, cardH + toastH + 22 - miniHeadOffsetFromBigTop);
+        topPadNative = Math.max(topPadNative, neededAboveBigTop);
+      } else {
+        const neededAboveBigTop = Math.max(0, toastH + 12 - miniHeadOffsetFromBigTop);
+        topPadNative = Math.max(topPadNative, neededAboveBigTop);
+      }
+      const miniIdx = anchorId ? minis.findIndex((m) => m.id === anchorId) : -1;
+      if (miniIdx >= 0) {
+        const baseX = lastLayoutXs[miniIdx] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
+        const centerNativeX = STAGE_MARGIN_X + baseX + miniAtlas.nativeSize.w / 2;
+        minTotalWidthNative = Math.max(
+          minTotalWidthNative,
+          Math.ceil(centerNativeX + toastW / 2 + 6),
+        );
+      } else {
+        minTotalWidthNative = Math.max(minTotalWidthNative, toastW + STAGE_MARGIN_X * 2);
+      }
     }
 
     return { topPadNative, minTotalWidthNative, rightPadNative };
+  };
+
+  const drawStage = (): void => {
+    const scale = settings.scale;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = false;
+
+    const bigDrawX = Math.round(STAGE_MARGIN_X * scale);
+    const bigDrawY = Math.round(stageOffsetY + STAGE_MARGIN_TOP * scale);
+    bigPlayer.draw(ctx, bigDrawX, bigDrawY, scale);
+
+    const groundY = STAGE_MARGIN_TOP + bigAtlas.baseline;
+    const miniDrawY = Math.round(stageOffsetY + (groundY - miniAtlas.baseline) * scale);
+    for (let i = 0; i < minis.length; i++) {
+      const entry = minis[i];
+      const baseX = lastLayoutXs[i] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
+      const miniDrawX = Math.round((STAGE_MARGIN_X + baseX + entry.frame.dx) * scale);
+      entry.player.draw(ctx, miniDrawX, miniDrawY, scale);
+    }
   };
 
   const syncStageDimensions = (): void => {
@@ -585,6 +686,7 @@ async function boot(): Promise<void> {
       canvas.style.height = `${pixelH}px`;
       uiRoot.style.width = `${pixelW}px`;
       uiRoot.style.height = `${pixelH}px`;
+      drawStage();
       window.pet?.setStageSize(pixelW, pixelH);
     }
   };
@@ -594,14 +696,49 @@ async function boot(): Promise<void> {
     return Math.round(Math.min(maxLeft, Math.max(margin, desiredLeft)));
   };
 
+  const applyPlacedRect = (el: HTMLElement, rect: PlacedRect): void => {
+    el.style.left = `${rect.left}px`;
+    el.style.top = `${rect.top}px`;
+    el.dataset.placement = rect.placement;
+  };
+
+  const getMiniAnchorRect = (miniIdx: number): AnchorRect => {
+    const scale = settings.scale;
+    const entry = minis[miniIdx];
+    const baseX = lastLayoutXs[miniIdx] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
+    const miniX = (STAGE_MARGIN_X + baseX + entry.frame.dx) * scale;
+    const miniY =
+      stageOffsetY +
+      (STAGE_MARGIN_TOP + bigAtlas.baseline - miniAtlas.baseline) * scale;
+    return {
+      x: miniX,
+      y: miniY,
+      width: miniAtlas.nativeSize.w * scale,
+      height: miniAtlas.nativeSize.h * scale,
+    };
+  };
+
   const positionUiElements = (): void => {
     const scale = settings.scale;
     const margin = 3 * scale;
+    const gap = 5 * scale;
+    const bounds: StageBounds = {
+      width: lastStageW,
+      height: lastStageH,
+      margin,
+    };
     const bigX = STAGE_MARGIN_X * scale;
     const bigY = stageOffsetY + STAGE_MARGIN_TOP * scale;
     const bigW = bigAtlas.nativeSize.w * scale;
+    const bigH = bigAtlas.nativeSize.h * scale;
     const bigCenterX = bigX + bigW / 2;
     const bigFeetY = stageOffsetY + (STAGE_MARGIN_TOP + bigAtlas.baseline) * scale;
+    const bigAnchor: AnchorRect = {
+      x: bigX,
+      y: bigY,
+      width: bigW,
+      height: bigH,
+    };
 
     // 1. Hover bar directly under Big Cat's feet
     if (hoverBar.visible) {
@@ -613,75 +750,96 @@ async function boot(): Promise<void> {
     // 2. "+N" overflow badge beside last Mini Cat
     if (overflowCount > 0 && minis.length > 0) {
       const lastIdx = minis.length - 1;
-      const lastBaseX = lastLayoutXs[lastIdx] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-      const lastMiniX = (STAGE_MARGIN_X + lastBaseX + minis[lastIdx].frame.dx) * scale;
-      const miniTopY =
-        stageOffsetY +
-        (STAGE_MARGIN_TOP + bigAtlas.baseline - miniAtlas.baseline) * scale;
-      const badgeX = lastMiniX + miniAtlas.nativeSize.w * scale + 3 * scale;
-      const badgeY = miniTopY + Math.round(miniAtlas.nativeSize.h * 0.48 * scale);
+      const lastAnchor = getMiniAnchorRect(lastIdx);
+      const badgeX = lastAnchor.x + lastAnchor.width + 3 * scale;
+      const badgeY = lastAnchor.y + Math.round(lastAnchor.height * 0.48);
       overflowBadge.element.style.left = `${Math.round(badgeX)}px`;
       overflowBadge.element.style.top = `${Math.round(badgeY)}px`;
     }
 
-    // 3. Input Bubble & Proposal Bubble stacked above Big Cat's head (top-anchored)
-    let bigStackBottomY = bigY - 5 * scale;
-    if (inputBubble.isOpen) {
-      const w = inputBubble.element.offsetWidth || 168 * scale;
-      const h = inputBubble.element.offsetHeight || 66 * scale;
-      const top = Math.max(margin, bigStackBottomY - h);
-      inputBubble.element.style.left = `${clampLeft(bigCenterX - w / 2, w, margin)}px`;
-      inputBubble.element.style.top = `${Math.round(top)}px`;
-      bigStackBottomY = top - 6 * scale;
+    // 3. Input Bubble & Proposal Bubble (adjacent pair or single floating panel, guaranteed non-overlapping & in-bounds)
+    if (inputBubble.isOpen && proposalBubble.isVisible) {
+      const inputSize = {
+        width: inputBubble.element.offsetWidth || 168 * scale,
+        height: inputBubble.element.offsetHeight || 66 * scale,
+      };
+      const proposalSize = {
+        width: proposalBubble.element.offsetWidth || 164 * scale,
+        height: proposalBubble.element.offsetHeight || 64 * scale,
+      };
+      const { primary, secondary } = placeStackedPair(
+        bigAnchor,
+        inputSize,
+        proposalSize,
+        bounds,
+        gap,
+      );
+      applyPlacedRect(inputBubble.element, primary);
+      applyPlacedRect(proposalBubble.element, secondary);
+    } else if (inputBubble.isOpen) {
+      const inputSize = {
+        width: inputBubble.element.offsetWidth || 168 * scale,
+        height: inputBubble.element.offsetHeight || 66 * scale,
+      };
+      applyPlacedRect(
+        inputBubble.element,
+        placeFloatingRect(bigAnchor, inputSize, bounds, gap, 'top'),
+      );
+    } else if (proposalBubble.isVisible) {
+      const proposalSize = {
+        width: proposalBubble.element.offsetWidth || 164 * scale,
+        height: proposalBubble.element.offsetHeight || 64 * scale,
+      };
+      applyPlacedRect(
+        proposalBubble.element,
+        placeFloatingRect(bigAnchor, proposalSize, bounds, gap, 'top'),
+      );
     }
 
-    if (proposalBubble.hasProposals) {
-      const w = proposalBubble.element.offsetWidth || 164 * scale;
-      const h = proposalBubble.element.offsetHeight || 64 * scale;
-      const top = Math.max(margin, bigStackBottomY - h);
-      proposalBubble.element.style.left = `${clampLeft(bigCenterX - w / 2, w, margin)}px`;
-      proposalBubble.element.style.top = `${Math.round(top)}px`;
-    }
-
-    // 4. Session Tray above Big Cat (top-anchored)
+    // 4. Session Tray above Big Cat (auto-flips/shifts if constrained)
     if (sessionTray.isOpen) {
-      const w = sessionTray.element.offsetWidth || 164 * scale;
-      const h = sessionTray.element.offsetHeight || 96 * scale;
-      const top = Math.max(margin, bigY - 5 * scale - h);
-      sessionTray.element.style.left = `${clampLeft(bigCenterX - w / 2, w, margin)}px`;
-      sessionTray.element.style.top = `${Math.round(top)}px`;
+      const traySize = {
+        width: sessionTray.element.offsetWidth || 164 * scale,
+        height: sessionTray.element.offsetHeight || 96 * scale,
+      };
+      applyPlacedRect(
+        sessionTray.element,
+        placeFloatingRect(bigAnchor, traySize, bounds, gap, 'top'),
+      );
     }
 
-    // 5. Status Cards cleanly above their Mini Cats (top-anchored)
-    const miniHeadY =
-      stageOffsetY +
-      (STAGE_MARGIN_TOP + bigAtlas.baseline - miniAtlas.baseline) * scale;
+    // 5. Active Status Card anchored cleanly above its Mini Cat
+    const placedCards = new Map<string, PlacedRect>();
     for (const [id, card] of cardViews.entries()) {
       const miniIdx = minis.findIndex((m) => m.id === id);
-      const cardW = card.element.offsetWidth || 144 * scale;
-      const cardH = card.element.offsetHeight || 76 * scale;
-      if (miniIdx >= 0) {
-        const entry = minis[miniIdx];
-        const baseX = lastLayoutXs[miniIdx] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-        const centerX =
-          (STAGE_MARGIN_X + baseX + entry.frame.dx + miniAtlas.nativeSize.w / 2) *
-          scale;
-        const top = Math.max(margin, miniHeadY - 5 * scale - cardH);
-        card.element.style.left = `${clampLeft(centerX - cardW / 2, cardW, margin)}px`;
-        card.element.style.top = `${Math.round(top)}px`;
-      } else {
-        // Overflow session selected from tray -> anchor neatly above Big Cat
-        const top = Math.max(margin, bigY - 5 * scale - cardH);
-        card.element.style.left = `${clampLeft(bigCenterX - cardW / 2, cardW, margin)}px`;
-        card.element.style.top = `${Math.round(top)}px`;
-      }
+      const cardSize = {
+        width: card.element.offsetWidth || 144 * scale,
+        height: card.element.offsetHeight || 76 * scale,
+      };
+      const anchor = miniIdx >= 0 ? getMiniAnchorRect(miniIdx) : bigAnchor;
+      const placed = placeFloatingRect(anchor, cardSize, bounds, gap, 'top');
+      placedCards.set(id, placed);
+      applyPlacedRect(card.element, placed);
     }
 
-    // 6. Pixel Toast anchored near top-right of stage so it doesn't cover Big Cat's bubbles
+    // 6. Pixel Toast anchored directly above the clicked Mini Cat's head
     if (toast.isVisible) {
-      const toastW = toast.element.offsetWidth || 100 * scale;
-      toast.element.style.left = `${clampLeft(lastStageW - toastW - margin, toastW, margin)}px`;
-      toast.element.style.top = `${Math.round(margin)}px`;
+      const toastSize = {
+        width: toast.element.offsetWidth || 100 * scale,
+        height: toast.element.offsetHeight || 18 * scale,
+      };
+      const anchorId = toast.anchorSessionId;
+      const miniIdx = anchorId ? minis.findIndex((m) => m.id === anchorId) : -1;
+      const anchor = miniIdx >= 0 ? getMiniAnchorRect(miniIdx) : bigAnchor;
+      const avoidRect = anchorId ? (placedCards.get(anchorId) ?? null) : null;
+      const placed = placeToastAboveAnchor(
+        anchor,
+        toastSize,
+        bounds,
+        4 * scale,
+        avoidRect,
+      );
+      applyPlacedRect(toast.element, placed);
     }
   };
 
@@ -928,7 +1086,9 @@ async function boot(): Promise<void> {
     } else if (allowClick && state.hit === 'big') {
       bigCat.pet(now);
     } else if (allowClick && state.hit !== 'big') {
-      // Clicking a mini cat pins/toggles its status card and marks it read.
+      // Clicking a mini cat closes competing floating panels and toggles its status card.
+      if (inputBubble.isOpen) inputBubble.close();
+      if (sessionTray.isOpen) sessionTray.close();
       pinnedCardId = pinnedCardId === state.hit ? null : state.hit;
       window.pet?.markRead(state.hit);
       syncStatusCards(now);
@@ -1036,7 +1196,7 @@ async function boot(): Promise<void> {
       syncStatusCards(now);
       syncStageDimensions();
       positionUiElements();
-    } else if (anyMiniMoved && cardViews.size > 0) {
+    } else if (anyMiniMoved && (cardViews.size > 0 || toast.isVisible)) {
       positionUiElements();
     }
 
@@ -1054,22 +1214,7 @@ async function boot(): Promise<void> {
     }
 
     // Draw stage
-    const scale = settings.scale;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.imageSmoothingEnabled = false;
-
-    const bigDrawX = Math.round(STAGE_MARGIN_X * scale);
-    const bigDrawY = Math.round(stageOffsetY + STAGE_MARGIN_TOP * scale);
-    bigPlayer.draw(ctx, bigDrawX, bigDrawY, scale);
-
-    const groundY = STAGE_MARGIN_TOP + bigAtlas.baseline;
-    const miniDrawY = Math.round(stageOffsetY + (groundY - miniAtlas.baseline) * scale);
-    for (let i = 0; i < minis.length; i++) {
-      const entry = minis[i];
-      const baseX = lastLayoutXs[i] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-      const miniDrawX = Math.round((STAGE_MARGIN_X + baseX + entry.frame.dx) * scale);
-      entry.player.draw(ctx, miniDrawX, miniDrawY, scale);
-    }
+    drawStage();
 
     requestAnimationFrame(renderLoop);
   };

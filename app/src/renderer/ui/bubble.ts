@@ -56,6 +56,7 @@ export class ProposalBubble {
   private readonly listEl: HTMLDivElement;
   private proposals: Proposal[] = [];
   private sessions: SessionView[] = [];
+  private displayAllowed = true;
 
   constructor(callbacks: ProposalBubbleCallbacks) {
     this.callbacks = callbacks;
@@ -95,6 +96,16 @@ export class ProposalBubble {
     return this.proposals.length > 0;
   }
 
+  get isVisible(): boolean {
+    return this.displayAllowed && this.proposals.length > 0;
+  }
+
+  setDisplayAllowed(allowed: boolean): void {
+    if (this.displayAllowed === allowed) return;
+    this.displayAllowed = allowed;
+    this.element.hidden = !this.isVisible;
+  }
+
   setSessions(sessions: SessionView[]): void {
     this.sessions = sessions;
     if (this.proposals.length > 0) {
@@ -104,7 +115,7 @@ export class ProposalBubble {
 
   setProposals(proposals: Proposal[]): void {
     this.proposals = proposals.filter((p) => p.state === 'pending');
-    this.element.hidden = this.proposals.length === 0;
+    this.element.hidden = !this.isVisible;
     this.render();
     this.callbacks.onLayoutChange();
   }
@@ -145,14 +156,23 @@ export class ProposalBubble {
   }
 }
 
+export interface ToastShowOptions {
+  durationMs?: number;
+  anchorSessionId?: string | null;
+}
+
+export const DEFAULT_TOAST_DURATION_MS = 1500;
+
 /**
- * Compact pixel toast bubble (e.g. "已复制对话 ID" after clicking 去看看 on external-cli).
+ * Compact pixel toast bubble anchored above the clicked Mini Cat
+ * (e.g. "已复制对话 ID" after clicking 去看看 on external-cli, auto-hides after 1.5s).
  */
 export class PixelToast {
   readonly element: HTMLDivElement;
 
   private readonly textEl: HTMLSpanElement;
   private timer: number | null = null;
+  private _anchorSessionId: string | null = null;
   private readonly onLayoutChange: () => void;
 
   constructor(onLayoutChange: () => void) {
@@ -166,18 +186,33 @@ export class PixelToast {
     this.textEl = document.createElement('span');
     this.textEl.className = 'px-toast-text';
 
-    this.element.append(icon, this.textEl);
+    const tail = document.createElement('div');
+    tail.className = 'px-toast-tail';
+
+    this.element.append(icon, this.textEl, tail);
   }
 
   get isVisible(): boolean {
     return !this.element.hidden;
   }
 
-  show(message: string, durationMs = 2000): void {
+  get anchorSessionId(): string | null {
+    return this._anchorSessionId;
+  }
+
+  show(message: string, durationOrOpts?: number | ToastShowOptions): void {
     if (this.timer !== null) {
       window.clearTimeout(this.timer);
       this.timer = null;
     }
+
+    const opts: ToastShowOptions =
+      typeof durationOrOpts === 'number'
+        ? { durationMs: durationOrOpts }
+        : (durationOrOpts ?? {});
+    const durationMs = opts.durationMs ?? DEFAULT_TOAST_DURATION_MS;
+    this._anchorSessionId = opts.anchorSessionId ?? null;
+
     this.textEl.textContent = message;
     this.element.hidden = false;
     this.onLayoutChange();
@@ -192,6 +227,7 @@ export class PixelToast {
       window.clearTimeout(this.timer);
       this.timer = null;
     }
+    this._anchorSessionId = null;
     if (!this.element.hidden) {
       this.element.hidden = true;
       this.onLayoutChange();

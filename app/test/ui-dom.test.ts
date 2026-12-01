@@ -256,10 +256,22 @@ describe('ProposalBubble, SessionTray, HoverBar, OverflowBadge, PixelToast', () 
     expect(onBadge).toHaveBeenCalledTimes(1);
 
     const toast = new PixelToast(vi.fn());
-    toast.show('已复制对话 ID', 5000);
-    expect(toast.isVisible).toBe(true);
-    expect(toast.element.textContent).toContain('已复制对话 ID');
-    toast.hide();
-    expect(toast.isVisible).toBe(false);
+    vi.useFakeTimers();
+    try {
+      toast.show('已复制对话 ID', { anchorSessionId: 'mini-3' });
+      expect(toast.isVisible).toBe(true);
+      expect(toast.anchorSessionId).toBe('mini-3');
+      expect(toast.element.textContent).toContain('已复制对话 ID');
+      expect(toast.element.querySelector('.px-toast-tail')).not.toBeNull();
+
+      vi.advanceTimersByTime(1499);
+      expect(toast.isVisible).toBe(true);
+
+      vi.advanceTimersByTime(1);
+      expect(toast.isVisible).toBe(false);
+      expect(toast.anchorSessionId).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

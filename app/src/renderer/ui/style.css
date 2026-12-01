@@ -55,6 +55,10 @@
   font-smooth: never;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 #ui-root {
   position: fixed;
   inset: 0;
@@ -132,6 +136,21 @@
     calc(-1 * var(--px)) 0 0 0 var(--px-outline),
     var(--px) 0 0 0 var(--px-outline),
     0 var(--px) 0 0 var(--px-outline);
+}
+
+.px-window[data-placement='bottom'] .px-bubble-tail {
+  bottom: auto;
+  top: calc(-2 * var(--px));
+  background: var(--px-titlebar);
+  box-shadow:
+    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
+    var(--px) 0 0 0 var(--px-outline),
+    0 calc(-1 * var(--px)) 0 0 var(--px-outline);
+}
+
+.px-window[data-placement='left'] .px-bubble-tail,
+.px-window[data-placement='right'] .px-bubble-tail {
+  display: none;
 }
 
 /* ==========================================================================
@@ -888,6 +907,35 @@
     calc(-1 * var(--px)) 0 0 0 #6f66f0,
     var(--px) 0 0 0 #6f66f0,
     var(--px) calc(2 * var(--px)) 0 0 rgba(42, 34, 56, 0.55);
+}
+
+.px-toast-tail {
+  position: absolute;
+  left: 50%;
+  bottom: calc(-2 * var(--px));
+  width: calc(4 * var(--px));
+  height: calc(2 * var(--px));
+  transform: translateX(-50%);
+  background: var(--px-outline);
+  pointer-events: none;
+  box-shadow:
+    calc(-1 * var(--px)) 0 0 0 #6f66f0,
+    var(--px) 0 0 0 #6f66f0,
+    0 var(--px) 0 0 #6f66f0;
+}
+
+.px-toast[data-placement='bottom'] .px-toast-tail {
+  bottom: auto;
+  top: calc(-2 * var(--px));
+  box-shadow:
+    calc(-1 * var(--px)) 0 0 0 #6f66f0,
+    var(--px) 0 0 0 #6f66f0,
+    0 calc(-1 * var(--px)) 0 0 #6f66f0;
+}
+
+.px-toast[data-placement='left'] .px-toast-tail,
+.px-toast[data-placement='right'] .px-toast-tail {
+  display: none;
 }
 
 /* ==========================================================================
