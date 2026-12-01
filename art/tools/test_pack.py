@@ -233,7 +233,9 @@ class TestPack(unittest.TestCase):
                 source_dir=src,
                 out_dir=out,
                 fallbacks_path=pack.DEFAULT_FALLBACKS_PATH,
+                zones_path=None,
                 preview_path=preview,
+                zones_preview_path=None,
                 preview_scale=2,
             )
 
@@ -248,6 +250,153 @@ class TestPack(unittest.TestCase):
             with Image.open(preview) as pimg:
                 self.assertGreater(pimg.width, 0)
                 self.assertGreater(pimg.height, 0)
+
+    def test_tagged_variants_and_timing_json_overrides(self) -> None:
+        """pack_all recognizes <anim>@<tag>-<n>.png, skips missing tagged variants, and applies timing.json."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "source"
+            big_dir = src / "big"
+            mini_dir = src / "mini"
+            out = tmp_path / "neon"
+            big_dir.mkdir(parents=True)
+            mini_dir.mkdir(parents=True)
+
+            # Base frames
+            make_rect_sprite((20, 24), (5, 4, 15, 24)).save(big_dir / "idle-0.png")
+            make_rect_sprite((20, 24), (5, 5, 15, 24)).save(big_dir / "idle-1.png")
+            make_rect_sprite((20, 24), (5, 4, 15, 24)).save(big_dir / "cheer-0.png")
+            make_rect_sprite((20, 24), (5, 4, 15, 24)).save(big_dir / "shocked-0.png")
+            make_rect_sprite((20, 24), (5, 4, 15, 24)).save(big_dir / "sulk-0.png")
+            make_rect_sprite((20, 24), (5, 4, 15, 24)).save(big_dir / "wave_oh-0.png")
+            make_rect_sprite((20, 24), (5, 4, 15, 24)).save(big_dir / "cry-0.png")
+            make_rect_sprite((20, 22), (5, 3, 15, 19)).save(big_dir / "dragged-0.png")
+
+            # Tagged variants (zone + numeric hiss)
+            make_rect_sprite((20, 24), (5, 4, 15, 24), (255, 180, 220, 255)).save(big_dir / "pet_enjoy@head-0.png")
+            make_rect_sprite((20, 24), (5, 5, 15, 24), (255, 180, 220, 255)).save(big_dir / "pet_enjoy@head-1.png")
+            make_rect_sprite((20, 24), (5, 4, 15, 24), (255, 80, 100, 255)).save(big_dir / "hiss@1-0.png")
+            make_rect_sprite((20, 24), (4, 3, 16, 24), (255, 80, 100, 255)).save(big_dir / "hiss@1-1.png")
+            make_rect_sprite((20, 24), (5, 4, 15, 24), (255, 80, 100, 255)).save(big_dir / "hiss@1-2.png")
+            make_rect_sprite((20, 24), (5, 4, 15, 24), (255, 100, 60, 255)).save(big_dir / "hiss@2-0.png")
+            make_rect_sprite((20, 24), (5, 4, 15, 24), (255, 100, 60, 255)).save(big_dir / "hiss@2-1.png")
+
+            # Mini minimal base frames
+            make_rect_sprite((10, 14), (2, 2, 8, 13)).save(mini_dir / "idle-0.png")
+            make_rect_sprite((10, 14), (2, 2, 8, 13)).save(mini_dir / "work-0.png")
+            make_rect_sprite((10, 14), (2, 2, 8, 13)).save(mini_dir / "shocked-0.png")
+
+            # Optional timing.json overriding per-frame durations
+            (big_dir / "timing.json").write_text(
+                json.dumps(
+                    {
+                        "hiss@1": [150, 220, 380],
+                        "pet_enjoy@head": [280, 320],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            pack.pack_all(
+                source_dir=src,
+                out_dir=out,
+                fallbacks_path=pack.DEFAULT_FALLBACKS_PATH,
+                zones_path=None,
+                preview_path=None,
+                zones_preview_path=None,
+            )
+
+            big = json.loads((out / "big.json").read_text(encoding="utf-8"))
+            # Present tagged variants are packed with timing.json overrides & inherited loop/next
+            self.assertEqual(big["anims"]["pet_enjoy@head"]["frames"], ["pet_enjoy@head_0", "pet_enjoy@head_1"])
+            self.assertEqual(big["anims"]["pet_enjoy@head"]["ms"], [280, 320])
+            self.assertTrue(big["anims"]["pet_enjoy@head"]["loop"])
+
+            self.assertEqual(big["anims"]["hiss@1"]["frames"], ["hiss@1_0", "hiss@1_1", "hiss@1_2"])
+            self.assertEqual(big["anims"]["hiss@1"]["ms"], [150, 220, 380])
+            self.assertFalse(big["anims"]["hiss@1"]["loop"])
+            self.assertEqual(big["anims"]["hiss@1"]["next"], "sulk")
+
+            self.assertEqual(big["anims"]["hiss@2"]["frames"], ["hiss@2_0", "hiss@2_1"])
+            self.assertEqual(big["anims"]["hiss@2"]["ms"], 180)  # default inherited from hiss
+
+            # Missing tagged variants are NOT synthesized via fallbacks
+            self.assertNotIn("pet_enjoy@face", big["anims"])
+            self.assertNotIn("pet_enjoy@smug", big["anims"])
+            # Base untagged pet_enjoy still falls back to cheer
+            self.assertEqual(big["anims"]["pet_enjoy"]["frames"], ["cheer_0"])
+
+    def test_pet_zones_coordinate_offset_and_review_preview(self) -> None:
+        """petZones from pet-zones.json are shifted by idle's offset into atlas nativeSize."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "source"
+            big_dir = src / "big"
+            mini_dir = src / "mini"
+            out = tmp_path / "neon"
+            zones_file = tmp_path / "pet-zones.json"
+            zones_preview = tmp_path / "review-zones.png"
+            big_dir.mkdir(parents=True)
+            mini_dir.mkdir(parents=True)
+
+            # idle: 20x20, body at x=[6,14) (cx=9.5), y=[4,20) (bottom=19)
+            make_rect_sprite((20, 20), (6, 4, 14, 20)).save(big_dir / "idle-0.png")
+            # wave_oh extends 4px higher AND 5px wider to the left of idle's left edge -> forces shift_x > 0 & shift_y > 0!
+            # wave_oh: 30x26, centered around x=15 (so aligned to idle cx=9.5, dx=-5..-6), rect x=[2,28), y=[0,26)
+            make_rect_sprite((30, 26), (2, 0, 28, 26), (200, 120, 240, 255)).save(big_dir / "wave_oh-0.png")
+            make_rect_sprite((20, 20), (6, 4, 14, 20)).save(big_dir / "cheer-0.png")
+            make_rect_sprite((20, 20), (6, 4, 14, 20)).save(big_dir / "shocked-0.png")
+            make_rect_sprite((20, 20), (6, 4, 14, 20)).save(big_dir / "sulk-0.png")
+            make_rect_sprite((20, 20), (6, 4, 14, 20)).save(big_dir / "cry-0.png")
+            make_rect_sprite((20, 20), (6, 4, 14, 18)).save(big_dir / "dragged-0.png")
+
+            make_rect_sprite((10, 14), (2, 2, 8, 13)).save(mini_dir / "idle-0.png")
+            make_rect_sprite((10, 14), (2, 2, 8, 13)).save(mini_dir / "work-0.png")
+            make_rect_sprite((10, 14), (2, 2, 8, 13)).save(mini_dir / "shocked-0.png")
+
+            # Define head zone on idle-0.png covering top of idle rect (x=6, y=4, w=8, h=6)
+            zones_file.write_text(
+                json.dumps(
+                    {
+                        "big": [
+                            {"zone": "head", "x": 6, "y": 4, "w": 8, "h": 6},
+                            {"zone": "tail", "x": 12, "y": 14, "w": 4, "h": 4},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            pack.pack_all(
+                source_dir=src,
+                out_dir=out,
+                fallbacks_path=pack.DEFAULT_FALLBACKS_PATH,
+                zones_path=zones_file,
+                preview_path=None,
+                zones_preview_path=zones_preview,
+                preview_scale=2,
+            )
+
+            big = json.loads((out / "big.json").read_text(encoding="utf-8"))
+            idle_f = big["frames"]["idle_0"]
+            # idle_0's bbox in idle-0.png started at (6, 4), so idle_0.ox == 6 + idle_shift_x, idle_0.oy == 4 + idle_shift_y
+            self.assertIn("petZones", big)
+            head_z = big["petZones"][0]
+            tail_z = big["petZones"][1]
+            # Head zone must align exactly with idle_0's placed top-left (ox, oy)!
+            self.assertEqual(head_z["zone"], "head")
+            self.assertEqual(head_z["x"], idle_f["ox"])
+            self.assertEqual(head_z["y"], idle_f["oy"])
+            self.assertEqual(head_z["w"], 8)
+            self.assertEqual(head_z["h"], 6)
+            # Tail zone shifted by identical offset (+6, +10 from head top-left)
+            self.assertEqual(tail_z["x"], idle_f["ox"] + 6)
+            self.assertEqual(tail_z["y"], idle_f["oy"] + 10)
+
+            self.assertTrue(zones_preview.is_file())
+            with Image.open(zones_preview) as zimg:
+                self.assertGreater(zimg.width, 0)
+                self.assertGreater(zimg.height, 0)
 
 
 if __name__ == "__main__":

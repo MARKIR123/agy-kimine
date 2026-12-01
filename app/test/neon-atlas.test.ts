@@ -181,6 +181,19 @@ function validateNeonAtlas(
   expect(hasOpaque).toBe(true);
   expect(hasTransparent).toBe(true);
 
+  if (atlas.petZones) {
+    const validZones = new Set(['head', 'face', 'body', 'tail']);
+    for (const rect of atlas.petZones) {
+      expect(validZones.has(rect.zone), `invalid petZone ${rect.zone}`).toBe(true);
+      expect(rect.x).toBeGreaterThanOrEqual(0);
+      expect(rect.y).toBeGreaterThanOrEqual(0);
+      expect(rect.w).toBeGreaterThan(0);
+      expect(rect.h).toBeGreaterThan(0);
+      expect(rect.x + rect.w).toBeLessThanOrEqual(atlas.nativeSize.w);
+      expect(rect.y + rect.h).toBeLessThanOrEqual(atlas.nativeSize.h);
+    }
+  }
+
   // Verify SpritePlayer can play every required animation without error
   const imgData = {
     data: new Uint8ClampedArray(png.rgba),

@@ -16,6 +16,7 @@ import type {
 import { isDrag } from '../main/window-geometry.js';
 import { SpritePlayer } from './sprites/atlas.js';
 import { resolveSpritePack } from './sprites/loader.js';
+import { hitPetZone, resolveAnim } from './sprites/variants.js';
 import { BigCatBrain } from './stage/bigcat.js';
 import { layoutMinis } from './stage/layout.js';
 import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
@@ -114,7 +115,7 @@ async function boot(): Promise<void> {
   const miniImageData = extractImageData(miniImg);
 
   const bigPlayer = new SpritePlayer(bigAtlas, bigImg, bigImageData);
-  const bigCat = new BigCatBrain({ now: performance.now() });
+  const bigCat = new BigCatBrain({ now: performance.now(), atlas: bigAtlas });
 
   const minis: MiniEntry[] = [];
   let allSessions: SessionView[] = [];
@@ -1087,7 +1088,17 @@ async function boot(): Promise<void> {
       bigCat.setDragged(false, now);
       window.pet?.dragEnd();
     } else if (allowClick && state.hit === 'big') {
-      bigCat.pet(now);
+      const scale = settings.scale;
+      const bigNativeX = e.clientX / scale - STAGE_MARGIN_X;
+      const bigNativeY = (e.clientY - stageOffsetY) / scale - STAGE_MARGIN_TOP;
+      const zone = hitPetZone(bigAtlas.petZones, bigNativeX, bigNativeY);
+      bigCat.pet(now, zone);
+      canvas.dataset.lastPetZone = zone;
+      console.debug('[pet]', zone, {
+        x: Math.round(bigNativeX),
+        y: Math.round(bigNativeY),
+        patience: Number(bigCat.patience.toFixed(2)),
+      });
     } else if (allowClick && state.hit !== 'big') {
       // Clicking a mini cat closes competing floating panels and toggles its status card.
       if (inputBubble.isOpen) inputBubble.close();
@@ -1210,8 +1221,10 @@ async function boot(): Promise<void> {
     }
 
     // Advance big cat
-    const bigAnim = bigCat.update(now);
+    const rawBigAnim = bigCat.update(now);
+    const bigAnim = resolveAnim(bigAtlas, rawBigAnim);
     bigPlayer.play(bigAnim);
+    canvas.dataset.bigAnim = bigAnim;
     if (!reduced) {
       bigPlayer.update(now);
     }

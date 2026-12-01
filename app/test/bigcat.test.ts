@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BIG_CAT_ANIMS } from '../src/renderer/sprites/atlas.js';
+import { BIG_CAT_ANIMS, type AtlasJson } from '../src/renderer/sprites/atlas.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 
 const validBigAnims = new Set<string>(BIG_CAT_ANIMS);
@@ -275,6 +275,174 @@ describe('BigCatBrain', () => {
 
       brain.setDragged(false, 200);
       expect(brain.update(200)).toBe('wave_oh');
+    });
+  });
+
+  describe('zoned petting, head smug easter egg, and multi-variant hiss', () => {
+    function makeVariantAtlas(includeZoneAndHissVariants: boolean): AtlasJson {
+      const anims: AtlasJson['anims'] = {
+        idle: { frames: ['f0', 'f1'], ms: 650, loop: true },
+        doze: { frames: ['f0', 'f1'], ms: 900, loop: true },
+        pet_enjoy: { frames: ['f0', 'f1'], ms: 320, loop: true },
+        pet_annoyed: { frames: ['f0', 'f1'], ms: 220, loop: true },
+        hiss: { frames: ['f0', 'f1'], ms: 180, loop: false, next: 'sulk' },
+        sulk: { frames: ['f0', 'f1'], ms: 500, loop: true },
+        wave_oh: { frames: ['f0', 'f1'], ms: 200, loop: true },
+        cheer: { frames: ['f0', 'f1'], ms: 220, loop: true },
+        shocked: { frames: ['f0', 'f1'], ms: 120, loop: true },
+        cry: { frames: ['f0', 'f1'], ms: 220, loop: true },
+        listen: { frames: ['f0', 'f1'], ms: 650, loop: true },
+        think: { frames: ['f0', 'f1'], ms: 500, loop: true },
+        dragged: { frames: ['f0', 'f1'], ms: 140, loop: true },
+      };
+      if (includeZoneAndHissVariants) {
+        anims['pet_enjoy@head'] = { frames: ['f0', 'f1'], ms: 300, loop: true };
+        anims['pet_enjoy@face'] = { frames: ['f0', 'f1'], ms: 300, loop: true };
+        anims['pet_enjoy@body'] = { frames: ['f0', 'f1'], ms: 300, loop: true };
+        anims['pet_enjoy@smug'] = { frames: ['f0', 'f1'], ms: 350, loop: true };
+        anims['hiss@1'] = { frames: ['f0', 'f1', 'f2'], ms: [150, 200, 350], loop: false, next: 'sulk' }; // 700ms
+        anims['hiss@2'] = { frames: ['f0', 'f1', 'f2', 'f3'], ms: [250, 250, 300, 400], loop: false, next: 'sulk' }; // 1200ms
+      }
+      return {
+        image: 'big.png',
+        nativeSize: { w: 89, h: 130 },
+        baseline: 129,
+        frames: {
+          f0: { x: 0, y: 0, w: 10, h: 10 },
+          f1: { x: 10, y: 0, w: 10, h: 10 },
+          f2: { x: 20, y: 0, w: 10, h: 10 },
+          f3: { x: 30, y: 0, w: 10, h: 10 },
+        },
+        anims,
+      };
+    }
+
+    it('applies per-zone patience cost multipliers (head 0.5, face 0.75, body 1, tail 2)', () => {
+      const atlas = makeVariantAtlas(true);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      brain.pet(0, 'head');
+      expect(brain.patience).toBeCloseTo(6.5);
+      expect(brain.update(0)).toBe('pet_enjoy@head');
+
+      brain.pet(100, 'face');
+      expect(brain.patience).toBeCloseTo(5.75);
+      expect(brain.update(100)).toBe('pet_enjoy@face');
+
+      brain.pet(200, 'body');
+      expect(brain.patience).toBeCloseTo(4.75);
+      expect(brain.update(200)).toBe('pet_enjoy@body');
+
+      brain.pet(300, 'tail');
+      expect(brain.patience).toBeCloseTo(2.75);
+      expect(brain.update(300)).toBe('pet_annoyed');
+    });
+
+    it('immediately enters pet_annoyed when petting tail even with high patience', () => {
+      const atlas = makeVariantAtlas(true);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      // Full patience 7 -> tail deducts 2 -> 5 (> annoyedThreshold 3), yet still annoyed
+      brain.pet(0, 'tail');
+      expect(brain.patience).toBeCloseTo(5);
+      expect(brain.update(0)).toBe('pet_annoyed');
+    });
+
+    it('triggers pet_enjoy@smug after N consecutive head pets above annoyedThreshold and resets on interruption', () => {
+      const atlas = makeVariantAtlas(true);
+      const brain = new BigCatBrain({ now: 0, atlas, headSmugStreak: 5, random: () => 0.99 });
+
+      // 3 head pets, then interrupted by face -> streak resets
+      brain.pet(0, 'head');
+      expect(brain.update(0)).toBe('pet_enjoy@head');
+      brain.pet(200, 'head');
+      brain.pet(400, 'head');
+      brain.pet(600, 'face');
+      expect(brain.update(600)).toBe('pet_enjoy@face');
+
+      // Wait for full patience recovery, then 5 slow head pets -> 5th triggers smug once
+      let t = 15_000;
+      for (let i = 1; i <= 4; i++) {
+        brain.pet(t, 'head');
+        expect(brain.update(t)).toBe('pet_enjoy@head');
+        t += 2000; // let pet_enjoy return to idle between slow head pets
+      }
+      brain.pet(t, 'head');
+      expect(brain.update(t)).toBe('pet_enjoy@smug');
+
+      // Next head pet returns to regular pet_enjoy@head (streak reset after firing once)
+      t += 2000;
+      brain.pet(t, 'head');
+      expect(brain.update(t)).toBe('pet_enjoy@head');
+
+      // Dropping into annoyed (via tail) resets streak as well
+      t += 200;
+      brain.pet(t, 'tail');
+      expect(brain.update(t)).toBe('pet_annoyed');
+      t += 10_000;
+      for (let i = 1; i <= 4; i++) {
+        brain.pet(t, 'head');
+        expect(brain.update(t)).toBe('pet_enjoy@head');
+        t += 300;
+      }
+      brain.pet(t, 'head');
+      expect(brain.update(t)).toBe('pet_enjoy@smug');
+    });
+
+    it('picks non-repeating hiss variants and transitions to sulk after the chosen variant finishes', () => {
+      const atlas = makeVariantAtlas(true);
+      // Variants in atlas: ['hiss' (360ms), 'hiss@1' (700ms), 'hiss@2' (1200ms)]
+      const rolls = [0.5, 0.99, 0.0];
+      let rollIdx = 0;
+      const brain = new BigCatBrain({
+        now: 0,
+        atlas,
+        patienceMax: 2,
+        recoverDelayMs: 500,
+        recoverPerSec: 10,
+        random: () => rolls[rollIdx++] ?? 0,
+      });
+
+      // First hiss: pool=['hiss','hiss@1','hiss@2'], roll 0.5 -> 'hiss@1' (700ms)
+      brain.pet(0, 'tail'); // 2 - 2 = 0 -> hiss
+      expect(brain.update(0)).toBe('hiss@1');
+      expect(brain.update(699)).toBe('hiss@1');
+      expect(brain.update(700)).toBe('sulk');
+      expect(brain.update(3699)).toBe('sulk');
+      expect(brain.update(3700)).toBe('idle');
+
+      // Second hiss: last='hiss@1', pool=['hiss','hiss@2'], roll 0.99 -> 'hiss@2' (1200ms)
+      brain.pet(10_000, 'tail');
+      expect(brain.update(10_000)).toBe('hiss@2');
+      expect(brain.update(11_199)).toBe('hiss@2');
+      expect(brain.update(11_200)).toBe('sulk');
+      expect(brain.update(14_200)).toBe('idle');
+
+      // Third hiss: last='hiss@2', pool=['hiss','hiss@1'], roll 0.0 -> 'hiss' (360ms)
+      brain.pet(20_000, 'tail');
+      expect(brain.update(20_000)).toBe('hiss');
+      expect(brain.update(20_359)).toBe('hiss');
+      expect(brain.update(20_360)).toBe('sulk');
+    });
+
+    it('falls back gracefully to base anims when atlas lacks tagged variants', () => {
+      const atlas = makeVariantAtlas(false);
+      const brain = new BigCatBrain({ now: 0, atlas, headSmugStreak: 2, random: () => 0.5 });
+
+      brain.pet(0, 'head');
+      expect(brain.update(0)).toBe('pet_enjoy');
+      brain.pet(200, 'head');
+      expect(brain.update(200)).toBe('pet_enjoy'); // smug falls back to pet_enjoy
+      brain.pet(400, 'face');
+      expect(brain.update(400)).toBe('pet_enjoy');
+
+      // Drain patience to trigger hiss -> falls back to base 'hiss' (360ms)
+      brain.pet(500, 'tail');
+      brain.pet(600, 'tail');
+      brain.pet(700, 'tail');
+      expect(brain.update(700)).toBe('hiss');
+      expect(brain.update(1059)).toBe('hiss');
+      expect(brain.update(1060)).toBe('sulk');
     });
   });
 });

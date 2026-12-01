@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""Pack restored neon-cat sprite frames into AtlasJson sprite sheets and preview.
+"""Pack restored neon-cat sprite frames into AtlasJson sprite sheets and previews.
 
-Reads per-frame PNGs (<anim>-<n>.png) from a read-only source directory
-(default: G:/hz/codes/agy-mascot/art/source), aligns animations consistently,
-reduces per-frame palettes over max_colors (default 48) in output only,
-applies fallback mappings for not-yet-drawn poses (automatically overridden
-whenever real frames appear), writes AtlasJson + PNG sheets to the output
-directory, and optionally renders an 8x dark+light alignment preview sheet.
+Reads per-frame PNGs (<anim>-<n>.png and <anim>@<tag>-<n>.png) from a read-only
+source directory (default: G:/hz/codes/agy-mascot/art/source), aligns animations
+consistently, reduces per-frame palettes over max_colors (default 48) in output
+only, applies fallback mappings for not-yet-drawn base poses (automatically
+overridden whenever real frames appear; tagged variants are only emitted when
+real frames exist), applies optional timing.json per-frame durations, maps
+art/tools/pet-zones.json into big.json's petZones, writes AtlasJson + PNG sheets
+to the output directory, and optionally renders review-a6.png & review-zones.png.
 
 Usage:
     python art/tools/pack.py
     python art/tools/pack.py --source G:/hz/codes/agy-mascot/art/source \
         --out app/src/renderer/sprites/neon \
-        --preview art/source/review-a6.png
+        --preview art/source/review-a6.png \
+        --zones-preview art/source/review-zones.png
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -32,9 +35,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SOURCE_DIR = Path("G:/hz/codes/agy-mascot/art/source")
 DEFAULT_OUT_DIR = REPO_ROOT / "app" / "src" / "renderer" / "sprites" / "neon"
 DEFAULT_FALLBACKS_PATH = Path(__file__).resolve().with_name("pack-fallbacks.json")
+DEFAULT_ZONES_PATH = Path(__file__).resolve().with_name("pet-zones.json")
 DEFAULT_PREVIEW_PATH = REPO_ROOT / "art" / "source" / "review-a6.png"
+DEFAULT_ZONES_PREVIEW_PATH = REPO_ROOT / "art" / "source" / "review-zones.png"
 
-FRAME_FILENAME_RE = re.compile(r"^([a-z_]+)-(\d+)\.png$")
+# Matches both untagged (<anim>-<n>.png) and tagged (<anim>@<tag>-<n>.png)
+FRAME_FILENAME_RE = re.compile(r"^([a-z_]+(?:@[a-z0-9_]+)?)-(\d+)\.png$")
 
 BIG_CAT_ANIMS: Tuple[str, ...] = (
     "idle",
@@ -67,6 +73,8 @@ ROLE_ANIMS: Dict[str, Tuple[str, ...]] = {
     "big": BIG_CAT_ANIMS,
     "mini": MINI_CAT_ANIMS,
 }
+
+VALID_PET_ZONES = frozenset({"head", "face", "body", "tail"})
 
 # Poses that hover off the ground and preserve their original canvas lift height
 FLOATING_ANIMS = frozenset({"dragged"})
@@ -126,6 +134,22 @@ class PlacedFrame:
     h: int
 
 
+def split_anim_key(anim_key: str) -> Tuple[str, Optional[str]]:
+    if "@" in anim_key:
+        base, tag = anim_key.split("@", 1)
+        return base, tag
+    return anim_key, None
+
+
+def _variant_sort_key(anim_key: str) -> Tuple[int, Union[int, str], str]:
+    _base, tag = split_anim_key(anim_key)
+    if tag is None:
+        return (0, 0, "")
+    if tag.isdigit():
+        return (1, int(tag), tag)
+    return (2, tag, tag)
+
+
 def load_fallbacks(path: Path) -> Dict[str, Dict[str, str]]:
     if not path.exists():
         return {"big": {}, "mini": {}}
@@ -138,8 +162,86 @@ def load_fallbacks(path: Path) -> Dict[str, Dict[str, str]]:
     return out
 
 
+def load_pet_zones(path: Optional[Path]) -> Dict[str, List[Dict[str, Any]]]:
+    out: Dict[str, List[Dict[str, Any]]] = {"big": [], "mini": []}
+    if path is None or not path.exists():
+        return out
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(raw, list):
+        out["big"] = _normalize_zone_list(raw)
+        return out
+    if isinstance(raw, dict):
+        for role in ("big", "mini"):
+            entries = raw.get(role)
+            if isinstance(entries, list):
+                out[role] = _normalize_zone_list(entries)
+    return out
+
+
+def _normalize_zone_list(entries: Sequence[Any]) -> List[Dict[str, Any]]:
+    result: List[Dict[str, Any]] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        zone = str(item.get("zone", ""))
+        if zone not in VALID_PET_ZONES:
+            raise ValueError(f"Invalid pet zone name: {zone!r}")
+        x = int(item["x"])
+        y = int(item["y"])
+        w = int(item["w"])
+        h = int(item["h"])
+        if w <= 0 or h <= 0:
+            raise ValueError(f"Pet zone {zone!r} must have positive w/h, got {w}x{h}")
+        result.append({"zone": zone, "x": x, "y": y, "w": w, "h": h})
+    return result
+
+
+def _parse_timing_value(val: Any, key: str) -> Union[int, List[int]]:
+    if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+        return val
+    if isinstance(val, list) and len(val) > 0 and all(
+        isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in val
+    ):
+        return list(val)
+    raise ValueError(f"Invalid timing value for {key!r}: {val!r}")
+
+
+def load_timing_overrides(
+    source_dir: Path, role: str
+) -> Dict[str, Union[int, List[int]]]:
+    """Load optional timing.json from <source>/timing.json and <source>/<role>/timing.json.
+
+    Supports both flat `{ "<anim or anim@tag>": [ms, ...] }` and role-keyed
+    `{ "big": { ... }, "mini": { ... } }` formats. Role-specific timing.json
+    takes precedence over root timing.json.
+    """
+    overrides: Dict[str, Union[int, List[int]]] = {}
+
+    root_timing = source_dir / "timing.json"
+    if root_timing.is_file():
+        raw = json.loads(root_timing.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                if k in ("big", "mini") and isinstance(v, dict):
+                    continue
+                overrides[str(k)] = _parse_timing_value(v, str(k))
+            role_block = raw.get(role)
+            if isinstance(role_block, dict):
+                for k, v in role_block.items():
+                    overrides[str(k)] = _parse_timing_value(v, str(k))
+
+    role_timing = source_dir / role / "timing.json"
+    if role_timing.is_file():
+        raw = json.loads(role_timing.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                overrides[str(k)] = _parse_timing_value(v, str(k))
+
+    return overrides
+
+
 def discover_role_frames(role_dir: Path) -> Dict[str, List[Tuple[int, Path]]]:
-    """Scan role_dir for files strictly matching <anim>-<n>.png (non-recursive)."""
+    """Scan role_dir for files strictly matching <anim>-<n>.png or <anim>@<tag>-<n>.png."""
     discovered: Dict[str, List[Tuple[int, Path]]] = {}
     if not role_dir.is_dir():
         return discovered
@@ -187,10 +289,8 @@ def reduce_frame_colors(
     active = dict(counts)
 
     while len(active) > max_colors:
-        # Pick rarest color (deterministic tie-break by RGB)
         rarest = min(active.keys(), key=lambda c: (active[c], c))
         rarest_count = active.pop(rarest)
-        # Find nearest remaining color by squared RGB distance (tie-break: higher count, then RGB)
         r0, g0, b0 = rarest
         nearest = min(
             active.keys(),
@@ -274,7 +374,6 @@ def shelf_pack(
     total_area = sum((im.width + padding) * (im.height + padding) for _, im in items)
     max_w = max(im.width for _, im in items)
     target_w = max(max_w + padding * 2, int(math.ceil(math.sqrt(total_area * 1.15))))
-    # Snap target width up to a clean multiple of 16
     target_w = ((target_w + 15) // 16) * 16
 
     placements: Dict[str, Tuple[int, int, int, int]] = {}
@@ -304,6 +403,25 @@ def shelf_pack(
     return sheet, placements
 
 
+def _ordered_anim_keys(
+    role: str, real_keys: Sequence[str]
+) -> List[str]:
+    """Return ordered list of anim keys: each required base anim followed by its real tagged variants."""
+    required = ROLE_ANIMS[role]
+    tagged_by_base: Dict[str, List[str]] = {b: [] for b in required}
+    for k in real_keys:
+        base, tag = split_anim_key(k)
+        if tag is not None and base in tagged_by_base:
+            tagged_by_base[base].append(k)
+
+    ordered: List[str] = []
+    for base in required:
+        ordered.append(base)
+        for vk in sorted(tagged_by_base[base], key=_variant_sort_key):
+            ordered.append(vk)
+    return ordered
+
+
 def pack_role(
     role: str,
     role_dir: Path,
@@ -311,9 +429,12 @@ def pack_role(
     max_colors: int = 48,
     padding: int = 1,
     dragged_bob_dy: int = 1,
-) -> Tuple[Image.Image, Dict[str, object], Dict[str, object]]:
+    timing_overrides: Optional[Dict[str, Union[int, List[int]]]] = None,
+    pet_zones: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Tuple[Image.Image, Dict[str, Any], Dict[str, Any]]:
     """Pack one character role ('big' or 'mini') into (atlas_png, atlas_json, summary)."""
     required_anims = ROLE_ANIMS[role]
+    required_set = set(required_anims)
     discovered = discover_role_frames(role_dir)
 
     if "idle" not in discovered or not discovered["idle"]:
@@ -321,22 +442,22 @@ def pack_role(
             f"Missing required reference animation 'idle' in {role_dir}"
         )
 
-    # Load and analyze only real animations needed for this role
+    # Load and analyze all real base & tagged animations whose base is in required_anims
     real_records: Dict[str, List[FrameRecord]] = {}
-    for anim, files in discovered.items():
-        if anim not in required_anims:
+    for anim_key, files in discovered.items():
+        base, _tag = split_anim_key(anim_key)
+        if base not in required_set:
             continue
         recs: List[FrameRecord] = []
         for idx, path in files:
             with Image.open(path) as im:
-                recs.append(analyze_frame(anim, idx, im, max_colors=max_colors))
-        # All frames in one animation share a canvas so intra-anim offsets stay exact
+                recs.append(analyze_frame(anim_key, idx, im, max_colors=max_colors))
         c_sizes = {(r.canvas_w, r.canvas_h) for r in recs}
         if len(c_sizes) > 1:
             raise ValueError(
-                f"{role}/{anim} frames have mismatched canvas sizes: {sorted(c_sizes)}"
+                f"{role}/{anim_key} frames have mismatched canvas sizes: {sorted(c_sizes)}"
             )
-        real_records[anim] = recs
+        real_records[anim_key] = recs
 
     # Reference metrics from idle
     idle_recs = real_records["idle"]
@@ -346,22 +467,22 @@ def pack_role(
 
     # Compute per-animation alignment offsets (dx, dy) in idle's canvas coordinate system
     anim_offsets: Dict[str, Tuple[int, int]] = {}
-    for anim, recs in real_records.items():
+    for anim_key, recs in real_records.items():
+        base, _tag = split_anim_key(anim_key)
         anim_cx = recs[0].mean_x
         anim_dx = int(round(idle_cx - anim_cx))
-        if anim in FLOATING_ANIMS:
-            # Preserve original lift above ground inside this animation's canvas
+        if base in FLOATING_ANIMS:
             implied_ground = (recs[0].canvas_h - 1) - idle_bottom_pad
             anim_dy = idle_ground - implied_ground
         else:
             anim_ground = max(r.bbox[3] - 1 for r in recs)
             anim_dy = idle_ground - anim_ground
-        anim_offsets[anim] = (anim_dx, anim_dy)
+        anim_offsets[anim_key] = (anim_dx, anim_dy)
 
     # Build raw placed frames (before global shift to non-negative nativeSize)
     raw_placed: Dict[str, List[PlacedFrame]] = {}
-    for anim, recs in real_records.items():
-        adx, ady = anim_offsets[anim]
+    for anim_key, recs in real_records.items():
+        adx, ady = anim_offsets[anim_key]
         placed_list: List[PlacedFrame] = []
         for r in recs:
             ox = r.bbox[0] + adx
@@ -377,21 +498,21 @@ def pack_role(
                     h=r.image.height,
                 )
             )
-        # Single-frame dragged: synthesize 2nd frame pointing to same packed rect, oy shifted by 1px
-        if anim == "dragged" and len(recs) == 1:
-            base = placed_list[0]
+        # Single-frame untagged dragged: synthesize 2nd frame pointing to same packed rect, oy shifted by 1px
+        if anim_key == "dragged" and len(recs) == 1:
+            base_pf = placed_list[0]
             placed_list.append(
                 PlacedFrame(
                     key="dragged_1",
-                    crop_key=base.crop_key,
-                    image=base.image,
-                    ox=base.ox,
-                    oy=base.oy + dragged_bob_dy,
-                    w=base.w,
-                    h=base.h,
+                    crop_key=base_pf.crop_key,
+                    image=base_pf.image,
+                    ox=base_pf.ox,
+                    oy=base_pf.oy + dragged_bob_dy,
+                    w=base_pf.w,
+                    h=base_pf.h,
                 )
             )
-        raw_placed[anim] = placed_list
+        raw_placed[anim_key] = placed_list
 
     # Compute unified nativeSize and baseline covering all placed frames
     min_x = min(pf.ox for lst in raw_placed.values() for pf in lst)
@@ -406,12 +527,14 @@ def pack_role(
     baseline = idle_ground + shift_y
     native_h = max(max_y + shift_y, baseline + 1)
 
+    ordered_keys = _ordered_anim_keys(role, list(raw_placed.keys()))
+
     # Pack unique cropped frame images onto one RGBA sprite sheet
     unique_crops: Dict[str, Image.Image] = {}
-    for anim in required_anims:
-        if anim not in raw_placed:
+    for anim_key in ordered_keys:
+        if anim_key not in raw_placed:
             continue
-        for pf in raw_placed[anim]:
+        for pf in raw_placed[anim_key]:
             if pf.crop_key not in unique_crops:
                 unique_crops[pf.crop_key] = pf.image
 
@@ -420,11 +543,11 @@ def pack_role(
     # Build AtlasJson frames & anims
     frames_json: Dict[str, Dict[str, int]] = {}
     real_anim_frame_keys: Dict[str, List[str]] = {}
-    for anim in required_anims:
-        if anim not in raw_placed:
+    for anim_key in ordered_keys:
+        if anim_key not in raw_placed:
             continue
         keys: List[str] = []
-        for pf in raw_placed[anim]:
+        for pf in raw_placed[anim_key]:
             x, y, w, h = rect_map[pf.crop_key]
             frames_json[pf.key] = {
                 "x": x,
@@ -435,39 +558,66 @@ def pack_role(
                 "oy": pf.oy + shift_y,
             }
             keys.append(pf.key)
-        real_anim_frame_keys[anim] = keys
+        real_anim_frame_keys[anim_key] = keys
 
-    anims_json: Dict[str, Dict[str, object]] = {}
+    timing_map = timing_overrides or {}
+    anims_json: Dict[str, Dict[str, Any]] = {}
     used_fallbacks: Dict[str, str] = {}
-    for anim in required_anims:
-        spec = ANIM_SPECS[role][anim]
-        if anim in real_anim_frame_keys:
-            frame_keys = list(real_anim_frame_keys[anim])
+    tagged_anims: List[str] = []
+
+    for anim_key in ordered_keys:
+        base, tag = split_anim_key(anim_key)
+        spec = ANIM_SPECS[role][base]
+        if anim_key in real_anim_frame_keys:
+            frame_keys = list(real_anim_frame_keys[anim_key])
+            if tag is not None:
+                tagged_anims.append(anim_key)
         else:
-            fb_target = fallbacks.get(anim)
+            # Only untagged base animations use pack-fallbacks.json
+            if tag is not None:
+                continue
+            fb_target = fallbacks.get(anim_key)
             if not fb_target or fb_target not in real_anim_frame_keys:
                 raise ValueError(
-                    f"{role}/{anim} has no real frames and fallback '{fb_target}' is unavailable"
+                    f"{role}/{anim_key} has no real frames and fallback '{fb_target}' is unavailable"
                 )
             frame_keys = list(real_anim_frame_keys[fb_target])
-            used_fallbacks[anim] = fb_target
+            used_fallbacks[anim_key] = fb_target
 
-        entry: Dict[str, object] = {
+        ms_val: Any = timing_map.get(anim_key, spec["ms"])
+        entry: Dict[str, Any] = {
             "frames": frame_keys,
-            "ms": spec["ms"],
+            "ms": ms_val,
             "loop": spec["loop"],
         }
         if "next" in spec:
             entry["next"] = spec["next"]
-        anims_json[anim] = entry
+        anims_json[anim_key] = entry
 
-    atlas_json: Dict[str, object] = {
+    atlas_json: Dict[str, Any] = {
         "image": f"{role}.png",
         "nativeSize": {"w": native_w, "h": native_h},
         "baseline": baseline,
         "frames": frames_json,
         "anims": anims_json,
     }
+
+    # Shift petZones from idle-0.png original canvas coordinates into atlas nativeSize canvas
+    idle_shift_x = anim_offsets["idle"][0] + shift_x
+    idle_shift_y = anim_offsets["idle"][1] + shift_y
+    shifted_zones: List[Dict[str, Any]] = []
+    if pet_zones:
+        for z in pet_zones:
+            shifted_zones.append(
+                {
+                    "zone": z["zone"],
+                    "x": int(z["x"]) + idle_shift_x,
+                    "y": int(z["y"]) + idle_shift_y,
+                    "w": int(z["w"]),
+                    "h": int(z["h"]),
+                }
+            )
+        atlas_json["petZones"] = shifted_zones
 
     quantized_frames = [
         f"{r.anim}-{r.index} ({r.original_colors}->{r.packed_colors})"
@@ -476,7 +626,7 @@ def pack_role(
         if r.original_colors > max_colors
     ]
 
-    summary: Dict[str, object] = {
+    summary: Dict[str, Any] = {
         "role": role,
         "nativeSize": {"w": native_w, "h": native_h},
         "baseline": baseline,
@@ -484,7 +634,10 @@ def pack_role(
         "uniqueCrops": len(unique_crops),
         "frameEntries": len(frames_json),
         "realAnims": sorted(real_anim_frame_keys.keys()),
+        "taggedAnims": tagged_anims,
         "usedFallbacks": used_fallbacks,
+        "timingOverrides": sorted(k for k in timing_map if k in anims_json),
+        "petZones": shifted_zones,
         "animOffsets": {
             anim: {"dx": dx + shift_x, "dy": dy + shift_y}
             for anim, (dx, dy) in anim_offsets.items()
@@ -496,25 +649,22 @@ def pack_role(
 
 
 def render_frame_on_canvas(
-    sheet: Image.Image, atlas: Dict[str, object], frame_key: str
+    sheet: Image.Image, atlas: Dict[str, Any], frame_key: str
 ) -> Image.Image:
     ns = atlas["nativeSize"]
-    assert isinstance(ns, dict)
     canvas = Image.new("RGBA", (int(ns["w"]), int(ns["h"])), (0, 0, 0, 0))
-    frames = atlas["frames"]
-    assert isinstance(frames, dict)
-    f = frames[frame_key]
+    f = atlas["frames"][frame_key]
     crop = sheet.crop((f["x"], f["y"], f["x"] + f["w"], f["y"] + f["h"]))
     canvas.paste(crop, (f.get("ox", 0), f.get("oy", 0)), crop)
     return canvas
 
 
 def build_preview_sheet(
-    packed: Sequence[Tuple[str, Image.Image, Dict[str, object], Dict[str, object]]],
+    packed: Sequence[Tuple[str, Image.Image, Dict[str, Any], Dict[str, Any]]],
     out_path: Path,
     scale: int = 8,
 ) -> None:
-    """Render review-a6.png: 1 row per anim, 8x nearest-neighbor, dark & light groups + baseline."""
+    """Render review-a6.png: 1 row per anim (including variants), 8x nearest-neighbor, dark & light + baseline."""
     dark_bg = (30, 27, 46, 255)
     light_bg = (242, 239, 247, 255)
     outer_bg = (18, 16, 28, 255)
@@ -536,14 +686,11 @@ def build_preview_sheet(
     group_gap = 28
     header_h = 34
 
-    rows: List[Tuple[str, Image.Image, Dict[str, object], Dict[str, object], str, List[str], Optional[str]]] = []
+    rows: List[Tuple[str, Image.Image, Dict[str, Any], Dict[str, Any], str, List[str], Optional[str]]] = []
     for role, sheet, atlas, summary in packed:
         anims = atlas["anims"]
-        assert isinstance(anims, dict)
         fb_map = summary["usedFallbacks"]
-        assert isinstance(fb_map, dict)
-        for anim_name in ROLE_ANIMS[role]:
-            anim_def = anims[anim_name]
+        for anim_name, anim_def in anims.items():
             fb = fb_map.get(anim_name)
             rows.append((role, sheet, atlas, summary, anim_name, list(anim_def["frames"]), fb))
 
@@ -552,7 +699,6 @@ def build_preview_sheet(
     total_h = pad
     for role, sheet, atlas, summary, anim_name, frame_keys, fb in rows:
         ns = atlas["nativeSize"]
-        assert isinstance(ns, dict)
         cw = int(ns["w"]) * scale
         ch = int(ns["h"]) * scale
         n = len(frame_keys)
@@ -583,7 +729,6 @@ def build_preview_sheet(
             f"native={ns['w']}x{ns['h']}  baseline={baseline}"
         )
 
-        # Header strip
         draw.rectangle([pad, y_cursor, canvas.width - pad, y_cursor + header_h - 4], fill=header_bg)
         draw.text((pad + 10, y_cursor + 5), label, fill=(245, 240, 255, 255), font=font)
 
@@ -601,20 +746,103 @@ def build_preview_sheet(
             for i, fk in enumerate(frame_keys):
                 cx = gx + i * (cw + cell_gap)
                 draw.rectangle([cx, cell_top, cx + cw - 1, cell_top + ch - 1], fill=bg, outline=bdr)
-                # Subtle center guide
                 draw.line(
                     [(cx + center_line_x_rel, cell_top), (cx + center_line_x_rel, cell_top + ch - 1)],
                     fill=ccol,
                     width=1,
                 )
-                # Render sprite frame at native size and upscale with nearest-neighbor
                 native_frame = render_frame_on_canvas(sheet, atlas, fk)
                 scaled = native_frame.resize((cw, ch), Image.Resampling.NEAREST)
                 canvas.alpha_composite(scaled, (cx, cell_top))
-                # Draw baseline line across the cell (below feet row)
                 draw.line([(cx, base_line_y), (cx + cw - 1, base_line_y)], fill=bcol, width=2)
 
         y_cursor += row_h + pad
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.convert("RGB").save(out_path, optimize=True)
+
+
+def build_zones_preview(
+    sheet: Image.Image,
+    atlas: Dict[str, Any],
+    out_path: Path,
+    scale: int = 8,
+) -> None:
+    """Render review-zones.png: big/idle-0 at 8x with semi-transparent petZones overlay on dark & light."""
+    zones = atlas.get("petZones") or []
+    ns = atlas["nativeSize"]
+    cw = int(ns["w"]) * scale
+    ch = int(ns["h"]) * scale
+
+    outer_bg = (18, 16, 28, 255)
+    header_bg = (42, 37, 64, 255)
+    dark_bg = (30, 27, 46, 255)
+    light_bg = (242, 239, 247, 255)
+
+    zone_palette = {
+        "head": ((60, 190, 255, 92), (0, 220, 255, 255)),
+        "face": ((255, 210, 60, 96), (255, 190, 0, 255)),
+        "tail": ((255, 70, 150, 105), (255, 40, 130, 255)),
+        "body": ((120, 240, 140, 80), (60, 220, 100, 255)),
+    }
+
+    try:
+        font = ImageFont.truetype("consola.ttf", 22)
+        small_font = ImageFont.truetype("consola.ttf", 18)
+    except OSError:
+        font = ImageFont.load_default()
+        small_font = font
+
+    pad = 20
+    gap = 28
+    header_h = 42
+    legend_h = 36
+
+    total_w = pad * 2 + cw * 2 + gap
+    total_h = pad * 2 + header_h + legend_h + ch
+    canvas = Image.new("RGBA", (total_w, total_h), outer_bg)
+    draw = ImageDraw.Draw(canvas, "RGBA")
+
+    title = f"big / idle_0 petZones preview ({scale}x)  native={ns['w']}x{ns['h']}  baseline={atlas['baseline']}"
+    draw.rectangle([pad, pad, total_w - pad, pad + header_h - 6], fill=header_bg)
+    draw.text((pad + 12, pad + 6), title, fill=(245, 240, 255, 255), font=font)
+
+    # Legend row
+    lx = pad + 8
+    ly = pad + header_h + 2
+    for z in zones:
+        zname = z["zone"]
+        fill_c, border_c = zone_palette.get(zname, ((180, 180, 255, 90), (220, 220, 255, 255)))
+        draw.rectangle([lx, ly + 4, lx + 20, ly + 24], fill=fill_c, outline=border_c, width=2)
+        text = f"{zname}: ({z['x']},{z['y']} {z['w']}x{z['h']})"
+        draw.text((lx + 28, ly + 3), text, fill=(235, 230, 248, 255), font=small_font)
+        lx += 330
+    draw.text((lx, ly + 3), "body: default fallback", fill=(185, 178, 210, 255), font=small_font)
+
+    idle_frame = render_frame_on_canvas(sheet, atlas, atlas["anims"]["idle"]["frames"][0])
+    scaled_idle = idle_frame.resize((cw, ch), Image.Resampling.NEAREST)
+
+    cell_top = pad + header_h + legend_h
+    for idx, bg in enumerate((dark_bg, light_bg)):
+        cx = pad + idx * (cw + gap)
+        draw.rectangle([cx, cell_top, cx + cw - 1, cell_top + ch - 1], fill=bg)
+        canvas.alpha_composite(scaled_idle, (cx, cell_top))
+
+        overlay = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        odraw = ImageDraw.Draw(overlay, "RGBA")
+        for z in zones:
+            zname = z["zone"]
+            fill_c, border_c = zone_palette.get(zname, ((180, 180, 255, 90), (220, 220, 255, 255)))
+            rx0 = int(z["x"]) * scale
+            ry0 = int(z["y"]) * scale
+            rx1 = (int(z["x"]) + int(z["w"])) * scale - 1
+            ry1 = (int(z["y"]) + int(z["h"])) * scale - 1
+            odraw.rectangle([rx0, ry0, rx1, ry1], fill=fill_c, outline=border_c, width=3)
+            # Label pill at top-left of zone
+            label_txt = f"{zname}"
+            odraw.rectangle([rx0 + 3, ry0 + 3, rx0 + 78, ry0 + 27], fill=(18, 16, 28, 200))
+            odraw.text((rx0 + 8, ry0 + 5), label_txt, fill=border_c, font=small_font)
+        canvas.alpha_composite(overlay, (cx, cell_top))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.convert("RGB").save(out_path, optimize=True)
@@ -624,24 +852,30 @@ def pack_all(
     source_dir: Path,
     out_dir: Path,
     fallbacks_path: Path = DEFAULT_FALLBACKS_PATH,
+    zones_path: Optional[Path] = DEFAULT_ZONES_PATH,
     preview_path: Optional[Path] = DEFAULT_PREVIEW_PATH,
+    zones_preview_path: Optional[Path] = DEFAULT_ZONES_PREVIEW_PATH,
     max_colors: int = 48,
     padding: int = 1,
     preview_scale: int = 8,
-) -> Dict[str, Dict[str, object]]:
+) -> Dict[str, Dict[str, Any]]:
     fallbacks = load_fallbacks(fallbacks_path)
+    zones_by_role = load_pet_zones(zones_path)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    packed_results: List[Tuple[str, Image.Image, Dict[str, object], Dict[str, object]]] = []
-    summaries: Dict[str, Dict[str, object]] = {}
+    packed_results: List[Tuple[str, Image.Image, Dict[str, Any], Dict[str, Any]]] = []
+    summaries: Dict[str, Dict[str, Any]] = {}
 
     for role in ("big", "mini"):
+        timing_overrides = load_timing_overrides(source_dir, role)
         sheet_img, atlas_json, summary = pack_role(
             role=role,
             role_dir=source_dir / role,
             fallbacks=fallbacks[role],
             max_colors=max_colors,
             padding=padding,
+            timing_overrides=timing_overrides,
+            pet_zones=zones_by_role.get(role) or None,
         )
         png_path = out_dir / f"{role}.png"
         json_path = out_dir / f"{role}.json"
@@ -655,6 +889,12 @@ def pack_all(
 
     if preview_path is not None:
         build_preview_sheet(packed_results, preview_path, scale=preview_scale)
+
+    if zones_preview_path is not None:
+        for role, sheet_img, atlas_json, _summary in packed_results:
+            if role == "big" and atlas_json.get("petZones"):
+                build_zones_preview(sheet_img, atlas_json, zones_preview_path, scale=preview_scale)
+                break
 
     return summaries
 
@@ -682,15 +922,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help=f"Fallback animation mapping JSON (default: {DEFAULT_FALLBACKS_PATH})",
     )
     parser.add_argument(
+        "--zones",
+        type=Path,
+        default=DEFAULT_ZONES_PATH,
+        help=f"Pet zones rectangle config JSON (default: {DEFAULT_ZONES_PATH})",
+    )
+    parser.add_argument(
         "--preview",
         type=Path,
         default=DEFAULT_PREVIEW_PATH,
         help=f"Preview sheet output path (default: {DEFAULT_PREVIEW_PATH})",
     )
     parser.add_argument(
+        "--zones-preview",
+        type=Path,
+        default=DEFAULT_ZONES_PREVIEW_PATH,
+        help=f"Pet zones overlay preview output path (default: {DEFAULT_ZONES_PREVIEW_PATH})",
+    )
+    parser.add_argument(
         "--no-preview",
         action="store_true",
-        help="Skip generating the review preview PNG",
+        help="Skip generating review preview PNGs",
     )
     parser.add_argument(
         "--max-colors",
@@ -708,16 +960,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--scale",
         type=int,
         default=8,
-        help="Upscale factor for review preview PNG (default: 8)",
+        help="Upscale factor for review preview PNGs (default: 8)",
     )
     args = parser.parse_args(argv)
 
     preview_path = None if args.no_preview else args.preview
+    zones_preview_path = None if args.no_preview else args.zones_preview
     summaries = pack_all(
         source_dir=args.source,
         out_dir=args.out,
         fallbacks_path=args.fallbacks,
+        zones_path=args.zones,
         preview_path=preview_path,
+        zones_preview_path=zones_preview_path,
         max_colors=args.max_colors,
         padding=args.padding,
         preview_scale=args.scale,
@@ -731,13 +986,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             f"sheet={ss['w']}x{ss['h']} crops={s['uniqueCrops']} frames={s['frameEntries']}"
         )
         print(f"       real: {', '.join(s['realAnims'])}")
+        if s["taggedAnims"]:
+            print(f"       variants: {', '.join(s['taggedAnims'])}")
         if s["usedFallbacks"]:
             fb_str = ", ".join(f"{k}->{v}" for k, v in s["usedFallbacks"].items())
             print(f"       fallbacks: {fb_str}")
+        if s["timingOverrides"]:
+            print(f"       timing.json overrides: {', '.join(s['timingOverrides'])}")
+        if s["petZones"]:
+            z_str = ", ".join(
+                f"{z['zone']}=({z['x']},{z['y']} {z['w']}x{z['h']})" for z in s["petZones"]
+            )
+            print(f"       petZones: {z_str}")
         if s["quantizedFrames"]:
             print(f"       quantized: {', '.join(s['quantizedFrames'])}")
     if preview_path is not None:
         print(f"[pack] preview: {preview_path}")
+    if zones_preview_path is not None and zones_preview_path.exists():
+        print(f"[pack] zones preview: {zones_preview_path}")
     return 0
 
 

@@ -28,6 +28,16 @@ export const MINI_CAT_ANIMS = [
 export type BigCatAnimName = (typeof BIG_CAT_ANIMS)[number];
 export type MiniCatAnimName = (typeof MINI_CAT_ANIMS)[number];
 
+export type PetZone = 'head' | 'face' | 'body' | 'tail';
+
+export interface PetZoneRect {
+  zone: PetZone;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface AtlasFrame {
   x: number;
   y: number;
@@ -50,6 +60,7 @@ export interface AtlasJson {
   baseline: number;
   frames: Record<string, AtlasFrame>;
   anims: Record<string, AtlasAnim>;
+  petZones?: PetZoneRect[];
 }
 
 export class SpritePlayer {
