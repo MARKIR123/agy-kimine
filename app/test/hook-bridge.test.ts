@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   MASCOT_DATA_DIR,
   SERVER_INFO_FILE,
@@ -113,7 +113,19 @@ afterEach(() => {
   }
 });
 
+// The bridge's own budget on top of bare Node startup. Spawning Node on Windows
+// alone can take 0.5-0.9 s under load, so the budget is measured against a
+// baseline `node -e 0` run instead of an absolute wall-clock number.
+const BRIDGE_BUDGET_MS = 500;
+let nodeStartupMs = 0;
+
 describe('hook-bridge.mjs', () => {
+  beforeAll(async () => {
+    const t = performance.now();
+    await new Promise((resolve) => spawn(process.execPath, ['-e', '0']).on('exit', resolve));
+    nodeStartupMs = performance.now() - t;
+  });
+
   const samplePreToolPayload = JSON.stringify({
     conversationId: 'conv-test-1',
     artifactDirectoryPath:
@@ -131,7 +143,7 @@ describe('hook-bridge.mjs', () => {
 
     expect(res.code).toBe(0);
     expect(JSON.parse(res.stdout)).toEqual({ decision: 'allow' });
-    expect(res.elapsedMs).toBeLessThan(500);
+    expect(res.elapsedMs).toBeLessThan(nodeStartupMs + BRIDGE_BUDGET_MS);
   });
 
   it('replies allow within 500ms when server.json points to an unlistening port', async () => {
@@ -147,7 +159,7 @@ describe('hook-bridge.mjs', () => {
 
     expect(res.code).toBe(0);
     expect(JSON.parse(res.stdout)).toEqual({ decision: 'allow' });
-    expect(res.elapsedMs).toBeLessThan(500);
+    expect(res.elapsedMs).toBeLessThan(nodeStartupMs + BRIDGE_BUDGET_MS);
   });
 
   it('POSTs BridgeEvent with auth token header to running local server', async () => {
@@ -245,7 +257,7 @@ describe('hook-bridge.mjs', () => {
       decision: 'deny',
       reason: '氖猫的大脑只能用桌宠工具',
     });
-    expect(denyRes.elapsedMs).toBeLessThan(500);
+    expect(denyRes.elapsedMs).toBeLessThan(nodeStartupMs + BRIDGE_BUDGET_MS);
 
     const brainPetToolPayload = JSON.stringify({
       conversationId: 'brain-conv-99',
@@ -261,7 +273,7 @@ describe('hook-bridge.mjs', () => {
     const allowPetRes = await runBridge('PreToolUse', brainPetToolPayload, home);
     expect(allowPetRes.code).toBe(0);
     expect(JSON.parse(allowPetRes.stdout)).toEqual({ decision: 'allow' });
-    expect(allowPetRes.elapsedMs).toBeLessThan(500);
+    expect(allowPetRes.elapsedMs).toBeLessThan(nodeStartupMs + BRIDGE_BUDGET_MS);
 
     const otherRunCmdPayload = JSON.stringify({
       conversationId: 'other-conv-1',
@@ -277,6 +289,6 @@ describe('hook-bridge.mjs', () => {
     const allowOtherRes = await runBridge('PreToolUse', otherRunCmdPayload, home);
     expect(allowOtherRes.code).toBe(0);
     expect(JSON.parse(allowOtherRes.stdout)).toEqual({ decision: 'allow' });
-    expect(allowOtherRes.elapsedMs).toBeLessThan(500);
+    expect(allowOtherRes.elapsedMs).toBeLessThan(nodeStartupMs + BRIDGE_BUDGET_MS);
   });
 });

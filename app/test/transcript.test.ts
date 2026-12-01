@@ -125,5 +125,5 @@ describe('readTranscriptTail', () => {
       { role: 'agent', text: 'Tail agent message' },
     ]);
     expect(elapsedMs).toBeLessThan(1000);
-  });
+  }, 30_000); // creating a 300 MB file on Windows NTFS takes several seconds
 });
