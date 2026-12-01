@@ -2,7 +2,7 @@
   "pet_enjoy@head": {
     "base": "idle",
     "loop": true,
-    "durationMs": 1000,
+    "durationMs": 1150,
     "keys": [
       {
         "t": 0,
@@ -15,8 +15,8 @@
         "dy": 0
       },
       {
-        "t": 250,
-        "eyes": "happy_3",
+        "t": 280,
+        "eyes": "happy_1",
         "mouth": "cat3",
         "blush": "on",
         "ears": "back",
@@ -25,8 +25,8 @@
         "dy": 1
       },
       {
-        "t": 550,
-        "eyes": "happy_2",
+        "t": 600,
+        "eyes": "happy_1",
         "mouth": "cat3",
         "blush": "on",
         "ears": "flick_r",
@@ -35,11 +35,11 @@
         "dy": 0
       },
       {
-        "t": 800,
-        "eyes": "happy_3",
+        "t": 900,
+        "eyes": "closed",
         "mouth": "cat3",
         "blush": "on",
-        "ears": "up",
+        "ears": "back",
         "tail": "sway_r",
         "dx": 0,
         "dy": 1
@@ -53,7 +53,7 @@
     "keys": [
       {
         "t": 0,
-        "eyes": "happy_2",
+        "eyes": "happy_3",
         "mouth": "cat3",
         "blush": "on",
         "ears": "up",
@@ -73,7 +73,7 @@
       },
       {
         "t": 480,
-        "eyes": "happy_2",
+        "eyes": "happy_3",
         "mouth": "cat3",
         "blush": "on",
         "ears": "flick_l",
@@ -83,7 +83,7 @@
       },
       {
         "t": 720,
-        "eyes": "happy_1",
+        "eyes": "happy_3",
         "mouth": "cat3",
         "blush": "on",
         "ears": "up",
@@ -96,7 +96,7 @@
   "pet_enjoy@body": {
     "base": "idle",
     "loop": true,
-    "durationMs": 900,
+    "durationMs": 1100,
     "keys": [
       {
         "t": 0,
@@ -109,8 +109,8 @@
         "dy": 0
       },
       {
-        "t": 300,
-        "eyes": "happy_2",
+        "t": 320,
+        "eyes": "happy_1",
         "mouth": "cat3",
         "blush": "on",
         "ears": "perk",
@@ -119,12 +119,22 @@
         "dy": -1
       },
       {
-        "t": 600,
-        "eyes": "happy_3",
+        "t": 620,
+        "eyes": "happy_1",
         "mouth": "cat3",
         "blush": "on",
         "ears": "up",
         "tail": "sway_l",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 880,
+        "eyes": "closed",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "flick_r",
+        "tail": "sway_r",
         "dx": 0,
         "dy": 0
       }
@@ -137,7 +147,7 @@
     "keys": [
       {
         "t": 0,
-        "eyes": "happy_1",
+        "eyes": "happy_2",
         "mouth": "cat3",
         "blush": null,
         "ears": "perk",
@@ -147,7 +157,7 @@
       },
       {
         "t": 350,
-        "eyes": "happy_3",
+        "eyes": "happy_2",
         "mouth": "cat3",
         "blush": "on",
         "ears": "perk",
@@ -170,7 +180,7 @@
   "pet_enjoy": {
     "base": "idle",
     "loop": true,
-    "durationMs": 900,
+    "durationMs": 1100,
     "keys": [
       {
         "t": 0,
@@ -183,8 +193,8 @@
         "dy": 0
       },
       {
-        "t": 300,
-        "eyes": "happy_2",
+        "t": 320,
+        "eyes": "happy_1",
         "mouth": "cat3",
         "blush": "on",
         "ears": "perk",
@@ -193,12 +203,22 @@
         "dy": -1
       },
       {
-        "t": 600,
-        "eyes": "happy_3",
+        "t": 620,
+        "eyes": "happy_1",
         "mouth": "cat3",
         "blush": "on",
         "ears": "up",
         "tail": "sway_l",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 880,
+        "eyes": "closed",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "flick_r",
+        "tail": "sway_r",
         "dx": 0,
         "dy": 0
       }
@@ -254,8 +274,8 @@
     "keys": [
       {
         "t": 0,
-        "eyes": "fierce_1",
-        "mouth": "hiss_1",
+        "eyes": "startled",
+        "mouth": "hiss_small",
         "blush": null,
         "ears": "back",
         "tail": "puff",
@@ -269,9 +289,9 @@
       },
       {
         "t": 220,
-        "eyes": "fierce_3",
+        "eyes": "squeeze",
         "mouth": "hiss_3",
-        "blush": null,
+        "blush": "on",
         "ears": "back",
         "tail": "puff",
         "dx": 0,
@@ -279,13 +299,13 @@
         "shake": {
           "axis": "x",
           "amp": 2,
-          "periodMs": 90
+          "periodMs": 95
         }
       },
       {
         "t": 650,
-        "eyes": "fierce_2",
-        "mouth": "hiss_2",
+        "eyes": "pout_round",
+        "mouth": "hiss_1",
         "blush": "on",
         "ears": "back",
         "tail": "puff",
@@ -298,7 +318,7 @@
         }
       },
       {
-        "t": 950,
+        "t": 960,
         "eyes": "hmph",
         "mouth": "pout",
         "blush": "on",
@@ -317,8 +337,8 @@
     "keys": [
       {
         "t": 0,
-        "eyes": "fierce_1",
-        "mouth": "hiss_1",
+        "eyes": "startled",
+        "mouth": "hiss_small",
         "blush": null,
         "ears": "back",
         "tail": "puff",
@@ -332,9 +352,9 @@
       },
       {
         "t": 220,
-        "eyes": "fierce_3",
-        "mouth": "hiss_3",
-        "blush": null,
+        "eyes": "squeeze",
+        "mouth": "hiss_2",
+        "blush": "on",
         "ears": "back",
         "tail": "puff",
         "dx": 0,
@@ -342,13 +362,13 @@
         "shake": {
           "axis": "x",
           "amp": 2,
-          "periodMs": 90
+          "periodMs": 95
         }
       },
       {
         "t": 620,
-        "eyes": "fierce_4",
-        "mouth": "open",
+        "eyes": "pout_round",
+        "mouth": "hiss_small",
         "blush": "on",
         "ears": "back",
         "tail": "puff",
@@ -380,8 +400,8 @@
     "keys": [
       {
         "t": 0,
-        "eyes": "fierce_2",
-        "mouth": "hiss_2",
+        "eyes": "pout_round",
+        "mouth": "hiss_small",
         "blush": null,
         "ears": "back",
         "tail": "puff",
@@ -395,9 +415,9 @@
       },
       {
         "t": 220,
-        "eyes": "fierce_3",
-        "mouth": "hiss_3",
-        "blush": null,
+        "eyes": "squeeze",
+        "mouth": "hiss_1",
+        "blush": "on",
         "ears": "back",
         "tail": "puff",
         "dx": 0,
@@ -405,13 +425,13 @@
         "shake": {
           "axis": "x",
           "amp": 2,
-          "periodMs": 90
+          "periodMs": 95
         }
       },
       {
         "t": 620,
-        "eyes": "fierce_1",
-        "mouth": "hiss_1",
+        "eyes": "pout_round",
+        "mouth": "pout",
         "blush": null,
         "ears": "back",
         "tail": "flick",
@@ -439,8 +459,8 @@
     "keys": [
       {
         "t": 0,
-        "eyes": "fierce_1",
-        "mouth": "hiss_1",
+        "eyes": "startled",
+        "mouth": "hiss_small",
         "blush": null,
         "ears": "back",
         "tail": "puff",
@@ -454,7 +474,7 @@
       },
       {
         "t": 200,
-        "eyes": "fierce_3",
+        "eyes": "squeeze",
         "mouth": "hiss_3",
         "blush": "on",
         "ears": "back",
@@ -464,12 +484,12 @@
         "shake": {
           "axis": "x",
           "amp": 2,
-          "periodMs": 85
+          "periodMs": 90
         }
       },
       {
         "t": 600,
-        "eyes": "fierce_4",
+        "eyes": "pout_round",
         "mouth": "open",
         "blush": "on",
         "ears": "back",
@@ -484,7 +504,7 @@
       },
       {
         "t": 950,
-        "eyes": "fierce_4",
+        "eyes": "pout_round",
         "mouth": "pout",
         "blush": "on",
         "ears": "back",
@@ -502,8 +522,8 @@
     "keys": [
       {
         "t": 0,
-        "eyes": "fierce_1",
-        "mouth": "hiss_1",
+        "eyes": "startled",
+        "mouth": "hiss_small",
         "blush": null,
         "ears": "back",
         "tail": "puff",
@@ -517,9 +537,9 @@
       },
       {
         "t": 220,
-        "eyes": "fierce_3",
-        "mouth": "hiss_3",
-        "blush": null,
+        "eyes": "squeeze",
+        "mouth": "hiss_2",
+        "blush": "on",
         "ears": "back",
         "tail": "puff",
         "dx": 0,
@@ -527,13 +547,13 @@
         "shake": {
           "axis": "x",
           "amp": 2,
-          "periodMs": 90
+          "periodMs": 95
         }
       },
       {
         "t": 620,
-        "eyes": "fierce_4",
-        "mouth": "open",
+        "eyes": "pout_round",
+        "mouth": "hiss_small",
         "blush": "on",
         "ears": "back",
         "tail": "puff",

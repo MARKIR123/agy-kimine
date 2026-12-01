@@ -298,6 +298,157 @@ def build_review_anims(comp: PuppetCompositor, out_path: Path, scale: int = 3) -
     sheet.save(out_path)
 
 
+def build_review_fix1(comp: PuppetCompositor, out_path: Path, sulk_dir: Path, scale: int = 4) -> None:
+    """
+    Build `art/source/puppet/review-fix1.png` containing:
+      (a) All `eyes/*` parts composited on idle-0 (4x face crop with horizontal eye-level guide)
+      (b) New soft cute-angry hiss expressions (squeeze, pout_round, startled) vs old fierce_1..4 (4x)
+      (c) Sulk back-view 3 candidates (`px-1..3`) + `idle-0` same-height reference (4x)
+    """
+    orig0 = Image.open(READONLY_BIG / "idle-0.png").convert("RGBA")
+    orig0_a = np.array(orig0, dtype=np.uint8)
+    bg_outer = (234, 238, 246, 255)
+    bg_cell = (248, 250, 254, 255)
+    border = (176, 184, 204, 255)
+    txt = (24, 28, 44, 255)
+    sub_txt = (72, 80, 104, 255)
+    pad = 12
+
+    def comp_face_on_idle(eyes_name: Optional[str], mouth_name: Optional[str] = None, blush_name: Optional[str] = None, ears_name: str = "up", tail_name: str = "rest") -> Image.Image:
+        c = Image.new("RGBA", (comp.w, comp.h), (0, 0, 0, 0))
+        slots = {"tail": tail_name, "ears": ears_name, "eyes": eyes_name, "mouth": mouth_name, "blush": blush_name}
+        for layer in comp.layers:
+            if layer == "base":
+                c.alpha_composite(comp.base_imgs["idle-0"], (0, 0))
+            else:
+                val = slots.get(layer)
+                if not val:
+                    continue
+                key = f"{layer}/{val}"
+                if key in comp.part_imgs and key in comp.rig["parts"]:
+                    ax, ay = comp.rig["parts"][key]["anchor"]
+                    c.alpha_composite(comp.part_imgs[key], (int(ax), int(ay)))
+        return c
+
+    def eye_lr_diff(eyes_name: Optional[str]) -> float:
+        full = orig0_a.copy()
+        if eyes_name:
+            key = f"eyes/{eyes_name}"
+            part = np.array(comp.part_imgs[key], dtype=np.uint8)
+            ax, ay = comp.rig["parts"][key]["anchor"]
+            full = np.zeros_like(orig0_a)
+            full[ay : ay + part.shape[0], ax : ax + part.shape[1]] = part
+        def side_cy(x0: int, x1: int) -> float:
+            sub = full[44:53, x0:x1]
+            a = sub[..., 3] > 0
+            r, g, b = sub[..., 0].astype(int), sub[..., 1].astype(int), sub[..., 2].astype(int)
+            dist_skin = np.abs(r - 254) + np.abs(g - 234) + np.abs(b - 225)
+            lum = (r * 3 + g * 6 + b) // 10
+            hair = ((b > r + 8) & (lum > 95)) | ((b > g + 35) & (b >= 200) & (r >= 180))
+            ys, _ = np.where(a & (dist_skin > 35) & (~hair))
+            return float(np.mean(ys) + 44) if len(ys) else 48.0
+        return side_cy(29, 39) - side_cy(48, 58)
+
+    # --- Section (a): All eyes/* on idle-0 (4x upper-head crop x=16..71, y=24..64 -> 55x40 * 4 = 220x160) ---
+    eye_keys = [None] + sorted(k.split("/", 1)[1] for k in comp.rig["parts"].keys() if k.startswith("eyes/"))
+    a_cols = 6
+    a_rows = (len(eye_keys) + a_cols - 1) // a_cols
+    a_cw, a_ch = 55 * scale, 40 * scale
+    a_lbl_h = 28
+    sec_a_h = 30 + a_rows * (a_ch + a_lbl_h + pad)
+
+    # --- Section (b): New soft cute-angry vs old fierce (4x head+upper body x=12..75, y=10..74 -> 63x64 * 4 = 252x256) ---
+    b_new = [
+        ("NEW: squeeze + hiss_3",   comp_face_on_idle("squeeze",    "hiss_3",     "on", "back", "puff")),
+        ("NEW: pout_round + hiss_s", comp_face_on_idle("pout_round", "hiss_small", "on", "back", "puff")),
+        ("NEW: pout_round + pout",  comp_face_on_idle("pout_round", "pout",       "on", "back", "puff")),
+        ("NEW: startled + hiss_s",  comp_face_on_idle("startled",   "hiss_small", None, "back", "puff")),
+    ]
+    b_old = [
+        ("OLD: fierce_1 + hiss_1", comp_face_on_idle("fierce_1", "hiss_1", None, "back", "puff")),
+        ("OLD: fierce_2 + hiss_2", comp_face_on_idle("fierce_2", "hiss_2", None, "back", "puff")),
+        ("OLD: fierce_3 + hiss_3", comp_face_on_idle("fierce_3", "hiss_3", None, "back", "puff")),
+        ("OLD: fierce_4 + open",   comp_face_on_idle("fierce_4", "open",   None, "back", "puff")),
+    ]
+    b_cw, b_ch = 63 * scale, 64 * scale
+    b_lbl_h = 22
+    sec_b_h = 30 + 2 * (b_ch + b_lbl_h + pad)
+
+    # --- Section (c): Sulk 3 candidates + idle-0 reference (4x full body 87x130 * 4 = 348x520) ---
+    c_items: List[Tuple[str, Image.Image]] = [("ref: idle-0 (4x)", orig0)]
+    for k in (1, 2, 3):
+        sp = sulk_dir / f"px-{k}.png"
+        if sp.exists():
+            c_items.append((f"sulk cand px-{k} (4x)", Image.open(sp).convert("RGBA")))
+    c_cw, c_ch = comp.w * scale, comp.h * scale
+    c_lbl_h = 24
+    sec_c_h = 30 + c_ch + c_lbl_h + pad
+
+    total_w = max(
+        a_cols * (a_cw + pad) + pad,
+        4 * (b_cw + pad) + pad,
+        len(c_items) * (c_cw + pad) + pad,
+    )
+    total_h = 34 + sec_a_h + sec_b_h + sec_c_h + pad * 2
+    sheet = Image.new("RGBA", (total_w, total_h), bg_outer)
+    draw = ImageDraw.Draw(sheet)
+    draw.text((pad, 10), "Puppet Fix-1 Review (4x)  |  (a) All Eyes Level Check  |  (b) Soft Cute-Angry vs Old Fierce  |  (c) Sulk Back-View Candidates", fill=txt)
+
+    # Draw Section (a)
+    y_cur = 36
+    draw.text((pad, y_cur), "(a) All eyes/* composited on idle-0 (4x, red guide = idle-0 lash line y=46)", fill=txt)
+    y_cur += 22
+    for idx, ename in enumerate(eye_keys):
+        r, c_col = divmod(idx, a_cols)
+        x0 = pad + c_col * (a_cw + pad)
+        y0 = y_cur + r * (a_ch + a_lbl_h + pad)
+        diff_lr = eye_lr_diff(ename)
+        lbl = "idle-0 (default)" if ename is None else f"eyes/{ename}"
+        draw.text((x0 + 2, y0), lbl, fill=txt)
+        draw.text((x0 + 2, y0 + 13), f"L-R={diff_lr:+.2f}px", fill=(28, 128, 60, 255) if abs(diff_lr) <= 1.0 else (210, 40, 40, 255))
+        full_im = orig0 if ename is None else comp_face_on_idle(ename)
+        crop = full_im.crop((16, 24, 71, 64)).resize((a_cw, a_ch), Image.NEAREST)
+        cell = Image.new("RGBA", (a_cw, a_ch), bg_cell)
+        cell.alpha_composite(crop, (0, 0))
+        # Subtle red horizontal eye-level guide at y=46 (relative to crop y0=24 -> 22*scale)
+        cd = ImageDraw.Draw(cell)
+        gy = (46 - 24) * scale
+        cd.line([(0, gy), (a_cw, gy)], fill=(235, 70, 70, 140), width=1)
+        sheet.alpha_composite(cell, (x0, y0 + a_lbl_h))
+        draw.rectangle([x0, y0 + a_lbl_h, x0 + a_cw - 1, y0 + a_lbl_h + a_ch - 1], outline=border)
+
+    # Draw Section (b)
+    y_cur = 36 + sec_a_h + 6
+    draw.text((pad, y_cur), "(b) Soft Cute-Angry Hiss Expressions (Row 1: NEW) vs Old Fierce Expressions (Row 2: OLD, kept unused in rig)", fill=txt)
+    y_cur += 22
+    for row_idx, row_items in enumerate([b_new, b_old]):
+        ry = y_cur + row_idx * (b_ch + b_lbl_h + pad)
+        for ci, (lbl, im) in enumerate(row_items):
+            x0 = pad + ci * (b_cw + pad)
+            draw.text((x0 + 2, ry + 2), lbl, fill=txt if row_idx == 0 else sub_txt)
+            crop = im.crop((12, 10, 75, 74)).resize((b_cw, b_ch), Image.NEAREST)
+            cell = Image.new("RGBA", (b_cw, b_ch), bg_cell)
+            cell.alpha_composite(crop, (0, 0))
+            sheet.alpha_composite(cell, (x0, ry + b_lbl_h))
+            draw.rectangle([x0, ry + b_lbl_h, x0 + b_cw - 1, ry + b_lbl_h + b_ch - 1], outline=border)
+
+    # Draw Section (c)
+    y_cur = 36 + sec_a_h + sec_b_h + 12
+    draw.text((pad, y_cur), "(c) Sulk Back-View Candidates vs idle-0 (4x, same native 87x130 height & baseline=129)", fill=txt)
+    y_cur += 22
+    for ci, (lbl, im) in enumerate(c_items):
+        x0 = pad + ci * (c_cw + pad)
+        draw.text((x0 + 2, y_cur + 2), lbl, fill=txt)
+        bg = make_checker(c_cw, c_ch, cell=8)
+        up = im.resize((c_cw, c_ch), Image.NEAREST)
+        bg.alpha_composite(up, (0, 0))
+        sheet.alpha_composite(bg, (x0, y_cur + c_lbl_h))
+        draw.rectangle([x0, y_cur + c_lbl_h, x0 + c_cw - 1, y_cur + c_lbl_h + c_ch - 1], outline=border)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_path)
+
+
 def export_anim_gifs(comp: PuppetCompositor, anim_dir: Path, scale: int = 4, step_ms: int = 50) -> List[Path]:
     """Export one 4x animated GIF per animation in anims.json."""
     anim_dir.mkdir(parents=True, exist_ok=True)
@@ -349,16 +500,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     review_base = args.src / "review-base.png"
     review_parts = args.src / "review-parts.png"
     review_anims = args.src / "review-anims.png"
+    review_fix1 = args.src / "review-fix1.png"
+    sulk_dir = REPO_ROOT / "art" / "source" / "a4" / "sulk"
     anim_dir = args.src / "anim"
 
     build_review_base(comp, review_base)
     build_review_parts(comp, review_parts, scale=8)
     build_review_anims(comp, review_anims, scale=3)
+    build_review_fix1(comp, review_fix1, sulk_dir=sulk_dir, scale=args.scale)
     gifs = export_anim_gifs(comp, anim_dir, scale=args.scale, step_ms=args.step_ms)
 
     print(f"Saved: {review_base}")
     print(f"Saved: {review_parts}")
     print(f"Saved: {review_anims}")
+    print(f"Saved: {review_fix1}")
     print(f"Exported {len(gifs)} GIFs to {anim_dir}")
     return 0
 
