@@ -162,10 +162,23 @@ def is_outline_color(c: RGB) -> bool:
     return luma <= 44 and max(r, g, b) <= 78
 
 
-def is_stage_floor_molding(c: RGB) -> bool:
-    """Dusty mauve-gray stage molding/floor highlight (#a8809c .. #c096ad) never used on Neon Cat."""
+def is_deep_outline_color(c: RGB) -> bool:
+    """Core near-black navy/plum 1px ink outline (#100820 .. #281844), darker than stage curtains."""
     r, g, b = c
-    return 155 <= r <= 205 and 120 <= g <= 160 and 150 <= b <= 185 and (r - g) >= 22 and (b - g) >= 15
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
+    return luma <= 32 and max(r, g, b) <= 68
+
+
+def is_stage_floor_molding(c: RGB) -> bool:
+    """Dusty mauve-gray stage molding/sunlit floor (#a07a84 .. #c096ad) never used on Neon Cat."""
+    r, g, b = c
+    # Stage molding line (#b68aa4)
+    if 155 <= r <= 205 and 120 <= g <= 160 and 150 <= b <= 185 and (r - g) >= 22 and (b - g) >= 15:
+        return True
+    # Sunlit stage floor planks around feet (#9e7b84 .. #ab868a)
+    if 150 <= r <= 185 and 120 <= g <= 145 and 120 <= b <= 155 and (r - g) >= 22 and (r - b) >= 12:
+        return True
+    return False
 
 
 def is_bright_sprite_color(c: RGB) -> bool:
@@ -187,7 +200,7 @@ def is_bright_sprite_color(c: RGB) -> bool:
 def segment_closed_outline(
     ds: Image.Image,
     pocket_seeds: Optional[Sequence[Tuple[int, int]]] = None,
-    step_l1_thresh: int = 44,
+    step_l1_thresh: int = 58,
     keep_pixels: Optional[Iterable[Tuple[int, int]]] = None,
     drop_pixels: Optional[Iterable[Tuple[int, int]]] = None,
     protect_rows_top: int = 0,
@@ -196,31 +209,43 @@ def segment_closed_outline(
 
     1. Mark pixels as definite bright sprite interior (hair/skin/blouse/socks/eyes/gold).
     2. Mark strict 1-pixel dark character outline pixels directly adjacent (8-neighbor) to
-       bright sprite interior, plus interior dark navy garments enclosed by bright pixels.
+       bright sprite interior, PLUS deep dark-ink outline pixels (luma <= 32) that sit on a
+       sharp contrast edge (adjacent to luma >= 62 such as dark navy shoes/skirt or stage floor).
+       This seals closed outlines around dark garments (like navy shoe uppers) without ever
+       capturing dark purple stage curtains as a 2nd outline layer.
     3. Flood-fill background starting from all border pixels + enclosed pocket seeds, stopping
-       at the closed 1px outline barrier so purple stage curtains never leak into the sprite
-       and dark stage curtains outside the outline never thicken the outline to 2px.
+       at the closed 1px outline barrier.
     4. Apply optional verified pixel keep/drop overrides and strip detached specks.
     """
     w, h = ds.size
     px = ds.load()
 
-    # Step A: Identify definite bright sprite interior pixels
+    # Step A: Identify definite bright sprite interior pixels and per-pixel luminance
     bright = [[is_bright_sprite_color(px[x, y]) for x in range(w)] for y in range(h)]
+    luma_map = [
+        [0.299 * px[x, y][0] + 0.587 * px[x, y][1] + 0.114 * px[x, y][2] for x in range(w)]
+        for y in range(h)
+    ]
 
-    # Step B: Strict 1-pixel adjacency to bright interior -> exact 1px outer dark outline!
+    # Step B: Strict 1-pixel adjacency to bright interior + high-contrast deep outline detection
     near_bright_1 = [[False] * w for _ in range(h)]
+    max_nb_luma = [[0.0] * w for _ in range(h)]
     for y in range(h):
         for x in range(w):
-            if not bright[y][x]:
-                continue
+            b_flag = False
+            m_luma = 0.0
             for dy in (-1, 0, 1):
                 ny = y + dy
                 if 0 <= ny < h:
                     for dx in (-1, 0, 1):
                         nx = x + dx
                         if 0 <= nx < w:
-                            near_bright_1[ny][nx] = True
+                            if bright[ny][nx]:
+                                b_flag = True
+                            if luma_map[ny][nx] > m_luma:
+                                m_luma = luma_map[ny][nx]
+            near_bright_1[y][x] = b_flag
+            max_nb_luma[y][x] = m_luma
 
     barrier = [[False] * w for _ in range(h)]
     for y in range(h):
@@ -231,6 +256,8 @@ def segment_closed_outline(
             if bright[y][x]:
                 barrier[y][x] = True
             elif is_outline_color(c) and near_bright_1[y][x]:
+                barrier[y][x] = True
+            elif is_deep_outline_color(c) and max_nb_luma[y][x] >= 62.0:
                 barrier[y][x] = True
 
     # Step C: Flood-fill background from image border + enclosed pocket seeds
@@ -270,12 +297,12 @@ def segment_closed_outline(
             if bg[ny][nx] or barrier[ny][nx]:
                 continue
             c1 = px[nx, ny]
-            # Step freely across non-barrier background curtain, stage floor, and floor molding
+            # Step smoothly across background curtain/floor/molding transitions,
+            # while stopping at sharp color cliffs (such as broken 1px outlines on dark navy shoes).
             if (
                 rgb_l1(c0, c1) <= step_l1_thresh
                 or is_stage_floor_molding(c1)
                 or is_stage_floor_molding(c0)
-                or not near_bright_1[ny][nx]
             ):
                 bg[ny][nx] = True
                 q.append((nx, ny))
@@ -577,6 +604,78 @@ def build_compare_sheet(
     return out_path
 
 
+def build_compare_feet(
+    raw_video_im: Image.Image,
+    ginfo: Dict,
+    roi: Tuple[int, int, int, int],
+    tight_bb: Tuple[int, int, int, int],
+    idle0: Image.Image,
+    out_path: Path,
+    scale: int = 16,
+) -> Path:
+    """Build 16x close-up comparison of the feet/shoes region (raw video | restored idle-0)."""
+    # Crop bottom 28 art pixels (socks + shoes + purple soles) centered horizontally around the feet
+    fx0 = max(0, idle0.width // 2 - 22)
+    fx1 = min(idle0.width, idle0.width // 2 + 23)
+    fy0 = max(0, idle0.height - 28)
+    fy1 = idle0.height
+    feet_sp = idle0.crop((fx0, fy0, fx1, fy1))
+    fw, fh = feet_sp.size
+
+    # Map the exact same art-pixel rectangle back onto the raw video frame
+    k0x = int((roi[0] - ginfo["ox"]) // ginfo["sx"])
+    k0y = int((roi[1] - ginfo["oy"]) // ginfo["sy"])
+    # idle0 placed trimmed tight_bb at (ox=0, oy=baseline - th + 1)
+    th = tight_bb[3] - tight_bb[1]
+    oy = 121 - th + 1
+    ds_x0 = tight_bb[0] + fx0
+    ds_x1 = tight_bb[0] + fx1
+    ds_y0 = tight_bb[1] + (fy0 - oy)
+    ds_y1 = tight_bb[1] + (fy1 - oy)
+    vx0 = max(0, int(round(ginfo["ox"] + (k0x + ds_x0) * ginfo["sx"])))
+    vy0 = max(0, int(round(ginfo["oy"] + (k0y + ds_y0) * ginfo["sy"])))
+    vx1 = min(raw_video_im.width, int(round(ginfo["ox"] + (k0x + ds_x1) * ginfo["sx"])))
+    vy1 = min(raw_video_im.height, int(round(ginfo["oy"] + (k0y + ds_y1) * ginfo["sy"])))
+
+    raw_feet = raw_video_im.crop((vx0, vy0, vx1, vy1)).convert("RGBA")
+    cell_w = fw * scale
+    cell_h = fh * scale
+    raw_disp = raw_feet.resize((cell_w, cell_h), Image.NEAREST)
+    sp_disp = feet_sp.convert("RGBA").resize((cell_w, cell_h), Image.NEAREST)
+
+    pad = 20
+    title_h = 54
+    header_h = 38
+    row_h = cell_h + header_h + pad
+    total_w = 2 * (cell_w + pad) + pad
+    total_h = title_h + 2 * row_h + pad
+
+    canvas = Image.new("RGB", (total_w, total_h), (24, 22, 34))
+    draw = ImageDraw.Draw(canvas)
+    f_title = load_font(24, bold=True)
+    f_col = load_font(19, bold=True)
+    draw.text(
+        (pad, 12),
+        f"脚部/鞋子 {scale}× 特写对照（原视频帧 BV1241 01.4s | 修复后 idle-0）",
+        fill=(248, 242, 255),
+        font=f_title,
+    )
+
+    for r_idx, (r_label, bg_col) in enumerate([("深色背景", (28, 26, 40)), ("浅色背景", (236, 238, 245))]):
+        y0 = title_h + r_idx * row_h
+        for c_idx, (c_label, disp) in enumerate([("原视频帧 (01.4s)", raw_disp), ("修复后 idle-0", sp_disp)]):
+            x0 = pad + c_idx * (cell_w + pad)
+            draw.rectangle([x0, y0, x0 + cell_w, y0 + header_h], fill=(42, 38, 62))
+            draw.text((x0 + 10, y0 + 7), f"{c_label} · {r_label}", fill=(245, 240, 255), font=f_col)
+            vy = y0 + header_h
+            draw.rectangle([x0, vy, x0 + cell_w, vy + cell_h], fill=bg_col, outline=(96, 88, 132), width=2)
+            canvas.paste(disp, (x0, vy), disp)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_path)
+    return out_path
+
+
 def build_breathe_gif(
     idle0: Image.Image,
     idle1: Image.Image,
@@ -654,7 +753,7 @@ def run_task_a2_idle(config_path: Optional[Path] = None, debug: bool = False):
     rgba_raw = segment_closed_outline(
         ds,
         pocket_seeds=pocket_seeds,
-        step_l1_thresh=44,
+        step_l1_thresh=58,
         keep_pixels=keep_pixels,
         drop_pixels=drop_pixels,
         protect_rows_top=20,
@@ -694,8 +793,9 @@ def run_task_a2_idle(config_path: Optional[Path] = None, debug: bool = False):
 
     native_ref = Image.open(native_ref_path).convert("RGBA")
     compare_path = build_compare_sheet(raw_crop, native_ref, idle0, idle1, out_dir / "compare-idle.png", scale=8)
+    feet_path = build_compare_feet(im, ginfo, roi, tight_bb, idle0, out_dir / "compare-feet.png", scale=16)
     gif_path = build_breathe_gif(idle0, idle1, out_dir / "idle-breathe@8x.gif", scale=8, frame_ms=650)
-    print(f"Saved {compare_path} and {gif_path}")
+    print(f"Saved {compare_path}, {feet_path}, and {gif_path}")
 
 
 def main():
