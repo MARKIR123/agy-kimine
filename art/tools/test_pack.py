@@ -398,6 +398,125 @@ class TestPack(unittest.TestCase):
                 self.assertGreater(zimg.width, 0)
                 self.assertGreater(zimg.height, 0)
 
+    def test_puppet_packing_anchor_shift_and_missing_input_omission(self) -> None:
+        """pack_all merges puppet rig/anims, shifts anchors by idle offset, and omits puppet if any input is missing."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "source"
+            big_dir = src / "big"
+            mini_dir = src / "mini"
+            puppet_base = src / "puppet" / "base"
+            puppet_parts = src / "puppet" / "parts"
+            puppet_json = tmp_path / "puppet_json"
+            out = tmp_path / "neon"
+
+            for d in (big_dir, mini_dir, puppet_base, puppet_parts / "eyes", puppet_parts / "ears", puppet_parts / "tail", puppet_json):
+                d.mkdir(parents=True)
+
+            # idle 20x20 (body x=[6,14), y=[4,20)); wave_oh extends left/top to force non-zero idle_shift_x/y!
+            make_rect_sprite((20, 20), (6, 4, 14, 20)).save(big_dir / "idle-0.png")
+            make_rect_sprite((20, 20), (6, 5, 14, 20)).save(big_dir / "idle-1.png")
+            make_rect_sprite((30, 26), (2, 0, 28, 26), (200, 120, 240, 255)).save(big_dir / "wave_oh-0.png")
+            for a in ("cheer", "shocked", "sulk", "cry"):
+                make_rect_sprite((20, 20), (6, 4, 14, 20)).save(big_dir / f"{a}-0.png")
+            make_rect_sprite((20, 20), (6, 4, 14, 18)).save(big_dir / "dragged-0.png")
+
+            for a in ("idle", "work", "shocked"):
+                make_rect_sprite((10, 14), (2, 2, 8, 13)).save(mini_dir / f"{a}-0.png")
+
+            # Puppet base frames + parts
+            make_rect_sprite((20, 20), (6, 4, 14, 20), (160, 110, 230, 255)).save(puppet_base / "idle-0.png")
+            make_rect_sprite((20, 20), (6, 5, 14, 20), (160, 110, 230, 255)).save(puppet_base / "idle-1.png")
+            make_rect_sprite((6, 4), (0, 0, 6, 4), (255, 220, 90, 255)).save(puppet_parts / "eyes" / "happy.png")
+            make_rect_sprite((8, 4), (0, 0, 8, 4), (210, 130, 255, 255)).save(puppet_parts / "ears" / "up.png")
+            make_rect_sprite((5, 5), (0, 0, 5, 5), (180, 90, 220, 255)).save(puppet_parts / "tail" / "rest.png")
+
+            rig = {
+                "canvas": {"w": 20, "h": 20},
+                "base": {"idle": {"frames": ["idle-0", "idle-1"], "ms": 650, "headOffset": [[0, 0], [0, 1]]}},
+                "layers": ["tail", "base", "ears", "eyes", "mouth", "blush", "fx"],
+                "headSlots": ["ears", "eyes", "mouth", "blush"],
+                "parts": {
+                    "eyes/happy": {"anchor": [7, 8]},
+                    "ears/up": {"anchor": [6, 3]},
+                    "tail/rest": {"anchor": [13, 14]},
+                },
+                "defaults": {"eyes": None, "mouth": None, "blush": None, "ears": "up", "tail": "rest", "fx": None},
+            }
+            anims = {
+                "pet_enjoy@head": {
+                    "base": "idle",
+                    "loop": True,
+                    "durationMs": 600,
+                    "keys": [{"t": 0, "eyes": "happy"}],
+                }
+            }
+            (puppet_json / "rig.json").write_text(json.dumps(rig), encoding="utf-8")
+            (puppet_json / "anims.json").write_text(json.dumps(anims), encoding="utf-8")
+
+            # 1) All inputs present -> puppet field merged, frames packed, anchors shifted by idle offset
+            pack.pack_all(
+                source_dir=src,
+                out_dir=out,
+                fallbacks_path=pack.DEFAULT_FALLBACKS_PATH,
+                zones_path=None,
+                puppet_json_dir=puppet_json,
+                preview_path=None,
+                zones_preview_path=None,
+            )
+            big = json.loads((out / "big.json").read_text(encoding="utf-8"))
+            self.assertIn("puppet", big)
+            self.assertIn("base/idle-0", big["frames"])
+            self.assertIn("base/idle-1", big["frames"])
+            self.assertIn("part/eyes/happy", big["frames"])
+            self.assertIn("part/ears/up", big["frames"])
+            self.assertIn("part/tail/rest", big["frames"])
+
+            # Verify anchor shift matches idle_0 placement offset (idle-0 bbox started at (6, 4))
+            idle_shift_x = big["frames"]["idle_0"]["ox"] - 6
+            idle_shift_y = big["frames"]["idle_0"]["oy"] - 4
+            self.assertGreater(idle_shift_x, 0)
+            self.assertGreater(idle_shift_y, 0)
+            self.assertEqual(
+                big["puppet"]["rig"]["parts"]["eyes/happy"]["anchor"],
+                [7 + idle_shift_x, 8 + idle_shift_y],
+            )
+            self.assertEqual(
+                big["puppet"]["rig"]["parts"]["tail/rest"]["anchor"],
+                [13 + idle_shift_x, 14 + idle_shift_y],
+            )
+            self.assertEqual(big["puppet"]["anims"], anims)
+
+            # 2) Missing anims.json -> omits puppet field completely
+            (puppet_json / "anims.json").unlink()
+            pack.pack_all(
+                source_dir=src,
+                out_dir=out,
+                fallbacks_path=pack.DEFAULT_FALLBACKS_PATH,
+                zones_path=None,
+                puppet_json_dir=puppet_json,
+                preview_path=None,
+                zones_preview_path=None,
+            )
+            big_no_anims = json.loads((out / "big.json").read_text(encoding="utf-8"))
+            self.assertNotIn("puppet", big_no_anims)
+            self.assertNotIn("base/idle-0", big_no_anims["frames"])
+
+            # 3) Missing base frame PNG -> omits puppet field completely
+            (puppet_json / "anims.json").write_text(json.dumps(anims), encoding="utf-8")
+            (puppet_base / "idle-1.png").unlink()
+            pack.pack_all(
+                source_dir=src,
+                out_dir=out,
+                fallbacks_path=pack.DEFAULT_FALLBACKS_PATH,
+                zones_path=None,
+                puppet_json_dir=puppet_json,
+                preview_path=None,
+                zones_preview_path=None,
+            )
+            big_no_base = json.loads((out / "big.json").read_text(encoding="utf-8"))
+            self.assertNotIn("puppet", big_no_base)
+
 
 if __name__ == "__main__":
     unittest.main()

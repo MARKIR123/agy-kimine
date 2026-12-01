@@ -132,4 +132,5 @@ export interface PetApi {
   dragEnd(): void;
   getSettings(): Promise<Settings>;
   setSettings(s: Partial<Settings>): void;
+  onDevPreviewToggle?(cb: () => void): void;
 }

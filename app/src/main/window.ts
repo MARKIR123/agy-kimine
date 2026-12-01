@@ -675,6 +675,18 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     console.warn(`[window] Failed to register global shortcut ${TOGGLE_SHORTCUT}:`, err);
   }
 
+  const devPreviewShortcut = 'Ctrl+Alt+P';
+  let devPreviewShortcutRegistered = false;
+  if (process.env.ELECTRON_RENDERER_URL) {
+    try {
+      devPreviewShortcutRegistered = globalShortcut.register(devPreviewShortcut, () => {
+        send('pet:dev-preview-toggle');
+      });
+    } catch (err) {
+      console.warn(`[window] Failed to register dev shortcut ${devPreviewShortcut}:`, err);
+    }
+  }
+
   const onDisplayChanged = (): void => {
     reclampToVisibleDisplays();
   };
@@ -741,6 +753,14 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
           // Ignore unregister errors on shutdown
         }
         shortcutRegistered = false;
+      }
+      if (devPreviewShortcutRegistered) {
+        try {
+          globalShortcut.unregister(devPreviewShortcut);
+        } catch {
+          // Ignore unregister errors on shutdown
+        }
+        devPreviewShortcutRegistered = false;
       }
       if (tray && !tray.isDestroyed()) {
         tray.destroy();

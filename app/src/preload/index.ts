@@ -82,6 +82,11 @@ const petApi: PetApi = {
   setSettings(s: Partial<Settings>): void {
     ipcRenderer.send('pet:set-settings', s);
   },
+  onDevPreviewToggle(cb: () => void): void {
+    ipcRenderer.on('pet:dev-preview-toggle', () => {
+      cb();
+    });
+  },
 };
 
 contextBridge.exposeInMainWorld('pet', petApi);

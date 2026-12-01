@@ -7,7 +7,11 @@ import {
 
 export type ReportKind = 'done' | 'error' | 'waiting';
 export type IdleVariant = 'none' | 'blink' | 'tail_flick' | 'ear_twitch';
-export type BigCatAnimId = BigCatAnimName | `${BigCatAnimName}@${string}`;
+export type PuppetIdleVariantAnim = 'idle_blink' | 'idle_tail_flick' | 'idle_ear_twitch';
+export type BigCatAnimId =
+  | BigCatAnimName
+  | `${BigCatAnimName}@${string}`
+  | PuppetIdleVariantAnim;
 
 export const DEFAULT_ZONE_COST_MULTIPLIERS: Readonly<Record<PetZone, number>> = {
   head: 0.5,
@@ -119,6 +123,7 @@ export class BigCatBrain {
 
   private _idleVariant: IdleVariant = 'none';
   private idleVariantStartedAt = 0;
+  private activeIdleVariantDurationMs: number;
   private nextIdleVariantCheckAt: number | null = null;
 
   constructor(opts: BigCatOptions = {}) {
@@ -162,6 +167,7 @@ export class BigCatBrain {
     this.patienceSyncAt = initialNow;
     this.petPhaseStartedAt = initialNow;
     this.activeHissDurationMs = this.hissMs;
+    this.activeIdleVariantDurationMs = this.idleVariantDurationMs;
     this.lastActivityAt = initialNow;
   }
 
@@ -329,6 +335,12 @@ export class BigCatBrain {
     }
 
     this.updateIdleVariant(now, idleElapsed);
+    if (this._idleVariant !== 'none') {
+      const puppetIdleName = `idle_${this._idleVariant}` as PuppetIdleVariantAnim;
+      if (this.atlas?.puppet?.anims && puppetIdleName in this.atlas.puppet.anims) {
+        return puppetIdleName;
+      }
+    }
     return 'idle';
   }
 
@@ -466,7 +478,7 @@ export class BigCatBrain {
     }
 
     if (this._idleVariant !== 'none') {
-      const endAt = this.idleVariantStartedAt + this.idleVariantDurationMs;
+      const endAt = this.idleVariantStartedAt + this.activeIdleVariantDurationMs;
       if (now >= endAt) {
         this._idleVariant = 'none';
         this.nextIdleVariantCheckAt = endAt + this.idleVariantCheckIntervalMs;
@@ -491,6 +503,12 @@ export class BigCatBrain {
         } else {
           this._idleVariant = 'ear_twitch';
         }
+        const puppetIdleName = `idle_${this._idleVariant}`;
+        const puppetDur = this.atlas?.puppet?.anims?.[puppetIdleName]?.durationMs;
+        this.activeIdleVariantDurationMs =
+          typeof puppetDur === 'number' && Number.isFinite(puppetDur) && puppetDur > 0
+            ? puppetDur
+            : this.idleVariantDurationMs;
         this.idleVariantStartedAt = now;
       } else {
         this.nextIdleVariantCheckAt = now + this.idleVariantCheckIntervalMs;

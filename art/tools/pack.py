@@ -36,6 +36,7 @@ DEFAULT_SOURCE_DIR = Path("G:/hz/codes/agy-mascot/art/source")
 DEFAULT_OUT_DIR = REPO_ROOT / "app" / "src" / "renderer" / "sprites" / "neon"
 DEFAULT_FALLBACKS_PATH = Path(__file__).resolve().with_name("pack-fallbacks.json")
 DEFAULT_ZONES_PATH = Path(__file__).resolve().with_name("pet-zones.json")
+DEFAULT_PUPPET_JSON_DIR = REPO_ROOT / "art" / "puppet"
 DEFAULT_PREVIEW_PATH = REPO_ROOT / "art" / "source" / "review-a6.png"
 DEFAULT_ZONES_PREVIEW_PATH = REPO_ROOT / "art" / "source" / "review-zones.png"
 
@@ -422,6 +423,83 @@ def _ordered_anim_keys(
     return ordered
 
 
+def load_puppet_inputs(
+    source_dir: Path,
+    puppet_json_dir: Optional[Path],
+    max_colors: int = 48,
+) -> Optional[Dict[str, Any]]:
+    """Load puppet rig.json, anims.json, base PNGs, and part PNGs if all required inputs exist.
+
+    Returns None (meaning omit `puppet` field from big.json) if any required input is missing:
+      - <puppet_json_dir>/rig.json
+      - <puppet_json_dir>/anims.json
+      - <source_dir>/puppet/base/ (and every base frame referenced by rig.base.*.frames)
+      - <source_dir>/puppet/parts/ directory
+    """
+    if puppet_json_dir is None:
+        return None
+    rig_path = puppet_json_dir / "rig.json"
+    anims_path = puppet_json_dir / "anims.json"
+    puppet_src_dir = source_dir / "puppet"
+    base_dir = puppet_src_dir / "base"
+    parts_dir = puppet_src_dir / "parts"
+
+    if (
+        not rig_path.is_file()
+        or not anims_path.is_file()
+        or not base_dir.is_dir()
+        or not parts_dir.is_dir()
+    ):
+        return None
+
+    rig = json.loads(rig_path.read_text(encoding="utf-8"))
+    anims = json.loads(anims_path.read_text(encoding="utf-8"))
+    if not isinstance(rig, dict) or not isinstance(anims, dict):
+        return None
+
+    # Load all base frames referenced in rig.base
+    base_records: Dict[str, FrameRecord] = {}
+    rig_base = rig.get("base", {})
+    if not isinstance(rig_base, dict) or not rig_base:
+        return None
+    for base_name, base_def in rig_base.items():
+        frames = base_def.get("frames", []) if isinstance(base_def, dict) else []
+        if not frames:
+            return None
+        for frame_name in frames:
+            fname = str(frame_name)
+            fpath = base_dir / f"{fname}.png"
+            if not fpath.is_file():
+                return None
+            if fname not in base_records:
+                with Image.open(fpath) as im:
+                    base_records[fname] = analyze_frame(
+                        f"base/{fname}", 0, im, max_colors=max_colors
+                    )
+
+    # Load all part PNGs under parts/<slot>/<name>.png
+    part_records: Dict[str, FrameRecord] = {}
+    for slot_dir in sorted(parts_dir.iterdir()):
+        if not slot_dir.is_dir():
+            continue
+        slot_name = slot_dir.name
+        for pfile in sorted(slot_dir.glob("*.png")):
+            if not pfile.is_file():
+                continue
+            part_key = f"{slot_name}/{pfile.stem}"
+            with Image.open(pfile) as im:
+                part_records[part_key] = analyze_frame(
+                    f"part/{part_key}", 0, im, max_colors=max_colors
+                )
+
+    return {
+        "rig": rig,
+        "anims": anims,
+        "base_records": base_records,
+        "part_records": part_records,
+    }
+
+
 def pack_role(
     role: str,
     role_dir: Path,
@@ -431,6 +509,7 @@ def pack_role(
     dragged_bob_dy: int = 1,
     timing_overrides: Optional[Dict[str, Union[int, List[int]]]] = None,
     pet_zones: Optional[Sequence[Dict[str, Any]]] = None,
+    puppet_inputs: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Image.Image, Dict[str, Any], Dict[str, Any]]:
     """Pack one character role ('big' or 'mini') into (atlas_png, atlas_json, summary)."""
     required_anims = ROLE_ANIMS[role]
@@ -514,11 +593,43 @@ def pack_role(
             )
         raw_placed[anim_key] = placed_list
 
-    # Compute unified nativeSize and baseline covering all placed frames
-    min_x = min(pf.ox for lst in raw_placed.values() for pf in lst)
-    max_x = max(pf.ox + pf.w for lst in raw_placed.values() for pf in lst)
-    min_y = min(pf.oy for lst in raw_placed.values() for pf in lst)
-    max_y = max(pf.oy + pf.h for lst in raw_placed.values() for pf in lst)
+    # Compute unified nativeSize and baseline covering all placed frames (plus puppet base/parts if any)
+    all_ox0 = [pf.ox for lst in raw_placed.values() for pf in lst]
+    all_ox1 = [pf.ox + pf.w for lst in raw_placed.values() for pf in lst]
+    all_oy0 = [pf.oy for lst in raw_placed.values() for pf in lst]
+    all_oy1 = [pf.oy + pf.h for lst in raw_placed.values() for pf in lst]
+
+    idle_adx, idle_ady = anim_offsets["idle"]
+    puppet_base_raw: Dict[str, Tuple[FrameRecord, int, int]] = {}
+    puppet_part_raw: Dict[str, Tuple[FrameRecord, Optional[Tuple[int, int]]]] = {}
+    if puppet_inputs is not None:
+        for fname, rec in puppet_inputs["base_records"].items():
+            raw_x = rec.bbox[0] + idle_adx
+            raw_y = rec.bbox[1] + idle_ady
+            puppet_base_raw[fname] = (rec, raw_x, raw_y)
+            all_ox0.append(raw_x)
+            all_ox1.append(raw_x + rec.image.width)
+            all_oy0.append(raw_y)
+            all_oy1.append(raw_y + rec.image.height)
+
+        rig_parts = puppet_inputs["rig"].get("parts", {})
+        for part_key, rec in puppet_inputs["part_records"].items():
+            part_meta = rig_parts.get(part_key) if isinstance(rig_parts, dict) else None
+            if isinstance(part_meta, dict) and isinstance(part_meta.get("anchor"), list) and len(part_meta["anchor"]) >= 2:
+                ax = int(part_meta["anchor"][0]) + rec.bbox[0] + idle_adx
+                ay = int(part_meta["anchor"][1]) + rec.bbox[1] + idle_ady
+                puppet_part_raw[part_key] = (rec, (ax, ay))
+                all_ox0.append(ax)
+                all_ox1.append(ax + rec.image.width)
+                all_oy0.append(ay)
+                all_oy1.append(ay + rec.image.height)
+            else:
+                puppet_part_raw[part_key] = (rec, None)
+
+    min_x = min(all_ox0)
+    max_x = max(all_ox1)
+    min_y = min(all_oy0)
+    max_y = max(all_oy1)
 
     shift_x = -min_x
     shift_y = -min_y
@@ -537,6 +648,14 @@ def pack_role(
         for pf in raw_placed[anim_key]:
             if pf.crop_key not in unique_crops:
                 unique_crops[pf.crop_key] = pf.image
+
+    if puppet_inputs is not None:
+        for fname in sorted(puppet_base_raw.keys()):
+            rec, _rx, _ry = puppet_base_raw[fname]
+            unique_crops[f"base/{fname}"] = rec.image
+        for part_key in sorted(puppet_part_raw.keys()):
+            rec, _pos = puppet_part_raw[part_key]
+            unique_crops[f"part/{part_key}"] = rec.image
 
     sheet_img, rect_map = shelf_pack(unique_crops, padding=padding)
 
@@ -559,6 +678,29 @@ def pack_role(
             }
             keys.append(pf.key)
         real_anim_frame_keys[anim_key] = keys
+
+    if puppet_inputs is not None:
+        for fname in sorted(puppet_base_raw.keys()):
+            _rec, rx, ry = puppet_base_raw[fname]
+            fk = f"base/{fname}"
+            x, y, w, h = rect_map[fk]
+            frames_json[fk] = {
+                "x": x,
+                "y": y,
+                "w": w,
+                "h": h,
+                "ox": rx + shift_x,
+                "oy": ry + shift_y,
+            }
+        for part_key in sorted(puppet_part_raw.keys()):
+            fk = f"part/{part_key}"
+            x, y, w, h = rect_map[fk]
+            frames_json[fk] = {
+                "x": x,
+                "y": y,
+                "w": w,
+                "h": h,
+            }
 
     timing_map = timing_overrides or {}
     anims_json: Dict[str, Dict[str, Any]] = {}
@@ -619,6 +761,32 @@ def pack_role(
             )
         atlas_json["petZones"] = shifted_zones
 
+    # Merge puppet rig + anims with shifted anchors when puppet inputs are complete
+    puppet_anim_names: List[str] = []
+    if puppet_inputs is not None:
+        rig_in = puppet_inputs["rig"]
+        shifted_parts: Dict[str, Any] = {}
+        raw_parts = rig_in.get("parts", {})
+        if isinstance(raw_parts, dict):
+            for part_key, part_meta in raw_parts.items():
+                meta_copy = dict(part_meta) if isinstance(part_meta, dict) else {}
+                if isinstance(meta_copy.get("anchor"), list) and len(meta_copy["anchor"]) >= 2:
+                    bx0 = puppet_part_raw[part_key][0].bbox[0] if part_key in puppet_part_raw else 0
+                    by0 = puppet_part_raw[part_key][0].bbox[1] if part_key in puppet_part_raw else 0
+                    meta_copy["anchor"] = [
+                        int(meta_copy["anchor"][0]) + bx0 + idle_shift_x,
+                        int(meta_copy["anchor"][1]) + by0 + idle_shift_y,
+                    ]
+                shifted_parts[part_key] = meta_copy
+
+        rig_out = dict(rig_in)
+        rig_out["parts"] = shifted_parts
+        atlas_json["puppet"] = {
+            "rig": rig_out,
+            "anims": puppet_inputs["anims"],
+        }
+        puppet_anim_names = sorted(puppet_inputs["anims"].keys())
+
     quantized_frames = [
         f"{r.anim}-{r.index} ({r.original_colors}->{r.packed_colors})"
         for recs in real_records.values()
@@ -635,6 +803,7 @@ def pack_role(
         "frameEntries": len(frames_json),
         "realAnims": sorted(real_anim_frame_keys.keys()),
         "taggedAnims": tagged_anims,
+        "puppetAnims": puppet_anim_names,
         "usedFallbacks": used_fallbacks,
         "timingOverrides": sorted(k for k in timing_map if k in anims_json),
         "petZones": shifted_zones,
@@ -853,6 +1022,7 @@ def pack_all(
     out_dir: Path,
     fallbacks_path: Path = DEFAULT_FALLBACKS_PATH,
     zones_path: Optional[Path] = DEFAULT_ZONES_PATH,
+    puppet_json_dir: Optional[Path] = DEFAULT_PUPPET_JSON_DIR,
     preview_path: Optional[Path] = DEFAULT_PREVIEW_PATH,
     zones_preview_path: Optional[Path] = DEFAULT_ZONES_PREVIEW_PATH,
     max_colors: int = 48,
@@ -861,6 +1031,11 @@ def pack_all(
 ) -> Dict[str, Dict[str, Any]]:
     fallbacks = load_fallbacks(fallbacks_path)
     zones_by_role = load_pet_zones(zones_path)
+    big_puppet_inputs = load_puppet_inputs(
+        source_dir=source_dir,
+        puppet_json_dir=puppet_json_dir,
+        max_colors=max_colors,
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
 
     packed_results: List[Tuple[str, Image.Image, Dict[str, Any], Dict[str, Any]]] = []
@@ -876,6 +1051,7 @@ def pack_all(
             padding=padding,
             timing_overrides=timing_overrides,
             pet_zones=zones_by_role.get(role) or None,
+            puppet_inputs=big_puppet_inputs if role == "big" else None,
         )
         png_path = out_dir / f"{role}.png"
         json_path = out_dir / f"{role}.json"
@@ -928,6 +1104,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help=f"Pet zones rectangle config JSON (default: {DEFAULT_ZONES_PATH})",
     )
     parser.add_argument(
+        "--puppet-json-dir",
+        type=Path,
+        default=DEFAULT_PUPPET_JSON_DIR,
+        help=f"Directory containing puppet rig.json and anims.json (default: {DEFAULT_PUPPET_JSON_DIR})",
+    )
+    parser.add_argument(
         "--preview",
         type=Path,
         default=DEFAULT_PREVIEW_PATH,
@@ -971,6 +1153,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         out_dir=args.out,
         fallbacks_path=args.fallbacks,
         zones_path=args.zones,
+        puppet_json_dir=args.puppet_json_dir,
         preview_path=preview_path,
         zones_preview_path=zones_preview_path,
         max_colors=args.max_colors,
@@ -988,6 +1171,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"       real: {', '.join(s['realAnims'])}")
         if s["taggedAnims"]:
             print(f"       variants: {', '.join(s['taggedAnims'])}")
+        if s["puppetAnims"]:
+            print(f"       puppet: {', '.join(s['puppetAnims'])}")
         if s["usedFallbacks"]:
             fb_str = ", ".join(f"{k}->{v}" for k, v in s["usedFallbacks"].items())
             print(f"       fallbacks: {fb_str}")

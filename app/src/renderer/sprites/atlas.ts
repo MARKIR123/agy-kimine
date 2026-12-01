@@ -1,3 +1,5 @@
+import type { PuppetData } from './puppet.js';
+
 export const BIG_CAT_ANIMS = [
   'idle',
   'doze',
@@ -61,6 +63,7 @@ export interface AtlasJson {
   frames: Record<string, AtlasFrame>;
   anims: Record<string, AtlasAnim>;
   petZones?: PetZoneRect[];
+  puppet?: PuppetData;
 }
 
 export class SpritePlayer {

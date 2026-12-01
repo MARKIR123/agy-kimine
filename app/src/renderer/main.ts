@@ -16,7 +16,14 @@ import type {
 import { isDrag } from '../main/window-geometry.js';
 import { SpritePlayer } from './sprites/atlas.js';
 import { resolveSpritePack } from './sprites/loader.js';
-import { hitPetZone, resolveAnim } from './sprites/variants.js';
+import { PuppetPlayer } from './sprites/puppet.js';
+import {
+  hitPetZone,
+  listAllAtlasAnims,
+  selectBigPlayback,
+  type PlaybackMode,
+} from './sprites/variants.js';
+import type { DevPreviewPanel } from './ui/dev-preview.js';
 import { BigCatBrain } from './stage/bigcat.js';
 import { layoutMinis } from './stage/layout.js';
 import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
@@ -115,7 +122,14 @@ async function boot(): Promise<void> {
   const miniImageData = extractImageData(miniImg);
 
   const bigPlayer = new SpritePlayer(bigAtlas, bigImg, bigImageData);
+  const bigPuppetPlayer = bigAtlas.puppet
+    ? new PuppetPlayer(bigAtlas, bigImg, bigImageData)
+    : null;
+  let activeBigMode: PlaybackMode = 'sprite';
   const bigCat = new BigCatBrain({ now: performance.now(), atlas: bigAtlas });
+
+  let devPreviewPanel: DevPreviewPanel | null = null;
+  let devPreviewAnim: string | null = null;
 
   const minis: MiniEntry[] = [];
   let allSessions: SessionView[] = [];
@@ -169,6 +183,9 @@ async function boot(): Promise<void> {
 
   const snapAllToFirstFrame = (): void => {
     bigPlayer.play(bigPlayer.current, { restart: true });
+    if (bigPuppetPlayer && bigPuppetPlayer.current) {
+      bigPuppetPlayer.play(bigPuppetPlayer.current, { restart: true });
+    }
     for (const entry of minis) {
       entry.player.play(entry.player.current, { restart: true });
     }
@@ -312,6 +329,50 @@ async function boot(): Promise<void> {
     proposalBubble.element,
     toast.element,
   );
+
+  // Dev-only animation preview panel (Ctrl+Alt+P); tree-shaken in production builds
+  if (import.meta.env.DEV) {
+    const { DevPreviewPanel: DevPreviewPanelCtor } = await import('./ui/dev-preview.js');
+    devPreviewPanel = new DevPreviewPanelCtor(listAllAtlasAnims(bigAtlas), {
+      onSelectAnim: (anim) => {
+        devPreviewAnim = anim;
+        if (anim) {
+          const sel = selectBigPlayback(bigAtlas, anim);
+          if (sel.mode === 'puppet' && bigPuppetPlayer) {
+            bigPuppetPlayer.play(sel.anim, { restart: true, forceLoop: true });
+          } else {
+            bigPlayer.play(sel.anim, { restart: true });
+          }
+        }
+      },
+      onToggle: (open) => {
+        if (open) {
+          if (inputBubble.isOpen) inputBubble.close();
+          if (sessionTray.isOpen) sessionTray.close();
+          closeAllStatusCards();
+        }
+        syncStatusCards(performance.now());
+      },
+      onLayoutChange: () => scheduleLayoutSync(),
+    });
+    uiRoot.appendChild(devPreviewPanel.element);
+
+    bigPlayer.onEnd((finishedAnim) => {
+      if (devPreviewAnim !== null && selectBigPlayback(bigAtlas, devPreviewAnim).anim === finishedAnim) {
+        bigPlayer.play(finishedAnim, { restart: true });
+      }
+    });
+
+    window.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.altKey && (e.key === 'p' || e.key === 'P')) {
+        e.preventDefault();
+        devPreviewPanel?.toggle();
+      }
+    });
+    window.pet?.onDevPreviewToggle?.(() => {
+      devPreviewPanel?.toggle();
+    });
+  }
 
   const refreshHoverBarState = (): void => {
     const hasUnread = allSessions.some(
@@ -583,6 +644,14 @@ async function boot(): Promise<void> {
       );
     }
 
+    // Dev animation preview panel above Big Cat (dev mode only)
+    if (devPreviewPanel?.isOpen) {
+      topPadNative = Math.max(
+        topPadNative,
+        measureTopFromBig(devPreviewPanel.element, 128, 170) + 4,
+      );
+    }
+
     // Status Cards above Mini Cats (only visible when input/tray/proposal are closed)
     const miniHeadOffsetFromBigTop = bigAtlas.baseline - miniAtlas.baseline;
     for (const [id, card] of cardViews.entries()) {
@@ -638,7 +707,11 @@ async function boot(): Promise<void> {
 
     const bigDrawX = Math.round(STAGE_MARGIN_X * scale);
     const bigDrawY = Math.round(stageOffsetY + STAGE_MARGIN_TOP * scale);
-    bigPlayer.draw(ctx, bigDrawX, bigDrawY, scale);
+    if (activeBigMode === 'puppet' && bigPuppetPlayer) {
+      bigPuppetPlayer.draw(ctx, bigDrawX, bigDrawY, scale);
+    } else {
+      bigPlayer.draw(ctx, bigDrawX, bigDrawY, scale);
+    }
 
     const groundY = STAGE_MARGIN_TOP + bigAtlas.baseline;
     const miniDrawY = Math.round(stageOffsetY + (groundY - miniAtlas.baseline) * scale);
@@ -812,6 +885,18 @@ async function boot(): Promise<void> {
       );
     }
 
+    // 4b. Dev animation preview panel above Big Cat (dev mode only)
+    if (devPreviewPanel?.isOpen) {
+      const previewSize = {
+        width: devPreviewPanel.element.offsetWidth || 166 * scale,
+        height: devPreviewPanel.element.offsetHeight || 128 * scale,
+      };
+      applyPlacedRect(
+        devPreviewPanel.element,
+        placeFloatingRect(bigAnchor, previewSize, bounds, gap, 'top'),
+      );
+    }
+
     // 5. Active Status Card anchored cleanly above its Mini Cat
     const placedCards = new Map<string, PlacedRect>();
     for (const [id, card] of cardViews.entries()) {
@@ -950,7 +1035,9 @@ async function boot(): Promise<void> {
 
     const bigX = STAGE_MARGIN_X;
     const bigY = STAGE_MARGIN_TOP;
-    if (bigPlayer.alphaAt(nx - bigX, ny - bigY) > 0) {
+    const activeBigPlayer =
+      activeBigMode === 'puppet' && bigPuppetPlayer ? bigPuppetPlayer : bigPlayer;
+    if (activeBigPlayer.alphaAt(nx - bigX, ny - bigY) > 0) {
       return 'big';
     }
 
@@ -1221,13 +1308,23 @@ async function boot(): Promise<void> {
     }
 
     // Advance big cat
-    const rawBigAnim = bigCat.update(now);
-    const bigAnim = resolveAnim(bigAtlas, rawBigAnim);
-    bigPlayer.play(bigAnim);
-    canvas.dataset.bigAnim = bigAnim;
-    if (!reduced) {
-      bigPlayer.update(now);
+    const rawBigAnim = devPreviewAnim ?? bigCat.update(now);
+    const sel = selectBigPlayback(bigAtlas, rawBigAnim);
+    if (sel.mode === 'puppet' && bigPuppetPlayer) {
+      activeBigMode = 'puppet';
+      bigPuppetPlayer.play(sel.anim, { forceLoop: devPreviewAnim !== null });
+      if (!reduced) {
+        bigPuppetPlayer.update(now);
+      }
+    } else {
+      activeBigMode = 'sprite';
+      bigPlayer.play(sel.anim);
+      if (!reduced) {
+        bigPlayer.update(now);
+      }
     }
+    canvas.dataset.bigAnim = sel.anim;
+    canvas.dataset.bigMode = activeBigMode;
 
     // Draw stage
     drawStage();
