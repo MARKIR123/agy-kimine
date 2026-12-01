@@ -1712,6 +1712,15 @@ function bindEvents() {
     } else if (lower === 'h') {
       e.preventDefault();
       setTool('pan');
+    } else if (lower === 'q') {
+      // Q: flip the reference layer (source frame with its background) on/off for quick comparison.
+      e.preventDefault();
+      els.layerRefVisible.checked = !els.layerRefVisible.checked;
+      if (els.layerRefVisible.checked && Number(els.layerRefOpacity.value) === 0) {
+        els.layerRefOpacity.value = '100';
+        els.layerRefOpacity.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      els.layerRefVisible.dispatchEvent(new Event('change', { bubbles: true }));
     } else if (lower === 'g') {
       e.preventDefault();
       state.showGrid = !state.showGrid;
