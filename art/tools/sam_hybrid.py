@@ -70,6 +70,12 @@ OUTLINE_BRIGHT_BG_MAX_LUMA = 68.0
 OUTLINE_BRIGHT_BG_MAX_CHAN = 108
 OUTLINE_BRIGHT_BG_MAX_R_MINUS_B = 18
 
+# Documented adaptive frame-palette thresholds (redmean perceptual RGB Euclidean distance sqrt(rgb_dist2))
+PALETTE_ERR_THRESH = 42.0
+PALETTE_MERGE_THRESH = 28.0
+DEFAULT_BEFORE_DIR = Path("art/source/_backup/20261201_041418")
+COLOR_CHECK_PATH = SOURCE_DIR / "color-check.png"
+
 
 def is_reclaim_outline_dark_bg(c: RGB) -> bool:
     """#1a1530-family cool dark navy-plum 1px outline on dark stage frames (BV1241)."""
@@ -308,50 +314,60 @@ def clean_and_reclaim_hybrid(
                                 nx = x + dx
                                 if 0 <= nx < gw:
                                     near_bright[ny][nx] = True
-            # A pixel inside body is a dark stage-curtain pocket interior if it is NOT bright,
-            # NOT cool navy garment, NOT 8-adjacent to bright fill (i.e. not 1px dark outline!),
-            # and has dark stage-curtain/floor colors (luma <= 72, or stage_floor_molding).
+            # A pixel inside body is a dark stage-curtain pocket interior ONLY outside the face/head/torso core:
+            # NEVER punch holes inside the face/eyes/mouth/blush/inner-ears (by0 + 0.08*bh .. by0 + 0.68*bh, center x)!
+            # Stage floor/footlights ONLY exist at leg/shoe level (y >= by0 + 0.78*bh).
             pocket_q: deque = deque()
             is_pocket = np.zeros((gh, gw), dtype=bool)
+            bx0, bx1 = int(xs_b.min()), int(xs_b.max())
+            bw = max(1, bx1 - bx0 + 1)
+
+            def is_protected_body_core(px_x: int, px_y: int) -> bool:
+                # Protect entire face/eyes/mouth/ears/bangs + central torso/skirt/bow interior
+                in_face_head = (
+                    by0 + int(bh * 0.06) <= px_y <= by0 + int(bh * 0.66)
+                    and bx0 + int(bw * 0.16) <= px_x <= bx1 - int(bw * 0.16)
+                )
+                in_skirt_core = (
+                    by0 + int(bh * 0.45) <= px_y <= by0 + int(bh * 0.80)
+                    and bx0 + int(bw * 0.22) <= px_x <= bx1 - int(bw * 0.22)
+                )
+                return in_face_head or in_skirt_core
+
             for y in range(by0 + 2, by1 + 1):
                 for x in range(gw):
-                    if not body[y, x]:
+                    if not body[y, x] or is_protected_body_core(x, y):
                         continue
                     c = px[x, y]
                     if bright[y][x] or restore.is_cool_navy_garment(c):
                         continue
-                    # Protect navy skirt / bow interior (middle torso y in [0.45..0.82], x in center 45%)
-                    bx0, bx1 = int(xs_b.min()), int(xs_b.max())
-                    bw = max(1, bx1 - bx0 + 1)
-                    in_skirt_core = (
-                        by0 + int(bh * 0.45) <= y <= by0 + int(bh * 0.82)
-                        and bx0 + int(bw * 0.22) <= x <= bx1 - int(bw * 0.22)
-                    )
-                    if in_skirt_core:
-                        continue
                     r, g, b = c
                     luma = 0.299 * r + 0.587 * g + 0.114 * b
-                    if is_stage_footlight_or_floor(c):
+                    # Stage floor/footlight pockets ONLY in leg/shoe zone (y >= 78% of body height)
+                    if y >= by0 + int(bh * 0.78) and is_stage_footlight_or_floor(c):
                         is_pocket[y, x] = True
                         pocket_q.append((x, y))
                     elif (not near_bright[y][x]) and luma <= 68 and (r - g) >= 4:
-                        # Deep stage curtain pocket (>=2px away from any bright hair/skin)
+                        # Deep stage curtain pocket in outer hair curls / leg gap (>=2px away from bright fills)
                         is_pocket[y, x] = True
                         pocket_q.append((x, y))
 
             # Also seed optional explicit normalized pocket points (x_frac, y_frac) relative to body bbox
             if extra_pocket_fracs:
-                bx0, bx1 = int(xs_b.min()), int(xs_b.max())
-                bw = max(1, bx1 - bx0 + 1)
                 for (fx, fy) in extra_pocket_fracs:
                     sx_p = bx0 + int(round(fx * bw))
                     sy_p = by0 + int(round(fy * bh))
-                    if 0 <= sx_p < gw and 0 <= sy_p < gh and body[sy_p, sx_p] and not bright[sy_p][sx_p]:
+                    if (
+                        0 <= sx_p < gw and 0 <= sy_p < gh
+                        and body[sy_p, sx_p]
+                        and not bright[sy_p][sx_p]
+                        and not is_protected_body_core(sx_p, sy_p)
+                    ):
                         if not is_pocket[sy_p, sx_p]:
                             is_pocket[sy_p, sx_p] = True
                             pocket_q.append((sx_p, sy_p))
 
-            # Flood-fill pockets strictly stopping at bright fills, 1px dark outlines bordering bright, and cool navy garments
+            # Flood-fill pockets strictly stopping at bright fills, 1px dark outlines bordering bright, cool navy, and protected face/torso core
             while pocket_q:
                 x, y = pocket_q.popleft()
                 c0 = px[x, y]
@@ -359,22 +375,14 @@ def clean_and_reclaim_hybrid(
                     nx, ny = x + dx, y + dy
                     if not (0 <= nx < gw and 0 <= ny < gh):
                         continue
-                    if is_pocket[ny, nx] or not body[ny, nx]:
+                    if is_pocket[ny, nx] or not body[ny, nx] or is_protected_body_core(nx, ny):
                         continue
                     c1 = px[nx, ny]
                     if bright[ny][nx] or restore.is_cool_navy_garment(c1):
                         continue
                     if is_reclaim_outline_dark_bg(c1) and near_bright[ny][nx]:
                         continue
-                    # Stay out of skirt core
-                    bx0, bx1 = int(xs_b.min()), int(xs_b.max())
-                    bw = max(1, bx1 - bx0 + 1)
-                    if (
-                        by0 + int(bh * 0.45) <= ny <= by0 + int(bh * 0.82)
-                        and bx0 + int(bw * 0.24) <= nx <= bx1 - int(bw * 0.24)
-                    ):
-                        continue
-                    if restore.rgb_l1(c0, c1) <= 52 or is_stage_footlight_or_floor(c1):
+                    if restore.rgb_l1(c0, c1) <= 52 or (ny >= by0 + int(bh * 0.78) and is_stage_footlight_or_floor(c1)):
                         is_pocket[ny, nx] = True
                         pocket_q.append((nx, ny))
 
@@ -570,10 +578,57 @@ def build_diff_hint_layer(
     return diff_im, red_cnt, yel_cnt
 
 
-def quantize_rgb_full(ds_rgb: Image.Image) -> Image.Image:
-    """Quantize an opaque RGB grid image to NEON_CAT_PALETTE (full alpha=255) for .ref.png."""
+def quantize_rgb_full(ds_rgb: Image.Image, palette: Sequence[RGB] = restore.NEON_CAT_PALETTE) -> Image.Image:
+    """Quantize an opaque RGB grid image to the given frame palette (full alpha=255) for .ref.png."""
     rgba = ds_rgb.convert("RGBA")
-    return restore.quantize_to_palette(rgba, palette=restore.NEON_CAT_PALETTE, max_colors=48)
+    return restore.quantize_to_palette(rgba, palette=palette, max_colors=max(48, len(palette)))
+
+
+def quantize_bundle_adaptive(
+    ds_rgb: Image.Image,
+    fg_mask: np.ndarray,
+    max_colors: int = 48,
+    err_thresh: float = PALETTE_ERR_THRESH,
+    merge_thresh: float = PALETTE_MERGE_THRESH,
+) -> Tuple[Image.Image, Image.Image, List[RGB], List[Tuple[RGB, int]]]:
+    """Build adaptive per-frame palette (base idle palette + frame-specific colors <= max_colors)
+    and quantize BOTH sprite and full un-matted .ref.png with the exact same palette.
+    """
+    frame_pal, extra_swatches = restore.build_adaptive_frame_palette(
+        ds_rgb,
+        fg_mask,
+        base_palette=restore.NEON_CAT_PALETTE,
+        max_colors=max_colors,
+        err_thresh=err_thresh,
+        merge_thresh=merge_thresh,
+    )
+    # Quantize ref_q using full base + extra_swatches so background pixels in .ref.png also map smoothly
+    # while every foreground pixel uses strictly frame_pal (<= max_colors)
+    ref_pal = list(frame_pal)
+    for c in restore.NEON_CAT_PALETTE:
+        if c not in ref_pal:
+            ref_pal.append(c)
+
+    ref_q = quantize_rgb_full(ds_rgb, palette=ref_pal)
+    # Quantize foreground sprite strictly with frame_pal (<= max_colors)
+    gh, gw = fg_mask.shape
+    raw_fg = Image.new("RGBA", (gw, gh), (0, 0, 0, 0))
+    dpx = ds_rgb.load()
+    fpx = raw_fg.load()
+    for y in range(gh):
+        for x in range(gw):
+            if fg_mask[y, x]:
+                r, g, b = dpx[x, y]
+                fpx[x, y] = (r, g, b, 255)
+    sp_q = restore.quantize_to_palette(raw_fg, palette=frame_pal, max_colors=max_colors)
+    # Keep .ref.png opaque pixels 100% identical to sp_q on every foreground pixel
+    spx = sp_q.load()
+    rpx = ref_q.load()
+    for y in range(gh):
+        for x in range(gw):
+            if spx[x, y][3] == 255:
+                rpx[x, y] = spx[x, y]
+    return sp_q, ref_q, frame_pal, extra_swatches
 
 
 def apply_mask_to_quantized(ref_q: Image.Image, mask: np.ndarray) -> Image.Image:
@@ -770,6 +825,69 @@ def process_single_sam_frame(
     }
 
 
+def clean_cheer2_confetti_rgb(ds_rgb: Image.Image) -> Image.Image:
+    """Clean vivid green/cyan/bright-yellow falling confetti dots on cheer-2 (06.8s) BEFORE
+    adaptive palette building, so confetti never steals frame-specific palette slots and
+    pink open-mouth / cheek-blush pixels are never harmed.
+    """
+    out = ds_rgb.copy()
+    w, h = out.size
+    px = out.load()
+
+    def is_confetti_rgb(x: int, y: int, c: RGB) -> bool:
+        r, g, b = c
+        # Protect Gemini 4-point cyan star hairpin on upper-right head (x=50..72, y=18..42)
+        if 50 <= x <= 72 and 18 <= y <= 42:
+            return False
+        # Protect gold skirt stars/trim (x=24..68, y=76..98)
+        if 24 <= x <= 68 and 76 <= y <= 98:
+            # Still remove green/cyan confetti on skirt
+            if (g >= r + 14 and g >= 160) or (b >= r + 25 and g >= 175):
+                return True
+            return False
+        # Green/mint confetti (never present anywhere on Neon Cat's face/hair/clothes)
+        if g >= r + 10 and g >= 150 and g >= b - 35:
+            return True
+        # Cyan/sky-blue confetti on face, mouth, collar, hand, socks, hair
+        if b >= r + 24 and g >= 175 and r <= 195:
+            return True
+        # Bright yellow/orange confetti strictly on face/hand/hair/socks (outside skirt stars)
+        if r >= 205 and g >= 165 and b <= 135 and (r - b) >= 75 and (g - b) >= 40:
+            if y < 76 or y >= 98 or x < 24 or x > 68:
+                return True
+        return False
+
+    for _ in range(3):
+        updates = []
+        for y in range(18, min(h, 124)):
+            for x in range(4, min(w, 90)):
+                c = px[x, y]
+                if is_confetti_rgb(x, y, c):
+                    nbs = []
+                    for dy in (-2, -1, 0, 1, 2):
+                        ny = y + dy
+                        if 0 <= ny < h:
+                            for dx in (-2, -1, 0, 1, 2):
+                                if dx == 0 and dy == 0:
+                                    continue
+                                nx = x + dx
+                                if 0 <= nx < w:
+                                    nc = px[nx, ny]
+                                    if not is_confetti_rgb(nx, ny, nc):
+                                        nbs.append(nc)
+                    if nbs:
+                        rs = sorted(p[0] for p in nbs)
+                        gs = sorted(p[1] for p in nbs)
+                        bs = sorted(p[2] for p in nbs)
+                        m = len(nbs) // 2
+                        updates.append((x, y, (rs[m], gs[m], bs[m])))
+        for x, y, col in updates:
+            px[x, y] = col
+        if not updates:
+            break
+    return out
+
+
 def place_bundle_on_canvas(
     res: Dict,
     canvas_w: int,
@@ -779,8 +897,12 @@ def place_bundle_on_canvas(
     dy: int = 0,
     ignore_top_y: int = 0,
     ignore_bottom_y: Optional[int] = None,
+    max_colors: int = 48,
+    pre_clean_cheer2: bool = False,
 ) -> Dict:
-    """Place sprite, aligned full-background .ref.png, and aligned .diff.png onto exact (canvas_w, canvas_h)."""
+    """Place sprite, aligned full-background .ref.png, and aligned .diff.png onto exact (canvas_w, canvas_h),
+    using adaptive per-frame palette quantization (idle base + frame-specific eye/mouth/tear colors).
+    """
     final_mask = res["final_mask"]
     ys, xs = np.where(final_mask)
     if len(xs) == 0:
@@ -802,7 +924,9 @@ def place_bundle_on_canvas(
 
     # Re-sample exact canvas-aligned RGB and coverage (guarantees .ref.png covers 100% of canvas with zero black gaps!)
     ds_c, cov_c = sample_grid_rgb_and_cov(res["pil_img"], res["mask_hw"], res["ginfo"], canvas_k0x, canvas_k0y, cw, ch)
-    ref_q = quantize_rgb_full(ds_c)
+    ds_raw_orig = ds_c.copy()
+    if pre_clean_cheer2:
+        ds_c = clean_cheer2_confetti_rgb(ds_c)
 
     # Map final_mask & sam_body into canvas coordinates
     mask_c = np.zeros((ch, cw), dtype=bool)
@@ -819,7 +943,10 @@ def place_bundle_on_canvas(
                     mask_c[ny, nx] = final_mask[y, x]
                     body_c[ny, nx] = res["sam_body"][y, x]
 
-    sprite = apply_mask_to_quantized(ref_q, mask_c)
+    sprite, ref_q, frame_pal, extra_swatches = quantize_bundle_adaptive(
+        ds_c, mask_c, max_colors=max_colors,
+        err_thresh=PALETTE_ERR_THRESH, merge_thresh=PALETTE_MERGE_THRESH,
+    )
     diff_im, red_cnt, yel_cnt = build_diff_hint_layer(
         ds_c, cov_c, mask_c, body_c, mode=res["mode"],
         ignore_top_y=ignore_top_y, ignore_bottom_y=ignore_bottom_y,
@@ -829,6 +956,7 @@ def place_bundle_on_canvas(
         "ref": ref_q,
         "diff": diff_im,
         "ds_rgb": ds_c,
+        "ds_raw_orig": ds_raw_orig,
         "cov": cov_c,
         "mask": mask_c,
         "body": body_c,
@@ -837,6 +965,8 @@ def place_bundle_on_canvas(
         "canvas_k0x": canvas_k0x,
         "canvas_k0y": canvas_k0y,
         "baseline": baseline + dy,
+        "extra_swatches": extra_swatches,
+        "frame_palette": frame_pal,
     }
 
 
@@ -919,25 +1049,28 @@ def graft_cry_bundle(
     baseline: int = 121,
     target_top_y: int = 3,
 ) -> Dict:
-    """Place zoomed cry frame (11.0/11.4/11.8s) and borrow bottom shoe soles y>=112 from 12.2s
-    onto BOTH sprite and ref.
+    """Place zoomed cry frame (11.0/11.4/11.8s) and borrow bottom shoe soles y>=111 from 12.2s
+    onto BOTH sprite and ref, using adaptive per-frame palette quantization (<= 48 colors).
     """
     full_sp = full_bundle["sprite"]
     full_ref = full_bundle["ref"]
 
-    # Trim upper sprite from upper_res
-    u_ref_raw = quantize_rgb_full(upper_res["ds_rgb"])
-    u_sp_raw = apply_mask_to_quantized(u_ref_raw, upper_res["final_mask"])
-    ubb = u_sp_raw.getbbox()
-    u_trim = u_sp_raw.crop(ubb)
-    uw, uh = u_trim.size
+    # Trim upper bbox directly from upper_res mask
+    ys_u, xs_u = np.where(upper_res["final_mask"])
+    ubb = (int(xs_u.min()), int(ys_u.min()), int(xs_u.max()) + 1, int(ys_u.max()) + 1)
+    uw, uh = ubb[2] - ubb[0], ubb[3] - ubb[1]
+
+    def x_center_top_mask(m: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> float:
+        ymid = y0 + (y1 - y0) // 2
+        xs = [x - x0 for y in range(y0, ymid) for x in range(x0, x1) if m[y, x]]
+        return sum(xs) / max(1, len(xs))
 
     def x_center_top(im: Image.Image) -> float:
         px = im.load()
         xs = [x for y in range(im.height // 2) for x in range(im.width) if px[x, y][3] == 255]
         return sum(xs) / max(1, len(xs))
 
-    ox = int(round(x_center_top(full_sp) - x_center_top(u_trim)))
+    ox = int(round(x_center_top(full_sp) - x_center_top_mask(upper_res["final_mask"], *ubb)))
     oy = target_top_y
 
     # Sample aligned upper ds_rgb & cov on (canvas_w, canvas_h)
@@ -947,17 +1080,33 @@ def graft_cry_bundle(
         upper_res["pil_img"], upper_res["mask_hw"], upper_res["ginfo"],
         canvas_k0x, canvas_k0y, canvas_w, canvas_h,
     )
-    ref_c = quantize_rgb_full(ds_c)
+    ds_raw_orig = ds_c.copy()
 
-    seam_y = baseline - 10  # y = 111 (where white socks meet dark navy shoe uppers)
-    sp_out = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    # Build upper mask on canvas above seam_y and adaptively quantize (reserve 3 slots for borrowed shoes)
+    seam_y = baseline - 10  # y = 111
+    upper_mask_c = np.zeros((canvas_h, canvas_w), dtype=bool)
+    um = upper_res["final_mask"]
+    for y in range(uh):
+        ty = oy + y
+        if 0 <= ty < seam_y:
+            for x in range(uw):
+                tx = ox + x
+                if 0 <= tx < canvas_w and um[ubb[1] + y, ubb[0] + x]:
+                    upper_mask_c[ty, tx] = True
+
+    # Quantize upper body with adaptive palette (preserves cry's unique amber/rose eyes, tears, mouth pinks!)
+    sp_upper, ref_c, frame_pal, extra_swatches = quantize_bundle_adaptive(
+        ds_c, upper_mask_c, max_colors=45,
+        err_thresh=PALETTE_ERR_THRESH, merge_thresh=PALETTE_MERGE_THRESH,
+    )
+
+    sp_out = sp_upper.copy()
     opx = sp_out.load()
     rpx = ref_c.load()
     fpx = full_sp.load()
     frpx = full_ref.load()
-    upx = u_trim.load()
 
-    # Graft shoes (y >= seam_y) onto BOTH sprite and ref
+    # Graft shoes (y >= seam_y) onto BOTH sprite and ref, snapping borrowed shoes into NEON_CAT_PALETTE + frame_pal
     borrowed = np.zeros((canvas_h, canvas_w), dtype=bool)
     for y in range(seam_y, canvas_h):
         for x in range(canvas_w):
@@ -966,20 +1115,10 @@ def graft_cry_bundle(
                 rpx[x, y] = frpx[x, y]
                 borrowed[y, x] = True
 
-    # Paste zoomed upper body above seam_y
-    for y in range(uh):
-        ty = oy + y
-        if 0 <= ty < seam_y:
-            for x in range(uw):
-                tx = ox + x
-                if 0 <= tx < canvas_w and upx[x, y][3] == 255:
-                    opx[tx, ty] = upx[x, y]
-
     # Bridge any leg/sock seam gap (up to 10px above seam_y, e.g. zoomed 11.8s left leg) using 12.2s
     for y in range(seam_y - 10, seam_y):
         for x in range(canvas_w):
             if opx[x, y][3] == 0 and fpx[x, y][3] == 255:
-                # Only bridge inside the leg/sock x band (avoid adding stray hair/tail from 12.2s)
                 if 20 <= x <= 68 and (
                     opx[x, seam_y][3] == 255
                     or any(opx[x, min(canvas_h - 1, yy)][3] == 255 for yy in range(seam_y, min(canvas_h, seam_y + 4)))
@@ -989,6 +1128,19 @@ def graft_cry_bundle(
                     borrowed[y, x] = True
 
     sp_out = restore_a3.clean_orphans_and_keep_main(sp_out)
+    # Guarantee <= 48 colors even if 12.2s shoes brought an extra swatch
+    used_cols = {sp_out.getpixel((x, y))[:3] for y in range(canvas_h) for x in range(canvas_w) if sp_out.getpixel((x, y))[3] == 255}
+    if len(used_cols) > 48:
+        # Snap borrowed shoes strictly to frame_pal
+        shoe_pal = list(frame_pal)
+        for y in range(seam_y - 10, canvas_h):
+            for x in range(canvas_w):
+                if borrowed[y, x] and opx[x, y][3] == 255:
+                    c = opx[x, y][:3]
+                    best_c = min(shoe_pal, key=lambda p: restore.rgb_dist2(c, p))
+                    opx[x, y] = (*best_c, 255)
+                    rpx[x, y] = (*best_c, 255)
+
     mask_c = np.array([[sp_out.getpixel((x, y))[3] >= 128 for x in range(canvas_w)] for y in range(canvas_h)], dtype=bool)
     body_c = np.zeros((canvas_h, canvas_w), dtype=bool)
     gh, gw = upper_res["sam_body"].shape
@@ -1011,13 +1163,20 @@ def graft_cry_bundle(
         "ref": ref_c,
         "diff": diff_im,
         "ds_rgb": ds_c,
+        "ds_raw_orig": ds_raw_orig,
         "cov": cov_c,
         "mask": mask_c,
         "body": body_c,
         "red": red_cnt,
         "yellow": yel_cnt,
         "baseline": baseline,
+        "extra_swatches": extra_swatches,
+        "frame_palette": frame_pal,
     }
+
+
+def rgb_to_hex(c: RGB) -> str:
+    return f"#{c[0]:02x}{c[1]:02x}{c[2]:02x}"
 
 
 def save_handoff_frame(
@@ -1028,6 +1187,7 @@ def save_handoff_frame(
     ms: int,
     manifest_frames: List[Dict],
     borrowed_note: str = "",
+    before_dir: Optional[Path] = None,
 ) -> Dict:
     """Save sprite, .ref.png, .diff.png, run check.py, and append entry to manifest_frames."""
     sp_rel = f"{who}/{anim}-{n}.png"
@@ -1046,10 +1206,14 @@ def save_handoff_frame(
     bundle["diff"].save(diff_path)
 
     chk = sprite_check.check_sprite(sp_path, max_colors=48)
-    # Verify exact dimension match between sprite, ref, and diff
     assert bundle["sprite"].size == bundle["ref"].size == bundle["diff"].size, (
         f"Size mismatch for {sp_rel}: {bundle['sprite'].size} vs {bundle['ref'].size} vs {bundle['diff'].size}"
     )
+
+    before_colors = None
+    if before_dir is not None and (before_dir / sp_rel).exists():
+        bchk = sprite_check.check_sprite(before_dir / sp_rel, max_colors=48)
+        before_colors = int(bchk["color_count"])
 
     manifest_frames.append({
         "who": who,
@@ -1062,19 +1226,29 @@ def save_handoff_frame(
         "ms": int(ms),
     })
 
+    extra_sw = bundle.get("extra_swatches", [])
+    extra_hex = [{"hex": rgb_to_hex(c), "rgb": list(c), "px": int(cnt)} for c, cnt in extra_sw]
+    col_str = f"{before_colors}->{chk['color_count']}/48" if before_colors is not None else f"{chk['color_count']}/48"
+
     status = "PASS" if chk["pass"] else "FAIL"
     print(
         f"[{status}] {sp_rel:18s} size={chk['size'][0]:2d}x{chk['size'][1]:3d} "
-        f"bbox={chk['bbox_size'][0]:2d}x{chk['bbox_size'][1]:3d} bl={chk['baseline']:3d} "
-        f"orphan={chk['orphan_px']} comp={len(chk['components_8'])} col={chk['color_count']:2d}/48 | "
+        f"bl={chk['baseline']:3d} orphan={chk['orphan_px']} comp={len(chk['components_8'])} "
+        f"col={col_str:10s} (+{len(extra_hex)} extra) | "
         f"diff: red={bundle['red']:3d} yel={bundle['yellow']:3d}  {borrowed_note}"
     )
     return {
         "id": f"{who}/{anim}-{n}",
+        "who": who,
+        "anim": anim,
+        "n": n,
         "sprite": sp_rel,
         "ref": ref_rel,
         "diff": diff_rel,
         "check": chk,
+        "before_colors": before_colors,
+        "after_colors": int(chk["color_count"]),
+        "extra_colors": extra_hex,
         "red": int(bundle["red"]),
         "yellow": int(bundle["yellow"]),
         "borrowed": borrowed_note,
@@ -1082,11 +1256,144 @@ def save_handoff_frame(
     }
 
 
+def build_color_check_sheet(
+    items: List[Dict],
+    out_path: Path,
+    before_dir: Path,
+    scale: int = 16,
+):
+    """Build art/source/color-check.png: 16x head/eyes/mouth zoom of every frame in 3 columns:
+    原帧 (未量化原生网格) | 修前 (固定调色板) | 修后 (自适应调色板 <=48色)
+    Arranged in a 3-column grid of cards so all 21 frames are crisp and easy to inspect.
+    """
+    f_title = restore.load_font(28, bold=True)
+    f_lbl = restore.load_font(16, bold=True)
+    f_sub = restore.load_font(14, bold=False)
+
+    light_bg = (240, 242, 248)
+    cards = []
+
+    for it in items:
+        who = it["who"]
+        sp_after: Image.Image = it["sprite"]
+        ds_orig: Image.Image = it["ds_raw_orig"]
+        sp_rel = it["sprite_rel"]
+        before_path = before_dir / sp_rel
+        sp_before = Image.open(before_path).convert("RGBA") if before_path.exists() else sp_after
+
+        # Crop head + eyes + mouth box centered on character's upper-middle face
+        w, h = sp_after.size
+        bb = sp_after.getbbox()
+        if who == "big":
+            # Focus tightly on eyes + mouth + blush + bangs (46x36 art pixels * 16 = 736x576 -> use 42x34 * 16 = 672x544)
+            cx = (bb[0] + bb[2]) // 2
+            top_y = bb[1] + int((bb[3] - bb[1]) * 0.16)
+            cw_art, ch_art = 42, 34
+        else:
+            cx = (bb[0] + bb[2]) // 2
+            top_y = bb[1] + int((bb[3] - bb[1]) * 0.24)
+            cw_art, ch_art = 32, 26
+
+        x0 = max(0, min(w - cw_art, cx - cw_art // 2))
+        y0 = max(0, min(h - ch_art, top_y))
+        crop_box = (x0, y0, min(w, x0 + cw_art), min(h, y0 + ch_art))
+
+        # Original unquantized head crop
+        orig_c = ds_orig.crop(crop_box).convert("RGB")
+
+        # Before sprite head crop (handle same canvas size; fallback align if height differs)
+        if sp_before.size == sp_after.size:
+            bef_rgba = sp_before.crop(crop_box)
+        else:
+            tmp_b = Image.new("RGBA", sp_after.size, (0, 0, 0, 0))
+            tmp_b.paste(sp_before, (0, sp_after.height - sp_before.height), sp_before)
+            bef_rgba = tmp_b.crop(crop_box)
+        bg_b = Image.new("RGBA", bef_rgba.size, (*light_bg, 255))
+        bg_b.paste(bef_rgba, (0, 0), bef_rgba)
+        bef_c = bg_b.convert("RGB")
+
+        # After sprite head crop
+        aft_rgba = sp_after.crop(crop_box)
+        bg_a = Image.new("RGBA", aft_rgba.size, (*light_bg, 255))
+        bg_a.paste(aft_rgba, (0, 0), aft_rgba)
+        aft_c = bg_a.convert("RGB")
+
+        pw, ph = orig_c.width * scale, orig_c.height * scale
+        p1 = orig_c.resize((pw, ph), Image.NEAREST)
+        p2 = bef_c.resize((pw, ph), Image.NEAREST)
+        p3 = aft_c.resize((pw, ph), Image.NEAREST)
+
+        pad = 10
+        hdr_h = 54
+        sub_h = 22
+        card_w = 3 * pw + 4 * pad
+        card_h = hdr_h + sub_h + ph + pad
+        card = Image.new("RGB", (card_w, card_h), (246, 247, 252))
+        dr = ImageDraw.Draw(card)
+        dr.rectangle([0, 0, card_w, hdr_h], fill=(38, 34, 58))
+
+        bc = it.get("before_colors")
+        ac = it["after_colors"]
+        extra_sw = it.get("extra_swatches", [])
+        title_txt = f"{it['id']}   色数: {bc}->{ac}/48 (+{len(extra_sw)} 帧专有色)"
+        dr.text((pad, 6), title_txt, fill=(248, 244, 255), font=f_lbl)
+
+        # Draw small color chips of newly preserved frame-specific colors in header row 2
+        cx_chip = pad
+        for (rgb_c, cnt) in extra_sw[:10]:
+            dr.rectangle([cx_chip, 30, cx_chip + 16, 46], fill=rgb_c, outline=(230, 230, 240), width=1)
+            cx_chip += 20
+        if extra_sw:
+            hex_preview = " ".join(rgb_to_hex(c) for c, _ in extra_sw[:6])
+            dr.text((cx_chip + 4, 30), hex_preview, fill=(210, 206, 238), font=f_sub)
+
+        for ci, (clbl, p_im) in enumerate([("原帧 (未量化)", p1), ("修前 (固定色板)", p2), ("修后 (自适应色板)", p3)]):
+            px0 = pad + ci * (pw + pad)
+            py0 = hdr_h + sub_h
+            dr.text((px0 + 2, hdr_h + 3), clbl, fill=(36, 32, 54), font=f_sub)
+            card.paste(p_im, (px0, py0))
+            dr.rectangle([px0 - 1, py0 - 1, px0 + pw, py0 + ph], outline=(160, 155, 185), width=2)
+
+        cards.append(card)
+
+    # Arrange cards in 2 columns so the final image is crisp and readable
+    cols = 2
+    pad = 16
+    max_cw = max(c.width for c in cards)
+    rows_cnt = (len(cards) + cols - 1) // cols
+    row_hs = [max(c.height for c in cards[r * cols:(r + 1) * cols]) for r in range(rows_cnt)]
+
+    title_h = 62
+    total_w = cols * (max_cw + pad) + pad
+    total_h = title_h + sum(rh + pad for rh in row_hs) + pad
+    sheet = Image.new("RGB", (total_w, total_h), (24, 22, 36))
+    dr = ImageDraw.Draw(sheet)
+    dr.text(
+        (pad, 15),
+        f"全量 21 帧颜色与双眼/口腔/泪滴核查图（头部 {scale}× 最近邻 · 原帧 | 修前 | 修后 · 色差阈值={PALETTE_ERR_THRESH:.0f}, 合并={PALETTE_MERGE_THRESH:.0f}）",
+        fill=(248, 244, 255),
+        font=f_title,
+    )
+    cy = title_h
+    for r in range(rows_cnt):
+        for c_idx, card in enumerate(cards[r * cols:(r + 1) * cols]):
+            cx = pad + c_idx * (max_cw + pad)
+            sheet.paste(card, (cx, cy))
+        cy += row_hs[r] + pad
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out_path.with_suffix(".tmp.png")
+    sheet.save(tmp)
+    tmp.replace(out_path)
+    return out_path
+
+
 def run_all_hybrid(
     checkpoint: str = sam_mask.DEFAULT_CKPT,
     cov_thresh: float = 0.50,
     conf_thresh: float = 0.30,
     device: str = "cuda",
+    before_dir: Path = DEFAULT_BEFORE_DIR,
 ):
     if device == "cuda" and not torch.cuda.is_available():
         device = "cpu"
@@ -1096,11 +1403,29 @@ def run_all_hybrid(
     processor = Sam3Processor(model, device=device, confidence_threshold=conf_thresh)
     t_load = time.perf_counter() - t0
     gpu_name = torch.cuda.get_device_name(0) if device == "cuda" else "CPU"
-    print(f"SAM3 loaded on {device} ({gpu_name}) in {t_load:.2f}s | cov>={cov_thresh:.2f}")
+    print(
+        f"SAM3 loaded on {device} ({gpu_name}) in {t_load:.2f}s | cov>={cov_thresh:.2f} | "
+        f"palette err_thresh={PALETTE_ERR_THRESH:.1f} merge_thresh={PALETTE_MERGE_THRESH:.1f}"
+    )
 
     manifest_frames: List[Dict] = []
     report_rows: List[Dict] = []
     review_rows: List[Dict] = []
+    color_check_items: List[Dict] = []
+
+    def record_frame(who: str, anim: str, n: int, bundle: Dict, ms: int, borrowed_note: str = ""):
+        rec = save_handoff_frame(who, anim, n, bundle, ms, manifest_frames, borrowed_note, before_dir=before_dir)
+        report_rows.append(rec)
+        color_check_items.append({
+            "id": f"{who}/{anim}-{n}",
+            "who": who,
+            "sprite_rel": f"{who}/{anim}-{n}.png",
+            "sprite": bundle["sprite"],
+            "ds_raw_orig": bundle["ds_raw_orig"],
+            "before_colors": rec["before_colors"],
+            "after_colors": rec["after_colors"],
+            "extra_swatches": bundle.get("extra_swatches", []),
+        })
 
     # -------------------------------------------------------------------------
     # 1. BIG wave_oh (BV1241 02.6s, 02.8s) — run FIRST so we can extract canonical ahoge from 02.6s!
@@ -1124,8 +1449,9 @@ def run_all_hybrid(
         place_bundle_on_canvas(wave_res[0], 92, 130, baseline=129, dy=0),
         place_bundle_on_canvas(wave_res[1], 92, 130, baseline=129, dy=-2),
     ]
-    # Extract clean canonical curved ahoge from BV1241 02.6s (wave_oh-0) to borrow for banner-occluded frames
-    ahoge_patch, ahoge_root = extract_ahoge_patch_from_sprite(wave_bundles[0]["sprite"])
+    # Extract clean canonical curved ahoge from BV1241 02.6s (wave_oh-0), quantized strictly to canonical base palette
+    ahoge_patch_raw, ahoge_root = extract_ahoge_patch_from_sprite(wave_bundles[0]["sprite"])
+    ahoge_patch = restore.quantize_to_palette(ahoge_patch_raw, palette=restore.NEON_CAT_PALETTE, max_colors=48)
 
     # -------------------------------------------------------------------------
     # 2. BIG idle (BV1241 01.4s + borrowed ahoge from 02.6s + 1px breathe frame)
@@ -1137,18 +1463,20 @@ def run_all_hybrid(
         extra_pocket_fracs=[(0.14, 0.42), (0.85, 0.42), (0.13, 0.58), (0.80, 0.74), (0.50, 0.81), (0.50, 0.87), (0.50, 0.94)],
         device=device,
     )
-    idle0_b = place_bundle_on_canvas(idle_res, 87, 130, baseline=129)
+    idle0_b = place_bundle_on_canvas(idle_res, 87, 130, baseline=129, max_colors=46)
     idle0_b = graft_ahoge_onto_bundle(
         idle0_b, ahoge_patch, ahoge_root, mode="dark_bg",
         clear_top_smudge_x=(31, 43), root_x_override=39,
     )
     idle1_sp, idle1_ref, idle1_diff = make_breathe_pair(idle0_b["sprite"], idle0_b["ref"], idle0_b["diff"], drop_row=78)
+    idle1_ds = make_breathe_pair(idle0_b["sprite"], idle0_b["ds_raw_orig"].convert("RGBA"), idle0_b["diff"], drop_row=78)[1].convert("RGB")
     idle1_b = {
         "sprite": idle1_sp, "ref": idle1_ref, "diff": idle1_diff,
+        "ds_raw_orig": idle1_ds, "extra_swatches": idle0_b["extra_swatches"],
         "red": idle0_b["red"], "yellow": idle0_b["yellow"], "baseline": 129,
     }
-    report_rows.append(save_handoff_frame("big", "idle", 0, idle0_b, 650, manifest_frames, "呆毛借自 BV1241 02.6s（01.4s被标题牌遮挡）"))
-    report_rows.append(save_handoff_frame("big", "idle", 1, idle1_b, 650, manifest_frames, "呼吸派生帧（含借用呆毛，drop_row=78）"))
+    record_frame("big", "idle", 0, idle0_b, 650, "呆毛借自 BV1241 02.6s（01.4s被标题牌遮挡）")
+    record_frame("big", "idle", 1, idle1_b, 650, "呼吸派生帧（含借用呆毛，drop_row=78）")
     idle0 = idle0_b["sprite"]
     idle1 = idle1_b["sprite"]
     # Regenerate Task A2 compare-idle.png & idle-breathe@8x.gif
@@ -1161,7 +1489,7 @@ def run_all_hybrid(
     sulk_placed = [Image.open(BIG_DIR / f"sulk-{i}.png").convert("RGBA") for i in range(2)]
     review_rows.append({
         "who": "big", "anim": "idle", "baseline": 129,
-        "title": "big / idle（B1 待机 · SAM3混合 · BV1241 01.4s + 02.6s借呆毛 · 87×130 baseline=129 · 650ms）",
+        "title": "big / idle（B1 待机 · SAM3混合+自适应色板 · BV1241 01.4s + 02.6s借呆毛 · 87×130 baseline=129）",
         "frames": [("idle-0", idle0), ("idle-1", idle1)],
     })
     review_rows.append({
@@ -1172,16 +1500,16 @@ def run_all_hybrid(
 
     # Save wave_oh handoff & GIF
     for i, b in enumerate(wave_bundles):
-        report_rows.append(save_handoff_frame("big", "wave_oh", i, b, 200, manifest_frames))
+        record_frame("big", "wave_oh", i, b, 200)
     restore_a3.build_anim_gif([b["sprite"] for b in wave_bundles], ANIM_DIR / "big-wave_oh@8x.gif", scale=8, frame_ms=200)
     review_rows.append({
         "who": "big", "anim": "wave_oh", "baseline": 129,
-        "title": "big / wave_oh（B7 惊呼招手 · SAM3混合 · BV1241 02.6s, 02.8s · 92×130 baseline=129 · 200ms）",
+        "title": "big / wave_oh（B7 惊呼招手 · SAM3混合+自适应色板 · BV1241 02.6s, 02.8s · 92×130 baseline=129）",
         "frames": [(f"wave_oh-{i}", b["sprite"]) for i, b in enumerate(wave_bundles)],
     })
 
     # -------------------------------------------------------------------------
-    # 3. BIG cheer (BV1241 03.2s, 08.0s, 06.8s + borrowed ahoge & confetti cleanup on 06.8s)
+    # 3. BIG cheer (BV1241 03.2s, 08.0s, 06.8s + pre-quantization confetti cleanup & borrowed ahoge on 06.8s)
     # -------------------------------------------------------------------------
     cheer_specs = [
         ("003.2", (150, 485, 535, 1095), [150, 525, 505, 1090], (3.9, 4.6), [(0.50, 0.85), (0.50, 0.93), (0.85, 0.44)]),
@@ -1195,35 +1523,24 @@ def run_all_hybrid(
             grid_roi=groi, prompt_box=pbox, mode="dark_bg", coarse=coarse,
             cov_thresh=cov_thresh, has_top_banner=True, extra_pocket_fracs=pfracs, device=device,
         )
-        b = place_bundle_on_canvas(res, 92, 130, baseline=129)
+        b = place_bundle_on_canvas(
+            res, 92, 130, baseline=129,
+            max_colors=45 if idx == 2 else 48,
+            pre_clean_cheer2=(idx == 2),
+        )
         if idx == 2:
-            # Clean in-sprite confetti dots on 06.8s & borrow full ahoge occluded by "已标记为跳过" sign
-            c2 = b["sprite"]
-            confetti_cols = [
-                (154, 232, 255), (118, 178, 248),
-                (246, 216, 122), (198, 158, 76),
-                (232, 158, 44), (255, 218, 96),
-                (72, 200, 104), (46, 152, 76),
-            ]
-            c2 = restore_a3.replace_confetti_in_rect(c2, (20, 40, 58, 62), confetti_cols)
-            c2 = restore_a3.replace_confetti_in_rect(c2, (34, 60, 58, 76), [(154, 232, 255), (118, 178, 248), (72, 200, 104), (46, 152, 76)])
-            c2 = restore_a3.replace_confetti_in_rect(c2, (58, 52, 78, 72), confetti_cols + [(242, 146, 166), (250, 180, 183)])
-            c2 = restore_a3.replace_confetti_in_rect(c2, (64, 56, 92, 114), confetti_cols + [(250, 180, 183), (247, 210, 204), (242, 146, 166)])
-            c2 = restore_a3.replace_confetti_in_rect(c2, (6, 60, 28, 98), confetti_cols)
-            c2 = restore_a3.replace_confetti_in_rect(c2, (22, 98, 64, 118), [(154, 232, 255), (118, 178, 248), (72, 200, 104), (46, 152, 76)])
-            b["sprite"] = restore_a3.clean_orphans_and_keep_main(c2)
             b = graft_ahoge_onto_bundle(b, ahoge_patch, ahoge_root, mode="dark_bg", clear_top_smudge_x=(28, 54), root_x_override=42)
         cheer_bundles.append(b)
     for i, b in enumerate(cheer_bundles):
-        note = "呆毛借自 BV1241 02.6s（06.8s被白牌遮挡）+ 彩纸清理" if i == 2 else ""
-        report_rows.append(save_handoff_frame("big", "cheer", i, b, 220, manifest_frames, note))
+        note = "呆毛借自 BV1241 02.6s（06.8s被白牌遮挡）+ 彩纸预清理" if i == 2 else ""
+        record_frame("big", "cheer", i, b, 220, note)
     restore_a3.build_anim_gif(
         [cheer_bundles[0]["sprite"], cheer_bundles[1]["sprite"], cheer_bundles[0]["sprite"], cheer_bundles[1]["sprite"], cheer_bundles[2]["sprite"], cheer_bundles[2]["sprite"]],
         ANIM_DIR / "big-cheer@8x.gif", scale=8, frame_ms=220,
     )
     review_rows.append({
         "who": "big", "anim": "cheer", "baseline": 129,
-        "title": "big / cheer（B8 开心夸夸 · SAM3混合 · 03.2s, 08.0s + 06.8s · 92×130 baseline=129 · 220ms）",
+        "title": "big / cheer（B8 开心夸夸 · SAM3混合+自适应色板 · 03.2s, 08.0s + 06.8s · 92×130 baseline=129）",
         "frames": [(f"cheer-{i}", b["sprite"]) for i, b in enumerate(cheer_bundles)],
     })
 
@@ -1240,10 +1557,15 @@ def run_all_hybrid(
             cov_thresh=cov_thresh, extra_pocket_fracs=[(0.52, 0.84), (0.52, 0.93)], device=device,
         )
         b = place_bundle_on_canvas(res, 92, 126, baseline=125, dx=idx)
-        # Strip any residual 4px yellow wooden shelf corner strictly outside the right hair curl (x>=78)
-        sp_clean = restore_a3.clean_orphans_and_keep_main(
-            restore_a3.clear_colors_in_rect(b["sprite"], (78, 56, 92, 88), shelf_yellows)
-        )
+        # Strip any residual warm yellow wooden shelf corner strictly outside the right hair curl (x>=78)
+        sp_clean = b["sprite"].copy()
+        spx = sp_clean.load()
+        dpx = b["ds_rgb"].load()
+        for y in range(56, 88):
+            for x in range(78, sp_clean.width):
+                if spx[x, y][3] == 255 and (spx[x, y][:3] in shelf_yellows or is_warm_wood_shelf(dpx[x, y], allow_gold_trim=False)):
+                    spx[x, y] = (0, 0, 0, 0)
+        sp_clean = restore_a3.clean_orphans_and_keep_main(sp_clean)
         w, h = sp_clean.size
         mask_new = np.array([[sp_clean.getpixel((x, y))[3] >= 128 for x in range(w)] for y in range(h)], dtype=bool)
         diff_im, red_cnt, yel_cnt = build_diff_hint_layer(
@@ -1256,16 +1578,16 @@ def run_all_hybrid(
         b["yellow"] = yel_cnt
         shck_bundles.append(b)
     for i, b in enumerate(shck_bundles):
-        report_rows.append(save_handoff_frame("big", "shocked", i, b, 120, manifest_frames))
+        record_frame("big", "shocked", i, b, 120)
     restore_a3.build_anim_gif([b["sprite"] for b in shck_bundles], ANIM_DIR / "big-shocked@8x.gif", scale=8, frame_ms=120)
     review_rows.append({
         "who": "big", "anim": "shocked", "baseline": 125,
-        "title": "big / shocked（B9 惊呆 · SAM3混合 · BV1jd 28.6s, 29.0s · 92×126 baseline=125 · 120ms）",
+        "title": "big / shocked（B9 惊呆 · SAM3混合+自适应色板 · BV1jd 28.6s, 29.0s · 92×126 baseline=125）",
         "frames": [(f"shocked-{i}", b["sprite"]) for i, b in enumerate(shck_bundles)],
     })
 
     # -------------------------------------------------------------------------
-    # 5. BIG cry (BV1241 11.0s, 11.4s, 11.8s + shoes y>=112 borrowed from 12.2s)
+    # 5. BIG cry (BV1241 11.0s, 11.4s, 11.8s + shoes y>=111 borrowed from 12.2s)
     # -------------------------------------------------------------------------
     cry_full_res = process_single_sam_frame(
         processor, FRAMES_DIR / "BV1241GzGEru/012.2.png",
@@ -1285,17 +1607,16 @@ def run_all_hybrid(
         cb = graft_cry_bundle(u_res, cry_full_b, canvas_w=87, canvas_h=122, baseline=121, target_top_y=3)
         cry_bundles.append(cb)
     for i, b in enumerate(cry_bundles):
-        report_rows.append(save_handoff_frame("big", "cry", i, b, 220, manifest_frames, "鞋底 y>=112 借自 BV1241 12.2s（11.x 原帧出画）"))
+        record_frame("big", "cry", i, b, 220, "鞋底 y>=111 借自 BV1241 12.2s（11.x 原帧出画）")
     restore_a3.build_anim_gif([b["sprite"] for b in cry_bundles], ANIM_DIR / "big-cry@8x.gif", scale=8, frame_ms=220)
     review_rows.append({
         "who": "big", "anim": "cry", "baseline": 121,
-        "title": "big / cry（B10 哭哭 · SAM3混合 · 11.0s/11.4s/11.8s + 12.2s借鞋底 · 87×122 baseline=121 · 220ms）",
+        "title": "big / cry（B10 哭哭 · SAM3混合+自适应色板 · 11.0s/11.4s/11.8s + 12.2s借鞋底 · 87×122）",
         "frames": [(f"cry-{i}", b["sprite"]) for i, b in enumerate(cry_bundles)],
     })
 
     # -------------------------------------------------------------------------
     # 6. BIG dragged (BV1jd 17.5s + kicking-legs alt)
-    # Use text("anime girl") + box so SAM3 ignores the bright rectangular wall poster behind her!
     # -------------------------------------------------------------------------
     drag_res = process_single_sam_frame(
         processor, FRAMES_DIR / "BV1jdyyzUEsb/017.5.png",
@@ -1306,16 +1627,18 @@ def run_all_hybrid(
     )
     drag0_b = place_bundle_on_canvas(drag_res, 92, 122, baseline=118)
     drag1_sp, drag1_ref, drag1_diff = make_dragged_kick_pair(drag0_b["sprite"], drag0_b["ref"], drag0_b["diff"])
+    drag1_ds = make_dragged_kick_pair(drag0_b["sprite"], drag0_b["ds_raw_orig"].convert("RGBA"), drag0_b["diff"])[1].convert("RGB")
     drag1_b = {
         "sprite": drag1_sp, "ref": drag1_ref, "diff": drag1_diff,
+        "ds_raw_orig": drag1_ds, "extra_swatches": drag0_b["extra_swatches"],
         "red": drag0_b["red"], "yellow": drag0_b["yellow"], "baseline": 119,
     }
-    report_rows.append(save_handoff_frame("big", "dragged", 0, drag0_b, 140, manifest_frames))
-    report_rows.append(save_handoff_frame("big", "dragged", 1, drag1_b, 140, manifest_frames, "悬空蹬腿派生帧"))
+    record_frame("big", "dragged", 0, drag0_b, 140)
+    record_frame("big", "dragged", 1, drag1_b, 140, "悬空蹬腿派生帧")
     restore_a3.build_anim_gif([drag0_b["sprite"], drag1_b["sprite"]], ANIM_DIR / "big-dragged@8x.gif", scale=8, frame_ms=140)
     review_rows.append({
         "who": "big", "anim": "dragged", "baseline": 118,
-        "title": "big / dragged（B13 被拖拽 · SAM3混合 · BV1jd 17.5s + 蹬腿帧 · 92×122 baseline=118 · 140ms）",
+        "title": "big / dragged（B13 被拖拽 · SAM3混合+自适应色板 · BV1jd 17.5s + 蹬腿帧 · 92×122）",
         "frames": [("dragged-0", drag0_b["sprite"]), ("dragged-1", drag1_b["sprite"])],
     })
 
@@ -1330,16 +1653,18 @@ def run_all_hybrid(
     )
     m_idle0_b = place_bundle_on_canvas(m_idle_res, 48, 64, baseline=62)
     m_idle1_sp, m_idle1_ref, m_idle1_diff = make_breathe_pair(m_idle0_b["sprite"], m_idle0_b["ref"], m_idle0_b["diff"], drop_row=44)
+    m_idle1_ds = make_breathe_pair(m_idle0_b["sprite"], m_idle0_b["ds_raw_orig"].convert("RGBA"), m_idle0_b["diff"], drop_row=44)[1].convert("RGB")
     m_idle1_b = {
         "sprite": m_idle1_sp, "ref": m_idle1_ref, "diff": m_idle1_diff,
+        "ds_raw_orig": m_idle1_ds, "extra_swatches": m_idle0_b["extra_swatches"],
         "red": m_idle0_b["red"], "yellow": m_idle0_b["yellow"], "baseline": 62,
     }
-    report_rows.append(save_handoff_frame("mini", "idle", 0, m_idle0_b, 650, manifest_frames))
-    report_rows.append(save_handoff_frame("mini", "idle", 1, m_idle1_b, 650, manifest_frames, "呼吸派生帧 (drop_row=44)"))
+    record_frame("mini", "idle", 0, m_idle0_b, 650)
+    record_frame("mini", "idle", 1, m_idle1_b, 650, "呼吸派生帧 (drop_row=44)")
     restore_a3.build_anim_gif([m_idle0_b["sprite"], m_idle1_b["sprite"]], ANIM_DIR / "mini-idle@8x.gif", scale=8, frame_ms=650)
     review_rows.append({
         "who": "mini", "anim": "idle", "baseline": 62,
-        "title": "mini / idle（小氖猫·待机 · SAM3混合 · BV1241 02.6s + 呼吸帧 · 48×64 baseline=62 · 650ms）",
+        "title": "mini / idle（小氖猫·待机 · SAM3混合+自适应色板 · BV1241 02.6s · 48×64 baseline=62）",
         "frames": [("idle-0", m_idle0_b["sprite"]), ("idle-1", m_idle1_b["sprite"])],
     })
 
@@ -1354,16 +1679,18 @@ def run_all_hybrid(
     )
     m_work0_b = place_bundle_on_canvas(m_work_res, 48, 64, baseline=62)
     m_work1_sp, m_work1_ref, m_work1_diff = make_breathe_pair(m_work0_b["sprite"], m_work0_b["ref"], m_work0_b["diff"], drop_row=42)
+    m_work1_ds = make_breathe_pair(m_work0_b["sprite"], m_work0_b["ds_raw_orig"].convert("RGBA"), m_work0_b["diff"], drop_row=42)[1].convert("RGB")
     m_work1_b = {
         "sprite": m_work1_sp, "ref": m_work1_ref, "diff": m_work1_diff,
+        "ds_raw_orig": m_work1_ds, "extra_swatches": m_work0_b["extra_swatches"],
         "red": m_work0_b["red"], "yellow": m_work0_b["yellow"], "baseline": 62,
     }
-    report_rows.append(save_handoff_frame("mini", "work", 0, m_work0_b, 320, manifest_frames))
-    report_rows.append(save_handoff_frame("mini", "work", 1, m_work1_b, 320, manifest_frames, "呼吸派生帧 (drop_row=42)"))
+    record_frame("mini", "work", 0, m_work0_b, 320)
+    record_frame("mini", "work", 1, m_work1_b, 320, "呼吸派生帧 (drop_row=42)")
     restore_a3.build_anim_gif([m_work0_b["sprite"], m_work1_b["sprite"]], ANIM_DIR / "mini-work@8x.gif", scale=8, frame_ms=320)
     review_rows.append({
         "who": "mini", "anim": "work", "baseline": 62,
-        "title": "mini / work（小氖猫·干活记事板 · SAM3混合 · BV1241 01.6s + 微动 · 48×64 baseline=62 · 320ms）",
+        "title": "mini / work（小氖猫·干活记事板 · SAM3混合+自适应色板 · BV1241 01.6s · 48×64 baseline=62）",
         "frames": [("work-0", m_work0_b["sprite"]), ("work-1", m_work1_b["sprite"])],
     })
 
@@ -1382,13 +1709,11 @@ def run_all_hybrid(
             grid_roi=groi, prompt_box=pbox, mode="dark_bg", coarse=coarse,
             cov_thresh=cov_thresh, device=device,
         )
-        # Strip any dark footlight rim strictly beside/below shoes on mini/shocked (y >= bottom - 4, outer x)
         fm = res["final_mask"]
         ys_m, xs_m = np.where(fm)
         if len(ys_m) > 0:
             my1 = int(ys_m.max())
             dpx = res["ds_rgb"].load()
-            # Peel low-luma non-navy footlight specks strictly in bottom 6 rows outside the central shoes
             mx_mid = (int(xs_m.min()) + int(xs_m.max())) // 2
             for y in range(max(0, my1 - 6), my1 + 1):
                 for x in range(fm.shape[1]):
@@ -1401,16 +1726,16 @@ def run_all_hybrid(
         b = place_bundle_on_canvas(res, 48, 72, baseline=70, dy=dy)
         m_shck_bundles.append(b)
     for i, b in enumerate(m_shck_bundles):
-        report_rows.append(save_handoff_frame("mini", "shocked", i, b, 160, manifest_frames))
+        record_frame("mini", "shocked", i, b, 160)
     restore_a3.build_anim_gif([b["sprite"] for b in m_shck_bundles], ANIM_DIR / "mini-shocked@8x.gif", scale=8, frame_ms=160)
     review_rows.append({
         "who": "mini", "anim": "shocked", "baseline": 70,
-        "title": "mini / shocked（小氖猫·震惊心虚 · SAM3混合 · 19.2s, 19.3s, 19.6s · 48×72 baseline=70 · 160ms）",
+        "title": "mini / shocked（小氖猫·震惊心虚 · SAM3混合+自适应色板 · 19.2s, 19.3s, 19.6s · 48×72）",
         "frames": [(f"shocked-{i}", b["sprite"]) for i, b in enumerate(m_shck_bundles)],
     })
 
     # -------------------------------------------------------------------------
-    # Save manifest.json, review-a3.png, scale-check.png, and summary report
+    # Save manifest.json, review-a3.png, scale-check.png, color-check.png, and summary report
     # -------------------------------------------------------------------------
     manifest = {
         "frames": manifest_frames,
@@ -1422,7 +1747,6 @@ def run_all_hybrid(
     MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    # Build review-a3.png (skip idle from duplicating ref: idle-0 by passing idle0 as scale reference)
     restore_a3.build_review_sheet(review_rows, idle0, REVIEW_PATH, scale=8)
     scale_items = [
         ("idle-0 (基准)", idle0, 129),
@@ -1435,6 +1759,7 @@ def run_all_hybrid(
         ("dragged-0", drag0_b["sprite"], 118),
     ]
     restore_a3.build_scale_check_sheet(scale_items, SCALE_CHECK_PATH, scale=4)
+    build_color_check_sheet(color_check_items, COLOR_CHECK_PATH, before_dir=before_dir, scale=16)
 
     all_pass = all(r["check"]["pass"] for r in report_rows)
     summary = {
@@ -1442,6 +1767,12 @@ def run_all_hybrid(
         "gpu_name": gpu_name,
         "model_load_s": round(t_load, 2),
         "cov_thresh": cov_thresh,
+        "palette_thresholds": {
+            "metric": "redmean_euclidean_sqrt_rgb_dist2",
+            "err_thresh": PALETTE_ERR_THRESH,
+            "merge_thresh": PALETTE_MERGE_THRESH,
+            "max_colors": 48,
+        },
         "outline_thresholds": {
             "dark_bg": {
                 "max_luma": OUTLINE_DARK_BG_MAX_LUMA,
@@ -1463,6 +1794,7 @@ def run_all_hybrid(
     )
     print(f"\nManifest saved: {MANIFEST_PATH} ({len(manifest_frames)} frames)")
     print(f"Review sheet saved: {REVIEW_PATH}")
+    print(f"Color check sheet saved: {COLOR_CHECK_PATH}")
     print(f"All 21 SAM3-hybrid sprites passed check.py: {all_pass}")
     return 0 if all_pass else 1
 
@@ -1473,6 +1805,7 @@ def main():
     parser.add_argument("--cov-thresh", type=float, default=0.50)
     parser.add_argument("--conf-thresh", type=float, default=0.30)
     parser.add_argument("--device", type=str, default="cuda", choices=["cuda", "cpu"])
+    parser.add_argument("--before-dir", type=Path, default=DEFAULT_BEFORE_DIR)
     args = parser.parse_args()
     sys.exit(
         run_all_hybrid(
@@ -1480,6 +1813,7 @@ def main():
             cov_thresh=args.cov_thresh,
             conf_thresh=args.conf_thresh,
             device=args.device,
+            before_dir=args.before_dir,
         )
     )
 

@@ -649,6 +649,127 @@ NEON_CAT_PALETTE: List[RGB] = [
 ]
 
 
+def build_adaptive_frame_palette(
+    ds_rgb: Image.Image,
+    fg_mask,
+    base_palette: Sequence[RGB] = NEON_CAT_PALETTE,
+    max_colors: int = 48,
+    err_thresh: float = 42.0,
+    merge_thresh: float = 28.0,
+) -> Tuple[List[RGB], List[Tuple[RGB, int]]]:
+    """Build a frame-specific palette: active base swatches + frame-specific outlier colors (<= max_colors).
+
+    Pixels in fg_mask whose perceptual redmean distance sqrt(rgb_dist2) to the nearest base_palette
+    swatch exceeds err_thresh are retained as frame-specific candidates, clustered greedily within
+    merge_thresh, and prioritized by chroma + error + count so small high-contrast features (eyes,
+    open mouth/tongue, tears, blush) are never crushed into idle's palette.
+
+    Returns (frame_palette, extra_swatches_with_counts).
+    """
+    w, h = ds_rgb.size
+    px = ds_rgb.load()
+    err_thresh2 = err_thresh * err_thresh
+    merge_thresh2 = merge_thresh * merge_thresh
+
+    base_counts: Counter = Counter()
+    outlier_counts: Counter = Counter()
+    outlier_base_err: Dict[RGB, float] = {}
+
+    for y in range(h):
+        for x in range(w):
+            if not fg_mask[y][x]:
+                continue
+            c = px[x, y]
+            best_c = base_palette[0]
+            best_d2 = rgb_dist2(c, best_c)
+            for cand in base_palette[1:]:
+                d2 = rgb_dist2(c, cand)
+                if d2 < best_d2:
+                    best_d2 = d2
+                    best_c = cand
+            if best_d2 <= err_thresh2:
+                base_counts[best_c] += 1
+            else:
+                outlier_counts[c] += 1
+                outlier_base_err[c] = math.sqrt(best_d2)
+
+    active_base = [c for c in base_palette if base_counts[c] > 0]
+    budget = max(0, max_colors - len(active_base))
+    if not outlier_counts or budget == 0:
+        return active_base, []
+
+    # Sort unique outlier colors so high-chroma + high-error + frequent colors seed clusters first
+    def seed_priority(c: RGB) -> float:
+        chroma = max(c) - min(c)
+        return outlier_counts[c] * (1.0 + 2.5 * (chroma / 255.0)) * (outlier_base_err[c] / max(1.0, err_thresh))
+
+    sorted_outliers = sorted(outlier_counts.keys(), key=seed_priority, reverse=True)
+
+    # Greedy perceptual clustering within merge_thresh
+    # Each cluster: [sum_r, sum_g, sum_b, total_count, max_err]
+    clusters: List[List[float]] = []
+    for c in sorted_outliers:
+        cnt = outlier_counts[c]
+        err = outlier_base_err[c]
+        best_idx = -1
+        best_d2 = merge_thresh2
+        for idx, cl in enumerate(clusters):
+            cent = (int(round(cl[0] / cl[3])), int(round(cl[1] / cl[3])), int(round(cl[2] / cl[3])))
+            d2 = rgb_dist2(c, cent)
+            if d2 <= best_d2:
+                best_d2 = d2
+                best_idx = idx
+        if best_idx >= 0:
+            cl = clusters[best_idx]
+            cl[0] += c[0] * cnt
+            cl[1] += c[1] * cnt
+            cl[2] += c[2] * cnt
+            cl[3] += cnt
+            if err > cl[4]:
+                cl[4] = err
+        else:
+            clusters.append([float(c[0] * cnt), float(c[1] * cnt), float(c[2] * cnt), float(cnt), err])
+
+    # If more clusters than remaining budget, greedily merge the closest pair of extra clusters
+    while len(clusters) > budget:
+        best_pair = (0, 1)
+        best_score = 1e18
+        for i in range(len(clusters)):
+            ci = (int(round(clusters[i][0] / clusters[i][3])), int(round(clusters[i][1] / clusters[i][3])), int(round(clusters[i][2] / clusters[i][3])))
+            for j in range(i + 1, len(clusters)):
+                cj = (int(round(clusters[j][0] / clusters[j][3])), int(round(clusters[j][1] / clusters[j][3])), int(round(clusters[j][2] / clusters[j][3])))
+                d2 = rgb_dist2(ci, cj)
+                # Slightly resist merging vivid high-chroma colors with dull colors
+                chroma_i = max(ci) - min(ci)
+                chroma_j = max(cj) - min(cj)
+                sc = d2 * (1.0 + 0.004 * abs(chroma_i - chroma_j))
+                if sc < best_score:
+                    best_score = sc
+                    best_pair = (i, j)
+        i, j = best_pair
+        clusters[i][0] += clusters[j][0]
+        clusters[i][1] += clusters[j][1]
+        clusters[i][2] += clusters[j][2]
+        clusters[i][3] += clusters[j][3]
+        clusters[i][4] = max(clusters[i][4], clusters[j][4])
+        clusters.pop(j)
+
+    extra_swatches: List[Tuple[RGB, int]] = []
+    seen = set(active_base)
+    for cl in sorted(clusters, key=lambda item: item[3], reverse=True):
+        rgb = (
+            max(0, min(255, int(round(cl[0] / cl[3])))),
+            max(0, min(255, int(round(cl[1] / cl[3])))),
+            max(0, min(255, int(round(cl[2] / cl[3])))),
+        )
+        if rgb not in seen:
+            seen.add(rgb)
+            extra_swatches.append((rgb, int(cl[3])))
+
+    frame_palette = list(active_base) + [c for c, _ in extra_swatches]
+    return frame_palette, extra_swatches
+
+
 def quantize_to_palette(
     rgba: Image.Image,
     palette: Sequence[RGB] = NEON_CAT_PALETTE,
