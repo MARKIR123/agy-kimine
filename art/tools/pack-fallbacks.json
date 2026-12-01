@@ -1,0 +1,17 @@
+{
+  "big": {
+    "doze": "idle",
+    "pet_enjoy": "cheer",
+    "pet_annoyed": "idle",
+    "hiss": "shocked",
+    "listen": "idle",
+    "think": "idle"
+  },
+  "mini": {
+    "walk": "idle",
+    "think": "work",
+    "wait": "idle",
+    "run_report": "work",
+    "leave": "idle"
+  }
+}

@@ -14,11 +14,8 @@ import type {
   Settings,
 } from '../shared/types.js';
 import { isDrag } from '../main/window-geometry.js';
-import { type AtlasJson, SpritePlayer } from './sprites/atlas.js';
-import bigAtlasRaw from './sprites/placeholder/big.json';
-import bigPngUrl from './sprites/placeholder/big.png?url';
-import miniAtlasRaw from './sprites/placeholder/mini.json';
-import miniPngUrl from './sprites/placeholder/mini.png?url';
+import { SpritePlayer } from './sprites/atlas.js';
+import { resolveSpritePack } from './sprites/loader.js';
 import { BigCatBrain } from './stage/bigcat.js';
 import { layoutMinis } from './stage/layout.js';
 import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
@@ -41,8 +38,11 @@ import {
 } from './ui/layout.js';
 import { SessionTray } from './ui/tray.js';
 
-const bigAtlas = bigAtlasRaw as AtlasJson;
-const miniAtlas = miniAtlasRaw as AtlasJson;
+const spritePack = resolveSpritePack();
+const bigAtlas = spritePack.big.atlas;
+const bigPngUrl = spritePack.big.imageUrl;
+const miniAtlas = spritePack.mini.atlas;
+const miniPngUrl = spritePack.mini.imageUrl;
 
 // Native-pixel space reserved below Big Cat's feet so the hoverbar never shifts the stage.
 const HOVER_BAR_SPACE = 18;
@@ -583,8 +583,7 @@ async function boot(): Promise<void> {
     }
 
     // Status Cards above Mini Cats (only visible when input/tray/proposal are closed)
-    const miniHeadOffsetFromBigTop =
-      bigAtlas.baseline - miniAtlas.baseline; // 120 - 62 = 58 native px below big cat top!
+    const miniHeadOffsetFromBigTop = bigAtlas.baseline - miniAtlas.baseline;
     for (const [id, card] of cardViews.entries()) {
       const measuredH = card.element.offsetHeight > 0 ? Math.ceil(card.element.offsetHeight / scale) : 76;
       const measuredW = card.element.offsetWidth > 0 ? Math.ceil(card.element.offsetWidth / scale) : 150;
@@ -664,9 +663,13 @@ async function boot(): Promise<void> {
 
     const baseNativeW = layout.width + STAGE_MARGIN_X * 2 + rightPadNative;
     const nativeW = Math.max(baseNativeW, minTotalWidthNative);
+    const stageCatsH = Math.max(
+      bigAtlas.nativeSize.h,
+      bigAtlas.baseline - miniAtlas.baseline + miniAtlas.nativeSize.h,
+    );
     const nativeH =
       topPadNative +
-      bigAtlas.nativeSize.h +
+      stageCatsH +
       STAGE_MARGIN_TOP +
       STAGE_MARGIN_BOTTOM +
       HOVER_BAR_SPACE;
