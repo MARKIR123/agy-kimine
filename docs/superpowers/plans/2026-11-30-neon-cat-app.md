@@ -353,6 +353,7 @@ export interface SessionView {
 - Create: `README.md`（安装和启动：`agy plugin install plugin`、`cd app && npm i && npm run dev`）
 
 - [ ] **Step 1**: 跑全部测试 `cd app && npx vitest run`，预期全绿。
+- [ ] **Step 1b**: `AcpManager` 启动 `agy acp` 时，从子进程环境里删除所有 `ORCA_` 开头的变量（以及 `CLAUDE_CODE_` 开头的）。原因：2026-12-01 发现从 Orca 终端里启动的 agy 子对话会继承这些变量，Orca 的全局钩子会把子对话的 Stop 算到父终端头上，造成误报。加一条单元测试：传入含 `ORCA_TERMINAL_HANDLE` 的环境，断言 spawn 收到的 env 里没有它。
 - [ ] **Step 2**: 按设计文档第 10 节逐条手动验收（协调者和用户一起）：桌面端对话出现小氖猫并汇报夸夸；hosted 对话的权限能在卡片上批准；`@某只` 送达；对大氖猫说目标 → 提议 → 点「好」才送达；撸猫完整节奏；点穿、拖动、缩放、隐藏、重启保持位置；关掉桌宠后 Antigravity 使用无变化；Orca 钩子照常；Orca 工人显示为只读小氖猫。
 - [ ] **Step 3**: 清理所有测试对话（`agy conversations clean`，只删测试产生的 ID）。
 - [ ] **Step 4: Commit** `docs: README for agy-mascot`
