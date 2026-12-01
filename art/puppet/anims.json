@@ -1,0 +1,781 @@
+{
+  "pet_enjoy@head": {
+    "base": "idle",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "happy_1",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "flick_l",
+        "tail": "sway_r",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 250,
+        "eyes": "happy_3",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "back",
+        "tail": "sway_r",
+        "dx": 0,
+        "dy": 1
+      },
+      {
+        "t": 550,
+        "eyes": "happy_2",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "flick_r",
+        "tail": "sway_l",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 800,
+        "eyes": "happy_3",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "up",
+        "tail": "sway_r",
+        "dx": 0,
+        "dy": 1
+      }
+    ]
+  },
+  "pet_enjoy@face": {
+    "base": "idle",
+    "loop": true,
+    "durationMs": 960,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "happy_2",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "up",
+        "tail": "sway_r",
+        "dx": -1,
+        "dy": 0
+      },
+      {
+        "t": 240,
+        "eyes": "happy_3",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "flick_r",
+        "tail": "flick",
+        "dx": 1,
+        "dy": 0
+      },
+      {
+        "t": 480,
+        "eyes": "happy_2",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "flick_l",
+        "tail": "sway_l",
+        "dx": -1,
+        "dy": 0
+      },
+      {
+        "t": 720,
+        "eyes": "happy_1",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "up",
+        "tail": "sway_r",
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "pet_enjoy@body": {
+    "base": "idle",
+    "loop": true,
+    "durationMs": 900,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "happy_1",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "up",
+        "tail": "sway_r",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 300,
+        "eyes": "happy_2",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "perk",
+        "tail": "flick",
+        "dx": 0,
+        "dy": -1
+      },
+      {
+        "t": 600,
+        "eyes": "happy_3",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "up",
+        "tail": "sway_l",
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "pet_enjoy@smug": {
+    "base": "idle",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "happy_1",
+        "mouth": "cat3",
+        "blush": null,
+        "ears": "perk",
+        "tail": "flick",
+        "dx": 0,
+        "dy": -1
+      },
+      {
+        "t": 350,
+        "eyes": "happy_3",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "perk",
+        "tail": "sway_r",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 700,
+        "eyes": "happy_2",
+        "mouth": "cat3",
+        "blush": null,
+        "ears": "flick_r",
+        "tail": "flick",
+        "dx": 0,
+        "dy": -1
+      }
+    ]
+  },
+  "pet_enjoy": {
+    "base": "idle",
+    "loop": true,
+    "durationMs": 900,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "happy_1",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "up",
+        "tail": "sway_r",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 300,
+        "eyes": "happy_2",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "perk",
+        "tail": "flick",
+        "dx": 0,
+        "dy": -1
+      },
+      {
+        "t": 600,
+        "eyes": "happy_3",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "up",
+        "tail": "sway_l",
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "pet_annoyed": {
+    "base": "idle",
+    "loop": true,
+    "durationMs": 1100,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "stare",
+        "mouth": "flat",
+        "blush": null,
+        "ears": "back",
+        "tail": "flick",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 450,
+        "eyes": "stare",
+        "mouth": "flat",
+        "blush": null,
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": 0,
+        "shake": {
+          "axis": "x",
+          "amp": 1,
+          "periodMs": 140
+        }
+      },
+      {
+        "t": 750,
+        "eyes": "stare",
+        "mouth": "pout",
+        "blush": null,
+        "ears": "back",
+        "tail": "sway_l",
+        "dx": 0,
+        "dy": 0,
+        "shake": null
+      }
+    ]
+  },
+  "hiss@1": {
+    "base": "idle",
+    "loop": false,
+    "durationMs": 1650,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "fierce_1",
+        "mouth": "hiss_1",
+        "blush": null,
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": 0,
+        "shake": {
+          "axis": "x",
+          "amp": 1,
+          "periodMs": 120
+        }
+      },
+      {
+        "t": 220,
+        "eyes": "fierce_3",
+        "mouth": "hiss_3",
+        "blush": null,
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": -1,
+        "shake": {
+          "axis": "x",
+          "amp": 2,
+          "periodMs": 90
+        }
+      },
+      {
+        "t": 650,
+        "eyes": "fierce_2",
+        "mouth": "hiss_2",
+        "blush": "on",
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": 0,
+        "shake": {
+          "axis": "x",
+          "amp": 1,
+          "periodMs": 120
+        }
+      },
+      {
+        "t": 950,
+        "eyes": "hmph",
+        "mouth": "pout",
+        "blush": "on",
+        "ears": "flick_l",
+        "tail": "flick",
+        "dx": 0,
+        "dy": 0,
+        "shake": null
+      }
+    ]
+  },
+  "hiss@2": {
+    "base": "idle",
+    "loop": false,
+    "durationMs": 1750,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "fierce_1",
+        "mouth": "hiss_1",
+        "blush": null,
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": 0,
+        "shake": {
+          "axis": "x",
+          "amp": 1,
+          "periodMs": 120
+        }
+      },
+      {
+        "t": 220,
+        "eyes": "fierce_3",
+        "mouth": "hiss_3",
+        "blush": null,
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": -1,
+        "shake": {
+          "axis": "x",
+          "amp": 2,
+          "periodMs": 90
+        }
+      },
+      {
+        "t": 620,
+        "eyes": "fierce_4",
+        "mouth": "open",
+        "blush": "on",
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": 0,
+        "shake": {
+          "axis": "x",
+          "amp": 1,
+          "periodMs": 120
+        }
+      },
+      {
+        "t": 980,
+        "eyes": "weiqu",
+        "mouth": "pout",
+        "blush": "on",
+        "ears": "back",
+        "tail": "sway_l",
+        "dx": 0,
+        "dy": 1,
+        "shake": null
+      }
+    ]
+  },
+  "hiss@3": {
+    "base": "idle",
+    "loop": false,
+    "durationMs": 1650,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "fierce_2",
+        "mouth": "hiss_2",
+        "blush": null,
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": 0,
+        "shake": {
+          "axis": "x",
+          "amp": 1,
+          "periodMs": 110
+        }
+      },
+      {
+        "t": 220,
+        "eyes": "fierce_3",
+        "mouth": "hiss_3",
+        "blush": null,
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": -1,
+        "shake": {
+          "axis": "x",
+          "amp": 2,
+          "periodMs": 90
+        }
+      },
+      {
+        "t": 620,
+        "eyes": "fierce_1",
+        "mouth": "hiss_1",
+        "blush": null,
+        "ears": "back",
+        "tail": "flick",
+        "dx": 0,
+        "dy": 0,
+        "shake": null
+      },
+      {
+        "t": 920,
+        "eyes": "eyeroll",
+        "mouth": "flat",
+        "blush": null,
+        "ears": "flick_r",
+        "tail": "sway_l",
+        "dx": 0,
+        "dy": 0,
+        "shake": null
+      }
+    ]
+  },
+  "hiss@4": {
+    "base": "idle",
+    "loop": false,
+    "durationMs": 1700,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "fierce_1",
+        "mouth": "hiss_1",
+        "blush": null,
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": 0,
+        "shake": {
+          "axis": "x",
+          "amp": 1,
+          "periodMs": 120
+        }
+      },
+      {
+        "t": 200,
+        "eyes": "fierce_3",
+        "mouth": "hiss_3",
+        "blush": "on",
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": -1,
+        "shake": {
+          "axis": "x",
+          "amp": 2,
+          "periodMs": 85
+        }
+      },
+      {
+        "t": 600,
+        "eyes": "fierce_4",
+        "mouth": "open",
+        "blush": "on",
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": 0,
+        "shake": {
+          "axis": "x",
+          "amp": 1,
+          "periodMs": 110
+        }
+      },
+      {
+        "t": 950,
+        "eyes": "fierce_4",
+        "mouth": "pout",
+        "blush": "on",
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": 0,
+        "shake": null
+      }
+    ]
+  },
+  "hiss": {
+    "base": "idle",
+    "loop": false,
+    "durationMs": 1750,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "fierce_1",
+        "mouth": "hiss_1",
+        "blush": null,
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": 0,
+        "shake": {
+          "axis": "x",
+          "amp": 1,
+          "periodMs": 120
+        }
+      },
+      {
+        "t": 220,
+        "eyes": "fierce_3",
+        "mouth": "hiss_3",
+        "blush": null,
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": -1,
+        "shake": {
+          "axis": "x",
+          "amp": 2,
+          "periodMs": 90
+        }
+      },
+      {
+        "t": 620,
+        "eyes": "fierce_4",
+        "mouth": "open",
+        "blush": "on",
+        "ears": "back",
+        "tail": "puff",
+        "dx": 0,
+        "dy": 0,
+        "shake": {
+          "axis": "x",
+          "amp": 1,
+          "periodMs": 120
+        }
+      },
+      {
+        "t": 980,
+        "eyes": "weiqu",
+        "mouth": "pout",
+        "blush": "on",
+        "ears": "back",
+        "tail": "sway_l",
+        "dx": 0,
+        "dy": 1,
+        "shake": null
+      }
+    ]
+  },
+  "idle_blink": {
+    "base": "idle",
+    "loop": false,
+    "durationMs": 420,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": "up",
+        "tail": "rest"
+      },
+      {
+        "t": 80,
+        "eyes": "closed",
+        "mouth": null,
+        "blush": null,
+        "ears": "up",
+        "tail": "rest"
+      },
+      {
+        "t": 240,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": "up",
+        "tail": "rest"
+      }
+    ]
+  },
+  "idle_tail_flick": {
+    "base": "idle",
+    "loop": false,
+    "durationMs": 850,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": "up",
+        "tail": "sway_r"
+      },
+      {
+        "t": 200,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": "up",
+        "tail": "flick"
+      },
+      {
+        "t": 450,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": "up",
+        "tail": "sway_l"
+      },
+      {
+        "t": 680,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": "up",
+        "tail": "rest"
+      }
+    ]
+  },
+  "idle_ear_twitch": {
+    "base": "idle",
+    "loop": false,
+    "durationMs": 680,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": "flick_l",
+        "tail": "rest"
+      },
+      {
+        "t": 150,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": "up",
+        "tail": "rest"
+      },
+      {
+        "t": 300,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": "flick_r",
+        "tail": "rest"
+      },
+      {
+        "t": 480,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": "up",
+        "tail": "rest"
+      }
+    ]
+  },
+  "listen": {
+    "base": "idle",
+    "loop": true,
+    "durationMs": 1200,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "wide",
+        "mouth": "small_o",
+        "blush": null,
+        "ears": "perk",
+        "tail": "sway_r",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 550,
+        "eyes": "wide",
+        "mouth": "small_o",
+        "blush": null,
+        "ears": "flick_r",
+        "tail": "flick",
+        "dx": 0,
+        "dy": -1
+      },
+      {
+        "t": 850,
+        "eyes": "wide",
+        "mouth": "small_o",
+        "blush": null,
+        "ears": "perk",
+        "tail": "sway_r",
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "think": {
+    "base": "idle",
+    "loop": true,
+    "durationMs": 1400,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "think",
+        "mouth": null,
+        "blush": null,
+        "ears": "up",
+        "tail": "sway_l",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 500,
+        "eyes": "think",
+        "mouth": "small_o",
+        "blush": null,
+        "ears": "flick_l",
+        "tail": "rest",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 950,
+        "eyes": "think",
+        "mouth": null,
+        "blush": null,
+        "ears": "up",
+        "tail": "sway_r",
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "doze": {
+    "base": "idle",
+    "loop": true,
+    "durationMs": 2000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "closed",
+        "mouth": null,
+        "blush": null,
+        "ears": "back",
+        "tail": "sway_l",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 850,
+        "eyes": "closed",
+        "mouth": "small_o",
+        "blush": null,
+        "ears": "back",
+        "tail": "sway_l",
+        "dx": 0,
+        "dy": 1
+      },
+      {
+        "t": 1450,
+        "eyes": "closed",
+        "mouth": null,
+        "blush": null,
+        "ears": "back",
+        "tail": "rest",
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  }
+}

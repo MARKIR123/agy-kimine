@@ -1,0 +1,248 @@
+{
+  "canvas": {
+    "w": 87,
+    "h": 130
+  },
+  "base": {
+    "idle": {
+      "frames": [
+        "idle-0",
+        "idle-1"
+      ],
+      "ms": 650,
+      "headOffset": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ]
+    }
+  },
+  "layers": [
+    "tail",
+    "base",
+    "ears",
+    "eyes",
+    "mouth",
+    "blush",
+    "fx"
+  ],
+  "headSlots": [
+    "ears",
+    "eyes",
+    "mouth",
+    "blush"
+  ],
+  "parts": {
+    "blush/on": {
+      "anchor": [
+        31,
+        51
+      ]
+    },
+    "ears/back": {
+      "anchor": [
+        10,
+        17
+      ]
+    },
+    "ears/flick_l": {
+      "anchor": [
+        14,
+        12
+      ]
+    },
+    "ears/flick_r": {
+      "anchor": [
+        17,
+        13
+      ]
+    },
+    "ears/perk": {
+      "anchor": [
+        18,
+        10
+      ]
+    },
+    "ears/up": {
+      "anchor": [
+        17,
+        12
+      ]
+    },
+    "eyes/closed": {
+      "anchor": [
+        27,
+        45
+      ]
+    },
+    "eyes/eyeroll": {
+      "anchor": [
+        27,
+        43
+      ]
+    },
+    "eyes/fierce_1": {
+      "anchor": [
+        27,
+        39
+      ]
+    },
+    "eyes/fierce_2": {
+      "anchor": [
+        27,
+        39
+      ]
+    },
+    "eyes/fierce_3": {
+      "anchor": [
+        27,
+        39
+      ]
+    },
+    "eyes/fierce_4": {
+      "anchor": [
+        27,
+        39
+      ]
+    },
+    "eyes/happy_1": {
+      "anchor": [
+        27,
+        44
+      ]
+    },
+    "eyes/happy_2": {
+      "anchor": [
+        27,
+        43
+      ]
+    },
+    "eyes/happy_3": {
+      "anchor": [
+        27,
+        44
+      ]
+    },
+    "eyes/hmph": {
+      "anchor": [
+        27,
+        39
+      ]
+    },
+    "eyes/stare": {
+      "anchor": [
+        27,
+        44
+      ]
+    },
+    "eyes/think": {
+      "anchor": [
+        27,
+        39
+      ]
+    },
+    "eyes/weiqu": {
+      "anchor": [
+        27,
+        41
+      ]
+    },
+    "eyes/wide": {
+      "anchor": [
+        27,
+        39
+      ]
+    },
+    "mouth/cat3": {
+      "anchor": [
+        41,
+        54
+      ]
+    },
+    "mouth/flat": {
+      "anchor": [
+        42,
+        56
+      ]
+    },
+    "mouth/hiss_1": {
+      "anchor": [
+        40,
+        53
+      ]
+    },
+    "mouth/hiss_2": {
+      "anchor": [
+        40,
+        53
+      ]
+    },
+    "mouth/hiss_3": {
+      "anchor": [
+        41,
+        54
+      ]
+    },
+    "mouth/open": {
+      "anchor": [
+        40,
+        54
+      ]
+    },
+    "mouth/pout": {
+      "anchor": [
+        41,
+        56
+      ]
+    },
+    "mouth/small_o": {
+      "anchor": [
+        43,
+        57
+      ]
+    },
+    "tail/flick": {
+      "anchor": [
+        53,
+        86
+      ]
+    },
+    "tail/puff": {
+      "anchor": [
+        52,
+        85
+      ]
+    },
+    "tail/rest": {
+      "anchor": [
+        55,
+        96
+      ]
+    },
+    "tail/sway_l": {
+      "anchor": [
+        52,
+        99
+      ]
+    },
+    "tail/sway_r": {
+      "anchor": [
+        52,
+        91
+      ]
+    }
+  },
+  "defaults": {
+    "eyes": null,
+    "mouth": null,
+    "blush": null,
+    "ears": "up",
+    "tail": "rest",
+    "fx": null
+  }
+}
