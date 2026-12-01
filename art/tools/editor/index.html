@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>氖猫像素精灵编辑器</title>
+  <link rel="stylesheet" href="/editor.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部主栏 -->
+    <header class="topbar">
+      <div class="topbar-group topbar-brand">
+        <span class="brand-badge">氖猫</span>
+        <span class="brand-title">像素精灵编辑器</span>
+        <span id="currentFramePath" class="frame-path-pill" title="当前编辑的精灵相对路径">加载中…</span>
+        <span id="dirtyBadge" class="dirty-pill hidden" title="当前帧存在尚未保存的像素修改">已修改未保存</span>
+      </div>
+
+      <div class="topbar-group topbar-actions">
+        <button id="btnUndo" class="btn" type="button" disabled title="撤销上一步修改 (Ctrl+Z)">撤销</button>
+        <button id="btnRedo" class="btn" type="button" disabled title="重做已撤销的修改 (Ctrl+Y)">重做</button>
+        <span class="divider"></span>
+        <button id="btnSave" class="btn btn-primary" type="button" disabled title="保存当前精灵并自动运行 check.py 质检 (Ctrl+S)">保存</button>
+        <button id="btnCheck" class="btn" type="button" disabled title="对已保存的精灵文件运行 check.py 质检">质检</button>
+        <span class="divider"></span>
+        <div class="segmented" role="group" aria-label="画布背景">
+          <button id="bgChecker" class="seg-btn active" type="button" data-bg="checker" title="棋盘格透明背景">棋盘格</button>
+          <button id="bgDark" class="seg-btn" type="button" data-bg="dark" title="深色背景（核对亮色边缘残留）">深色</button>
+          <button id="bgLight" class="seg-btn" type="button" data-bg="light" title="浅色背景（核对深色描边与残留）">浅色</button>
+        </div>
+        <span class="divider"></span>
+        <button id="btnGrid" class="btn active" type="button" title="开关像素网格线 (G)">网格</button>
+        <button id="btnZoomOut" class="btn btn-icon" type="button" title="缩小画布 (-)">−</button>
+        <span id="zoomLabel" class="zoom-label" title="当前缩放倍数（支持滚轮缩放 2×–32×）">8×</span>
+        <button id="btnZoomIn" class="btn btn-icon" type="button" title="放大画布 (+)">+</button>
+        <button id="btnFitView" class="btn" type="button" title="重置视角并居中适配画布">适应</button>
+        <span class="divider"></span>
+        <button id="btnTheme" class="btn" type="button" title="切换深色 / 浅色界面主题">浅色主题</button>
+      </div>
+    </header>
+
+    <!-- 工具条 -->
+    <section class="toolbar" aria-label="像素工具栏">
+      <div class="tool-buttons" role="group" aria-label="绘制工具">
+        <button class="tool-btn active" type="button" data-tool="restore"
+          title="恢复 (R)：点击或拖动，把参考图(ref)该位置的像素复制到精灵（用于补回耳朵、呆毛、描边）">
+          <span class="tool-name">恢复</span><kbd>R</kbd>
+        </button>
+        <button class="tool-btn" type="button" data-tool="erase"
+          title="擦除 (E)：点击或拖动，将精灵像素设为透明（用于去除背景残留）">
+          <span class="tool-name">擦除</span><kbd>E</kbd>
+        </button>
+        <button class="tool-btn" type="button" data-tool="brush"
+          title="画笔 (B)：点击或拖动，使用当前颜色绘制像素">
+          <span class="tool-name">画笔</span><kbd>B</kbd>
+        </button>
+        <button class="tool-btn" type="button" data-tool="eyedropper"
+          title="吸管 (I)：从精灵或参考图取色（任意工具下按住 Alt 可临时吸管取色）">
+          <span class="tool-name">吸管</span><kbd>I</kbd>
+        </button>
+        <button class="tool-btn" type="button" data-tool="region-restore"
+          title="区域恢复 (Shift+R)：以点击处的参考图像素为起点，按容差做 4 连通填充并整块恢复到精灵">
+          <span class="tool-name">区域恢复</span><kbd>Shift+R</kbd>
+        </button>
+        <button class="tool-btn" type="button" data-tool="region-erase"
+          title="区域擦除 (Shift+E)：以点击处的精灵像素为起点，按容差做 4 连通填充并整块擦除为透明">
+          <span class="tool-name">区域擦除</span><kbd>Shift+E</kbd>
+        </button>
+        <button class="tool-btn" type="button" data-tool="pan"
+          title="平移 (H)：拖动画布视角（任意工具下也可中键拖动，或按住空格+左键拖动）">
+          <span class="tool-name">平移</span><kbd>H</kbd>
+        </button>
+      </div>
+
+      <div class="tool-options">
+        <label class="option-item" title="当前画笔颜色，可直接选色或点击右侧调色板">
+          <span>当前色</span>
+          <input id="colorPicker" type="color" value="#2a2238" />
+          <span id="colorHexLabel" class="mono">#2a2238</span>
+        </label>
+
+        <div class="option-item" title="恢复 / 擦除 / 画笔工具的笔刷尺寸">
+          <span>笔刷</span>
+          <div class="segmented segmented-sm">
+            <button class="seg-btn active" type="button" data-size="1" title="1×1 像素笔刷">1px</button>
+            <button class="seg-btn" type="button" data-size="2" title="2×2 像素笔刷">2px</button>
+            <button class="seg-btn" type="button" data-size="3" title="3×3 像素笔刷">3px</button>
+          </div>
+        </div>
+
+        <label class="option-item tolerance-box" title="区域恢复 / 区域擦除的 RGB 颜色相近容差（0 表示精确同色）">
+          <span>容差</span>
+          <input id="toleranceSlider" type="range" min="0" max="150" step="1" value="24" />
+          <span id="toleranceValue" class="mono">24</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- 三栏主工作区 -->
+    <main class="workspace">
+      <!-- 左侧帧列表 -->
+      <aside class="sidebar-left">
+        <div class="panel-header">
+          <span>帧列表</span>
+          <span id="frameCountLabel" class="muted-meta">0 帧</span>
+        </div>
+        <div id="frameList" class="frame-list" role="listbox" aria-label="精灵帧列表"></div>
+        <div class="sidebar-footer-hint">点击或按 ↑ / ↓ 键切换帧</div>
+      </aside>
+
+      <!-- 中间主画布 -->
+      <section class="canvas-stage" id="canvasStage">
+        <canvas id="stageCanvas"></canvas>
+
+        <!-- 加载 / 错误遮罩 -->
+        <div id="stageOverlay" class="stage-overlay hidden">
+          <div id="stageOverlayText" class="stage-overlay-card">加载中…</div>
+        </div>
+
+        <!-- 页面内未保存提示框（不用 confirm） -->
+        <div id="unsavedPrompt" class="inline-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="unsavedPromptTitle">
+          <div class="inline-modal">
+            <h3 id="unsavedPromptTitle">当前帧有未保存的修改</h3>
+            <p id="unsavedPromptDesc" class="inline-modal-desc">切换前请选择如何处理当前帧的修改：</p>
+            <div class="inline-modal-actions">
+              <button id="btnPromptSaveSwitch" class="btn btn-primary" type="button">保存并切换</button>
+              <button id="btnPromptKeepSwitch" class="btn" type="button" title="保留未保存修改在内存中，左侧列表继续显示未保存标记">暂不保存并切换</button>
+              <button id="btnPromptDiscardSwitch" class="btn btn-danger" type="button" title="丢弃当前帧尚未保存的修改并还原为上次保存状态">放弃修改并切换</button>
+              <button id="btnPromptCancel" class="btn" type="button">取消</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右侧面板：图层、调色板、预览、质检 -->
+      <aside class="sidebar-right">
+        <!-- 图层 -->
+        <section class="panel-section">
+          <div class="panel-header">
+            <span>图层控制</span>
+            <span id="onionOffsetLabel" class="muted-meta" title="洋葱皮按脚底基线对齐时的垂直偏移"></span>
+          </div>
+          <div class="layer-list">
+            <div class="layer-row" title="与精灵同尺寸、不抠背景的原帧像素参考图，垫在精灵下方">
+              <label class="layer-toggle">
+                <input id="layerRefVisible" type="checkbox" checked />
+                <span>参考图 (ref)</span>
+              </label>
+              <input id="layerRefOpacity" type="range" min="0" max="100" value="30" />
+              <span id="layerRefOpacityVal" class="mono pct">30%</span>
+            </div>
+
+            <div class="layer-row" title="当前正在编辑并会保存回磁盘的透明背景精灵">
+              <label class="layer-toggle">
+                <input id="layerSpriteVisible" type="checkbox" checked />
+                <span>精灵 (sprite)</span>
+              </label>
+              <input id="layerSpriteOpacity" type="range" min="0" max="100" value="100" />
+              <span id="layerSpriteOpacityVal" class="mono pct">100%</span>
+            </div>
+
+            <div class="layer-row" title="差异提示层：红色=可能缺失（建议恢复），黄色=疑似残留（建议擦除）">
+              <label class="layer-toggle">
+                <input id="layerDiffVisible" type="checkbox" checked />
+                <span>差异提示 (diff)</span>
+              </label>
+              <input id="layerDiffOpacity" type="range" min="0" max="100" value="75" />
+              <span id="layerDiffOpacityVal" class="mono pct">75%</span>
+            </div>
+            <div class="diff-legend">
+              <span><i class="dot dot-red"></i>红 = 可能缺失</span>
+              <span><i class="dot dot-yellow"></i>黄 = 疑似残留</span>
+            </div>
+
+            <div class="layer-row" title="同角色的 idle-0 按脚底基线对齐叠在上方，便于核对头部大小与站位">
+              <label class="layer-toggle">
+                <input id="layerOnionVisible" type="checkbox" />
+                <span>洋葱皮 (idle-0)</span>
+              </label>
+              <input id="layerOnionOpacity" type="range" min="0" max="100" value="40" />
+              <span id="layerOnionOpacityVal" class="mono pct">40%</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 自动调色板 -->
+        <section class="panel-section">
+          <div class="panel-header">
+            <span>当前精灵调色板</span>
+            <span id="paletteCount" class="muted-meta">0 色</span>
+          </div>
+          <div id="paletteGrid" class="palette-grid" aria-label="当前精灵用到的颜色"></div>
+        </section>
+
+        <!-- 1x / 2x 真实大小预览 -->
+        <section class="panel-section">
+          <div class="panel-header">
+            <span>真实大小预览</span>
+            <span class="muted-meta">1× / 2×</span>
+          </div>
+          <div class="preview-grid">
+            <div class="preview-card">
+              <div class="preview-title">1× 浅色背景</div>
+              <div class="preview-box bg-light"><canvas id="preview1xLight"></canvas></div>
+            </div>
+            <div class="preview-card">
+              <div class="preview-title">1× 深色背景</div>
+              <div class="preview-box bg-dark"><canvas id="preview1xDark"></canvas></div>
+            </div>
+            <div class="preview-card">
+              <div class="preview-title">2× 浅色背景</div>
+              <div class="preview-box bg-light"><canvas id="preview2xLight"></canvas></div>
+            </div>
+            <div class="preview-card">
+              <div class="preview-title">2× 深色背景</div>
+              <div class="preview-box bg-dark"><canvas id="preview2xDark"></canvas></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 动画循环预览 -->
+        <section class="panel-section">
+          <div class="panel-header">
+            <span>动作动画预览</span>
+            <span id="animFrameInfo" class="muted-meta">—</span>
+          </div>
+          <div class="anim-controls">
+            <button id="btnAnimToggle" class="btn btn-sm" type="button" title="播放或暂停当前动作循环预览">暂停</button>
+            <div class="segmented segmented-sm">
+              <button class="seg-btn" type="button" data-anim-scale="1">1×</button>
+              <button class="seg-btn active" type="button" data-anim-scale="2">2×</button>
+            </div>
+            <div class="segmented segmented-sm">
+              <button class="seg-btn active" type="button" data-anim-bg="checker">棋盘</button>
+              <button class="seg-btn" type="button" data-anim-bg="light">浅</button>
+              <button class="seg-btn" type="button" data-anim-bg="dark">深</button>
+            </div>
+          </div>
+          <div id="animPreviewBox" class="anim-preview-box bg-checker">
+            <canvas id="animCanvas"></canvas>
+          </div>
+        </section>
+
+        <!-- check.py 质检结果 -->
+        <section class="panel-section">
+          <div class="panel-header">
+            <span>质检结果 (check.py)</span>
+            <span id="checkStatusBadge" class="status-badge status-idle">未检查</span>
+          </div>
+          <div id="checkMetrics" class="check-metrics"></div>
+          <pre id="checkOutput" class="check-output">保存帧（Ctrl+S）后将自动运行 check.py 显示质检结果。</pre>
+        </section>
+      </aside>
+    </main>
+
+    <!-- 底部状态栏 -->
+    <footer class="statusbar">
+      <div class="status-group">
+        <span class="status-item">坐标：<strong id="statusCoord" class="mono">—</strong></span>
+        <span class="status-item">
+          精灵：<span id="statusSpriteSwatch" class="swatch-mini"></span><strong id="statusSpriteColor" class="mono">—</strong>
+        </span>
+        <span class="status-item">
+          参考图：<span id="statusRefSwatch" class="swatch-mini"></span><strong id="statusRefColor" class="mono">—</strong>
+        </span>
+        <span class="status-item">尺寸：<strong id="statusSize" class="mono">—</strong></span>
+        <span class="status-item">工具：<strong id="statusTool">恢复 (R)</strong></span>
+      </div>
+      <div class="status-group">
+        <span id="statusMessage" class="status-toast">就绪</span>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="/editor.js"></script>
+</body>
+</html>
