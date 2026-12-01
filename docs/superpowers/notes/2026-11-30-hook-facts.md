@@ -14,3 +14,31 @@ Same event shapes; `store: "cli"`; ends with `Stop` `NO_TOOL_CALL`, `fullyIdle: 
 
 ## Approval waiting
 The user runs Antigravity in turbo mode: commands auto-run, approvals almost never happen. In this test `run_command` took 6 s between PreToolUse and PostToolUse with no approval at all — so the 4 s "maybe-waiting" heuristic would be a false positive. Decision (Claude, 2026-11-30): `MAYBE_WAITING_MS` default raised to 30000 and the heuristic is configurable (`maybeWaiting: false` disables it).
+
+## ACP 冒烟（2026-12-01，真实 `agy acp`）
+脚本 `app/scripts/acp-smoke.ts`（临时空目录 `cwd`）实测结果：
+- **基础托管对话（PONG）**：`AcpManager.newHosted` → `session/new` + `session/prompt`（「请只回复 PONG，不要使用任何工具。」），收到 `session_info_update`（`title: "Ping Test Request"`）与 `agent_message_chunk`，拼装回复为 `"PONG"`。
+- **追加系统提示词（有效 `_meta` 形状）**：在 `session/new` 参数中传：
+  ```json
+  {
+    "cwd": "<tmpDir>",
+    "mcpServers": [],
+    "_meta": { "antigravity": { "systemPrompt": { "append": "<persona>" } } }
+  }
+  ```
+  注入要求每句结尾带「喵」的人设后，回复为 `"你好呀，我是氖猫桌宠喵！很高兴见到你，今天也请多多关照喵！"`，确认该 `_meta` 形状在真实 `agy acp` 生效。
+- **权限请求与 `tool_call` 字段形状**：本机 Antigravity 处于 turbo/自动放行配置，即使 `session/new` 返回 `modes.currentModeId === "default"`，提示运行 `echo ACP_SMOKE_CMD` 也直接自动执行，未触发 `session/request_permission`（`permRequests count: 0`）。但实际收到了 `session/update` 的 `tool_call` 与 `tool_call_update`，确认真实 `agy acp` 的工具调用对象形状为：
+  ```json
+  {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "call_...",
+    "name": "run_command",
+    "args": { "CommandLine": "echo ACP_SMOKE_CMD", "WaitMsBeforeAsync": 10000, "toolSummary": "..." },
+    "status": "in_progress",
+    "kind": "execute",
+    "title": "echo ACP_SMOKE_CMD",
+    "rawInput": { "CommandLine": "echo ACP_SMOKE_CMD", "WaitMsBeforeAsync": 10000, "toolSummary": "..." }
+  }
+  ```
+  注意：`name` 是实际工具名（如 `run_command`），`title` 是命令内容/可读摘要。因此 `AcpManager` 在提取 `toolName` 与判断大脑隔离放行（`list_sessions`、`read_progress`、`propose_send`、`propose_new_session`）时优先依据 `toolCall.name`（并屏蔽 `kind` 为 `execute`/`edit`/`delete` 的调用），仅在无 `name` 时回退到 `toolCall.title`，避免命令行内容中包含工具名造成误放行。
+- **清理**：已用 `agy conversations clean --yes` 仅删除本次冒烟新建的 3 条对话（`154e12aa-2450-4eda-ba7a-97b07ce27b17`、`a904596b-0d96-4596-b8c5-1308805fd2f9`、`9b0e264d-227c-4733-9b5e-dd58657a6e3b`）。

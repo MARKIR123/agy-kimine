@@ -1,0 +1,267 @@
+import type { Readable, Writable } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
+
+export class JsonRpcError extends Error {
+  readonly code: number;
+  readonly data?: unknown;
+
+  constructor(code: number, message: string, data?: unknown) {
+    super(message);
+    this.name = 'JsonRpcError';
+    this.code = code;
+    this.data = data;
+  }
+}
+
+interface PendingRequest {
+  resolve: (value: unknown) => void;
+  reject: (reason: Error) => void;
+}
+
+type RequestHandler = (
+  params: unknown,
+  id: string | number,
+) => Promise<unknown> | unknown;
+
+type NotificationHandler = (params: unknown) => void;
+
+interface RawJsonRpcMessage {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: unknown;
+  result?: unknown;
+  error?: { code?: number; message?: string; data?: unknown };
+}
+
+export class JsonRpcPeer {
+  private readonly stdin: Writable;
+  private readonly stdout: Readable;
+  private readonly decoder = new StringDecoder('utf8');
+  private readonly pending = new Map<string | number, PendingRequest>();
+  private readonly requestHandlers = new Map<string, RequestHandler>();
+  private readonly notificationHandlers = new Map<string, NotificationHandler>();
+
+  private buffer = '';
+  private nextId = 1;
+  private closedError: Error | null = null;
+
+  private readonly onData: (chunk: Buffer | string) => void;
+  private readonly onEnd: () => void;
+  private readonly onStdoutError: (err: Error) => void;
+  private readonly onStdinError: (err: Error) => void;
+
+  constructor(stdin: Writable, stdout: Readable) {
+    this.stdin = stdin;
+    this.stdout = stdout;
+
+    this.onData = (chunk: Buffer | string) => {
+      if (typeof chunk === 'string') {
+        this.buffer += chunk;
+      } else {
+        this.buffer += this.decoder.write(chunk);
+      }
+      this.drainBuffer();
+    };
+
+    this.onEnd = () => {
+      const rest = this.buffer + this.decoder.end();
+      this.buffer = '';
+      if (rest.trim().length > 0) {
+        this.handleLine(rest);
+      }
+      this.close(new Error('JSON-RPC stream ended'));
+    };
+
+    this.onStdoutError = (err: Error) => {
+      this.close(err);
+    };
+
+    this.onStdinError = (err: Error) => {
+      this.close(err);
+    };
+
+    this.stdout.on('data', this.onData);
+    this.stdout.on('end', this.onEnd);
+    this.stdout.on('error', this.onStdoutError);
+    this.stdin.on('error', this.onStdinError);
+  }
+
+  get isClosed(): boolean {
+    return this.closedError !== null;
+  }
+
+  request<T = unknown>(method: string, params?: unknown): Promise<T> {
+    if (this.closedError) {
+      return Promise.reject(this.closedError);
+    }
+
+    const id = this.nextId++;
+    const payload: Record<string, unknown> = {
+      jsonrpc: '2.0',
+      id,
+      method,
+    };
+    if (params !== undefined) {
+      payload.params = params;
+    }
+
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, {
+        resolve: resolve as (value: unknown) => void,
+        reject,
+      });
+      try {
+        this.writeMessage(payload);
+      } catch (err) {
+        this.pending.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
+  notify(method: string, params?: unknown): void {
+    if (this.closedError) return;
+    const payload: Record<string, unknown> = {
+      jsonrpc: '2.0',
+      method,
+    };
+    if (params !== undefined) {
+      payload.params = params;
+    }
+    try {
+      this.writeMessage(payload);
+    } catch {
+      // Ignore write failures on notifications after stream close
+    }
+  }
+
+  onRequest(method: string, handler: RequestHandler): void {
+    this.requestHandlers.set(method, handler);
+  }
+
+  onNotification(method: string, handler: NotificationHandler): void {
+    this.notificationHandlers.set(method, handler);
+  }
+
+  close(reason: Error): void {
+    if (this.closedError) return;
+    this.closedError = reason;
+
+    this.stdout.off('data', this.onData);
+    this.stdout.off('end', this.onEnd);
+    this.stdout.off('error', this.onStdoutError);
+
+    const pendingEntries = Array.from(this.pending.values());
+    this.pending.clear();
+    for (const entry of pendingEntries) {
+      entry.reject(reason);
+    }
+  }
+
+  private writeMessage(msg: unknown): void {
+    if (this.closedError) {
+      throw this.closedError;
+    }
+    this.stdin.write(JSON.stringify(msg) + '\n');
+  }
+
+  private drainBuffer(): void {
+    let idx: number;
+    while ((idx = this.buffer.indexOf('\n')) !== -1) {
+      const line = this.buffer.slice(0, idx);
+      this.buffer = this.buffer.slice(idx + 1);
+      this.handleLine(line);
+    }
+  }
+
+  private handleLine(line: string): void {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object') return;
+
+    const msg = parsed as RawJsonRpcMessage;
+    const hasMethod = typeof msg.method === 'string';
+    const hasId = msg.id !== undefined && msg.id !== null;
+
+    if (!hasMethod && hasId && ('result' in msg || 'error' in msg)) {
+      const entry = this.pending.get(msg.id!);
+      if (!entry) return;
+      this.pending.delete(msg.id!);
+      if (msg.error !== undefined && msg.error !== null) {
+        entry.reject(
+          new JsonRpcError(
+            typeof msg.error.code === 'number' ? msg.error.code : -32603,
+            typeof msg.error.message === 'string'
+              ? msg.error.message
+              : 'JSON-RPC error',
+            msg.error.data,
+          ),
+        );
+      } else {
+        entry.resolve(msg.result);
+      }
+      return;
+    }
+
+    if (hasMethod && hasId) {
+      const reqId = msg.id!;
+      const handler = this.requestHandlers.get(msg.method!);
+      if (!handler) {
+        this.safeWrite({
+          jsonrpc: '2.0',
+          id: reqId,
+          error: { code: -32601, message: `Method not found: ${msg.method}` },
+        });
+        return;
+      }
+
+      Promise.resolve()
+        .then(() => handler(msg.params, reqId))
+        .then((result) => {
+          if (this.closedError) return;
+          this.safeWrite({
+            jsonrpc: '2.0',
+            id: reqId,
+            result: result === undefined ? null : result,
+          });
+        })
+        .catch((err: unknown) => {
+          if (this.closedError) return;
+          const code = err instanceof JsonRpcError ? err.code : -32603;
+          const message = err instanceof Error ? err.message : String(err);
+          this.safeWrite({
+            jsonrpc: '2.0',
+            id: reqId,
+            error: { code, message },
+          });
+        });
+      return;
+    }
+
+    if (hasMethod && !hasId) {
+      const handler = this.notificationHandlers.get(msg.method!);
+      if (!handler) return;
+      try {
+        handler(msg.params);
+      } catch {
+        // Isolate notification handler errors from the transport loop
+      }
+    }
+  }
+
+  private safeWrite(msg: unknown): void {
+    try {
+      this.writeMessage(msg);
+    } catch {
+      // Ignore write failures if stream closed mid-flight
+    }
+  }
+}

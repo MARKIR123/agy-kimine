@@ -1,0 +1,725 @@
+import { type ChildProcess, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { MASCOT_DATA_DIR } from '../../shared/config.js';
+import type { SessionRegistry } from '../registry.js';
+import { JsonRpcPeer } from './rpc.js';
+
+export class NotCommandableError extends Error {
+  readonly sessionId: string;
+
+  constructor(sessionId: string) {
+    super(`Session is not commandable: ${sessionId}`);
+    this.name = 'NotCommandableError';
+    this.sessionId = sessionId;
+  }
+}
+
+export interface AcpMcpServerConfig {
+  name?: string;
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+}
+
+export interface AcpManagerOptions {
+  command?: string;
+  args?: string[];
+  registry: SessionRegistry;
+  mcpServer?: AcpMcpServerConfig;
+  homeDir?: string;
+}
+
+export interface AcpSessionSummary {
+  sessionId: string;
+  title?: string;
+  updatedAt?: string;
+}
+
+export interface AcpPermissionOption {
+  optionId: string;
+  name: string;
+  kind: string;
+}
+
+export interface AcpToolCallInfo {
+  toolCallId?: string;
+  title?: string;
+  name?: string;
+  toolName?: string;
+  kind?: string;
+  rawInput?: unknown;
+  _meta?: Record<string, unknown>;
+}
+
+interface AcpPermissionRequestParams {
+  sessionId?: string;
+  toolCall?: AcpToolCallInfo;
+  options?: AcpPermissionOption[];
+}
+
+interface AcpPermissionResult {
+  outcome:
+    | { outcome: 'selected'; optionId: string }
+    | { outcome: 'cancelled' };
+}
+
+interface AcpSessionUpdateParams {
+  sessionId?: string;
+  update?: {
+    sessionUpdate?: string;
+    title?: string;
+    content?: { type?: string; text?: string };
+  };
+}
+
+interface AcpWireMcpServer {
+  name: string;
+  command: string;
+  args: string[];
+  env: Array<{ name: string; value: string }>;
+}
+
+interface ManagedSessionMeta {
+  source: 'hosted' | 'brain';
+  cwd: string;
+  mcpServers: AcpWireMcpServer[];
+  persona?: string;
+}
+
+interface ActivePrompt {
+  chunks: string[];
+  onChunk?: (s: string) => void;
+  markedError: boolean;
+}
+
+interface PendingPermission {
+  requestId: string | number;
+  resolve: (res: AcpPermissionResult) => void;
+  reject: (err: Error) => void;
+}
+
+const BRAIN_INFO_FILE = 'brain.json';
+const BRAIN_CWD_DIR = 'brain-cwd';
+const PET_TOOL_REGEX =
+  /(?:^|[^a-zA-Z0-9]|_)(list_sessions|read_progress|propose_send|propose_new_session)(?:$|[^a-zA-Z0-9])/;
+
+function toWireMcpServer(cfg: AcpMcpServerConfig): AcpWireMcpServer {
+  return {
+    name: cfg.name ?? 'pet-tools',
+    command: cfg.command,
+    args: [...cfg.args],
+    env: Object.entries(cfg.env ?? {}).map(([name, value]) => ({ name, value })),
+  };
+}
+
+function isPetToolCall(toolCall?: AcpToolCallInfo): boolean {
+  if (!toolCall) return false;
+  if (
+    toolCall.kind === 'execute' ||
+    toolCall.kind === 'edit' ||
+    toolCall.kind === 'delete'
+  ) {
+    return false;
+  }
+
+  // Real agy acp populates `name` with the tool identifier and `title` with the
+  // human-readable description/command line; when `name`/`toolName` is present,
+  // check only those authoritative fields to avoid title spoofing.
+  const explicitNames: string[] = [];
+  if (typeof toolCall.name === 'string' && toolCall.name.trim()) {
+    explicitNames.push(toolCall.name);
+  }
+  if (typeof toolCall.toolName === 'string' && toolCall.toolName.trim()) {
+    explicitNames.push(toolCall.toolName);
+  }
+  if (explicitNames.length > 0) {
+    return explicitNames.some((n) => PET_TOOL_REGEX.test(n));
+  }
+
+  const fallbackCandidates: string[] = [];
+  if (typeof toolCall.title === 'string') fallbackCandidates.push(toolCall.title);
+  if (toolCall._meta && typeof toolCall._meta === 'object') {
+    for (const val of Object.values(toolCall._meta)) {
+      if (typeof val === 'string') fallbackCandidates.push(val);
+    }
+  }
+
+  return fallbackCandidates.some((c) => PET_TOOL_REGEX.test(c));
+}
+
+function formatPermissionSummary(toolCall?: AcpToolCallInfo): string {
+  const name = toolCall?.name || toolCall?.toolName;
+  const title = toolCall?.title;
+  const base =
+    title && name && title !== name
+      ? `${name}: ${title}`
+      : title || name || toolCall?.kind || 'tool';
+  let extra = '';
+  if (!title && toolCall?.rawInput !== undefined && toolCall.rawInput !== null) {
+    if (typeof toolCall.rawInput === 'string') {
+      extra = toolCall.rawInput;
+    } else if (typeof toolCall.rawInput === 'object') {
+      const obj = toolCall.rawInput as Record<string, unknown>;
+      const cmd =
+        obj.CommandLine ?? obj.command ?? obj.Path ?? obj.path ?? obj.TargetFile;
+      if (typeof cmd === 'string' && cmd.trim()) {
+        extra = cmd.trim();
+      } else {
+        try {
+          const serialized = JSON.stringify(obj);
+          if (serialized && serialized !== '{}') extra = serialized;
+        } catch {
+          // Ignore unserializable rawInput
+        }
+      }
+    }
+  }
+  const combined = extra && !base.includes(extra) ? `${base}: ${extra}` : base;
+  return combined.length > 120 ? combined.slice(0, 120) : combined;
+}
+
+function quoteWinArg(arg: string): string {
+  if (!/[\s"&|<>^()]/.test(arg)) return arg;
+  return `"${arg.replace(/"/g, '\\"')}"`;
+}
+
+function buildSystemPromptMeta(persona?: string): Record<string, unknown> | undefined {
+  if (!persona) return undefined;
+  return {
+    antigravity: {
+      systemPrompt: {
+        append: persona,
+      },
+    },
+  };
+}
+
+export class AcpManager {
+  private readonly command: string;
+  private readonly args: string[];
+  private readonly registry: SessionRegistry;
+  private readonly mcpServer?: AcpMcpServerConfig;
+  private readonly homeDir: string;
+
+  private child: ChildProcess | null = null;
+  private peer: JsonRpcPeer | null = null;
+  private initPromise: Promise<JsonRpcPeer> | null = null;
+  private stderrTail = '';
+  private shuttingDown = false;
+
+  private brainId: string | null = null;
+  private readonly sessions = new Map<string, ManagedSessionMeta>();
+  private readonly loadedSessions = new Set<string>();
+  private readonly activePrompts = new Map<string, ActivePrompt>();
+  private readonly pendingPermissions = new Map<string, PendingPermission>();
+  private readonly lastReplies = new Map<string, string>();
+
+  constructor(opts: AcpManagerOptions) {
+    this.command = opts.command ?? 'agy';
+    this.args = opts.args ?? ['acp'];
+    this.registry = opts.registry;
+    this.mcpServer = opts.mcpServer;
+    this.homeDir = opts.homeDir ?? os.homedir();
+  }
+
+  private getBrainInfoPath(): string {
+    return path.join(this.homeDir, MASCOT_DATA_DIR, BRAIN_INFO_FILE);
+  }
+
+  private getBrainCwdPath(): string {
+    return path.join(this.homeDir, MASCOT_DATA_DIR, BRAIN_CWD_DIR);
+  }
+
+  private readSavedBrainId(): string | null {
+    try {
+      const raw = fs.readFileSync(this.getBrainInfoPath(), 'utf8');
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        'sessionId' in parsed &&
+        typeof parsed.sessionId === 'string' &&
+        parsed.sessionId.trim().length > 0
+      ) {
+        return parsed.sessionId;
+      }
+    } catch {
+      // No saved brain.json yet
+    }
+    return null;
+  }
+
+  private saveBrainId(sessionId: string): void {
+    const filePath = this.getBrainInfoPath();
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify({ sessionId }), 'utf8');
+  }
+
+  private ensurePeer(): Promise<JsonRpcPeer> {
+    if (this.peer && !this.peer.isClosed && this.initPromise) {
+      return this.initPromise;
+    }
+
+    this.shuttingDown = false;
+    this.stderrTail = '';
+    this.loadedSessions.clear();
+
+    const commandLine = [this.command, ...this.args.map(quoteWinArg)].join(' ');
+    const child = spawn(commandLine, {
+      shell: true,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    if (!child.stdin || !child.stdout) {
+      child.kill();
+      return Promise.reject(new Error('Failed to open stdio pipes for ACP process'));
+    }
+
+    const peer = new JsonRpcPeer(child.stdin, child.stdout);
+    this.child = child;
+    this.peer = peer;
+
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      this.stderrTail = (this.stderrTail + text).slice(-4096);
+    });
+
+    peer.onNotification('session/update', (params) => {
+      this.handleSessionUpdate(params);
+    });
+
+    peer.onRequest('session/request_permission', (params, id) => {
+      return this.handlePermissionRequest(params, id);
+    });
+
+    child.stdout.once('end', () => {
+      const detail = this.stderrTail.trim();
+      const suffix = detail ? `: ${detail.slice(-300)}` : '';
+      this.handleProcessDown(
+        child,
+        peer,
+        new Error(`ACP process stdout closed unexpectedly${suffix}`),
+      );
+    });
+
+    child.on('error', (err) => {
+      this.handleProcessDown(child, peer, err);
+    });
+
+    child.on('exit', (code, signal) => {
+      const detail = this.stderrTail.trim();
+      const suffix = detail ? `: ${detail.slice(-300)}` : '';
+      const err = new Error(
+        `ACP process exited (code=${code ?? 'null'}, signal=${signal ?? 'null'})${suffix}`,
+      );
+      this.handleProcessDown(child, peer, err);
+    });
+
+    const init = peer
+      .request('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: {
+          fs: { readTextFile: false, writeTextFile: false },
+          terminal: false,
+        },
+        clientInfo: {
+          name: 'agy-mascot',
+          version: '0.1.0',
+        },
+      })
+      .then(() => peer)
+      .catch((err: unknown) => {
+        const error = err instanceof Error ? err : new Error(String(err));
+        this.handleProcessDown(child, peer, error);
+        try {
+          child.kill();
+        } catch {
+          // Ignore kill errors
+        }
+        throw error;
+      });
+
+    this.initPromise = init;
+    return init;
+  }
+
+  private handleProcessDown(
+    child: ChildProcess,
+    peer: JsonRpcPeer,
+    reason: Error,
+  ): void {
+    if (this.child !== child) return;
+
+    const affectedHosted = new Set<string>();
+    for (const [sessionId, prompt] of this.activePrompts.entries()) {
+      if (this.sessions.get(sessionId)?.source === 'hosted') {
+        affectedHosted.add(sessionId);
+        prompt.markedError = true;
+      }
+    }
+    for (const sessionId of this.pendingPermissions.keys()) {
+      if (this.sessions.get(sessionId)?.source === 'hosted') {
+        affectedHosted.add(sessionId);
+      }
+    }
+
+    this.child = null;
+    this.peer = null;
+    this.initPromise = null;
+    this.loadedSessions.clear();
+
+    const perms = Array.from(this.pendingPermissions.values());
+    this.pendingPermissions.clear();
+    for (const perm of perms) {
+      perm.reject(reason);
+    }
+
+    peer.close(reason);
+
+    if (!this.shuttingDown) {
+      for (const sessionId of affectedHosted) {
+        this.registry.markError(sessionId, reason.message);
+      }
+    }
+  }
+
+  private handleSessionUpdate(rawParams: unknown): void {
+    if (!rawParams || typeof rawParams !== 'object') return;
+    const params = rawParams as AcpSessionUpdateParams;
+    const sessionId = params.sessionId;
+    const update = params.update;
+    if (!sessionId || !update || typeof update !== 'object') return;
+
+    if (update.sessionUpdate === 'session_info_update') {
+      if (typeof update.title === 'string' && update.title.length > 0) {
+        this.registry.setTitle(sessionId, update.title);
+      }
+      return;
+    }
+
+    if (update.sessionUpdate === 'agent_message_chunk') {
+      const text = update.content?.type === 'text' ? update.content.text : undefined;
+      if (typeof text !== 'string') return;
+      const active = this.activePrompts.get(sessionId);
+      if (!active) {
+        // Ignore historical replay chunks emitted during session/load.
+        return;
+      }
+      active.chunks.push(text);
+      active.onChunk?.(text);
+    }
+  }
+
+  private handlePermissionRequest(
+    rawParams: unknown,
+    requestId: string | number,
+  ): Promise<AcpPermissionResult> {
+    const params = (rawParams && typeof rawParams === 'object'
+      ? rawParams
+      : {}) as AcpPermissionRequestParams;
+    const sessionId = params.sessionId ?? '';
+    const options = Array.isArray(params.options) ? params.options : [];
+    const toolCall = params.toolCall;
+
+    const isBrain =
+      sessionId === this.brainId ||
+      this.sessions.get(sessionId)?.source === 'brain' ||
+      this.registry.get(sessionId)?.source === 'brain';
+
+    if (isBrain) {
+      if (isPetToolCall(toolCall)) {
+        const allowOpt =
+          options.find((o) => o.kind === 'allow_once') ??
+          options.find((o) => o.kind.includes('allow'));
+        if (allowOpt) {
+          return Promise.resolve({
+            outcome: { outcome: 'selected', optionId: allowOpt.optionId },
+          });
+        }
+        return Promise.resolve({ outcome: { outcome: 'cancelled' } });
+      }
+
+      const rejectOpt =
+        options.find((o) => o.kind === 'reject_once') ??
+        options.find((o) => o.kind.includes('reject'));
+      if (rejectOpt) {
+        return Promise.resolve({
+          outcome: { outcome: 'selected', optionId: rejectOpt.optionId },
+        });
+      }
+      return Promise.resolve({ outcome: { outcome: 'cancelled' } });
+    }
+
+    const previous = this.pendingPermissions.get(sessionId);
+    if (previous) {
+      this.pendingPermissions.delete(sessionId);
+      previous.resolve({ outcome: { outcome: 'cancelled' } });
+    }
+
+    const toolName =
+      toolCall?.name || toolCall?.toolName || toolCall?.title || toolCall?.kind || 'tool';
+    const summary = formatPermissionSummary(toolCall);
+
+    this.registry.setPermission(sessionId, {
+      requestId,
+      toolName,
+      summary,
+      options: options.map((o) => ({
+        optionId: o.optionId,
+        kind: o.kind,
+        name: o.name,
+      })),
+    });
+
+    return new Promise<AcpPermissionResult>((resolve, reject) => {
+      this.pendingPermissions.set(sessionId, { requestId, resolve, reject });
+    });
+  }
+
+  private async ensureSessionLoaded(sessionId: string): Promise<JsonRpcPeer> {
+    const peer = await this.ensurePeer();
+    if (this.loadedSessions.has(sessionId)) {
+      return peer;
+    }
+
+    const meta = this.sessions.get(sessionId);
+    const loadParams: Record<string, unknown> = {
+      sessionId,
+      cwd: meta?.cwd ?? process.cwd(),
+      mcpServers: meta?.mcpServers ?? [],
+    };
+    const _meta = buildSystemPromptMeta(meta?.persona);
+    if (_meta) {
+      loadParams._meta = _meta;
+    }
+
+    await peer.request('session/load', loadParams);
+    this.loadedSessions.add(sessionId);
+    return peer;
+  }
+
+  private async runPrompt(
+    sessionId: string,
+    text: string,
+    onChunk?: (s: string) => void,
+  ): Promise<void> {
+    const peer = await this.ensurePeer();
+    const state: ActivePrompt = {
+      chunks: [],
+      onChunk,
+      markedError: false,
+    };
+    this.activePrompts.set(sessionId, state);
+
+    try {
+      await peer.request('session/prompt', {
+        sessionId,
+        prompt: [{ type: 'text', text }],
+      });
+      this.lastReplies.set(sessionId, state.chunks.join(''));
+    } catch (err) {
+      if (!state.markedError && this.sessions.get(sessionId)?.source === 'hosted') {
+        state.markedError = true;
+        this.registry.markError(
+          sessionId,
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+      throw err;
+    } finally {
+      if (this.activePrompts.get(sessionId) === state) {
+        this.activePrompts.delete(sessionId);
+      }
+    }
+  }
+
+  async ensureBrain(persona: string): Promise<string> {
+    const brainCwd = this.getBrainCwdPath();
+    fs.mkdirSync(brainCwd, { recursive: true });
+    const mcpServers = this.mcpServer ? [toWireMcpServer(this.mcpServer)] : [];
+
+    if (this.brainId && this.loadedSessions.has(this.brainId) && this.peer && !this.peer.isClosed) {
+      const meta = this.sessions.get(this.brainId);
+      if (meta) {
+        meta.persona = persona;
+      }
+      return this.brainId;
+    }
+
+    const peer = await this.ensurePeer();
+    const savedId = this.brainId ?? this.readSavedBrainId();
+    const _meta = buildSystemPromptMeta(persona);
+
+    if (savedId) {
+      try {
+        const loadParams: Record<string, unknown> = {
+          sessionId: savedId,
+          cwd: brainCwd,
+          mcpServers,
+        };
+        if (_meta) {
+          loadParams._meta = _meta;
+        }
+        await peer.request('session/load', loadParams);
+        this.brainId = savedId;
+        this.sessions.set(savedId, {
+          source: 'brain',
+          cwd: brainCwd,
+          mcpServers,
+          persona,
+        });
+        this.loadedSessions.add(savedId);
+        this.registry.registerHosted(savedId, 'brain');
+        return savedId;
+      } catch {
+        // Saved brain conversation no longer exists; fall through to create a new one.
+      }
+    }
+
+    const newParams: Record<string, unknown> = {
+      cwd: brainCwd,
+      mcpServers,
+    };
+    if (_meta) {
+      newParams._meta = _meta;
+    }
+
+    const created = await peer.request<{ sessionId: string }>('session/new', newParams);
+    const sessionId = created.sessionId;
+    this.saveBrainId(sessionId);
+    this.brainId = sessionId;
+    this.sessions.set(sessionId, {
+      source: 'brain',
+      cwd: brainCwd,
+      mcpServers,
+      persona,
+    });
+    this.loadedSessions.add(sessionId);
+    this.registry.registerHosted(sessionId, 'brain');
+    return sessionId;
+  }
+
+  async newHosted(
+    cwd: string,
+    text: string,
+    opts?: { systemPromptAppend?: string; onChunk?: (s: string) => void },
+  ): Promise<string> {
+    const peer = await this.ensurePeer();
+    const newParams: Record<string, unknown> = {
+      cwd,
+      mcpServers: [],
+    };
+    const _meta = buildSystemPromptMeta(opts?.systemPromptAppend);
+    if (_meta) {
+      newParams._meta = _meta;
+    }
+
+    const created = await peer.request<{ sessionId: string }>('session/new', newParams);
+    const sessionId = created.sessionId;
+    this.sessions.set(sessionId, {
+      source: 'hosted',
+      cwd,
+      mcpServers: [],
+      persona: opts?.systemPromptAppend,
+    });
+    this.loadedSessions.add(sessionId);
+    this.registry.registerHosted(sessionId, 'hosted');
+
+    await this.runPrompt(sessionId, text, opts?.onChunk);
+    return sessionId;
+  }
+
+  async send(
+    id: string,
+    text: string,
+    opts?: { onChunk?: (s: string) => void },
+  ): Promise<void> {
+    const view = this.registry.get(id);
+    const meta = this.sessions.get(id);
+    const isCommandable =
+      (meta !== undefined && (meta.source === 'hosted' || meta.source === 'brain')) ||
+      (view !== undefined && (view.source === 'hosted' || view.source === 'brain'));
+
+    if (!isCommandable || (view && view.source !== 'hosted' && view.source !== 'brain')) {
+      throw new NotCommandableError(id);
+    }
+
+    await this.ensureSessionLoaded(id);
+    await this.runPrompt(id, text, opts?.onChunk);
+  }
+
+  async askBrain(text: string, onChunk: (s: string) => void): Promise<void> {
+    if (!this.brainId) {
+      throw new Error('Brain session is not initialized. Call ensureBrain() first.');
+    }
+    await this.ensureSessionLoaded(this.brainId);
+    await this.runPrompt(this.brainId, text, onChunk);
+  }
+
+  answerPermission(id: string, optionId: string | null): void {
+    const pending = this.pendingPermissions.get(id);
+    if (!pending) return;
+    this.pendingPermissions.delete(id);
+    this.registry.setPermission(id, undefined);
+    if (optionId === null) {
+      pending.resolve({ outcome: { outcome: 'cancelled' } });
+    } else {
+      pending.resolve({ outcome: { outcome: 'selected', optionId } });
+    }
+  }
+
+  async listAll(): Promise<AcpSessionSummary[]> {
+    const peer = await this.ensurePeer();
+    const res = await peer.request<{
+      sessions?: Array<{ sessionId: string; title?: string; updatedAt?: string }>;
+    }>('session/list', {});
+    const sessions = Array.isArray(res?.sessions) ? res.sessions : [];
+    return sessions.map((s) => {
+      const summary: AcpSessionSummary = { sessionId: s.sessionId };
+      if (s.title !== undefined) summary.title = s.title;
+      if (s.updatedAt !== undefined) summary.updatedAt = s.updatedAt;
+      return summary;
+    });
+  }
+
+  getLastReply(id: string): string {
+    return this.lastReplies.get(id) ?? '';
+  }
+
+  dispose(): void {
+    this.shuttingDown = true;
+    const reason = new Error('AcpManager disposed');
+
+    const child = this.child;
+    const peer = this.peer;
+
+    this.child = null;
+    this.peer = null;
+    this.initPromise = null;
+    this.loadedSessions.clear();
+
+    const perms = Array.from(this.pendingPermissions.values());
+    this.pendingPermissions.clear();
+    for (const perm of perms) {
+      perm.reject(reason);
+    }
+
+    peer?.close(reason);
+
+    if (child) {
+      try {
+        child.stdin?.end();
+      } catch {
+        // Ignore stdin end errors
+      }
+      try {
+        child.kill();
+      } catch {
+        // Ignore kill errors
+      }
+    }
+  }
+}

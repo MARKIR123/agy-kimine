@@ -1,0 +1,296 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AcpManager, NotCommandableError } from '../src/main/acp/manager.js';
+import { SessionRegistry } from '../src/main/registry.js';
+import { MASCOT_DATA_DIR } from '../src/shared/config.js';
+import type { SessionView } from '../src/shared/types.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FAKE_AGENT_PATH = path.resolve(__dirname, 'fixtures/fake-agent.mjs');
+
+const tempDirs: string[] = [];
+const managers: AcpManager[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+interface AgentLogEntry {
+  pid: number;
+  kind: string;
+  method?: string;
+  params?: Record<string, unknown>;
+  sessionId?: string;
+  response?: { outcome?: { outcome: string; optionId?: string } };
+}
+
+function readAgentLog(logFile: string): AgentLogEntry[] {
+  if (!fs.existsSync(logFile)) return [];
+  return fs
+    .readFileSync(logFile, 'utf8')
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0)
+    .map((line) => JSON.parse(line) as AgentLogEntry);
+}
+
+function createManager(opts: {
+  registry: SessionRegistry;
+  homeDir?: string;
+  logFile?: string;
+}): AcpManager {
+  if (opts.logFile) {
+    process.env.FAKE_AGENT_LOG = opts.logFile;
+  } else {
+    delete process.env.FAKE_AGENT_LOG;
+  }
+  const manager = new AcpManager({
+    command: 'node',
+    args: [FAKE_AGENT_PATH],
+    registry: opts.registry,
+    mcpServer: {
+      command: 'node',
+      args: ['mcp/pet-tools.mjs'],
+      env: { AGY_MASCOT_PORT: '47900', AGY_MASCOT_TOKEN: 'secret' },
+    },
+    homeDir: opts.homeDir,
+  });
+  managers.push(manager);
+  return manager;
+}
+
+async function waitFor<T>(fn: () => T | undefined, timeoutMs = 3000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const val = fn();
+    if (val !== undefined) return val;
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  throw new Error('Timed out waiting for condition');
+}
+
+afterEach(() => {
+  while (managers.length > 0) {
+    managers.pop()?.dispose();
+  }
+  delete process.env.FAKE_AGENT_LOG;
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('AcpManager', () => {
+  it('newHosted registers hosted session, sends prompt, assembles chunks, and updates title', async () => {
+    const registry = new SessionRegistry();
+    const registerSpy = vi.spyOn(registry, 'registerHosted');
+    const setTitleSpy = vi.spyOn(registry, 'setTitle');
+    const homeDir = makeTempDir('agy-acp-home-');
+    const workDir = makeTempDir('agy-acp-cwd-');
+    const manager = createManager({ registry, homeDir });
+
+    const id = await manager.newHosted(workDir, 'SET_TITLE:Neon Task\nhello');
+
+    expect(registerSpy).toHaveBeenCalledWith(id, 'hosted');
+    expect(setTitleSpy).toHaveBeenCalledWith(id, 'Neon Task');
+    expect(registry.get(id)?.source).toBe('hosted');
+    expect(registry.get(id)?.title).toBe('Neon Task');
+    expect(manager.getLastReply(id)).toBe('part1:part2(SET_TITLE:Neon Task\nhello)');
+  });
+
+  it('handles hosted session permission request via registry and answerPermission', async () => {
+    const registry = new SessionRegistry();
+    const setPermSpy = vi.spyOn(registry, 'setPermission');
+    const homeDir = makeTempDir('agy-acp-home-');
+    const workDir = makeTempDir('agy-acp-cwd-');
+    const logFile = path.join(homeDir, 'agent.log');
+    const manager = createManager({ registry, homeDir, logFile });
+
+    const promptPromise = manager.newHosted(workDir, 'NEED_PERMISSION');
+
+    const waitingView = await waitFor<SessionView>(() => {
+      const { shown } = registry.visible();
+      return shown.find((s) => s.permission !== undefined);
+    });
+
+    expect(waitingView.status).toBe('waiting');
+    expect(waitingView.permission?.options.map((o) => o.optionId)).toContain('allow-once');
+
+    manager.answerPermission(waitingView.id, 'allow-once');
+    const id = await promptPromise;
+
+    expect(id).toBe(waitingView.id);
+    expect(setPermSpy).toHaveBeenLastCalledWith(id, undefined);
+    expect(registry.get(id)?.permission).toBeUndefined();
+
+    const logs = readAgentLog(logFile);
+    const permLog = logs.find((e) => e.kind === 'permission_response');
+    expect(permLog?.response).toEqual({
+      outcome: { outcome: 'selected', optionId: 'allow-once' },
+    });
+
+    // Null optionId cancels permission.
+    const cancelPrompt = manager.send(id, 'NEED_PERMISSION');
+    await waitFor(() => registry.get(id)?.permission);
+    manager.answerPermission(id, null);
+    await cancelPrompt;
+    expect(registry.get(id)?.permission).toBeUndefined();
+    const cancelLogs = readAgentLog(logFile).filter((e) => e.kind === 'permission_response');
+    expect(cancelLogs[cancelLogs.length - 1]?.response).toEqual({
+      outcome: { outcome: 'cancelled' },
+    });
+  });
+
+  it('isolates brain: auto-rejects non-pet tools without calling setPermission, allows pet-tools', async () => {
+    const registry = new SessionRegistry();
+    const setPermSpy = vi.spyOn(registry, 'setPermission');
+    const homeDir = makeTempDir('agy-acp-home-');
+    const logFile = path.join(homeDir, 'agent.log');
+    const manager = createManager({ registry, homeDir, logFile });
+
+    const brainId = await manager.ensureBrain('你是大氖猫总管，每句话结尾带喵。');
+    expect(registry.get(brainId)?.source).toBe('brain');
+
+    // Non-pet tool with reject option -> auto-reject
+    const chunks1: string[] = [];
+    await manager.askBrain('NEED_PERMISSION', (c) => chunks1.push(c));
+    expect(chunks1.join('')).toContain('"optionId":"reject-once"');
+    expect(setPermSpy).not.toHaveBeenCalled();
+
+    // Non-pet tool with NO reject option -> auto-cancel
+    const chunks2: string[] = [];
+    await manager.askBrain('NEED_PERMISSION_NO_REJECT', (c) => chunks2.push(c));
+    expect(chunks2.join('')).toContain('"outcome":"cancelled"');
+    expect(setPermSpy).not.toHaveBeenCalled();
+
+    // Pet-tools MCP tool -> auto-allow
+    const chunks3: string[] = [];
+    await manager.askBrain('NEED_PERMISSION_PET_TOOL', (c) => chunks3.push(c));
+    expect(chunks3.join('')).toContain('"optionId":"allow-once"');
+    expect(setPermSpy).not.toHaveBeenCalled();
+
+    // Non-pet tool spoofing a pet tool name in title -> still auto-reject
+    const chunksSpoof: string[] = [];
+    await manager.askBrain('NEED_PERMISSION_SPOOF_TITLE', (c) => chunksSpoof.push(c));
+    expect(chunksSpoof.join('')).toContain('"optionId":"reject-once"');
+    expect(setPermSpy).not.toHaveBeenCalled();
+
+    // Verify brain.json persisted and second manager uses session/load without leaking replayed history.
+    const brainFile = path.join(homeDir, MASCOT_DATA_DIR, 'brain.json');
+    expect(fs.existsSync(brainFile)).toBe(true);
+    manager.dispose();
+
+    const registry2 = new SessionRegistry();
+    const manager2 = createManager({ registry: registry2, homeDir, logFile });
+    const reloadedId = await manager2.ensureBrain('你是大氖猫总管，每句话结尾带喵。');
+    expect(reloadedId).toBe(brainId);
+
+    const chunks4: string[] = [];
+    await manager2.askBrain('你好', (c) => chunks4.push(c));
+    expect(chunks4.join('')).toBe('part1:part2(你好)');
+    expect(chunks4.join('')).not.toContain('REPLAYED_HISTORY');
+
+    const logs = readAgentLog(logFile);
+    expect(logs.some((e) => e.kind === 'request' && e.method === 'session/new')).toBe(true);
+    expect(logs.some((e) => e.kind === 'request' && e.method === 'session/load')).toBe(true);
+  });
+
+  it('throws NotCommandableError for non-hosted/non-brain session without calling fake agent', async () => {
+    const registry = new SessionRegistry();
+    registry.applyHook({
+      ev: 'SessionStart',
+      conversationId: 'some-desktop-id',
+      t: 1000,
+      store: 'desktop',
+    });
+    registry.applyHook({
+      ev: 'SessionStart',
+      conversationId: 'some-external-cli-id',
+      t: 1001,
+      store: 'cli',
+    });
+    const homeDir = makeTempDir('agy-acp-home-');
+    const logFile = path.join(homeDir, 'agent.log');
+    const manager = createManager({ registry, homeDir, logFile });
+
+    await expect(manager.send('some-desktop-id', 'do something')).rejects.toThrow(
+      NotCommandableError,
+    );
+    await expect(manager.send('some-external-cli-id', 'do something')).rejects.toThrow(
+      NotCommandableError,
+    );
+    await expect(manager.send('unknown-id', 'do something')).rejects.toThrow(
+      NotCommandableError,
+    );
+
+    const logs = readAgentLog(logFile);
+    expect(logs.filter((e) => e.method?.startsWith('session/'))).toHaveLength(0);
+  });
+
+  it('marks hosted session as error on agent crash, then restarts and session/loads on next send', async () => {
+    const registry = new SessionRegistry();
+    const markErrorSpy = vi.spyOn(registry, 'markError');
+    const homeDir = makeTempDir('agy-acp-home-');
+    const workDir = makeTempDir('agy-acp-cwd-');
+    const logFile = path.join(homeDir, 'agent.log');
+    const manager = createManager({ registry, homeDir, logFile });
+
+    const id = await manager.newHosted(workDir, 'initial hello');
+    await expect(manager.send(id, 'CRASH')).rejects.toThrow();
+
+    expect(markErrorSpy).toHaveBeenCalledWith(id, expect.any(String));
+    expect(registry.get(id)?.status).toBe('error');
+
+    // Next send should respawn process, call session/load, and succeed.
+    await expect(manager.send(id, 'recovered')).resolves.toBeUndefined();
+    expect(manager.getLastReply(id)).toBe('part1:part2(recovered)');
+
+    const logs = readAgentLog(logFile);
+    const loadReq = logs.find(
+      (e) =>
+        e.kind === 'request' &&
+        e.method === 'session/load' &&
+        e.params?.sessionId === id,
+    );
+    expect(loadReq).toBeDefined();
+    const pids = new Set(logs.map((e) => e.pid));
+    expect(pids.size).toBe(2);
+  });
+
+  it('ensureBrain falls back to session/new if saved brain.json session is missing', async () => {
+    const registry = new SessionRegistry();
+    const homeDir = makeTempDir('agy-acp-home-');
+    const mascotDir = path.join(homeDir, MASCOT_DATA_DIR);
+    fs.mkdirSync(mascotDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(mascotDir, 'brain.json'),
+      JSON.stringify({ sessionId: 'missing-old-brain' }),
+      'utf8',
+    );
+    const manager = createManager({ registry, homeDir });
+
+    const newId = await manager.ensureBrain('人设测试');
+    expect(newId).not.toBe('missing-old-brain');
+    expect(registry.get(newId)?.source).toBe('brain');
+
+    const saved = JSON.parse(
+      fs.readFileSync(path.join(mascotDir, 'brain.json'), 'utf8'),
+    ) as { sessionId: string };
+    expect(saved.sessionId).toBe(newId);
+  });
+
+  it('listAll returns sessions from session/list', async () => {
+    const registry = new SessionRegistry();
+    const homeDir = makeTempDir('agy-acp-home-');
+    const manager = createManager({ registry, homeDir });
+
+    const sessions = await manager.listAll();
+    expect(sessions.some((s) => s.sessionId === 'listed-external-1' && s.title === 'External Listed Session')).toBe(
+      true,
+    );
+  });
+});
