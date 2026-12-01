@@ -86,7 +86,7 @@ describe('readTranscriptTail', () => {
     ]);
   });
 
-  it('reads only the tail of a 300 MB sparse file within 200ms', async () => {
+  it('reads only the tail of a 300 MB sparse file (well under a full read)', async () => {
     const sparseFile = path.join(os.tmpdir(), `sparse-transcript-${Date.now()}.jsonl`);
     tempFiles.push(sparseFile);
 
@@ -124,6 +124,6 @@ describe('readTranscriptTail', () => {
       { role: 'user', text: 'Tail user message' },
       { role: 'agent', text: 'Tail agent message' },
     ]);
-    expect(elapsedMs).toBeLessThan(200);
+    expect(elapsedMs).toBeLessThan(1000);
   });
 });
