@@ -410,8 +410,14 @@ def is_pure_sprite_white(c: RGB) -> bool:
     return r >= 240 and g >= 235 and b >= 242
 
 
+def is_sprite_pink_ear(c: RGB) -> bool:
+    """Neon Cat's pink inner cat ear & blush (#f0a0b4 .. #ffdce6), distinct from gray/cream walls."""
+    r, g, b = c
+    return r >= 225 and 155 <= g <= 222 and 175 <= b <= 238 and (r - g) >= 16 and (b - g) >= 8
+
+
 def is_sprite_peach_skin(c: RGB) -> bool:
-    """Neon Cat's warm pale peach skin (#fce2d6 .. #fff2ea) for thigh/knee continuity in lower body."""
+    """Neon Cat's warm pale peach skin (#fce2d6 .. #fff2ea) for face/thigh/knee continuity."""
     r, g, b = c
     return r >= 244 and 212 <= g <= 242 and 204 <= b <= 236 and (r - b) >= 14
 
@@ -425,23 +431,32 @@ def segment_bright_bg(
     protect_rows_bottom: int = 0,
     keep_center: Optional[Tuple[int, int]] = None,
 ) -> Image.Image:
-    """Remove bright warm market background (BV1jdyyzUEsb) using closed cool-dark outline barrier.
+    """Conservative bright-background removal (BV1jdyyzUEsb) preserving ears, ahoge, hair & shoes.
 
-    Flood-fills from borders and pocket seeds, stopping at Neon Cat's closed cool-navy 1px outline,
-    distinctive lavender/pink/navy sprite fills, and pure-white socks/ruffle + peach thighs
-    (plus soft outline pixels directly bordering them) so legs & shoes stay 100% intact.
+    Protects Neon Cat's cool-navy 1px outline, saturated lavender/pink/navy fills, pink inner
+    cat ears, peach skin, lower-body pure-white socks/ruffle, AND soft dark-plum outline pixels
+    bordering any protected fill so peripheral details (cat ears, ahoge, hair tips, shoes) are
+    never eaten by background flood-fill.
     """
     w, h = ds.size
     px = ds.load()
 
-    lower_body_light = [
-        [is_pure_sprite_white(px[x, y]) or is_sprite_peach_skin(px[x, y]) for x in range(w)]
-        for y in range(h)
-    ]
-    near_lower = [[False] * w for _ in range(h)]
+    # Conservative core sprite fills: lavender/pink/navy chroma + pink inner ear + peach skin + lower white socks
+    core_fill = [[False] * w for _ in range(h)]
+    for y in range(h):
+        if y < protect_rows_top or y >= h - protect_rows_bottom:
+            continue
+        for x in range(w):
+            c = px[x, y]
+            if is_neon_sprite_chroma(c) or is_sprite_pink_ear(c) or is_sprite_peach_skin(c):
+                core_fill[y][x] = True
+            elif y >= int(h * 0.55) and is_pure_sprite_white(c):
+                core_fill[y][x] = True
+
+    near_core = [[False] * w for _ in range(h)]
     for y in range(h):
         for x in range(w):
-            if not lower_body_light[y][x]:
+            if not core_fill[y][x]:
                 continue
             for dy in (-1, 0, 1):
                 ny = y + dy
@@ -449,7 +464,7 @@ def segment_bright_bg(
                     for dx in (-1, 0, 1):
                         nx = x + dx
                         if 0 <= nx < w:
-                            near_lower[ny][nx] = True
+                            near_core[ny][nx] = True
 
     barrier = [[False] * w for _ in range(h)]
     for y in range(h):
@@ -457,16 +472,13 @@ def segment_bright_bg(
             continue
         for x in range(w):
             c = px[x, y]
-            if is_cool_outline_on_bright_bg(c) or is_neon_sprite_chroma(c):
+            if core_fill[y][x] or is_cool_outline_on_bright_bg(c):
                 barrier[y][x] = True
-            elif y >= int(h * 0.55) and lower_body_light[y][x]:
-                # White skirt ruffle, peach thighs/knees & white socks in lower half of sprite
-                barrier[y][x] = True
-            elif y >= int(h * 0.55) and near_lower[y][x]:
-                # Soft lilac-plum outline directly bordering white socks/ruffle/thighs
+            elif near_core[y][x]:
+                # Conservatively protect soft dark-plum/lilac 1px outlines bordering ears, ahoge, hair & socks
                 r, g, b = c
                 luma = 0.299 * r + 0.587 * g + 0.114 * b
-                if luma <= 155 and (r - b) <= 22:
+                if luma <= 155 and (r - b) <= 24:
                     barrier[y][x] = True
 
     bg = [[False] * w for _ in range(h)]

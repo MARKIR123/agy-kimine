@@ -611,17 +611,20 @@ def run_all(debug: bool = False):
 
     # -------------------------------------------------------------------------
     # BIG 1: sulk (B6 小性子背对) — BV1jdyyzUEsb @ 05.8s, 06.6s (4.00x, bright_bg)
-    # Rescaled from wide-aisle 103px to exact idle-0 119px scale + 1px outline cleanup!
+    # Keep BOTH pointed back cat ears & full curved ahoge intact; never clip ear zone!
+    # Rescaled from wide-aisle 103px to exact idle-0 ear-top scale (125px incl. ahoge) + 1px outline cleanup.
     # -------------------------------------------------------------------------
     sulk_specs = [
         (
             "005.8", (280, 180, 610, 710), 22,
-            [(0, 16, 26, 40), (45, 20, 72, 26), (0, 62, 13, 86), (69, 55, 84, 96)],
+            # Strictly outside left ear (x<21), right ear (x>61), and above ears right/left of ahoge (x<33 or x>47, y<30)
+            [(0, 20, 21, 44), (61, 20, 84, 44), (0, 20, 33, 30), (47, 20, 84, 30), (0, 62, 11, 90), (69, 55, 84, 96)],
             [(38, 118), (38, 124)],
         ),
         (
             "006.6", (280, 180, 610, 710), 22,
-            [(0, 22, 18, 56), (44, 20, 72, 26), (56, 16, 78, 42), (65, 38, 84, 62), (0, 72, 16, 78), (68, 55, 84, 96)],
+            # 06.6s sits ~2px left of 05.8s: ears at x=20..30 & x=47..58, y=31..41; ahoge at x=33..45, y=23..35
+            [(0, 20, 19, 44), (59, 20, 84, 44), (0, 20, 32, 31), (46, 20, 84, 31), (0, 62, 11, 90), (67, 55, 84, 96)],
             [(38, 118), (38, 124)],
         ),
     ]
@@ -637,6 +640,11 @@ def run_all(debug: bool = False):
             pocket_seeds=seeds,
             debug_tag=f"big_sulk_{idx}" if debug else None,
         )
+        # Clean tiny stray warm-wood/brown shelf specks on outer hair edges BEFORE scaling
+        wood_specks = [(152, 86, 28), (198, 158, 76), (232, 158, 44), (218, 128, 150), (110, 28, 66)]
+        rgba = clear_colors_in_rect(rgba, (0, 30, 18, 86), wood_specks)
+        rgba = clear_colors_in_rect(rgba, (62, 30, 84, 86), wood_specks)
+        rgba = clean_orphans_and_keep_main(rgba)
         # Scale so ear-top-to-shoe matches idle-0's exact 116px (total ~125px with tall curved ahoge)
         rgba_scaled = rescale_pixel_art_clean(rgba, target_h=125)
         sulk_frames.append(rgba_scaled)
@@ -644,18 +652,9 @@ def run_all(debug: bool = False):
     sulk_h = 126
     sulk_bl = 125
     sulk_placed = [place_on_canvas(f, sulk_w, sulk_h, baseline=sulk_bl) for f in sulk_frames]
-    # Surgically remove residual thin market-shelf lines right of ahoge (x>=52) & around ears
-    s0 = sulk_placed[0]
-    s0 = clear_rect(s0, (52, 0, sulk_w, 12))  # horizontal shelf bar right of ahoge (preserves ahoge curve!)
-    s0 = clear_rect(s0, (0, 62, 13, 86))      # stray left shelf specks
-    sulk_placed[0] = clean_orphans_and_keep_main(s0)
-
-    s1 = sulk_placed[1]
-    s1 = clear_rect(s1, (52, 0, sulk_w, 12))  # horizontal shelf bar right of ahoge
-    s1 = clear_rect(s1, (72, 24, sulk_w, 56)) # vertical shelf bars right of right ear
-    s1 = clear_rect(s1, (0, 48, 17, 82))      # thin left shelf bars
-    sulk_placed[1] = clean_orphans_and_keep_main(s1)
-
+    # Remove last 1-2px residual shelf specks outside ears on final 87x126 canvas
+    sulk_placed[0] = clean_orphans_and_keep_main(clear_rect(clear_rect(sulk_placed[0], (22, 0, 32, 10)), (69, 44, 82, 66)))
+    sulk_placed[1] = clean_orphans_and_keep_main(clear_rect(clear_rect(sulk_placed[1], (69, 34, 84, 56)), (10, 44, 18, 62)))
     for i, sp in enumerate(sulk_placed):
         sp.save(BIG_DIR / f"sulk-{i}.png")
     build_anim_gif(sulk_placed, ANIM_DIR / "big-sulk@8x.gif", scale=8, frame_ms=500)
@@ -703,7 +702,7 @@ def run_all(debug: bool = False):
     cheer_specs = [
         ("003.2", (150, 485, 535, 1095), 3.9, 4.6, 14, [(82, 82, 100, 150)], [(45, 122), (45, 132), (77, 68)]),
         ("008.0", (150, 485, 535, 1095), 3.8, 4.5, 10, [(0, 102, 12, 150), (85, 92, 100, 150)], [(49, 126), (49, 136), (16, 80), (77, 74)]),
-        ("006.8", (140, 520, 535, 1155), 4.0, 4.8, 16, [(0, 92, 16, 150), (82, 92, 100, 150), (0, 135, 100, 150)], [(44, 122)]),
+        ("006.8", (140, 520, 535, 1155), 4.0, 4.8, 13, [(0, 92, 16, 150), (82, 92, 100, 150), (0, 135, 100, 150)], [(44, 122)]),
     ]
     cheer_frames = []
     for idx, (ts, roi, smin, smax, ptop, pre_r, seeds) in enumerate(cheer_specs):
@@ -732,6 +731,8 @@ def run_all(debug: bool = False):
     c2 = clear_colors_in_rect(c2, (10, 114, 46, 130), floor_pinks)
     c2 = clear_colors_in_rect(c2, (36, 102, 49, 118), floor_pinks)  # pink floor wedge between legs
     c2 = clear_colors_in_rect(c2, (58, 116, 80, 130), floor_pinks)
+    c2 = clear_rect(c2, (0, 0, 36, 14))       # horizontal subtitle border left of ahoge
+    c2 = clear_rect(c2, (48, 0, 92, 14))      # horizontal subtitle border right of ahoge
     c2 = clear_rect(c2, (0, 72, 6, 96))       # stray left edge dots
     c2 = clear_rect(c2, (84, 92, 92, 115))    # stray right-side background fragment
     confetti_cols = [
@@ -891,6 +892,8 @@ def run_all(debug: bool = False):
         debug_tag="mini_idle_0" if debug else None,
     )
     m_idle0 = place_on_canvas(m_idle_raw, 48, 64, baseline=62, force_exact_canvas=True)
+    m_idle0 = clean_orphans_and_keep_main(clear_rect(clear_rect(m_idle0, (39, 55, 48, 64)), (36, 0, 48, 7)))
+    m_idle0 = place_on_canvas(m_idle0, 48, 64, baseline=62, force_exact_canvas=True)
     m_idle1 = restore.make_breathe_frame(m_idle0, drop_row=44)
     m_idle_placed = [m_idle0, m_idle1]
     for i, sp in enumerate(m_idle_placed):
@@ -915,6 +918,8 @@ def run_all(debug: bool = False):
         debug_tag="mini_work_0" if debug else None,
     )
     m_work0 = place_on_canvas(m_work_raw, 48, 64, baseline=62, force_exact_canvas=True)
+    m_work0 = clean_orphans_and_keep_main(clear_rect(clear_rect(m_work0, (39, 53, 48, 64)), (36, 0, 48, 7)))
+    m_work0 = place_on_canvas(m_work0, 48, 64, baseline=62, force_exact_canvas=True)
     m_work1 = restore.make_breathe_frame(m_work0, drop_row=42)
     m_work_placed = [m_work0, m_work1]
     for i, sp in enumerate(m_work_placed):
@@ -928,11 +933,13 @@ def run_all(debug: bool = False):
 
     # -------------------------------------------------------------------------
     # MINI 3: shocked — BV1241GzGEru @ 19.2s, 19.3s hop, 19.6s (48x64, baseline=62)
+    # Note: The vertical lavender strand straight above head IS her shocked standing-up ahoge!
+    # Keep full head crown + straight vertical shocked ahoge cleanly inside 48x64.
     # -------------------------------------------------------------------------
     m_shck_specs = [
-        ("019.2", (215, 760, 540, 1200), 6.1, 6.8, 0, [(20, 0, 29, 12)], 0),
-        ("019.3", (215, 710, 540, 1150), 6.2, 6.9, 0, [(20, 0, 29, 10)], -3),
-        ("019.6", (215, 740, 550, 1200), 6.4, 7.1, 0, [(45, 0, 56, 30), (0, 57, 56, 70)], 0),
+        ("019.2", (215, 730, 540, 1200), 6.1, 6.8, 0, [], 0),
+        ("019.3", (215, 680, 540, 1150), 6.2, 6.9, 0, [], -3),
+        ("019.6", (215, 720, 550, 1200), 6.4, 7.1, 0, [(45, 0, 56, 30), (0, 60, 56, 72)], 0),
     ]
     m_shck_placed = []
     red_specks = [(110, 28, 66), (152, 86, 28), (198, 42, 108), (218, 128, 150), (242, 146, 166)]
@@ -947,9 +954,15 @@ def run_all(debug: bool = False):
             debug_tag=f"mini_shocked_{idx}" if debug else None,
         )
         sp = place_on_canvas(rgba, 48, 64, baseline=62, dy=dy, force_exact_canvas=True)
+        # Ensure straight shocked ahoge ends cleanly with a crisp 1px dark tip at y=0 (never open/raw edge)
+        spx = sp.load()
+        for x in range(18, 30):
+            if spx[x, 1][3] == 255 and spx[x, 0][3] == 255:
+                spx[x, 0] = (27, 20, 46, 255)
         if idx == 0:
-            # Strip reddish-brown stage floor specks & tiny dark loop stuck to left/right foot edges on 19.2s
+            # Strip reddish-brown stage floor specks & tiny purple tail-shadow speck on 19.2s
             sp = clear_rect(sp, (10, 56, 16, 64))
+            sp = clear_rect(sp, (35, 59, 44, 64))
             sp = clear_colors_in_rect(sp, (33, 56, 44, 64), red_specks + [(52, 35, 78), (27, 20, 46)])
             sp = clean_orphans_and_keep_main(sp)
         m_shck_placed.append(sp)
