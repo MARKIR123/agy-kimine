@@ -96,6 +96,189 @@ def clear_rect(img: Image.Image, rect: Tuple[int, int, int, int]) -> Image.Image
     return out
 
 
+def clear_colors_in_rect(
+    img: Image.Image,
+    rect: Tuple[int, int, int, int],
+    colors_to_clear: Iterable[Tuple[int, int, int]],
+) -> Image.Image:
+    """Zero alpha for pixels matching colors_to_clear inside rect (surgical speck removal)."""
+    target_set = set(colors_to_clear)
+    out = img.copy()
+    px = out.load()
+    w, h = out.size
+    x0, y0, x1, y1 = rect
+    for y in range(max(0, y0), min(h, y1)):
+        for x in range(max(0, x0), min(w, x1)):
+            r, g, b, a = px[x, y]
+            if a == 255 and (r, g, b) in target_set:
+                px[x, y] = (0, 0, 0, 0)
+    return out
+
+
+def replace_confetti_in_rect(
+    img: Image.Image,
+    rect: Tuple[int, int, int, int],
+    confetti_colors: Iterable[Tuple[int, int, int]],
+    fallback_rgb: Optional[Tuple[int, int, int]] = None,
+) -> Image.Image:
+    """Replace confetti-colored pixels inside rect with the majority non-confetti neighbor color."""
+    bad = set(confetti_colors)
+    out = img.copy()
+    px = out.load()
+    w, h = out.size
+    x0, y0, x1, y1 = rect
+    # Two passes handle 2x2 confetti dots cleanly
+    for _ in range(3):
+        updates = []
+        for y in range(max(0, y0), min(h, y1)):
+            for x in range(max(0, x0), min(w, x1)):
+                r, g, b, a = px[x, y]
+                if a == 255 and (r, g, b) in bad:
+                    nbs = []
+                    for dy in (-2, -1, 0, 1, 2):
+                        for dx in (-2, -1, 0, 1, 2):
+                            if dx == 0 and dy == 0:
+                                continue
+                            nx, ny = x + dx, y + dy
+                            if 0 <= nx < w and 0 <= ny < h:
+                                nr, ng, nb, na = px[nx, ny]
+                                if na == 255 and (nr, ng, nb) not in bad:
+                                    nbs.append((nr, ng, nb))
+                    if nbs:
+                        # Majority vote among clean surrounding pixels
+                        best = max(set(nbs), key=nbs.count)
+                        updates.append((x, y, best))
+                    elif fallback_rgb is not None:
+                        updates.append((x, y, fallback_rgb))
+        for x, y, col in updates:
+            px[x, y] = (col[0], col[1], col[2], 255)
+        if not updates:
+            break
+    return out
+
+
+def rescale_pixel_art_clean(rgba: Image.Image, target_h: int) -> Image.Image:
+    """Rescale a pixel-art sprite to target_h using nearest-neighbor + 1px outline thinning.
+
+    Used for big/sulk (which appears in a slightly wider 103px market aisle shot) so it matches
+    idle-0's exact 119px scale without turning 1px dark outlines into chunky 2px slabs.
+    """
+    bb = rgba.getbbox()
+    if bb is None:
+        return rgba
+    trim = rgba.crop(bb)
+    tw, th = trim.size
+    scale = target_h / float(th)
+    nw = max(1, int(round(tw * scale)))
+    nh = target_h
+    up = trim.resize((nw, nh), Image.NEAREST)
+
+    # Thin duplicated 2px dark outline runs back toward crisp 1px pixel-art outlines
+    outline_cols = {(27, 20, 46), (52, 35, 78)}
+    px = up.load()
+    # Identify duplicated rows/cols produced by NN scaling and thin inner side of 2px outline slabs
+    # Horizontal thinning: if (x,y) is outline, (x-1,y) is outline bordering BG or outer, and (x+1,y) is bright fill
+    for _ in range(2):
+        changes = []
+        for y in range(1, nh - 1):
+            for x in range(1, nw - 1):
+                r, g, b, a = px[x, y]
+                if a == 0 or (r, g, b) not in outline_cols:
+                    continue
+                # Check if this outline pixel is purely internal redundancy of a 2x2 outline block
+                # (all 4 corners of a 2x2 block are outline, or 3+ orthogonal neighbors are outline)
+                l_o = px[x - 1, y][3] == 255 and px[x - 1, y][:3] in outline_cols
+                r_o = px[x + 1, y][3] == 255 and px[x + 1, y][:3] in outline_cols
+                u_o = px[x, y - 1][3] == 255 and px[x, y - 1][:3] in outline_cols
+                d_o = px[x, y + 1][3] == 255 and px[x, y + 1][:3] in outline_cols
+                # Never thin outer border touching transparent pixel
+                touches_bg = any(
+                    px[x + dx, y + dy][3] == 0
+                    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                )
+                if touches_bg:
+                    continue
+                # If surrounded on 2+ orthogonal sides by outline AND touches non-outline fill, replace with fill
+                if (l_o + r_o + u_o + d_o) >= 2:
+                    fills = [
+                        px[x + dx, y + dy][:3]
+                        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                        if px[x + dx, y + dy][3] == 255 and px[x + dx, y + dy][:3] not in outline_cols
+                    ]
+                    if fills:
+                        best = max(set(fills), key=fills.count)
+                        changes.append((x, y, best))
+        for x, y, col in changes:
+            px[x, y] = (col[0], col[1], col[2], 255)
+        if not changes:
+            break
+
+    return clean_orphans_and_keep_main(up)
+
+
+def build_scale_check_sheet(
+    items: Sequence[Tuple[str, Image.Image, int]],
+    out_path: Path,
+    scale: int = 4,
+) -> Path:
+    """Build 4x side-by-side scale-consistency check sheet with all big-cat 1st frames on one baseline.
+
+    items: sequence of (label, sprite_rgba, baseline_y)
+    """
+    f_title = restore.load_font(24, bold=True)
+    f_sub = restore.load_font(15, bold=True)
+
+    pad = 14
+    title_h = 54
+    label_h = 34
+    # Reference metrics from idle-0 (first item): height=119, ear tips ~115px above baseline, chin ~66px above baseline
+    max_above = max(bl for _, _, bl in items) + 6
+    max_below = max(im.height - 1 - bl for _, im, bl in items) + 6
+    cell_h = (max_above + max_below) * scale
+    cell_w = max(im.width for _, im, _ in items) * scale + 12
+
+    total_w = len(items) * (cell_w + pad) + pad
+    total_h = title_h + 2 * (cell_h + label_h + pad) + pad
+    canvas = Image.new("RGB", (total_w, total_h), (18, 16, 28))
+    draw = ImageDraw.Draw(canvas)
+    draw.text(
+        (pad, 12),
+        f"大氖猫同尺度一致性检查（{scale}× 最近邻 · 脚底基线对齐 · 红=脚底 黄=下巴 青=猫耳顶）",
+        fill=(248, 242, 255),
+        font=f_title,
+    )
+
+    for r_idx, (bg_name, bg_col, txt_col) in enumerate([
+        ("深色背景", (28, 26, 40), (235, 230, 255)),
+        ("浅色背景", (236, 238, 245), (36, 32, 56)),
+    ]):
+        row_y = title_h + r_idx * (cell_h + label_h + pad)
+        bl_screen_y = row_y + max_above * scale
+        ear_screen_y = bl_screen_y - 115 * scale
+        chin_screen_y = bl_screen_y - 66 * scale
+
+        for i, (label, sp, bl) in enumerate(items):
+            x0 = pad + i * (cell_w + pad)
+            draw.rectangle([x0, row_y, x0 + cell_w, row_y + cell_h], fill=bg_col, outline=(96, 88, 132), width=2)
+            up = sp.convert("RGBA").resize((sp.width * scale, sp.height * scale), Image.NEAREST)
+            px = x0 + (cell_w - up.width) // 2
+            py = bl_screen_y - bl * scale
+            canvas.paste(up, (px, py), up)
+            draw.text((x0 + 4, row_y + cell_h + 6), f"{label} ({bg_name[:2]})", fill=(220, 214, 245), font=f_sub)
+
+        # Horizontal reference guide lines across entire row
+        for x in range(pad, total_w - pad, 12):
+            draw.line([(x, ear_screen_y), (min(total_w - pad, x + 6), ear_screen_y)], fill=(90, 220, 255), width=1)
+            draw.line([(x, chin_screen_y), (min(total_w - pad, x + 6), chin_screen_y)], fill=(255, 220, 90), width=1)
+        draw.line([(pad, bl_screen_y + scale - 1), (total_w - pad, bl_screen_y + scale - 1)], fill=(255, 90, 120), width=2)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_path.with_suffix(".tmp.png")
+    canvas.save(tmp_path)
+    tmp_path.replace(out_path)
+    return out_path
+
+
 def restore_single_frame(
     frame_path: Path,
     roi: Tuple[int, int, int, int],
@@ -412,7 +595,9 @@ def build_review_sheet(
         cy += r.height + pad
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(out_path)
+    tmp_path = out_path.with_suffix(".tmp.png")
+    canvas.save(tmp_path)
+    tmp_path.replace(out_path)
     return out_path
 
 
@@ -426,10 +611,19 @@ def run_all(debug: bool = False):
 
     # -------------------------------------------------------------------------
     # BIG 1: sulk (B6 小性子背对) — BV1jdyyzUEsb @ 05.8s, 06.6s (4.00x, bright_bg)
+    # Rescaled from wide-aisle 103px to exact idle-0 119px scale + 1px outline cleanup!
     # -------------------------------------------------------------------------
     sulk_specs = [
-        ("005.8", (280, 180, 610, 710), 22, [(0, 16, 26, 40), (69, 55, 84, 96)], [(38, 118), (38, 124)]),
-        ("006.6", (280, 180, 610, 710), 22, [(0, 22, 18, 56), (56, 16, 78, 42), (68, 55, 84, 96)], [(38, 118), (38, 124)]),
+        (
+            "005.8", (280, 180, 610, 710), 22,
+            [(0, 16, 26, 40), (45, 20, 72, 26), (0, 62, 13, 86), (69, 55, 84, 96)],
+            [(38, 118), (38, 124)],
+        ),
+        (
+            "006.6", (280, 180, 610, 710), 22,
+            [(0, 22, 18, 56), (44, 20, 72, 26), (56, 16, 78, 42), (65, 38, 84, 62), (0, 72, 16, 78), (68, 55, 84, 96)],
+            [(38, 118), (38, 124)],
+        ),
     ]
     sulk_frames = []
     for idx, (ts, roi, ptop, pre_r, seeds) in enumerate(sulk_specs):
@@ -443,15 +637,31 @@ def run_all(debug: bool = False):
             pocket_seeds=seeds,
             debug_tag=f"big_sulk_{idx}" if debug else None,
         )
-        sulk_frames.append(rgba)
-    sulk_w = 87
-    sulk_placed = [place_on_canvas(f, sulk_w, 122, baseline=121) for f in sulk_frames]
+        # Scale so ear-top-to-shoe matches idle-0's exact 116px (total ~125px with tall curved ahoge)
+        rgba_scaled = rescale_pixel_art_clean(rgba, target_h=125)
+        sulk_frames.append(rgba_scaled)
+    sulk_w = max(87, max(f.getbbox()[2] - f.getbbox()[0] for f in sulk_frames))
+    sulk_h = 126
+    sulk_bl = 125
+    sulk_placed = [place_on_canvas(f, sulk_w, sulk_h, baseline=sulk_bl) for f in sulk_frames]
+    # Surgically remove residual thin market-shelf lines right of ahoge (x>=52) & around ears
+    s0 = sulk_placed[0]
+    s0 = clear_rect(s0, (52, 0, sulk_w, 12))  # horizontal shelf bar right of ahoge (preserves ahoge curve!)
+    s0 = clear_rect(s0, (0, 62, 13, 86))      # stray left shelf specks
+    sulk_placed[0] = clean_orphans_and_keep_main(s0)
+
+    s1 = sulk_placed[1]
+    s1 = clear_rect(s1, (52, 0, sulk_w, 12))  # horizontal shelf bar right of ahoge
+    s1 = clear_rect(s1, (72, 24, sulk_w, 56)) # vertical shelf bars right of right ear
+    s1 = clear_rect(s1, (0, 48, 17, 82))      # thin left shelf bars
+    sulk_placed[1] = clean_orphans_and_keep_main(s1)
+
     for i, sp in enumerate(sulk_placed):
         sp.save(BIG_DIR / f"sulk-{i}.png")
     build_anim_gif(sulk_placed, ANIM_DIR / "big-sulk@8x.gif", scale=8, frame_ms=500)
     review_rows.append({
-        "who": "big", "anim": "sulk", "baseline": 121,
-        "title": f"big / sulk（B6 小性子背对 · BV1jd 05.8s, 06.6s · {sulk_w}×122 baseline=121 · 500ms）",
+        "who": "big", "anim": "sulk", "baseline": sulk_bl,
+        "title": f"big / sulk（B6 小性子背对 · BV1jd 05.8s, 06.6s 重排对齐 idle 尺度 · {sulk_w}×{sulk_h} baseline={sulk_bl} · 500ms）",
         "frames": [(f"sulk-{i}", sp) for i, sp in enumerate(sulk_placed)],
     })
 
@@ -516,6 +726,29 @@ def run_all(debug: bool = False):
         place_on_canvas(cheer_frames[1], cheer_w, cheer_h, baseline=cheer_bl),
         place_on_canvas(cheer_frames[2], cheer_w, cheer_h, baseline=cheer_bl),
     ]
+    # Clean cheer-2 (06.8s thumbs-up): strip pink floor remnants under/between feet, right debris, and in-sprite confetti dots
+    c2 = cheer_placed[2]
+    floor_pinks = [(218, 128, 150), (242, 146, 166), (250, 180, 183), (247, 210, 204), (110, 28, 66)]
+    c2 = clear_colors_in_rect(c2, (10, 114, 46, 130), floor_pinks)
+    c2 = clear_colors_in_rect(c2, (36, 102, 49, 118), floor_pinks)  # pink floor wedge between legs
+    c2 = clear_colors_in_rect(c2, (58, 116, 80, 130), floor_pinks)
+    c2 = clear_rect(c2, (0, 72, 6, 96))       # stray left edge dots
+    c2 = clear_rect(c2, (84, 92, 92, 115))    # stray right-side background fragment
+    confetti_cols = [
+        (154, 232, 255), (118, 178, 248),     # cyan / ice-blue confetti
+        (246, 216, 122), (198, 158, 76),      # yellow / gold confetti
+        (232, 158, 44), (255, 218, 96),       # warm amber/yellow confetti
+        (72, 200, 104), (46, 152, 76),        # green confetti
+    ]
+    # Clean confetti on face/bangs/mouth/cheeks (below hairpin y>=41, avoiding hairpin at x=50..70,y=18..40)
+    c2 = replace_confetti_in_rect(c2, (20, 40, 56, 60), confetti_cols)
+    # Clean confetti on raised thumbs-up hand & arm (x=58..78, y=54..72)
+    c2 = replace_confetti_in_rect(c2, (58, 54, 78, 72), confetti_cols + [(242, 146, 166), (250, 180, 183)])
+    # Clean confetti on right hair & tail (x=64..92, y=72..114)
+    c2 = replace_confetti_in_rect(c2, (64, 72, 92, 114), confetti_cols + [(250, 180, 183), (247, 210, 204), (242, 146, 166)])
+    # Clean confetti on left hair (x=6..26, y=68..96)
+    c2 = replace_confetti_in_rect(c2, (6, 68, 26, 96), confetti_cols)
+    cheer_placed[2] = clean_orphans_and_keep_main(c2)
     for i, sp in enumerate(cheer_placed):
         sp.save(BIG_DIR / f"cheer-{i}.png")
     build_anim_gif(
@@ -540,7 +773,13 @@ def run_all(debug: bool = False):
             mode="bright_bg",
             fixed_scale=4.0,
             protect_rows_top=8,
-            pre_clear_rects=[(0, 0, 14, 70), (0, 32, 26, 40), (87, 0, 95, 76), (78, 108, 95, 136)],
+            pre_clear_rects=[
+                (0, 0, 14, 70), (0, 32, 26, 40),
+                (38, 0, 42, 21),                # 1px vertical stall line left of ahoge
+                (86, 0, 95, 76),
+                (82, 66, 95, 88),               # yellow shelf fragment touching right hair
+                (78, 108, 95, 136),
+            ],
             pocket_seeds=[(54, 114), (54, 124), (20, 20), (80, 20)],
             debug_tag=f"big_shocked_{idx}" if debug else None,
         )
@@ -551,6 +790,12 @@ def run_all(debug: bool = False):
     shck_placed = [
         place_on_canvas(shck_frames[0], shck_w, shck_h, baseline=shck_bl, dx=0),
         place_on_canvas(shck_frames[1], shck_w, shck_h, baseline=shck_bl, dx=1),
+    ]
+    # Clean any tiny residual yellow/gold shelf pixels on far-right hair edge
+    shelf_yellows = [(246, 216, 122), (198, 158, 76), (152, 86, 28), (232, 158, 44)]
+    shck_placed = [
+        clean_orphans_and_keep_main(clear_colors_in_rect(clear_rect(sp, (85, 65, shck_w, 90)), (76, 66, shck_w, 86), shelf_yellows))
+        for sp in shck_placed
     ]
     for i, sp in enumerate(shck_placed):
         sp.save(BIG_DIR / f"shocked-{i}.png")
@@ -589,8 +834,15 @@ def run_all(debug: bool = False):
         cry_uppers.append(rgba)
     cry_w = max(87, max(f.getbbox()[2] - f.getbbox()[0] for f in cry_uppers + [cry_full_122]))
     cry_placed = [graft_cry_shoes(u, cry_full_122, cry_w, 122, baseline=121, target_top_y=3) for u in cry_uppers]
-    # Clear narrow floor shadow strip strictly between socks (x=42..44) on grafted cry frames
-    cry_placed = [clean_orphans_and_keep_main(clear_rect(sp, (42, 105, 45, 113))) for sp in cry_placed]
+    # Remove pink stage floor rectangles at bottom-right (x>=61) & bottom-left (x<=28) + detached bottom-right corner bit
+    cry_clean = []
+    for sp in cry_placed:
+        sp = clear_rect(sp, (61, 106, cry_w, 122))
+        sp = clear_rect(sp, (0, 115, 29, 122))
+        sp = clear_rect(sp, (76, 92, cry_w, 108))
+        sp = clear_rect(sp, (42, 105, 45, 113))
+        cry_clean.append(clean_orphans_and_keep_main(sp))
+    cry_placed = cry_clean
     for i, sp in enumerate(cry_placed):
         sp.save(BIG_DIR / f"cry-{i}.png")
     build_anim_gif(cry_placed, ANIM_DIR / "big-cry@8x.gif", scale=8, frame_ms=220)
@@ -683,6 +935,7 @@ def run_all(debug: bool = False):
         ("019.6", (215, 740, 550, 1200), 6.4, 7.1, 0, [(45, 0, 56, 30), (0, 57, 56, 70)], 0),
     ]
     m_shck_placed = []
+    red_specks = [(110, 28, 66), (152, 86, 28), (198, 42, 108), (218, 128, 150), (242, 146, 166)]
     for idx, (ts, roi, smin, smax, ptop, pre_r, dy) in enumerate(m_shck_specs):
         rgba, _ = restore_single_frame(
             FRAMES_DIR / "BV1241GzGEru" / f"{ts}.png",
@@ -693,7 +946,13 @@ def run_all(debug: bool = False):
             pre_clear_rects=pre_r,
             debug_tag=f"mini_shocked_{idx}" if debug else None,
         )
-        m_shck_placed.append(place_on_canvas(rgba, 48, 64, baseline=62, dy=dy, force_exact_canvas=True))
+        sp = place_on_canvas(rgba, 48, 64, baseline=62, dy=dy, force_exact_canvas=True)
+        if idx == 0:
+            # Strip reddish-brown stage floor specks & tiny dark loop stuck to left/right foot edges on 19.2s
+            sp = clear_rect(sp, (10, 56, 16, 64))
+            sp = clear_colors_in_rect(sp, (33, 56, 44, 64), red_specks + [(52, 35, 78), (27, 20, 46)])
+            sp = clean_orphans_and_keep_main(sp)
+        m_shck_placed.append(sp)
     for i, sp in enumerate(m_shck_placed):
         sp.save(MINI_DIR / f"shocked-{i}.png")
     build_anim_gif(m_shck_placed, ANIM_DIR / "mini-shocked@8x.gif", scale=8, frame_ms=160)
@@ -703,8 +962,20 @@ def run_all(debug: bool = False):
         "frames": [(f"shocked-{i}", sp) for i, sp in enumerate(m_shck_placed)],
     })
 
-    # Build review-a3.png & validate every generated sprite
+    # Build review-a3.png & 4x scale-check.png
     build_review_sheet(review_rows, idle0, REVIEW_PATH, scale=8)
+    scale_items = [
+        ("idle-0 (基准)", idle0, 121),
+        ("sulk-0", sulk_placed[0], sulk_bl),
+        ("wave_oh-0", wave_placed[0], wave_bl),
+        ("cheer-0 (鼓掌)", cheer_placed[0], cheer_bl),
+        ("cheer-2 (拇指)", cheer_placed[2], cheer_bl),
+        ("shocked-0", shck_placed[0], shck_bl),
+        ("cry-0", cry_placed[0], 121),
+        ("dragged-0", drag_placed[0], 118),
+    ]
+    scale_check_path = build_scale_check_sheet(scale_items, Path("art/source/scale-check.png"), scale=4)
+    print(f"Scale check sheet saved: {scale_check_path}")
 
     all_pngs = sorted(list(BIG_DIR.glob("*.png")) + list(MINI_DIR.glob("*.png")))
     all_pngs = [p for p in all_pngs if not p.name.startswith(("compare-", "_"))]
