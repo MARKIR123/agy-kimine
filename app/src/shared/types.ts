@@ -53,3 +53,26 @@ export interface ServerInfo {
   token: string;
   pid: number;
 }
+
+export interface ProgressView {
+  id: string;
+  title: string;
+  status: SessionStatus;
+  recent: { role: 'user' | 'agent' | 'tool'; text: string }[];
+}
+
+export interface Proposal {
+  id: string;
+  kind: 'send' | 'new';
+  targetId?: string;
+  cwd?: string;
+  text: string;
+  state: 'pending';
+}
+
+export interface BrainHttpHandlers {
+  listSessions(): SessionView[];
+  readProgress(id: string): Promise<ProgressView>;
+  proposeSend(id: string, text: string): Proposal;
+  proposeNewSession(cwd: string, text: string): Proposal;
+}
