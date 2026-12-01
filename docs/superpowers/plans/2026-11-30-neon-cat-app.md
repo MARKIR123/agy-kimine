@@ -15,6 +15,7 @@
 - 只做 Windows（Windows 10 也必须能用；`--mode auto` 沙箱在本机不可用，不能依赖）。
 - 钩子必须秒回：桌宠没开、端口不通、令牌错误时，`hook-bridge.mjs` 也要在 500 毫秒内输出正确回复并退出 0。HTTP 超时 300 毫秒。
 - 钩子回复：`PreToolUse` → `{"decision":"allow"}`；`Stop` → `{"decision":"stop"}`；其他 → `{}`。绝不返回 `auto_approve`、`deny`、`continue`（第一版不改变 Antigravity 的任何行为）。
+- **唯一例外（2026-12-01，冒烟测试发现用户的 turbo 模式下工具不经过 `session/request_permission` 就直接执行，ACP 层的拒绝挡不住大脑）**：当 `PreToolUse` 的 `conversationId` 等于 `~/.agy-mascot/brain.json` 里记录的大脑对话 ID 时，除 pet-tools 自己的四个工具外一律返回 `{"decision":"deny","reason":"氖猫的大脑只能用桌宠工具"}`。其他所有对话仍然只返回 `allow`。
 - 状态服务只绑定 `127.0.0.1`，每个请求都校验令牌。
 - 桌宠绝不对 `desktop` 和 `external-cli` 来源的对话调用 `session/load`、`session/resume`、`session/prompt`。
 - 不修改 Antigravity 安装文件，不读它的私有数据库。允许只读解析钩子给出的 `transcriptPath`。
@@ -237,6 +238,10 @@ export interface SessionView {
 - [ ] **Step 2: 写失败测试 `pet-tools.test.ts`**：用 `@modelcontextprotocol/sdk` 的客户端连 `node mcp/pet-tools.mjs`（stdio），`listTools` 恰好是那四个名字；调用 `list_sessions` 会打到一个测试内起的假 HTTP 服务并带令牌。
 - [ ] **Step 3: 运行，预期 FAIL**
 - [ ] **Step 4: 实现两个模块**
+- [ ] **Step 4b: 大脑钩子守卫（先实测再写）**：
+  - 先用真 agy 实测：大脑对话（带 pet-tools 的 `session/new`）调用 MCP 工具时，`PreToolUse` 钩子里的 `toolCall.name` 和 `args` 是什么样（可能是 `call_mcp_tool` 加服务器名/工具名参数，也可能是带前缀的工具名）。实测时可以临时用一个只记日志的插件目录（参考 `plugin/`），测完卸载；结论写进 `docs/superpowers/notes/2026-11-30-hook-facts.md`。
+  - 在 `plugin/scripts/bridge-core.mjs` 新增 `isBrainToolAllowed(toolCall: {name: string; args: object}): boolean`，并让 `hookReply(ev, payload?, brainId?)` 在 `ev==='PreToolUse' && payload.conversationId===brainId && !isBrainToolAllowed(...)` 时返回 deny（见 Global Constraints 例外条款）；`hook-bridge.mjs` 读取 `~/.agy-mascot/brain.json`（`{ "sessionId": string }`，由 `AcpManager.ensureBrain` 写入；读不到就当没有大脑）。
+  - 测试（`app/test/bridge-core.test.ts` 追加）：大脑对话 + `run_command` → deny；大脑对话 + pet-tools 的 `list_sessions` → allow；非大脑对话 + `run_command` → allow；`brain.json` 不存在 → allow；`hook-bridge.test.ts` 追加一条端到端：临时 HOME 里放 `brain.json`，大脑对话的 `run_command` 输出 deny 且 500 毫秒内返回。
 - [ ] **Step 5: 人设**：交给 Gemini 写 `persona.ts` 的 `PERSONA`，要求：氖猫的口吻（慵懒、有点小傲娇、开心时很开心），回复不超过 3 句；说明她是总管，只能用这四个工具；会改变状态的事一律用 `propose_*`，并告诉用户「要你点一下确认哦」；不得声称已经发送。Claude 审阅后合入。
 - [ ] **Step 6: 运行，预期 PASS**
 - [ ] **Step 7: Commit** `feat(app): brain tools, proposals and persona`
