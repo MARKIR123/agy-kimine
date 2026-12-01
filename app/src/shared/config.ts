@@ -1,5 +1,5 @@
 export const DEFAULT_PORT = 47900;
-export const MAYBE_WAITING_MS = 4000;
+export const MAYBE_WAITING_MS = 30000;
 export const MINI_RETIRE_MS = 600000;
 export const MAX_MINIS = 6;
 export const BREATH_MS = 650;

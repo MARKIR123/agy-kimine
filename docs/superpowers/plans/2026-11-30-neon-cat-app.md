@@ -19,7 +19,7 @@
 - 桌宠绝不对 `desktop` 和 `external-cli` 来源的对话调用 `session/load`、`session/resume`、`session/prompt`。
 - 不修改 Antigravity 安装文件，不读它的私有数据库。允许只读解析钩子给出的 `transcriptPath`。
 - 不复制 Wlaeg/antigravity-pet、jarfajar2314/antigravity-agent-pet、obsidian-prism 的代码（只借思路）。
-- 数值（第 11 节）：大氖猫默认 2 倍显示（可调 1–4）；「可能在等你」阈值 4000 毫秒；小氖猫最多显示 6 只；已读的完成/待机 10 分钟后退场；呼吸每帧 650 毫秒；大脑默认模型 `gemini-4-hydrogen-medium`。
+- 数值（第 11 节）：大氖猫默认 2 倍显示（可调 1–4）；「可能在等你」阈值 30000 毫秒（用户用 turbo 模式，见 notes/2026-11-30-hook-facts.md）；小氖猫最多显示 6 只；已读的完成/待机 10 分钟后退场；呼吸每帧 650 毫秒；大脑默认模型 `gemini-4-hydrogen-medium`。
 - 界面文字用中文；代码标识符、提交信息用英文。
 - 和 Orca 并存：不改动 `~/.gemini/config/hooks.json` 里的 `orca-status`。
 
@@ -100,7 +100,7 @@ export interface SessionView {
 **Interfaces:**
 - Produces: `toBridgeEvent(ev: string, payload: object, now: number): BridgeEvent | null`；`hookReply(ev: string): object`；`toolLabel(name: string, args: object): string`（均在 `bridge-core.mjs`，ESM，零依赖）。
 - Produces: `server.json` 格式 `{ "port": number, "token": string, "pid": number }`，路径 `path.join(os.homedir(), '.agy-mascot', 'server.json')`。Bridge 读取它，POST `http://127.0.0.1:<port>/hook`，头 `x-agy-mascot-token: <token>`，正文是 `BridgeEvent`。
-- Produces: `config.ts` 导出 `DEFAULT_PORT = 47900`、`MAYBE_WAITING_MS = 4000`、`MINI_RETIRE_MS = 600000`、`MAX_MINIS = 6`、`BREATH_MS = 650`、`STALE_MS = 1800000`、`BRAIN_MODEL = 'gemini-4-hydrogen-medium'`、`APPROVAL_TOOLS = ['run_command']`。
+- Produces: `config.ts` 导出 `DEFAULT_PORT = 47900`、`MAYBE_WAITING_MS = 30000`、`MINI_RETIRE_MS = 600000`、`MAX_MINIS = 6`、`BREATH_MS = 650`、`STALE_MS = 1800000`、`BRAIN_MODEL = 'gemini-4-hydrogen-medium'`、`APPROVAL_TOOLS = ['run_command']`。
 
 - [ ] **Step 1: 写失败测试 `bridge-core.test.ts`**
   - `toBridgeEvent('PostToolUse', {conversationId:'c1', artifactDirectoryPath:'C:\\Users\\x\\.gemini\\antigravity\\brain\\c1', toolCall:{id:'t1',name:'read_file',args:{Path:'C:\\a\\b\\server.mjs'}}}, 5)` → `store==='desktop'`，`tool.label==='读 server.mjs'`，`t===5`。
@@ -160,7 +160,7 @@ export interface SessionView {
 
 - [ ] **Step 1: 写失败测试**（每条一个 `it`，时间都通过参数注入）：
   - 首次见到 `store:'desktop'` 的事件 → 新增 `source:'desktop'`、`commandable:false`。`store:'cli'` 且没被 `registerHosted` → `external-cli`；先 `registerHosted('h1','hosted')` 再收到 h1 的事件 → 仍是 `hosted`。
-  - `PreInvocation` → `thinking`；`PreToolUse(run_command)` → `working`、`label` 为工具标签；之后过 4000 毫秒 `tick` 仍无对应 `PostToolUse` → `maybe-waiting`；工具不在 `APPROVAL_TOOLS` 里 → 仍是 `working`；收到 `PostToolUse` → 回到 `working`。
+  - `PreInvocation` → `thinking`；`PreToolUse(run_command)` → `working`、`label` 为工具标签；之后过 30000 毫秒 `tick` 仍无对应 `PostToolUse` → `maybe-waiting`；工具不在 `APPROVAL_TOOLS` 里 → 仍是 `working`；收到 `PostToolUse` → 回到 `working`。
   - `Stop` 且 `fullyIdle:true`、没有 `error` → `done` 且 `unread:true`；带 `error` → `error`；`markRead` → `idle`。
   - Review Focus 2：`PreToolUse` 后没有 `PostToolUse` 就来了 `Stop` → `done`，悬空工具清掉；任何状态 30 分钟（`STALE_MS`）没有事件 → `idle`。
   - 已读的 `done`/`idle` 持续 `MINI_RETIRE_MS` → 从 `visible().shown` 中移除；未读的不移除。
