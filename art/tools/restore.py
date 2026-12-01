@@ -170,15 +170,21 @@ def is_deep_outline_color(c: RGB) -> bool:
 
 
 def is_stage_floor_molding(c: RGB) -> bool:
-    """Dusty mauve-gray stage molding/sunlit floor (#a07a84 .. #c096ad) never used on Neon Cat."""
+    """Dusty mauve-gray/pink-tan stage molding & sunlit floor never used on Neon Cat."""
     r, g, b = c
     # Stage molding line (#b68aa4)
-    if 155 <= r <= 205 and 120 <= g <= 160 and 150 <= b <= 185 and (r - g) >= 22 and (b - g) >= 15:
+    if 155 <= r <= 208 and 120 <= g <= 165 and 150 <= b <= 190 and (r - g) >= 22 and (b - g) >= 15:
         return True
-    # Sunlit stage floor planks around feet (#9e7b84 .. #ab868a)
-    if 150 <= r <= 185 and 120 <= g <= 145 and 120 <= b <= 155 and (r - g) >= 22 and (r - b) >= 12:
+    # Sunlit stage floor planks & pink-lit floor around feet (#9e7b84 .. #d6969a)
+    if 148 <= r <= 218 and 110 <= g <= 162 and 112 <= b <= 172 and (r - g) >= 22 and (r - b) >= 8:
         return True
     return False
+
+
+def is_cool_navy_garment(c: RGB) -> bool:
+    """Saturated cool indigo-navy shoe/skirt fill (#383070 .. #5a4f95), never stage floor."""
+    r, g, b = c
+    return b >= 105 and (b - r) >= 35 and (b - g) >= 40
 
 
 def is_bright_sprite_color(c: RGB) -> bool:
@@ -190,7 +196,7 @@ def is_bright_sprite_color(c: RGB) -> bool:
     # Lavender/pink hair, white cloth, pale skin, yellow gold, bright rose/amber eyes
     if luma >= 140:
         return True
-    if b >= 145 and (b - g) >= 18:  # saturated lavender/lilac hair shadow
+    if b >= 182 and (b - g) >= 24:  # saturated lavender/lilac hair shadow (excludes purple stage curtains b<=165)
         return True
     if r >= 160 and g <= 115:  # rose eye / blush accent
         return True
@@ -298,7 +304,9 @@ def segment_closed_outline(
                 continue
             c1 = px[nx, ny]
             # Step smoothly across background curtain/floor/molding transitions,
-            # while stopping at sharp color cliffs (such as broken 1px outlines on dark navy shoes).
+            # while never jumping from stage floor into cool indigo-navy shoes/garments.
+            if is_cool_navy_garment(c1):
+                continue
             if (
                 rgb_l1(c0, c1) <= step_l1_thresh
                 or is_stage_floor_molding(c1)
@@ -367,6 +375,211 @@ def segment_closed_outline(
     return out
 
 
+def is_cool_outline_on_bright_bg(c: RGB) -> bool:
+    """Detect Oo肥鱼O's dark navy-plum 1px character outline against warm bright market backgrounds.
+
+    Market shelf/frame wood lines are warm orange-brown (r - b >= 28), whereas Neon Cat's
+    outline is dark cool navy-plum or near-black ink (luma <= 64 and r - b <= 20).
+    """
+    r, g, b = c
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
+    if luma <= 48 and max(r, g, b) <= 84:
+        return True
+    # Soft dark plum/navy outline pixels around socks, skin, and hair (#362658 .. #583a76)
+    if luma <= 68 and (r - b) <= 18 and max(r, g, b) <= 108:
+        return True
+    if luma <= 88 and b >= r + 10 and (b - g) >= 22:
+        return True
+    return False
+
+
+def is_neon_sprite_chroma(c: RGB) -> bool:
+    """Distinct saturated lavender/pink/purple sprite chroma not present in pastel walls or wood."""
+    r, g, b = c
+    # Saturated lavender/lilac/pink hair & bow (excludes low-sat pastel stall wall #dadbf5 where b-g~24)
+    if b >= 160 and (b - g) >= 44:
+        return True
+    if b >= 95 and (b - r) >= 24 and (b - g) >= 28:  # navy skirt / shoes
+        return True
+    return False
+
+
+def is_pure_sprite_white(c: RGB) -> bool:
+    """Pure crisp white-lilac (#f2eeff .. #ffffff) of Neon Cat's socks & skirt ruffle (brighter than market BG)."""
+    r, g, b = c
+    return r >= 240 and g >= 235 and b >= 242
+
+
+def is_sprite_peach_skin(c: RGB) -> bool:
+    """Neon Cat's warm pale peach skin (#fce2d6 .. #fff2ea) for thigh/knee continuity in lower body."""
+    r, g, b = c
+    return r >= 244 and 212 <= g <= 242 and 204 <= b <= 236 and (r - b) >= 14
+
+
+def segment_bright_bg(
+    ds: Image.Image,
+    pocket_seeds: Optional[Sequence[Tuple[int, int]]] = None,
+    keep_pixels: Optional[Iterable[Tuple[int, int]]] = None,
+    drop_pixels: Optional[Iterable[Tuple[int, int]]] = None,
+    protect_rows_top: int = 0,
+    protect_rows_bottom: int = 0,
+    keep_center: Optional[Tuple[int, int]] = None,
+) -> Image.Image:
+    """Remove bright warm market background (BV1jdyyzUEsb) using closed cool-dark outline barrier.
+
+    Flood-fills from borders and pocket seeds, stopping at Neon Cat's closed cool-navy 1px outline,
+    distinctive lavender/pink/navy sprite fills, and pure-white socks/ruffle + peach thighs
+    (plus soft outline pixels directly bordering them) so legs & shoes stay 100% intact.
+    """
+    w, h = ds.size
+    px = ds.load()
+
+    lower_body_light = [
+        [is_pure_sprite_white(px[x, y]) or is_sprite_peach_skin(px[x, y]) for x in range(w)]
+        for y in range(h)
+    ]
+    near_lower = [[False] * w for _ in range(h)]
+    for y in range(h):
+        for x in range(w):
+            if not lower_body_light[y][x]:
+                continue
+            for dy in (-1, 0, 1):
+                ny = y + dy
+                if 0 <= ny < h:
+                    for dx in (-1, 0, 1):
+                        nx = x + dx
+                        if 0 <= nx < w:
+                            near_lower[ny][nx] = True
+
+    barrier = [[False] * w for _ in range(h)]
+    for y in range(h):
+        if y < protect_rows_top or y >= h - protect_rows_bottom:
+            continue
+        for x in range(w):
+            c = px[x, y]
+            if is_cool_outline_on_bright_bg(c) or is_neon_sprite_chroma(c):
+                barrier[y][x] = True
+            elif y >= int(h * 0.55) and lower_body_light[y][x]:
+                # White skirt ruffle, peach thighs/knees & white socks in lower half of sprite
+                barrier[y][x] = True
+            elif y >= int(h * 0.55) and near_lower[y][x]:
+                # Soft lilac-plum outline directly bordering white socks/ruffle/thighs
+                r, g, b = c
+                luma = 0.299 * r + 0.587 * g + 0.114 * b
+                if luma <= 155 and (r - b) <= 22:
+                    barrier[y][x] = True
+
+    bg = [[False] * w for _ in range(h)]
+    q: deque = deque()
+
+    def seed(sx: int, sy: int):
+        if 0 <= sx < w and 0 <= sy < h and not bg[sy][sx] and not barrier[sy][sx]:
+            bg[sy][sx] = True
+            q.append((sx, sy))
+
+    for x in range(w):
+        seed(x, 0)
+        seed(x, h - 1)
+    for y in range(h):
+        seed(0, y)
+        seed(w - 1, y)
+    for y in range(min(h, protect_rows_top)):
+        for x in range(w):
+            if not bg[y][x]:
+                bg[y][x] = True
+                q.append((x, y))
+    for y in range(max(0, h - protect_rows_bottom), h):
+        for x in range(w):
+            if not bg[y][x]:
+                bg[y][x] = True
+                q.append((x, y))
+
+    if pocket_seeds:
+        for (sx, sy) in pocket_seeds:
+            if 0 <= sx < w and 0 <= sy < h and not bg[sy][sx]:
+                bg[sy][sx] = True
+                q.append((sx, sy))
+
+    while q:
+        x, y = q.popleft()
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nx, ny = x + dx, y + dy
+            if not (0 <= nx < w and 0 <= ny < h):
+                continue
+            if bg[ny][nx] or barrier[ny][nx]:
+                continue
+            bg[ny][nx] = True
+            q.append((nx, ny))
+
+    if keep_pixels:
+        for (kx, ky) in keep_pixels:
+            if 0 <= kx < w and 0 <= ky < h:
+                bg[ky][kx] = False
+    if drop_pixels:
+        for (dx, dy) in drop_pixels:
+            if 0 <= dx < w and 0 <= dy < h:
+                bg[dy][dx] = True
+
+    # Keep main connected component (preferring the one containing keep_center if specified)
+    visited = [[False] * w for _ in range(h)]
+    comps = []
+    for y in range(h):
+        for x in range(w):
+            if bg[y][x] or visited[y][x]:
+                continue
+            comp = []
+            cq = deque([(x, y)])
+            visited[y][x] = True
+            while cq:
+                cx, cy = cq.popleft()
+                comp.append((cx, cy))
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        if dx == 0 and dy == 0:
+                            continue
+                        nx, ny = cx + dx, cy + dy
+                        if 0 <= nx < w and 0 <= ny < h and not bg[ny][nx] and not visited[ny][nx]:
+                            visited[ny][nx] = True
+                            cq.append((nx, ny))
+            comps.append(comp)
+
+    fg_set: Set[Tuple[int, int]] = set()
+    if comps:
+        if keep_center is not None:
+            chosen = None
+            for c_list in comps:
+                if keep_center in c_list:
+                    chosen = c_list
+                    break
+            if chosen is None:
+                comps.sort(key=len, reverse=True)
+                chosen = comps[0]
+            fg_set = set(chosen)
+        else:
+            comps.sort(key=len, reverse=True)
+            fg_set = set(comps[0])
+
+    # Strip any 4-connected orphan pixels
+    changed = True
+    while changed:
+        changed = False
+        to_drop = [
+            (x, y) for (x, y) in fg_set
+            if sum(1 for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)) if (x + dx, y + dy) in fg_set) == 0
+        ]
+        if to_drop:
+            for p in to_drop:
+                fg_set.remove(p)
+            changed = True
+
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    opx = out.load()
+    for (x, y) in fg_set:
+        r, g, b = px[x, y]
+        opx[x, y] = (r, g, b, 255)
+    return out
+
+
 # Canonical Neon Cat palette derived from native-ref.png (BV1jdyyzUEsb) & BV1241GzGEru.
 # Kept concise (<= 40 colors) so compression noise collapses cleanly into flat Oo肥鱼O tones.
 NEON_CAT_PALETTE: List[RGB] = [
@@ -415,9 +628,12 @@ NEON_CAT_PALETTE: List[RGB] = [
     # Gold stars & skirt trim (2)
     (246, 216, 122),  # #f6d87a bright gold star / trim
     (198, 158, 76),   # #c69e4c warm gold shadow
-    # Gemini 4-point star hairpin cyan/ice highlight (2)
-    (154, 232, 255),  # #9ae8ff cyan star highlight
-    (118, 178, 248),  # #76b2f8 ice-blue star gradient
+    # Gemini 4-point star hairpin cyan/ice highlight & tears (2)
+    (154, 232, 255),  # #9ae8ff cyan star highlight / tear glow
+    (118, 178, 248),  # #76b2f8 ice-blue star gradient / tear
+    # Mini-cat clipboard green checkmark accent (2)
+    (72, 200, 104),   # #48c868 bright green check
+    (46, 152, 76),    # #2e984c deep green check
 ]
 
 
