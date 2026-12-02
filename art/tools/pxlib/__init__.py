@@ -26,6 +26,11 @@ from .palette import (
     quantize_to_ref_palette,
     scale_sprite_checked,
 )
+from .speckle import (
+    detect_speckles,
+    render_speckle_review,
+    save_speckle_json,
+)
 from .summary import format_check_summary
 
 __all__ = [
@@ -36,6 +41,7 @@ __all__ = [
     "clean_native_sulk_mask",
     "clean_orphans_and_align",
     "detect_grid_params",
+    "detect_speckles",
     "downsample_on_grid",
     "format_check_summary",
     "is_shelf_or_floor_bg",
@@ -46,6 +52,8 @@ __all__ = [
     "quantize_to_ref_palette",
     "register_editor_frame",
     "remove_white_background",
+    "render_speckle_review",
     "sample_uniform_grid",
+    "save_speckle_json",
     "scale_sprite_checked",
 ]

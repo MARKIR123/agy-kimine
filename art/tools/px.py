@@ -35,6 +35,7 @@ from pxlib import (  # noqa: E402
     build_turnaround_sheets,
     clean_orphans_and_align,
     detect_grid_params,
+    detect_speckles,
     downsample_on_grid,
     format_check_summary,
     load_palette,
@@ -42,7 +43,9 @@ from pxlib import (  # noqa: E402
     quantize_to_ref_palette,
     register_editor_frame,
     remove_white_background,
+    render_speckle_review,
     sample_uniform_grid,
+    save_speckle_json,
     scale_sprite_checked,
 )
 
@@ -116,8 +119,9 @@ def cmd_from_gen(args: argparse.Namespace) -> int:
     Image.fromarray(final_arr).save(out_path)
 
     chk = sprite_check.check_sprite(out_path, max_colors=args.max_colors)
+    sp_rep = detect_speckles(final_arr)
     extra = [
-        f"grid=({ginfo['sx']:.2f}x{ginfo['sy']:.2f}, contrast={ginfo['cx']:.2f}/{ginfo['cy']:.2f})",
+        f"grid=({ginfo['sx']:.2f}x{ginfo['sy']:.2f}, contrast={ginfo['cx']:.2f}/{ginfo['cy']:.2f})  speckles={sp_rep['count']}",
     ]
     if args.editor:
         # Build aligned native reference image (un-matted downsampled grid aligned to sprite bbox)
@@ -227,6 +231,8 @@ def cmd_from_video(args: argparse.Namespace) -> int:
     Image.fromarray(final_arr).save(out_path)
 
     chk = sprite_check.check_sprite(out_path, max_colors=args.max_colors)
+    sp_rep = detect_speckles(final_arr)
+    extra.append(f"speckles={sp_rep['count']}")
     if args.editor:
         reg = register_editor_frame(
             out_path, ref_for_editor, args.editor_root, who=args.who, anim=args.anim, frame_n=args.frame_n, baseline=chk["baseline"], ms=args.ms
@@ -357,6 +363,60 @@ def cmd_model_sheet(args: argparse.Namespace) -> int:
     return 0 if res["align_ok"] else 1
 
 
+def _resolve_ref_palette(spec: Optional[str]) -> Optional[Path]:
+    if not spec:
+        return None
+    if spec == "idle-0":
+        return DEFAULT_REF if DEFAULT_REF.exists() else None
+    p = Path(spec)
+    if p.exists():
+        return p
+    cand = REPO_ROOT / "art" / "source" / "big" / f"{spec}.png"
+    if cand.exists():
+        return cand
+    return p
+
+
+def cmd_speckle(args: argparse.Namespace) -> int:
+    rgba = np.array(Image.open(args.sprite).convert("RGBA"), dtype=np.uint8)
+    # Optional reference palette check (does not alter original sprite)
+    ref_note = ""
+    ref_pal = None
+    ref_path = _resolve_ref_palette(args.ref_palette)
+    if ref_path is not None and ref_path.exists():
+        ref_pal = load_palette(ref_path)
+        ref_note = f" (ref_palette={len(ref_pal)} colors from {ref_path.name})"
+
+    report = detect_speckles(
+        rgba,
+        dist_thresh=args.dist_thresh,
+        max_cluster_px=args.max_cluster,
+        rare_max_count=args.rare_count,
+        min_dom_neighbors=args.min_dom,
+        min_dom_ratio=args.min_dom_ratio,
+        min_confidence=args.min_conf,
+        symmetry_protect=not args.no_symmetry_protect,
+        ref_palette=ref_pal,
+    )
+
+    out_png = args.out or (REPO_ROOT / "art" / "source" / "speckle" / f"{args.sprite.stem}-review.png")
+    out_json = args.json_out or out_png.with_suffix(".json")
+    render_speckle_review(rgba, report, out_png, title=args.sprite.name, scale=args.scale)
+    save_speckle_json(report, args.sprite, out_json)
+
+    print(f"[SPECKLE] {args.sprite}{ref_note}: {report['count']} suspected pixel(s)")
+    print(f"  review_png: {out_png}")
+    print(f"  report_json: {out_json}")
+    for it in report["items"][:12]:
+        print(
+            f"  ({it['x']:2d},{it['y']:3d}) {it['orig_hex']} -> {it['suggested_hex']} "
+            f"d={it['dist_rgb']:4.1f} conf={it['confidence']:.2f} [{', '.join(it['reasons'])}]"
+        )
+    if report["count"] > 12:
+        print(f"  ... ({report['count'] - 12} more in {out_json})")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="px.py",
@@ -454,6 +514,35 @@ def build_parser() -> argparse.ArgumentParser:
     p_ms.add_argument("--max-align-diff", type=int, default=1, help="Max allowed height-line diff in px (default: 1)")
     p_ms.add_argument("--allow-misalign", action="store_true", help="Warn instead of failing if height-line diff > max")
     p_ms.set_defaults(func=cmd_model_sheet)
+
+    # 7. speckle
+    p_sp = sub.add_parser(
+        "speckle",
+        help="Detect suspected h264 yuv420p compression speckles (read-only annotation & preview).",
+        description=(
+            "Detect suspected compression/chroma-bleed speckles without modifying the input sprite.\n"
+            "Criteria:\n"
+            "  1. Near-color neighbor mismatch: small cluster (<= --max-cluster) whose color differs from\n"
+            "     non-outline neighborhood mode with RGB distance <= --dist-thresh (excludes outlines/iris/gold/hairpin).\n"
+            "  2. Rare edge bleed: color appears <= --rare-count times globally and touches a dark outline.\n"
+            "  3. Horizontal symmetry: mirrored same-color dots are protected unless --no-symmetry-protect;\n"
+            "     one-sided asymmetric off-color dots receive a +0.18 confidence boost."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_sp.add_argument("sprite", type=Path, help="Input sprite PNG (read-only, never overwritten)")
+    p_sp.add_argument("--ref-palette", type=str, default=None, help="Optional reference sprite palette (e.g. idle-0 or path/to/idle-0.png)")
+    p_sp.add_argument("--dist-thresh", type=float, default=42.0, help="Max Euclidean RGB distance to neighbor mode (default: 42.0)")
+    p_sp.add_argument("--max-cluster", type=int, default=3, help="Max 4-connected same-color cluster size (default: 3)")
+    p_sp.add_argument("--rare-count", type=int, default=3, help="Global pixel count threshold for rare edge bleed (default: 3)")
+    p_sp.add_argument("--min-dom", type=int, default=3, help="Min non-outline 8-neighbors sharing dominant color (default: 3)")
+    p_sp.add_argument("--min-dom-ratio", type=float, default=0.70, help="Min purity ratio of non-self, non-outline neighbors matching dominant color (default: 0.70; filters gradient borders)")
+    p_sp.add_argument("--min-conf", type=float, default=0.65, help="Minimum confidence score [0..1] to report (default: 0.65)")
+    p_sp.add_argument("--no-symmetry-protect", action="store_true", help="Do not suppress horizontally symmetric dots")
+    p_sp.add_argument("--scale", type=int, default=8, help="Scale for 3-column review PNG (default: 8)")
+    p_sp.add_argument("--out", type=Path, default=None, help="Output 8x comparison PNG path")
+    p_sp.add_argument("--json-out", type=Path, default=None, help="Output JSON report path (default: alongside --out)")
+    p_sp.set_defaults(func=cmd_speckle)
 
     return parser
 

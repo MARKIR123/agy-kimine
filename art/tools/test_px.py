@@ -27,6 +27,7 @@ from pxlib import (  # noqa: E402
     build_turnaround_sheets,
     check_height_alignment,
     detect_grid_params,
+    detect_speckles,
     downsample_on_grid,
     load_palette,
     prep_reference_image,
@@ -323,6 +324,51 @@ class TestPxPipeline(unittest.TestCase):
             ])
             self.assertEqual(rc_ph, 0)
             self.assertTrue((out_placeholder / "turnaround-8x.png").exists())
+
+    def test_speckle_detector_flags_asymmetric_bleed_and_protects_intentional_pixels(self):
+        # Build a clean symmetric synthetic sprite (24x32) with flat skin, eyes + specular highlight,
+        # symmetric intentional blush dots, and ONE asymmetric near-color compression speckle.
+        arr = make_synthetic_sprite(24, 32)
+        # Put high-contrast white eye specular highlight inside rose iris at (7, 11)
+        arr[11, 7] = WHITE_CLOTH
+        # Put symmetric intentional subtle shadow dots on BOTH cheeks: x=8 and mirrored x=15 (center=11.5)
+        SYM_DOT = (247, 210, 204, 255)  # RGB dist ~32 to SKIN
+        arr[14, 8] = SYM_DOT
+        arr[14, 15] = SYM_DOT
+        # Put ONE asymmetric compression speckle inside flat forehead/skin at (10, 14)
+        arr[14, 10] = WHITE_CLOTH  # RGB dist 34 to SKIN, mirrored (13, 14) is SKIN!
+
+        rep = detect_speckles(arr, dist_thresh=42.0, max_cluster_px=3, min_confidence=0.55)
+        coords = {(it["x"], it["y"]): it for it in rep["items"]}
+
+        # 1. Asymmetric compression speckle at (10, 14) MUST be detected with SKIN suggested
+        self.assertIn((10, 14), coords)
+        self.assertEqual(coords[(10, 14)]["suggested_hex"], "#feeae1")
+        # 2. Dark outline pixels MUST NOT be flagged
+        for (x, y) in coords:
+            self.assertNotEqual(tuple(int(v) for v in arr[y, x]), INK)
+        # 3. Eye specular highlight (7, 11) inside iris MUST NOT be flagged
+        self.assertNotIn((7, 11), coords)
+        # 4. Symmetric intentional dots (8, 14) and (15, 14) MUST NOT be flagged
+        self.assertNotIn((8, 14), coords)
+        self.assertNotIn((15, 14), coords)
+
+        # 5. CLI `px.py speckle` writes review PNG & JSON without modifying input PNG
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            sp_p = td / "sample.png"
+            out_png = td / "sample-review.png"
+            out_json = td / "sample-review.json"
+            Image.fromarray(arr).save(sp_p)
+            before_bytes = sp_p.read_bytes()
+
+            rc = px.main(["speckle", str(sp_p), "--out", str(out_png), "--json-out", str(out_json)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(sp_p.read_bytes(), before_bytes)  # strictly read-only!
+            self.assertTrue(out_png.exists())
+            data = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertGreaterEqual(data["count"], 1)
+            self.assertTrue(any(it["x"] == 10 and it["y"] == 14 for it in data["items"]))
 
 
 if __name__ == "__main__":
