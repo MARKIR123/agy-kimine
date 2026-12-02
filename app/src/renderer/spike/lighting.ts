@@ -61,7 +61,7 @@ export const DEFAULT_LIGHTING_PARAMS: LightingParams = {
   enabled: true,
   mode: 'mouse',
   timePreset: 'day',
-  depthSource: 'c',
+  depthSource: 'b',
   lightX: 24,
   lightY: 28,
   lightZ: 38,
