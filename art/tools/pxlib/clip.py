@@ -1,13 +1,17 @@
 """AI Video -> Pixel-Art Clip Pipeline (`px.py from-clip`).
 
 Decoupled from video generation backends (Veo, Flow, Kling, Runway, or pre-extracted
-frame folders). Takes a fixed-camera video clip rendered from known-scale (e.g. 8x)
-flat-background keyframes, tracks global micro-drift onto the known grid, keys the
-background with 1px anti-spill suppression, selects 2-6 authentic pixel-art keyframes,
-locks static regions to the reference sprite, optionally composites puppet face parts,
-runs unified post-processing (1px outline completion, whites cleanup, speckle & check.py,
-turnaround height-line audit), and exports keyframe PNGs, timing.json, 8x comparison
-sheet, animated preview GIF, and style-score summary.
+frame folders). Supports:
+  - Auto-detection of fractional/integer pixel scale and grid phase from frame 0 + --ref-start
+    (e.g. Veo 1080x1920 @ ~12.31x), or explicit --scale N.
+  - Global micro-drift tracking anchored to frame 0 + subpixel grid-boundary snapping.
+  - Chroma keying (--bg 00ff00) + 1px anti-spill suppression + inner-core mode/median sampling.
+  - Pose-difference keyframe selection (2-8 keyframes, default auto 3-5, 200-400ms cadence).
+  - Separate output of video reference frames (`ref/`) vs style-locked editable final frames
+    (`final/` & `key-XX.png`) with blurry-blob hints (e.g. fuzzy tail/sleeves) and automatic
+    `clean-review` manifest registration (`review/manifest.json` compatible with `px.py review-set`
+    and `art/tools/editor/` side-by-side compare mode: left = video ref, right = editable final).
+  - Playback-time `shake` proposal on the peak keyframe in `timing.json`.
 """
 
 import json
@@ -15,7 +19,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -28,19 +31,29 @@ if str(TOOLS_DIR) not in sys.path:
 
 import check as sprite_check  # noqa: E402
 from .bg_clean import (  # noqa: E402
-    clean_orphans_and_align,
     keep_main_component_and_strip_orphans,
     remove_white_background,
 )
-from .model_sheet import check_height_alignment, measure_view_extents  # noqa: E402
+from .model_sheet import measure_view_extents  # noqa: E402
 from .palette import (  # noqa: E402
     INK_RGB,
     load_palette,
     parse_bg_color,
     quantize_to_ref_palette,
 )
+from .review_set import build_review_set  # noqa: E402
 from .speckle import detect_speckles  # noqa: E402
 from .whites import clean_whites  # noqa: E402
+
+
+DEFAULT_PEAK_SHAKE: Dict = {
+    "axis": "x",
+    "amp": 1,
+    "periodMs": 80,
+    "cycles": 3,
+    "partHints": ["ears", "tail"],
+    "note": "播放期整像素 1px 方波轻抖（猫伸懒腰顶点哆嗦），可选叠加耳/尾微抖，不靠多画抖动帧",
+}
 
 
 def parse_bg_rgb(bg: str) -> Optional[Tuple[int, int, int]]:
@@ -122,10 +135,7 @@ def decode_video_frames(
 ) -> Tuple[List[np.ndarray], float]:
     """
     Decode video frames as RGB uint8 numpy arrays.
-    Accepts either:
-      - A video file (.mp4/.mov/.webm/.mkv/.avi) decoded via ffmpeg, or
-      - A directory of pre-extracted PNG/JPG frames sorted by filename (backend-agnostic!).
-    Returns `(frames_rgb, fps)`.
+    Accepts either a video file (.mp4/.mov/.webm/.mkv/.avi) via ffmpeg or a directory of PNG/JPG frames.
     """
     if source_path.is_dir():
         paths = sorted(
@@ -178,7 +188,6 @@ def encode_frames_to_mp4(
         td = Path(tmp)
         for i, arr in enumerate(frames_rgb):
             h, w = arr.shape[:2]
-            # yuv420p requires even width & height
             ew, eh = w - (w % 2), h - (h % 2)
             Image.fromarray(arr[:eh, :ew]).save(td / f"f_{i:05d}.png")
         cmd = [
@@ -208,14 +217,9 @@ def build_chroma_bg_mask(
     bg_rgb: Optional[Tuple[int, int, int]],
     tol: float = 68.0,
 ) -> np.ndarray:
-    """
-    Build boolean background mask (`True = background`) for a video frame.
-    Handles green-screen (#00FF00) with h264 chroma-bleed tolerance, white flat bg,
-    or arbitrary flat chroma colors.
-    """
+    """Build boolean background mask (`True = background`) for a video frame."""
     h, w = rgb.shape[:2]
     if bg_rgb is None:
-        # Auto-estimate from 4 corners
         corners = np.array([rgb[0, 0], rgb[0, w - 1], rgb[h - 1, 0], rgb[h - 1, w - 1]], dtype=np.float32)
         bg_rgb = tuple(int(v) for v in np.median(corners, axis=0))
 
@@ -224,7 +228,6 @@ def build_chroma_bg_mask(
     g = rgb[..., 1].astype(np.float32)
     b = rgb[..., 2].astype(np.float32)
 
-    # Pure/near white background uses our pinch-guarded white bg remover
     if br >= 245 and bg >= 245 and bb >= 245:
         rgba = remove_white_background(rgb)
         return rgba[..., 3] == 0
@@ -232,18 +235,14 @@ def build_chroma_bg_mask(
     dist = np.sqrt((r - br) ** 2 + (g - bg) ** 2 + (b - bb) ** 2)
     mask = dist <= float(tol)
 
-    # Chroma green-screen specialization: catch h264 yuv420p green spill halo cleanly!
     is_green_key = (bg >= 180) and (bg - max(br, bb) >= 90)
     if is_green_key:
         green_excess = g - np.maximum(r, b)
-        # Strong green dominance that cannot exist in Neon Cat's purple/pink/skin/navy/gold palette
         mask |= (green_excess >= 28.0) & (g >= 72.0)
-        # Also catch very dark green-tinted halo right next to background
         pad_m = np.pad(mask, 1, mode="constant", constant_values=True)
         near_bg = pad_m[:-2, 1:-1] | pad_m[2:, 1:-1] | pad_m[1:-1, :-2] | pad_m[1:-1, 2:]
         mask |= near_bg & (green_excess >= 16.0) & (g >= 48.0)
     else:
-        # Generic chroma dominance for magenta/blue/cyan screens
         is_magenta_key = (br >= 180) and (bb >= 180) and (min(br, bb) - bg >= 90)
         if is_magenta_key:
             mag_excess = np.minimum(r, b) - g
@@ -256,10 +255,7 @@ def despill_native_edge(
     native_rgba: np.ndarray,
     bg_rgb: Optional[Tuple[int, int, int]],
 ) -> np.ndarray:
-    """
-    1px anti-spill suppression on opaque native pixels touching transparent background.
-    Eliminates green/chroma halo leaking into 1px dark outlines or light hair/socks.
-    """
+    """1px anti-spill suppression on opaque native pixels touching transparent background."""
     if bg_rgb is None:
         return native_rgba.copy()
     out = native_rgba.copy()
@@ -279,7 +275,6 @@ def despill_native_edge(
             r, g, b = int(out[y, x, 0]), int(out[y, x, 1]), int(out[y, x, 2])
             mx = max(r, b)
             if g > mx:
-                # Clamp green channel spill down to max(r, b) (slightly lower for dark outline!)
                 if mx <= 68:
                     out[y, x, 0] = min(r, INK_RGB[0] + 10)
                     out[y, x, 1] = min(g, INK_RGB[1] + 8)
@@ -294,16 +289,200 @@ def despill_native_edge(
                 pix = out[y, x, :3].astype(np.float32)
                 d = float(np.linalg.norm(pix - bg_vec))
                 if d < 95.0:
-                    # Pull slightly away from bg_rgb toward darker outline
                     out[y, x, :3] = np.clip(pix - 0.25 * (bg_vec - pix), 0, 255).astype(np.uint8)
     return out
 
 
-def _fg_centroid(mask: np.ndarray) -> Tuple[float, float]:
-    ys, xs = np.where(mask)
-    if len(xs) == 0:
-        return mask.shape[1] / 2.0, mask.shape[0] / 2.0
-    return float(np.mean(xs)), float(np.mean(ys))
+def _prepare_ref_match_samples(ref_rgba: np.ndarray):
+    """Precompute foreground and outer-ring sample coordinates on `ref_rgba` for fast correlation."""
+    ref_fg = ref_rgba[..., 3] > 0
+    ref_ys, ref_xs = np.where(ref_fg)
+    if len(ref_xs) == 0:
+        return None
+    step_pt = max(1, len(ref_xs) // 480)
+    s_xs = ref_xs[::step_pt].astype(np.float32) + 0.5
+    s_ys = ref_ys[::step_pt].astype(np.float32) + 0.5
+    s_rgb = ref_rgba[ref_ys[::step_pt], ref_xs[::step_pt], :3].astype(np.float32)
+
+    pad_rf = np.pad(ref_fg, 2, mode="constant", constant_values=False)
+    dil = (
+        pad_rf[:-4, 2:-2]
+        | pad_rf[4:, 2:-2]
+        | pad_rf[2:-2, :-4]
+        | pad_rf[2:-2, 4:]
+        | pad_rf[1:-3, 1:-3]
+        | pad_rf[3:-1, 3:-1]
+    )
+    out_ring = dil & (~ref_fg)
+    oy_pts, ox_pts = np.where(out_ring)
+    step_bg = max(1, len(ox_pts) // 200)
+    b_xs = ox_pts[::step_bg].astype(np.float32) + 0.5
+    b_ys = oy_pts[::step_bg].astype(np.float32) + 0.5
+    return {
+        "s_xs": s_xs,
+        "s_ys": s_ys,
+        "s_rgb": s_rgb,
+        "b_xs": b_xs,
+        "b_ys": b_ys,
+        "r_x0": float(ref_xs.min()),
+        "r_x1": float(ref_xs.max()),
+        "r_y0": float(ref_ys.min()),
+        "r_y1": float(ref_ys.max()),
+        "r_w": float(ref_xs.max() - ref_xs.min() + 1),
+        "r_h": float(ref_ys.max() - ref_ys.min() + 1),
+    }
+
+
+def _eval_origin_score(
+    frame_rgb: np.ndarray,
+    fg_mask: np.ndarray,
+    bg_mask: np.ndarray,
+    samples: Dict,
+    scale: float,
+    ox: float,
+    oy: float,
+) -> float:
+    fh, fw = frame_rgb.shape[:2]
+    sc = float(scale)
+    vx = np.clip(np.round(ox + samples["s_xs"] * sc).astype(np.int32), 0, fw - 1)
+    vy = np.clip(np.round(oy + samples["s_ys"] * sc).astype(np.int32), 0, fh - 1)
+    fg_hit = fg_mask[vy, vx]
+    rgb_err = np.mean(np.abs(frame_rgb[vy, vx].astype(np.float32) - samples["s_rgb"]), axis=1)
+    fg_score = float(np.mean(np.where(fg_hit, 1.0 - np.clip(rgb_err / 180.0, 0.0, 1.0), -0.8)))
+
+    b_xs = samples["b_xs"]
+    if len(b_xs) > 0:
+        bvx = np.clip(np.round(ox + b_xs * sc).astype(np.int32), 0, fw - 1)
+        bvy = np.clip(np.round(oy + samples["b_ys"] * sc).astype(np.int32), 0, fh - 1)
+        bg_score = float(np.mean(bg_mask[bvy, bvx]))
+    else:
+        bg_score = 1.0
+    return fg_score + 0.45 * bg_score
+
+
+def auto_detect_scale_and_origin(
+    frame_rgb: np.ndarray,
+    bg_mask: np.ndarray,
+    ref_rgba: np.ndarray,
+    min_scale: float = 2.0,
+    max_scale: float = 24.0,
+) -> Tuple[float, float, float, Dict]:
+    """
+    Automatically estimate the video pixel-art scale `scale` (including fractional Veo
+    rescaling like 12.31x on 1080x1920) and exact grid origin `(ox, oy)` by matching
+    frame 0 against `ref_rgba` via silhouette extent + coarse-to-fine template & grid-edge
+    correlation.
+    Returns `(scale, ox, oy, debug_info)`.
+    """
+    fh, fw = frame_rgb.shape[:2]
+    fg_mask = ~bg_mask
+    samples = _prepare_ref_match_samples(ref_rgba)
+    f_ys, f_xs = np.where(fg_mask)
+    if samples is None or len(f_xs) == 0:
+        rh, rw = ref_rgba.shape[:2]
+        sc = float(max(min_scale, min(max_scale, fh / max(1, rh))))
+        return sc, (fw - rw * sc) * 0.5, (fh - rh * sc) * 0.5, {"method": "fallback"}
+
+    # Clean noisy corner speckles via 1st..99.5th percentile / largest bbox check
+    fx0, fx1 = float(f_xs.min()), float(f_xs.max())
+    fy0, fy1 = float(f_ys.min()), float(f_ys.max())
+    f_w = fx1 - fx0 + 1.0
+    f_h = fy1 - fy0 + 1.0
+    f_cx = 0.5 * (fx0 + fx1)
+    f_cy = 0.5 * (fy0 + fy1)
+
+    r_cx = 0.5 * (samples["r_x0"] + samples["r_x1"])
+    r_cy = 0.5 * (samples["r_y0"] + samples["r_y1"])
+
+    sc_h = f_h / max(1.0, samples["r_h"])
+    sc_w = f_w / max(1.0, samples["r_w"])
+    # Prefer height-based estimate (robust even if tail/arms slightly shift width) unless wildly off
+    if 0.85 <= (sc_w / max(1e-6, sc_h)) <= 1.18:
+        sc_init = 0.65 * sc_h + 0.35 * sc_w
+    else:
+        sc_init = sc_h
+    sc_init = float(max(min_scale, min(max_scale, sc_init)))
+
+    # Precompute 1D gradient profiles inside foreground bbox for periodic grid-edge scoring
+    gx_x0 = max(0, int(fx0) - 8)
+    gx_x1 = min(fw, int(fx1) + 8)
+    gy_y0 = max(0, int(fy0) - 8)
+    gy_y1 = min(fh, int(fy1) + 8)
+    patch = frame_rgb[gy_y0:gy_y1, gx_x0:gx_x1].astype(np.float32)
+    gx_prof = np.abs(np.diff(patch, axis=1)).mean(axis=(0, 2)) if patch.shape[1] > 4 else np.zeros(1)
+    gy_prof = np.abs(np.diff(patch, axis=0)).mean(axis=(1, 2)) if patch.shape[0] > 4 else np.zeros(1)
+    gx_mean = float(np.mean(gx_prof)) + 1e-6
+    gy_mean = float(np.mean(gy_prof)) + 1e-6
+
+    def edge_contrast_bonus(sc: float, ox: float, oy: float) -> float:
+        if sc < 2.5 or len(gx_prof) < sc * 2 or len(gy_prof) < sc * 2:
+            return 0.0
+        k0x = int(np.ceil((gx_x0 + 1 - ox) / sc))
+        k1x = int(np.floor((gx_x1 - 2 - ox) / sc))
+        k0y = int(np.ceil((gy_y0 + 1 - oy) / sc))
+        k1y = int(np.floor((gy_y1 - 2 - oy) / sc))
+        if k1x <= k0x or k1y <= k0y:
+            return 0.0
+        ix = np.round(ox + np.arange(k0x, k1x + 1) * sc - 0.5).astype(np.int32) - gx_x0
+        iy = np.round(oy + np.arange(k0y, k1y + 1) * sc - 0.5).astype(np.int32) - gy_y0
+        ix = ix[(ix >= 0) & (ix < len(gx_prof))]
+        iy = iy[(iy >= 0) & (iy < len(gy_prof))]
+        if len(ix) == 0 or len(iy) == 0:
+            return 0.0
+        cx = float(np.mean(gx_prof[ix])) / gx_mean
+        cy = float(np.mean(gy_prof[iy])) / gy_mean
+        return 0.08 * min(4.0, 0.5 * (cx + cy))
+
+    def score_scale(sc: float) -> Tuple[float, float, float]:
+        # Center & baseline aligned initial origin for candidate scale `sc`
+        ox0 = f_cx - (r_cx + 0.5) * sc
+        oy0 = (fy1 + 1.0) - (samples["r_y1"] + 1.0) * sc
+        best_s = -1e9
+        best_xy = (ox0, oy0)
+        # Small 2D offset search around initial origin
+        for dy in (-2.0, -1.0, 0.0, 1.0, 2.0):
+            for dx in (-2.0, -1.0, 0.0, 1.0, 2.0):
+                val = _eval_origin_score(frame_rgb, fg_mask, bg_mask, samples, sc, ox0 + dx, oy0 + dy)
+                if val > best_s:
+                    best_s = val
+                    best_xy = (ox0 + dx, oy0 + dy)
+        total = best_s + edge_contrast_bonus(sc, best_xy[0], best_xy[1])
+        return total, best_xy[0], best_xy[1]
+
+    # Coarse scale search around sc_init (+-6%, ~25 steps)
+    lo_c = max(min_scale, sc_init * 0.94)
+    hi_c = min(max_scale, sc_init * 1.06)
+    best_total, best_sc, best_ox, best_oy = -1e9, sc_init, 0.0, 0.0
+    for sc in np.linspace(lo_c, hi_c, 25):
+        tot, ox, oy = score_scale(float(sc))
+        if tot > best_total:
+            best_total, best_sc, best_ox, best_oy = tot, float(sc), ox, oy
+
+    # Fine scale search around best_sc (+-0.12, step ~0.01)
+    lo_f = max(min_scale, best_sc - 0.12)
+    hi_f = min(max_scale, best_sc + 0.12)
+    for sc in np.linspace(lo_f, hi_f, 25):
+        tot, ox, oy = score_scale(float(sc))
+        if tot > best_total:
+            best_total, best_sc, best_ox, best_oy = tot, float(sc), ox, oy
+
+    # Final origin & subpixel grid-boundary snap at the solved scale
+    ox_final, oy_final = locate_known_grid_origin(
+        frame_rgb,
+        bg_mask=bg_mask,
+        ref_rgba=ref_rgba,
+        scale=best_sc,
+        anchor_origin=(best_ox, best_oy),
+        search_px=max(4, int(round(best_sc * 0.8))),
+    )
+    info = {
+        "method": "auto_template_and_grid",
+        "sc_init_h": round(sc_h, 4),
+        "sc_init_w": round(sc_w, 4),
+        "detected_scale": round(best_sc, 4),
+        "match_score": round(best_total, 4),
+    }
+    return best_sc, ox_final, oy_final, info
 
 
 def locate_known_grid_origin(
@@ -316,90 +495,44 @@ def locate_known_grid_origin(
     search_px: Optional[int] = None,
 ) -> Tuple[float, float]:
     """
-    Locate exact grid origin `(ox, oy)` (top-left of `ref_rgba`'s native canvas in video pixels)
-    assuming known cell size `scale` (e.g. 8.0).
-    Tracks global micro-drift relative to `prev_origin` (or full-frame foreground centroid on
-    frame 0) and snaps subpixel phase onto the strongest grid-boundary edge alignment!
+    Locate exact grid origin `(ox, oy)` assuming known cell size `scale`.
+    Bounds fixed-camera micro-drift around `anchor_origin` (frame 0) and snaps subpixel
+    phase onto strongest grid-boundary gradient lines.
     """
     fh, fw = frame_rgb.shape[:2]
     rh, rw = ref_rgba.shape[:2]
     sc = float(scale)
 
     fg_mask = ~bg_mask
-    ref_fg = ref_rgba[..., 3] > 0
+    samples = _prepare_ref_match_samples(ref_rgba)
+    if samples is None:
+        return (fw - rw * sc) * 0.5, (fh - rh * sc) * 0.5
 
-    # Initial guess for (ox, oy)
     if anchor_origin is not None:
-        # Fixed-camera micro-drift: always bound search around frame-0 anchor origin!
         init_ox, init_oy = float(anchor_origin[0]), float(anchor_origin[1])
         rad = int(search_px if search_px is not None else max(6, int(round(sc * 2.5))))
     elif prev_origin is not None:
         init_ox, init_oy = float(prev_origin[0]), float(prev_origin[1])
         rad = int(search_px if search_px is not None else max(6, int(round(sc * 2.0))))
     else:
-        # Align reference fg bottom-center (baseline!) to frame fg bottom-center
         f_ys, f_xs = np.where(fg_mask)
-        r_ys, r_xs = np.where(ref_fg)
-        if len(f_xs) > 0 and len(r_xs) > 0:
+        if len(f_xs) > 0:
             f_cx = 0.5 * (float(f_xs.min()) + float(f_xs.max()))
             f_bot = float(f_ys.max())
-            r_cx = 0.5 * (float(r_xs.min()) + float(r_xs.max()))
-            r_bot = float(r_ys.max())
+            r_cx = 0.5 * (samples["r_x0"] + samples["r_x1"])
             init_ox = f_cx - (r_cx + 0.5) * sc
-            init_oy = (f_bot + 1.0) - (r_bot + 1.0) * sc
+            init_oy = (f_bot + 1.0) - (samples["r_y1"] + 1.0) * sc
         else:
             init_ox = (fw - rw * sc) * 0.5
             init_oy = (fh - rh * sc) * 0.5
         rad = int(search_px if search_px is not None else max(8, int(round(sc * 3.0))))
 
-    # Precompute sample coordinates on ref_fg (subsampled grid of ~400 points for ultra-fast correlation!)
-    ref_ys, ref_xs = np.where(ref_fg)
-    if len(ref_xs) == 0:
-        return init_ox, init_oy
-    step_pt = max(1, len(ref_xs) // 450)
-    s_xs = ref_xs[::step_pt].astype(np.float32) + 0.5
-    s_ys = ref_ys[::step_pt].astype(np.float32) + 0.5
-    s_rgb = ref_rgba[ref_ys[::step_pt], ref_xs[::step_pt], :3].astype(np.float32)
-
-    # Also sample ~180 transparent border points right outside ref_fg to penalize silhouette shift
-    pad_rf = np.pad(ref_fg, 2, mode="constant", constant_values=False)
-    dil = (
-        pad_rf[:-4, 2:-2]
-        | pad_rf[4:, 2:-2]
-        | pad_rf[2:-2, :-4]
-        | pad_rf[2:-2, 4:]
-        | pad_rf[1:-3, 1:-3]
-        | pad_rf[3:-1, 3:-1]
-    )
-    out_ring = dil & (~ref_fg)
-    oy_pts, ox_pts = np.where(out_ring)
-    step_bg = max(1, len(ox_pts) // 180)
-    b_xs = ox_pts[::step_bg].astype(np.float32) + 0.5
-    b_ys = oy_pts[::step_bg].astype(np.float32) + 0.5
-
-    def eval_origin(ox: float, oy: float) -> float:
-        vx = np.clip(np.round(ox + s_xs * sc).astype(np.int32), 0, fw - 1)
-        vy = np.clip(np.round(oy + s_ys * sc).astype(np.int32), 0, fh - 1)
-        fg_hit = fg_mask[vy, vx]
-        # RGB match on foreground hits + silhouette coverage
-        rgb_err = np.mean(np.abs(frame_rgb[vy, vx].astype(np.float32) - s_rgb), axis=1)
-        fg_score = float(np.mean(np.where(fg_hit, 1.0 - np.clip(rgb_err / 180.0, 0.0, 1.0), -0.8)))
-
-        if len(b_xs) > 0:
-            bvx = np.clip(np.round(ox + b_xs * sc).astype(np.int32), 0, fw - 1)
-            bvy = np.clip(np.round(oy + b_ys * sc).astype(np.int32), 0, fh - 1)
-            bg_score = float(np.mean(bg_mask[bvy, bvx]))
-        else:
-            bg_score = 1.0
-        return fg_score + 0.45 * bg_score
-
-    # Coarse search (2px step), then fine search (1px step)
     best_ox, best_oy = init_ox, init_oy
-    best_sc = eval_origin(best_ox, best_oy)
+    best_sc = _eval_origin_score(frame_rgb, fg_mask, bg_mask, samples, sc, best_ox, best_oy)
     coarse_step = 2 if rad >= 6 else 1
     for dy in range(-rad, rad + 1, coarse_step):
         for dx in range(-rad, rad + 1, coarse_step):
-            cand = eval_origin(init_ox + dx, init_oy + dy)
+            cand = _eval_origin_score(frame_rgb, fg_mask, bg_mask, samples, sc, init_ox + dx, init_oy + dy)
             if cand > best_sc:
                 best_sc = cand
                 best_ox, best_oy = init_ox + dx, init_oy + dy
@@ -407,14 +540,12 @@ def locate_known_grid_origin(
     fine_base_x, fine_base_y = best_ox, best_oy
     for dy in range(-2, 3):
         for dx in range(-2, 3):
-            cand = eval_origin(fine_base_x + dx, fine_base_y + dy)
+            cand = _eval_origin_score(frame_rgb, fg_mask, bg_mask, samples, sc, fine_base_x + dx, fine_base_y + dy)
             if cand > best_sc:
                 best_sc = cand
                 best_ox, best_oy = fine_base_x + dx, fine_base_y + dy
 
-    # Subpixel phase snap onto strongest known-scale grid edges within +-0.45 * scale!
-    # Computes 1D horizontal & vertical gradient energy inside the fg bbox and aligns cell
-    # boundaries `(best_ox + k*sc)` / `(best_oy + k*sc)` onto peak transitions.
+    # Subpixel phase snap onto strongest known-scale grid edges
     f_ys, f_xs = np.where(fg_mask)
     if len(f_xs) > 0 and sc >= 3.0:
         x0 = max(0, int(f_xs.min()) - int(sc))
@@ -426,11 +557,9 @@ def locate_known_grid_origin(
             gx = np.abs(np.diff(patch, axis=1)).mean(axis=(0, 2))
             gy = np.abs(np.diff(patch, axis=0)).mean(axis=(1, 2))
             max_snap = max(1, int(round(sc * 0.35)))
-            # Snap X phase
             best_sx, best_ex = best_ox, -1.0
             for d in np.linspace(-max_snap, max_snap, max_snap * 4 + 1):
                 cand_ox = best_ox + float(d)
-                # Edge lines at cand_ox + k*sc - 0.5 (transition between pixel idx and idx+1)
                 k0 = int(np.ceil((x0 + 1 - cand_ox) / sc))
                 k1 = int(np.floor((x1 - 2 - cand_ox) / sc))
                 if k1 <= k0:
@@ -443,7 +572,6 @@ def locate_known_grid_origin(
                 if e > best_ex:
                     best_ex = e
                     best_sx = cand_ox
-            # Snap Y phase
             best_sy, best_ey = best_oy, -1.0
             for d in np.linspace(-max_snap, max_snap, max_snap * 4 + 1):
                 cand_oy = best_oy + float(d)
@@ -459,8 +587,7 @@ def locate_known_grid_origin(
                 if e > best_ey:
                     best_ey = e
                     best_sy = cand_oy
-            # Only accept phase snap if it stays consistent with correlation score
-            if eval_origin(best_sx, best_sy) >= best_sc - 0.08:
+            if _eval_origin_score(frame_rgb, fg_mask, bg_mask, samples, sc, best_sx, best_sy) >= best_sc - 0.08:
                 best_ox, best_oy = best_sx, best_sy
 
     return float(best_ox), float(best_oy)
@@ -473,11 +600,13 @@ def sample_known_grid_frame(
     native_wh: Tuple[int, int],
     scale: float,
     bg_rgb: Optional[Tuple[int, int, int]] = None,
-) -> np.ndarray:
+    return_cell_std: bool = False,
+):
     """
-    Sample a video frame onto the exact known native grid `(native_w, native_h)` at
-    `(ox, oy)` with cell pitch `scale`, using inner-core [25%..75%] mode/median RGB
-    and 1px edge anti-spill suppression.
+    Sample a video frame onto native grid `(native_w, native_h)` at `(ox, oy)` with pitch `scale`,
+    using inner-core [25%..75%] mode/median RGB and 1px edge anti-spill suppression.
+    If `return_cell_std=True`, also returns `(nh, nw)` float32 per-cell inner-core RGB std
+    (used to flag blurry/mushy video blobs such as fast-moving tails or sleeves).
     """
     fh, fw = frame_rgb.shape[:2]
     nw, nh = int(native_wh[0]), int(native_wh[1])
@@ -485,6 +614,7 @@ def sample_known_grid_frame(
     sc = float(scale)
 
     out = np.zeros((nh, nw, 4), dtype=np.uint8)
+    cell_std = np.zeros((nh, nw), dtype=np.float32)
     fg_mask = ~bg_mask
 
     for iy in range(nh):
@@ -512,7 +642,8 @@ def sample_known_grid_frame(
                 continue
 
             patch = frame_rgb[cy0:cy1, cx0:cx1][sub_fg]
-            # Mode in 8-level quantized bins if clearly dominant (>=45%), else robust median
+            if len(patch) >= 2:
+                cell_std[iy, ix] = float(np.mean(np.std(patch.astype(np.float32), axis=0)))
             if len(patch) >= 4:
                 q = (patch // 8).astype(np.int32)
                 keys = q[:, 0] * 1024 + q[:, 1] * 32 + q[:, 2]
@@ -528,16 +659,61 @@ def sample_known_grid_frame(
             out[iy, ix, :3] = np.round(color).astype(np.uint8)
             out[iy, ix, 3] = 255
 
-    # 1px anti-spill suppression on boundary pixels touching keyed background
     out = despill_native_edge(out, bg_rgb)
+    if return_cell_std:
+        return out, cell_std
     return out
 
 
+def detect_blurry_blob_hints(
+    cell_std: np.ndarray,
+    alpha_mask: np.ndarray,
+    std_thresh: float = 20.0,
+) -> Tuple[List[Dict], List[Tuple[int, int]]]:
+    """
+    Detect blurry/mushy video patches (high inner-cell RGB variance indicating sub-grid blur
+    or Veo smear, commonly on tails, hands, or fast-moving sleeves).
+    Returns `(zone_hints, blurry_coords)` for timing.json + editor uncertain overlay.
+    """
+    nh, nw = cell_std.shape
+    blurry = alpha_mask & (cell_std >= float(std_thresh))
+    ys, xs = np.where(blurry)
+    coords = [(int(x), int(y)) for y, x in zip(ys, xs)]
+    if len(coords) < 4:
+        return [], coords
+
+    # Bucket blurry pixels into semantic sprite zones so editor hints read naturally
+    zones = {
+        "arms_upper": (0.0, 0.42, 0.0, 1.0),
+        "face_head": (0.12, 0.48, 0.25, 0.75),
+        "torso_skirt": (0.45, 0.80, 0.18, 0.72),
+        "tail_right": (0.62, 0.92, 0.65, 1.0),
+        "legs_shoes": (0.80, 1.0, 0.20, 0.80),
+    }
+    hints: List[Dict] = []
+    for zname, (ry0, ry1, rx0, rx1) in zones.items():
+        pts = [
+            (x, y)
+            for (x, y) in coords
+            if (ry0 * nh <= y <= ry1 * nh) and (rx0 * nw <= x <= rx1 * nw)
+        ]
+        if len(pts) >= 4:
+            pxs = [p[0] for p in pts]
+            pys = [p[1] for p in pts]
+            hints.append(
+                {
+                    "zone": zname,
+                    "px_count": len(pts),
+                    "bbox": [min(pxs), min(pys), max(pxs), max(pys)],
+                    "mean_std": round(float(np.mean([cell_std[y, x] for x, y in pts])), 1),
+                }
+            )
+    hints.sort(key=lambda h: -h["px_count"])
+    return hints, coords
+
+
 def compute_pose_distance(a_rgba: np.ndarray, b_rgba: np.ndarray) -> float:
-    """
-    Pose dissimilarity in [0, 1] combining silhouette XOR distance (limbs/tail/head motion)
-    and interior color-change fraction (expression/eyes/mouth change).
-    """
+    """Pose dissimilarity in [0, 1] combining silhouette XOR and interior color change."""
     aa = a_rgba[..., 3] > 0
     ab = b_rgba[..., 3] > 0
     union = aa | ab
@@ -564,21 +740,18 @@ def select_keyframes(
     max_ms: int = 400,
 ) -> Tuple[List[int], List[Dict]]:
     """
-    Select 2-6 representative keyframes (default auto 3-5) based on pose/silhouette
-    displacement rather than outputting 24fps frame-by-frame, and assign authentic
-    desktop-pet durations (200-400 ms per keyframe).
+    Select 2-8 representative keyframes (default auto 3-5; explicit --keys allows 6-8+)
+    based on pose/silhouette displacement, and assign authentic desktop-pet durations.
     """
     n = len(frames_rgba)
     if n == 0:
         return [], []
     if n == 1:
-        return [0], [{"frame_idx": 0, "t_ms": 0, "raw_ms": max(min_ms, int(round(1000.0 / fps))), "ms": min_ms}]
+        return [0], [{"key_idx": 0, "frame_idx": 0, "t_ms": 0, "raw_ms": max(min_ms, int(round(1000.0 / fps))), "ms": min_ms, "pose_diff_from_start": 0.0}]
 
-    # Consecutive step motion & motion from frame 0
     step_d = [0.0]
     for i in range(1, n):
         step_d.append(compute_pose_distance(frames_rgba[i - 1], frames_rgba[i]))
-    # Suppress tiny micro-jitter below 0.008
     clean_step = [d if d >= 0.008 else 0.0 for d in step_d]
     cum_arc = np.cumsum(clean_step)
     total_arc = float(cum_arc[-1])
@@ -589,7 +762,6 @@ def select_keyframes(
     if num_keys is not None:
         k_target = max(1, min(int(num_keys), n))
     else:
-        # Auto 3-5 keyframes based on motion richness (2 if very small motion)
         if total_arc < 0.03:
             k_target = min(2, n)
         elif total_arc < 0.14:
@@ -604,7 +776,6 @@ def select_keyframes(
     elif k_target == 2:
         chosen = sorted({0, peak_idx if peak_idx > 0 else n - 1})
     else:
-        # Anchor start (0), peak_idx (max excursion from start), and end (n-1 if distinct from peak)
         anchors = [0]
         if peak_idx not in anchors:
             anchors.append(peak_idx)
@@ -612,8 +783,6 @@ def select_keyframes(
             anchors.append(n - 1)
 
         chosen_set = set(anchors)
-        # Fill remaining slots by greedy farthest-pose selection (maximizing min pose distance
-        # + temporal spread bonus so frames don't clump)
         while len(chosen_set) < k_target:
             best_i = None
             best_val = -1.0
@@ -631,7 +800,6 @@ def select_keyframes(
             chosen_set.add(best_i)
         chosen = sorted(chosen_set)
 
-    # Assign contiguous frame spans to each chosen keyframe via midpoint boundaries
     spans: List[Tuple[int, int]] = []
     for j, idx in enumerate(chosen):
         lo = 0 if j == 0 else (chosen[j - 1] + idx) // 2 + 1
@@ -639,7 +807,6 @@ def select_keyframes(
         spans.append((lo, max(lo, hi)))
 
     raw_ms_list = [max(33, int(round((hi - lo + 1) * 1000.0 / max(1.0, fps)))) for lo, hi in spans]
-    # Map raw_ms cleanly into [min_ms, max_ms] preserving relative holds (peak/long holds get closer to max_ms)
     r_min, r_max = min(raw_ms_list), max(raw_ms_list)
     meta: List[Dict] = []
     for j, idx in enumerate(chosen):
@@ -649,7 +816,6 @@ def select_keyframes(
         else:
             frac = (raw_ms - r_min) / float(r_max - r_min)
             sug_ms = int(round(min_ms + frac * (max_ms - min_ms)))
-        # Round to clean 10ms steps
         sug_ms = max(min_ms, min(max_ms, int(round(sug_ms / 10.0) * 10)))
         meta.append(
             {
@@ -670,10 +836,7 @@ def apply_steady_lock(
     ref_rgba: np.ndarray,
     rgb_thresh: float = 26.0,
 ) -> Tuple[np.ndarray, Dict[str, float]]:
-    """
-    Lock pixels/regions that barely changed relative to `ref_rgba` directly to `ref_rgba`
-    to eliminate video-model shimmer, outline jitter, and micro-detail drift on static body parts.
-    """
+    """Lock pixels/regions that barely changed relative to `ref_rgba` directly to `ref_rgba`."""
     if frame_rgba.shape != ref_rgba.shape:
         return frame_rgba.copy(), {"locked_px": 0, "fg_px": int(np.sum(frame_rgba[..., 3] > 0)), "locked_pct": 0.0}
 
@@ -682,7 +845,6 @@ def apply_steady_lock(
     both_fg = fa & ra
     both_bg = (~fa) & (~ra)
 
-    # Check local 3x3 silhouette stability so moving limb edges aren't falsely locked
     same_alpha = (fa == ra)
     pad_sa = np.pad(same_alpha.astype(np.int8), 1, mode="constant", constant_values=1)
     nb_same = (
@@ -692,12 +854,9 @@ def apply_steady_lock(
     )
     sil_stable = nb_same >= 7
 
-    # Pixel RGB difference on overlapping foreground
     diff = np.sqrt(
         np.sum((frame_rgba[..., :3].astype(np.float32) - ref_rgba[..., :3].astype(np.float32)) ** 2, axis=2)
     )
-    # Require both pixel diff and local 3x3 foreground-only mean diff to stay small so
-    # static outer-outline pixels lock cleanly while genuine small edits (e.g. open mouth) stay!
     diff_fg = np.where(both_fg, diff, 0.0)
     w_fg = both_fg.astype(np.float32)
     pad_d = np.pad(diff_fg, 1, mode="constant", constant_values=0.0)
@@ -717,7 +876,6 @@ def apply_steady_lock(
     lock_fg = both_fg & sil_stable & (diff <= float(rgb_thresh)) & (local_mean_d <= float(rgb_thresh) * 1.15)
     out = frame_rgba.copy()
     out[lock_fg] = ref_rgba[lock_fg]
-    # Also ensure static transparent pixels stay cleanly transparent
     out[both_bg & sil_stable] = (0, 0, 0, 0)
 
     fg_cnt = int(np.sum(out[..., 3] > 0))
@@ -729,7 +887,6 @@ def apply_steady_lock(
 def _estimate_head_shift(frame_rgba: np.ndarray, ref_rgba: np.ndarray) -> Tuple[int, int]:
     """Estimate integer (dx, dy) shift of the character's head region relative to ref_rgba."""
     h, w = ref_rgba.shape[:2]
-    # Head region roughly y in [10%..48%], x in [20%..80%]
     y0, y1 = int(h * 0.10), int(h * 0.48)
     x0, x1 = int(w * 0.20), int(w * 0.80)
     ref_crop = ref_rgba[y0:y1, x0:x1]
@@ -754,7 +911,6 @@ def _estimate_head_shift(frame_rgba: np.ndarray, ref_rgba: np.ndarray) -> Tuple[
             if int(np.sum(inter)) < 0.5 * int(np.sum(ref_m)):
                 continue
             err = float(np.mean(np.abs(sub[inter, :3].astype(np.float32) - ref_rgb[inter])))
-            # Slight preference for zero shift on ties
             err += 0.2 * (abs(dx) + abs(dy))
             if err < best_err:
                 best_err = err
@@ -783,10 +939,7 @@ def apply_face_parts_overlay(
     rig_path: Path,
     puppet_src: Optional[Path] = None,
 ) -> Tuple[np.ndarray, Tuple[int, int]]:
-    """
-    Composite crisp native puppet face parts (e.g. eyes=closed, mouth=open) onto
-    `frame_rgba` using anchors from `rig.json` shifted by the frame's tracked head offset.
-    """
+    """Composite crisp native puppet face parts onto `frame_rgba` using rig.json anchors."""
     if not face_parts:
         return frame_rgba.copy(), (0, 0)
     if not rig_path.exists():
@@ -799,7 +952,6 @@ def apply_face_parts_overlay(
     parts_meta = rig.get("parts", {})
     hdx, hdy = _estimate_head_shift(frame_rgba, ref_rgba)
 
-    # Account for canvas difference between rig canvas and frame_rgba (bottom-center aligned!)
     rig_w = int(rig.get("canvas", {}).get("w", ref_rgba.shape[1]))
     rig_h = int(rig.get("canvas", {}).get("h", ref_rgba.shape[0]))
     fh, fw = frame_rgba.shape[:2]
@@ -840,11 +992,7 @@ def count_and_complete_outer_outline(
     outline_rgb: Tuple[int, int, int] = INK_RGB,
     complete: bool = True,
 ) -> Tuple[np.ndarray, int, int]:
-    """
-    Audit 1px outer silhouette outline continuity and optionally repair broken outline gaps
-    (caused by chroma erosion or video blur) with crisp `#1b142e` pixels.
-    Returns `(out_rgba, breaks_before, breaks_after)`.
-    """
+    """Audit 1px outer silhouette outline continuity and optionally repair broken outline gaps."""
     out = rgba.copy()
     alpha = out[..., 3] > 0
     if not np.any(alpha):
@@ -855,7 +1003,6 @@ def count_and_complete_outer_outline(
     outer_rim = alpha & (~erode4)
 
     dark = _is_dark_outline_rgb(out[..., :3])
-    # Protect intentional bright cyan/gold star-hairpin rim pixels from being turned into ink
     r_c = out[..., 0].astype(np.int16)
     g_c = out[..., 1].astype(np.int16)
     b_c = out[..., 2].astype(np.int16)
@@ -872,18 +1019,85 @@ def count_and_complete_outer_outline(
     return out, breaks_before, breaks_after
 
 
+def press_spurious_new_colors(
+    rgba: np.ndarray,
+    ref_pal: np.ndarray,
+    max_new_colors: int = 2,
+    min_keep_px: int = 10,
+) -> Tuple[np.ndarray, List[Tuple[int, int, int]]]:
+    """
+    Press spurious video-compression mud colors (low-saturation grey/brown fringe tones
+    or tiny stray clusters) back onto `ref_pal`, keeping at most `max_new_colors` genuine
+    distinct colors (e.g. pink yawn mouth interior) with >= `min_keep_px` pixels.
+    """
+    out = rgba.copy()
+    mask = out[..., 3] > 0
+    if not np.any(mask):
+        return out, []
+
+    pal_u8 = np.asarray(ref_pal, dtype=np.uint8)
+    ref_set = set(map(tuple, pal_u8.tolist()))
+    pix = out[mask, :3]
+    ucols, ucnts = np.unique(pix, axis=0, return_counts=True)
+
+    # Identify candidate non-ref colors that are genuinely saturated & large enough to keep
+    keep_new: List[Tuple[int, int, int]] = []
+    cands = []
+    for c, cnt in zip(ucols.tolist(), ucnts.tolist()):
+        ct = (int(c[0]), int(c[1]), int(c[2]))
+        if ct in ref_set:
+            continue
+        chroma = max(ct) - min(ct)
+        # Spurious Veo mud colors are low-chroma greys/browns or tiny clusters
+        if int(cnt) >= min_keep_px and chroma >= 38:
+            cands.append((int(cnt), ct))
+    cands.sort(reverse=True)
+    for _, ct in cands[:max_new_colors]:
+        keep_new.append(ct)
+
+    allowed = np.vstack([pal_u8, np.array(keep_new, dtype=np.uint8)]) if keep_new else pal_u8
+    allowed_f = allowed.astype(np.float32)
+    pix_f = pix.astype(np.float32)
+    d2 = np.sum((pix_f[:, None, :] - allowed_f[None, :, :]) ** 2, axis=2)
+    mapped = allowed[np.argmin(d2, axis=1)]
+    out[mask, :3] = mapped
+
+    used_set = set(map(tuple, mapped.tolist()))
+    return out, sorted(used_set - ref_set)
+
+
+def apply_high_conf_speckle_clean(
+    rgba: np.ndarray,
+    ref_pal: np.ndarray,
+    min_conf: float = 0.88,
+) -> Tuple[np.ndarray, int]:
+    """Safely clean only ultra-high-confidence compression speckles on non-outline pixels."""
+    rep = detect_speckles(rgba, ref_palette=ref_pal)
+    out = rgba.copy()
+    cleaned = 0
+    for it in rep["items"]:
+        if float(it["confidence"]) >= float(min_conf):
+            hx = it["suggested_hex"].lstrip("#")
+            out[int(it["y"]), int(it["x"]), :3] = (
+                int(hx[0:2], 16),
+                int(hx[2:4], 16),
+                int(hx[4:6], 16),
+            )
+            cleaned += 1
+    return out, cleaned
+
+
 def evaluate_height_deviation(
     sprite_rgba: np.ndarray,
     ref_rgba: np.ndarray,
     max_diff: int = 1,
 ) -> Dict:
-    """Compare sprite's top/bottom height landmarks against `ref_rgba` (turnaround height lines)."""
+    """Compare sprite's top/bottom height landmarks against `ref_rgba`."""
     ref_im = Image.fromarray(ref_rgba)
     sp_im = Image.fromarray(sprite_rgba)
     ref_ext = measure_view_extents(ref_im)
     sp_ext = measure_view_extents(sp_im)
 
-    # Align on bottom baseline if canvas heights differ
     h_off = sprite_rgba.shape[0] - ref_rgba.shape[0]
     ahoge_diff = abs((sp_ext["ahoge_top"] - h_off) - ref_ext["ahoge_top"])
     shoe_diff = abs((sp_ext["shoe_bottom"] - h_off) - ref_ext["shoe_bottom"])
@@ -932,9 +1146,9 @@ def render_clip_comparison_sheet(
 ) -> Path:
     """
     Render an 8x 3-column comparison sheet for every extracted keyframe:
-      Col 1: Original video frame crop (thumbnail aligned to grid)
-      Col 2: Raw pixelized native frame (before steady-lock & post-process) @ 8x
-      Col 3: Final cleaned native keyframe @ 8x
+      Col 1: Original video frame crop
+      Col 2: Video Reference (`ref/key-XX.png`, raw pixelized) @ scale
+      Col 3: Style-Locked Final (`final/key-XX.png`, editable) @ scale
     """
     if not rows:
         return out_path
@@ -960,8 +1174,8 @@ def render_clip_comparison_sheet(
 
     col_titles = [
         "1. Video Frame (原帧区域)",
-        f"2. Pixelized Raw (像素化清理前 @{scale}x)",
-        f"3. Final Cleaned (稳态锁定+清理后 @{scale}x)",
+        f"2. Video Ref (参考帧 ref/ @{scale}x)",
+        f"3. Style-Locked Final (成品帧 final/ @{scale}x)",
     ]
     for ci, ct in enumerate(col_titles):
         cx = pad + ci * (cw + pad)
@@ -973,9 +1187,10 @@ def render_clip_comparison_sheet(
     for r in rows:
         m = r["meta"]
         sc = r["style"]
+        shake_tag = " | SHAKE" if r.get("shake") else ""
         dr.rectangle([0, y, total_w, y + row_lbl_h - 4], fill=(42, 36, 68))
         lbl = (
-            f"key-{m['key_idx']:02d} | src f{m['frame_idx']:04d} ({m['t_ms']}ms) | dur={m['ms']}ms "
+            f"key-{m['key_idx']:02d} | src f{m['frame_idx']:04d} ({m['t_ms']}ms) | dur={m['ms']}ms{shake_tag} "
             f"| drift=({r['drift'][0]:+.1f},{r['drift'][1]:+.1f})px | steady={sc['steady_locked_pct']:.0f}% "
             f"| colors={sc['color_count']}(+{sc['new_colors_count']}) | speckles={sc['speckles']} "
             f"| breaks={sc['outline_breaks_before']}->{sc['outline_breaks_after']} | h_dev={sc['height_diff_px']}px "
@@ -984,17 +1199,14 @@ def render_clip_comparison_sheet(
         dr.text((12, y + 6), lbl, fill=(255, 240, 175) if sc["check_pass"] else (255, 130, 130), font=f_s)
         y += row_lbl_h
 
-        # Col 1: video frame crop resized cleanly to (cw, ch)
         vid_im = Image.fromarray(r["video_crop_rgb"]).resize((cw, ch), Image.BILINEAR)
         cv.paste(vid_im, (pad, y))
 
-        # Col 2: raw pixelized @ scale on checkerboard
         raw_up = Image.fromarray(r["raw_rgba"]).resize((cw, ch), Image.NEAREST)
         tile2 = cb_bg.convert("RGBA")
         tile2.alpha_composite(raw_up)
         cv.paste(tile2.convert("RGB"), (pad + cw + pad, y))
 
-        # Col 3: final cleaned @ scale on checkerboard
         fin_up = Image.fromarray(r["cleaned_rgba"]).resize((cw, ch), Image.NEAREST)
         tile3 = cb_bg.convert("RGBA")
         tile3.alpha_composite(fin_up)
@@ -1051,7 +1263,6 @@ def _pad_to_canvas(rgba: np.ndarray, target_w: int, target_h: int, baseline_y: i
     out = np.zeros((target_h, target_w, 4), dtype=np.uint8)
     ox = (target_w - cw) // 2
     oy = baseline_y - ch + 1
-    # Clip safely if crop exceeds target
     sx0 = max(0, -ox)
     sy0 = max(0, -oy)
     dx0 = max(0, ox)
@@ -1068,7 +1279,7 @@ def run_from_clip(
     ref_start_path: Path,
     out_dir: Path,
     ref_end_path: Optional[Path] = None,
-    scale: float = 8.0,
+    scale: Optional[float] = None,
     bg: str = "00ff00",
     bg_tol: float = 68.0,
     keys: Optional[int] = None,
@@ -1078,6 +1289,7 @@ def run_from_clip(
     baseline: Optional[int] = None,
     color_thresh: float = 42.0,
     max_colors: int = 48,
+    max_new_colors: int = 2,
     steady_thresh: float = 26.0,
     no_steady_lock: bool = False,
     face_parts: Optional[Dict[str, str]] = None,
@@ -1086,18 +1298,26 @@ def run_from_clip(
     puppet_src: Optional[Path] = None,
     no_outline_complete: bool = False,
     no_whites_clean: bool = False,
+    no_speckle_clean: bool = False,
+    no_review_set: bool = False,
+    review_dir: Optional[Path] = None,
+    who: str = "big",
+    peak_shake: Optional[Dict] = None,
+    no_peak_shake: bool = False,
     min_ms: int = 200,
     max_ms: int = 400,
     compare_scale: int = 8,
 ) -> Dict:
     """
     Full decoupled AI video -> pixel-art clip pipeline.
-    Returns structured summary dict (also written to `<out_dir>/timing.json`).
+    - When `scale` is None (default), auto-detects exact pixel scale & grid phase from frame 0 + ref_start.
+    - Separates video reference frames (`<out_dir>/ref/key-XX.png`) from style-locked editable final
+      frames (`<out_dir>/final/key-XX.png` & `<out_dir>/key-XX.png`) and registers a standalone
+      `clean-review` editor dataset (`<out_dir>/review/manifest.json`) for side-by-side manual refinement.
     """
     ref_start_raw = np.array(Image.open(ref_start_path).convert("RGBA"), dtype=np.uint8)
     ref_pal = load_palette(ref_start_path)
 
-    # Unify native canvas dimensions across ref_start and optional ref_end
     if canvas is not None:
         nw, nh = int(canvas[0]), int(canvas[1])
     else:
@@ -1120,49 +1340,62 @@ def run_from_clip(
         rx0, ry0, rx1, ry1 = roi
         frames_rgb = [f[ry0:ry1, rx0:rx1] for f in frames_rgb]
 
-    # Step 1 & 2: Track micro-drift on known grid + chroma key + sample + lock palette for every frame
+    # Step 1: Auto-detect scale & origin on frame 0 (or use explicit known --scale)
+    bg_mask0 = build_chroma_bg_mask(frames_rgb[0], bg_rgb=bg_rgb, tol=bg_tol)
+    if scale is None or float(scale) <= 0:
+        eff_scale, ox0, oy0, scale_info = auto_detect_scale_and_origin(
+            frames_rgb[0], bg_mask=bg_mask0, ref_rgba=ref_start
+        )
+        scale_mode = "auto"
+    else:
+        eff_scale = float(scale)
+        ox0, oy0 = locate_known_grid_origin(
+            frames_rgb[0], bg_mask=bg_mask0, ref_rgba=ref_start, scale=eff_scale
+        )
+        scale_mode = "manual"
+        scale_info = {"method": "manual", "detected_scale": round(eff_scale, 4)}
+
+    origin0 = (ox0, oy0)
     origins: List[Tuple[float, float]] = []
-    sampled_raw_list: List[np.ndarray] = []
     quant_list: List[np.ndarray] = []
-    new_cols_list: List[List[Tuple[int, int, int]]] = []
+    cell_std_list: List[np.ndarray] = []
 
     prev_origin: Optional[Tuple[float, float]] = None
-    origin0: Optional[Tuple[float, float]] = None
-
     for i, fr in enumerate(frames_rgb):
-        bg_mask = build_chroma_bg_mask(fr, bg_rgb=bg_rgb, tol=bg_tol)
-        ox, oy = locate_known_grid_origin(
-            fr,
-            bg_mask=bg_mask,
-            ref_rgba=ref_start,
-            scale=scale,
-            prev_origin=prev_origin,
-            anchor_origin=origin0,
-        )
-        if origin0 is None:
-            origin0 = (ox, oy)
+        bg_mask = bg_mask0 if i == 0 else build_chroma_bg_mask(fr, bg_rgb=bg_rgb, tol=bg_tol)
+        if i == 0:
+            ox, oy = origin0
+        else:
+            ox, oy = locate_known_grid_origin(
+                fr,
+                bg_mask=bg_mask,
+                ref_rgba=ref_start,
+                scale=eff_scale,
+                prev_origin=prev_origin,
+                anchor_origin=origin0,
+            )
         prev_origin = (ox, oy)
         origins.append((ox, oy))
 
-        nat_rgba = sample_known_grid_frame(
+        nat_rgba, cstd = sample_known_grid_frame(
             fr,
             bg_mask=bg_mask,
             origin_xy=(ox, oy),
             native_wh=(nw, nh),
-            scale=scale,
+            scale=eff_scale,
             bg_rgb=bg_rgb,
+            return_cell_std=True,
         )
-        q_rgba, new_cols = quantize_to_ref_palette(
+        q_rgba, _ = quantize_to_ref_palette(
             nat_rgba,
             ref_pal,
             new_color_thresh=color_thresh,
             max_colors=max_colors,
         )
-        sampled_raw_list.append(nat_rgba)
         quant_list.append(q_rgba)
-        new_cols_list.append(new_cols)
+        cell_std_list.append(cstd)
 
-    # Step 3: Select 2-6 representative keyframes (default auto 3-5)
+    # Step 2: Select representative keyframes (supports 2-8 keys cleanly)
     chosen_idxs, key_meta = select_keyframes(
         quant_list,
         fps=fps,
@@ -1171,7 +1404,12 @@ def run_from_clip(
         max_ms=max_ms,
     )
 
-    # Decide which keyframe indices receive --face-parts overlay
+    peak_key_idx = (
+        int(np.argmax([m["pose_diff_from_start"] for m in key_meta]))
+        if len(key_meta) > 1
+        else 0
+    )
+
     fp_idx_set = set()
     if face_parts:
         if face_parts_frames == "all":
@@ -1179,26 +1417,47 @@ def run_from_clip(
         elif face_parts_frames == "non-start":
             fp_idx_set = set(range(1, len(chosen_idxs)))
         elif face_parts_frames == "peak":
-            best_j = int(np.argmax([m["pose_diff_from_start"] for m in key_meta]))
-            fp_idx_set = {best_j}
+            fp_idx_set = {peak_key_idx}
         else:
             for tok in face_parts_frames.split(","):
                 if tok.strip().isdigit():
                     fp_idx_set.add(int(tok.strip()))
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    ref_dir = out_dir / "ref"
+    final_dir = out_dir / "final"
+    uncertain_dir = out_dir / "uncertain"
+    ref_dir.mkdir(parents=True, exist_ok=True)
+    final_dir.mkdir(parents=True, exist_ok=True)
+    uncertain_dir.mkdir(parents=True, exist_ok=True)
+
     comp_rows: List[Dict] = []
     cleaned_keys: List[np.ndarray] = []
     durations_ms: List[int] = []
     key_reports: List[Dict] = []
     warnings_all: List[str] = []
 
-    for j, (fidx, meta) in enumerate(zip(chosen_idxs, key_meta)):
-        raw_q = quant_list[fidx]
-        ox, oy = origins[fidx]
-        drift = (ox - origin0[0], oy - origin0[1]) if origin0 is not None else (0.0, 0.0)
+    eff_shake_spec = None if no_peak_shake else dict(peak_shake or DEFAULT_PEAK_SHAKE)
 
-        # Step 4a: Steady-state lock against ref_start (or ref_end for last frame if closer)
+    for j, (fidx, meta) in enumerate(zip(chosen_idxs, key_meta)):
+        raw_q = quant_list[fidx].copy()
+        # Keep clean binary alpha on raw ref frame for reference viewing
+        raw_q[raw_q[..., 3] < 128] = 0
+        raw_q[raw_q[..., 3] >= 128, 3] = 255
+        ref_clean_a = keep_main_component_and_strip_orphans(raw_q[..., 3] > 0)
+        raw_q[~ref_clean_a] = (0, 0, 0, 0)
+
+        # Save video reference frame (`ref/key-XX.png`)
+        ref_png = ref_dir / f"key-{j:02d}.png"
+        Image.fromarray(raw_q).save(ref_png)
+
+        ox, oy = origins[fidx]
+        drift = (ox - origin0[0], oy - origin0[1])
+
+        # Detect blurry video blobs on raw frame before cleanup
+        blur_hints, blur_coords = detect_blurry_blob_hints(cell_std_list[fidx], raw_q[..., 3] > 0)
+
+        # Build style-locked final frame (`final/key-XX.png` & `key-XX.png`)
         work = raw_q.copy()
         lock_ref = ref_start
         if ref_end is not None and j == len(chosen_idxs) - 1:
@@ -1209,7 +1468,6 @@ def run_from_clip(
         else:
             work, steady_stats = apply_steady_lock(work, lock_ref, rgb_thresh=steady_thresh)
 
-        # Step 4b: Optional puppet face-parts overlay
         head_shift = (0, 0)
         if face_parts and j in fp_idx_set:
             eff_rig = rig_path or (Path(__file__).resolve().parents[3] / "art" / "puppet" / "rig.json")
@@ -1217,17 +1475,15 @@ def run_from_clip(
                 work, ref_start, face_parts, rig_path=eff_rig, puppet_src=puppet_src
             )
 
-        # Step 5: Unified post-processing
-        # 5a. Keep main component & strip orphans before outline audit
         clean_a = keep_main_component_and_strip_orphans(work[..., 3] > 0)
         work[~clean_a] = (0, 0, 0, 0)
 
-        # 5b. 1px outer outline audit & completion
+        # 1px outer outline audit & completion
         work, breaks_before, breaks_after = count_and_complete_outer_outline(
             work, outline_rgb=INK_RGB, complete=not no_outline_complete
         )
 
-        # 5c. Whites cleanup (eyewhite / socks / shoes / clothes bleed removal)
+        # Whites cleanup
         whites_changed = 0
         if not no_whites_clean:
             try:
@@ -1237,25 +1493,50 @@ def run_from_clip(
             except Exception:
                 whites_changed = 0
 
-        # 5d. Re-lock final colors strictly to palette & enforce binary alpha / 0 orphans
-        work, final_new_cols = quantize_to_ref_palette(
-            work, ref_pal, new_color_thresh=color_thresh, max_colors=max_colors
+        # Safe high-confidence compression speckle cleanup on final frame
+        speckles_cleaned = 0
+        if not no_speckle_clean:
+            work, speckles_cleaned = apply_high_conf_speckle_clean(work, ref_pal, min_conf=0.88)
+
+        # Press spurious Veo mud colors strictly back into idle-0 palette
+        work, final_new_cols = press_spurious_new_colors(
+            work, ref_pal, max_new_colors=max_new_colors, min_keep_px=10
         )
         work[work[..., 3] < 128] = 0
         work[work[..., 3] >= 128, 3] = 255
         clean_a2 = keep_main_component_and_strip_orphans(work[..., 3] > 0)
         work[~clean_a2] = (0, 0, 0, 0)
 
-        # Save keyframe PNG
+        final_png = final_dir / f"key-{j:02d}.png"
         key_png = out_dir / f"key-{j:02d}.png"
+        Image.fromarray(work).save(final_png)
         Image.fromarray(work).save(key_png)
 
-        # 5e. check.py + speckle + height-line audit
-        chk = sprite_check.check_sprite(key_png, max_colors=max_colors)
+        chk = sprite_check.check_sprite(final_png, max_colors=max_colors)
         sp_rep = detect_speckles(work, ref_palette=ref_pal)
         h_audit = evaluate_height_deviation(work, ref_start, max_diff=1)
         if h_audit["warning"]:
             warnings_all.append(f"key-{j:02d}: {h_audit['warning']}")
+        if blur_hints:
+            z_str = ", ".join(f"{h['zone']}({h['px_count']}px)" for h in blur_hints[:3])
+            warnings_all.append(f"key-{j:02d}: blurry video blob hint -> {z_str}")
+
+        # Write uncertain JSON (remaining speckles + blurry blob coords) for clean-review editor overlay
+        unc_items = [{"x": int(it["x"]), "y": int(it["y"])} for it in sp_rep["items"]]
+        seen_xy = {(it["x"], it["y"]) for it in unc_items}
+        for bx, by in blur_coords:
+            if (bx, by) not in seen_xy:
+                unc_items.append({"x": bx, "y": by})
+                seen_xy.add((bx, by))
+        (uncertain_dir / f"key-{j:02d}.json").write_text(
+            json.dumps(
+                {"sprite": f"key-{j:02d}.png", "uncertain": unc_items, "blurry_hints": blur_hints},
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
 
         style_score = {
             "check_pass": bool(chk["pass"]),
@@ -1265,6 +1546,7 @@ def run_from_clip(
             "non_binary_alpha_px": int(chk["non_binary_alpha_px"]),
             "orphan_px": int(chk["orphan_px"]),
             "speckles": int(sp_rep["count"]),
+            "speckles_cleaned_px": int(speckles_cleaned),
             "whites_cleaned_px": int(whites_changed),
             "outline_breaks_before": int(breaks_before),
             "outline_breaks_after": int(breaks_after),
@@ -1275,19 +1557,18 @@ def run_from_clip(
             "baseline_diff_px": int(h_audit["baseline_diff_px"]),
             "height_within_1px": bool(h_audit["within_1px"]),
             "height_warning": h_audit["warning"],
+            "blurry_hints": blur_hints,
         }
 
-        # Extract matching video crop around (ox, oy, ox + nw*scale, oy + nh*scale) for compare sheet
         fr = frames_rgb[fidx]
         fh_v, fw_v = fr.shape[:2]
         vx0 = max(0, int(round(ox)))
         vy0 = max(0, int(round(oy)))
-        vx1 = min(fw_v, int(round(ox + nw * scale)))
-        vy1 = min(fh_v, int(round(oy + nh * scale)))
-        if vx1 <= vx0 or vy1 <= vy0:
-            vid_crop = fr
-        else:
-            vid_crop = fr[vy0:vy1, vx0:vx1]
+        vx1 = min(fw_v, int(round(ox + nw * eff_scale)))
+        vy1 = min(fh_v, int(round(oy + nh * eff_scale)))
+        vid_crop = fr if (vx1 <= vx0 or vy1 <= vy0) else fr[vy0:vy1, vx0:vx1]
+
+        frame_shake = eff_shake_spec if (eff_shake_spec is not None and j == peak_key_idx and len(chosen_idxs) > 1) else None
 
         comp_rows.append(
             {
@@ -1297,6 +1578,7 @@ def run_from_clip(
                 "raw_rgba": raw_q,
                 "cleaned_rgba": work,
                 "style": style_score,
+                "shake": frame_shake,
             }
         )
         cleaned_keys.append(work)
@@ -1304,12 +1586,41 @@ def run_from_clip(
 
         entry = dict(meta)
         entry["file"] = key_png.name
+        entry["ref_file"] = f"ref/{ref_png.name}"
+        entry["final_file"] = f"final/{final_png.name}"
+        entry["is_peak"] = bool(j == peak_key_idx)
+        entry["shake"] = frame_shake
         entry["drift_px"] = [round(drift[0], 2), round(drift[1], 2)]
         entry["origin_px"] = [round(ox, 2), round(oy, 2)]
         entry["style"] = style_score
         key_reports.append(entry)
 
-    # Step 6: Render 8x comparison sheet, animated preview GIF, and write timing.json
+    # Register standalone clean-review dataset (`left = video ref`, `right = editable final`)
+    review_manifest_path: Optional[str] = None
+    if not no_review_set:
+        eff_review_dir = review_dir or (out_dir / "review")
+        rs_res = build_review_set(
+            orig_paths=[ref_dir],
+            clean_paths=[final_dir],
+            out_dir=eff_review_dir,
+            uncertain_paths=[uncertain_dir],
+            force=True,
+            who_override=who,
+            default_ms=int(durations_ms[0]) if durations_ms else 250,
+        )
+        # Patch per-frame durations & peak shake notes into review/manifest.json cleanly
+        rm_path = Path(rs_res["manifest"])
+        rm_data = json.loads(rm_path.read_text(encoding="utf-8"))
+        by_n = {k["key_idx"]: k for k in key_reports}
+        for fr_entry in rm_data.get("frames", []):
+            kr = by_n.get(int(fr_entry.get("n", -1)))
+            if kr is not None:
+                fr_entry["ms"] = int(kr["ms"])
+                if kr.get("shake"):
+                    fr_entry["shake"] = kr["shake"]
+        rm_path.write_text(json.dumps(rm_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        review_manifest_path = str(rm_path)
+
     compare_path = out_dir / f"compare-{compare_scale}x.png"
     gif_path = out_dir / f"preview-{compare_scale}x.gif"
     timing_path = out_dir / "timing.json"
@@ -1318,7 +1629,7 @@ def run_from_clip(
         comp_rows,
         compare_path,
         scale=compare_scale,
-        title=f"from-clip: {video_path.name} ({len(frames_rgb)}f @ {fps:.1f}fps -> {len(key_reports)} keys, scale={scale:g}x, bg={bg})",
+        title=f"from-clip: {video_path.name} ({len(frames_rgb)}f @ {fps:.1f}fps -> {len(key_reports)} keys, scale={eff_scale:.2f}x [{scale_mode}], bg={bg})",
     )
     render_clip_preview_gif(cleaned_keys, durations_ms, gif_path, scale=compare_scale)
 
@@ -1326,7 +1637,9 @@ def run_from_clip(
         "source": str(video_path),
         "ref_start": str(ref_start_path),
         "ref_end": str(ref_end_path) if ref_end_path else None,
-        "scale": float(scale),
+        "scale": round(float(eff_scale), 4),
+        "scale_mode": scale_mode,
+        "scale_detect_info": scale_info,
         "bg": bg,
         "fps": round(float(fps), 3),
         "total_video_frames": len(frames_rgb),
@@ -1334,11 +1647,14 @@ def run_from_clip(
         "baseline": bl,
         "face_parts": face_parts or {},
         "total_duration_ms": int(sum(durations_ms)),
+        "peak_key_idx": peak_key_idx,
+        "shake_proposal": eff_shake_spec,
         "keys": key_reports,
         "style_summary": {
             "all_check_pass": all(k["style"]["check_pass"] for k in key_reports),
             "max_new_colors": max((k["style"]["new_colors_count"] for k in key_reports), default=0),
             "total_speckles": sum(k["style"]["speckles"] for k in key_reports),
+            "total_speckles_cleaned": sum(k["style"]["speckles_cleaned_px"] for k in key_reports),
             "total_outline_breaks_before": sum(k["style"]["outline_breaks_before"] for k in key_reports),
             "total_outline_breaks_after": sum(k["style"]["outline_breaks_after"] for k in key_reports),
             "max_height_diff_px": max((k["style"]["height_diff_px"] for k in key_reports), default=0),
@@ -1352,7 +1668,10 @@ def run_from_clip(
             "timing_json": str(timing_path),
             "compare_png": str(compare_path),
             "preview_gif": str(gif_path),
+            "ref_frames": [str(ref_dir / k["file"]) for k in key_reports],
+            "final_frames": [str(final_dir / k["file"]) for k in key_reports],
             "keyframes": [str(out_dir / k["file"]) for k in key_reports],
+            "review_manifest": review_manifest_path,
         },
     }
     timing_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

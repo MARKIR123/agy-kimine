@@ -93,13 +93,16 @@ def add_editor_args(p: argparse.ArgumentParser) -> None:
 
 def cmd_prep_ref(args: argparse.Namespace) -> int:
     src = Image.open(args.sprite).convert("RGBA")
-    out_im = prep_reference_image(src, scale=args.scale, bg=args.bg, pad_native=args.pad)
+    out_im = prep_reference_image(
+        src, scale=args.scale, bg=args.bg, pad_native=args.pad, frame_size=args.frame
+    )
     out_path = args.out or args.sprite.with_name(f"{args.sprite.stem}_{args.scale}x_{args.bg}.png")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_im.save(out_path)
 
     chk = sprite_check.check_sprite(out_path, max_colors=48)
-    extra = [f"prep-ref: input={src.width}x{src.height} -> {out_im.width}x{out_im.height} ({args.scale}x, bg={args.bg}, pad={args.pad})"]
+    frame_note = f", frame={args.frame[0]}x{args.frame[1]}" if args.frame else f", pad={args.pad}"
+    extra = [f"prep-ref: input={src.width}x{src.height} -> {out_im.width}x{out_im.height} ({args.scale}x, bg={args.bg}{frame_note})"]
     if args.editor:
         reg = register_editor_frame(
             out_path, src, args.editor_root, who=args.who, anim=args.anim, frame_n=args.frame_n, baseline=chk["baseline"], ms=args.ms
@@ -524,12 +527,15 @@ def cmd_review_set(args: argparse.Namespace) -> int:
 def cmd_from_clip(args: argparse.Namespace) -> int:
     face_parts = parse_face_parts_spec(args.face_parts)
     out_dir = args.out_dir or (args.video.parent / f"{args.video.stem}_clip_out")
+    eff_scale = None
+    if args.scale is not None and str(args.scale).strip().lower() != "auto":
+        eff_scale = float(args.scale)
     res = run_from_clip(
         video_path=args.video,
         ref_start_path=args.ref_start,
         out_dir=out_dir,
         ref_end_path=args.ref_end,
-        scale=args.scale,
+        scale=eff_scale,
         bg=args.bg,
         bg_tol=args.bg_tol,
         keys=args.keys,
@@ -539,6 +545,7 @@ def cmd_from_clip(args: argparse.Namespace) -> int:
         baseline=args.baseline,
         color_thresh=args.color_thresh,
         max_colors=args.max_colors,
+        max_new_colors=args.max_new_colors,
         steady_thresh=args.steady_thresh,
         no_steady_lock=args.no_steady_lock,
         face_parts=face_parts,
@@ -547,6 +554,11 @@ def cmd_from_clip(args: argparse.Namespace) -> int:
         puppet_src=args.puppet_src,
         no_outline_complete=args.no_outline_complete,
         no_whites_clean=args.no_whites_clean,
+        no_speckle_clean=args.no_speckle_clean,
+        no_review_set=args.no_review_set,
+        review_dir=args.review_dir,
+        who=args.who,
+        no_peak_shake=args.no_peak_shake,
         min_ms=args.min_ms,
         max_ms=args.max_ms,
         compare_scale=args.compare_scale,
@@ -554,7 +566,8 @@ def cmd_from_clip(args: argparse.Namespace) -> int:
     ss = res["style_summary"]
     st = "PASS" if ss["all_check_pass"] else "FAIL"
     print(
-        f"[FROM-CLIP {st}] {args.video.name} ({res['total_video_frames']}f @ {res['fps']}fps) -> "
+        f"[FROM-CLIP {st}] {args.video.name} ({res['total_video_frames']}f @ {res['fps']}fps, "
+        f"scale={res['scale']:.2f}x [{res['scale_mode']}]) -> "
         f"{len(res['keys'])} keys ({res['total_duration_ms']}ms total) in {out_dir}"
     )
     print(
@@ -565,8 +578,9 @@ def cmd_from_clip(args: argparse.Namespace) -> int:
     )
     for k in res["keys"]:
         ks = k["style"]
+        shake_s = " [PEAK+SHAKE]" if k.get("shake") else ""
         print(
-            f"  {k['file']}: src=f{k['frame_idx']:04d}({k['t_ms']}ms)  ms={k['ms']}(raw {k['raw_ms']})  "
+            f"  {k['file']}: src=f{k['frame_idx']:04d}({k['t_ms']}ms)  ms={k['ms']}(raw {k['raw_ms']}){shake_s}  "
             f"drift=({k['drift_px'][0]:+.1f},{k['drift_px'][1]:+.1f})  steady={ks['steady_locked_pct']:.0f}%  "
             f"colors={ks['color_count']}(+{ks['new_colors_count']})  speckles={ks['speckles']}  "
             f"breaks={ks['outline_breaks_before']}->{ks['outline_breaks_after']}  h_dev={ks['height_diff_px']}px  "
@@ -574,9 +588,11 @@ def cmd_from_clip(args: argparse.Namespace) -> int:
         )
     for w in ss["warnings"]:
         print(f"  [WARN] {w}")
-    print(f"  timing_json: {res['outputs']['timing_json']}")
-    print(f"  compare_png: {res['outputs']['compare_png']}")
-    print(f"  preview_gif: {res['outputs']['preview_gif']}")
+    print(f"  timing_json:     {res['outputs']['timing_json']}")
+    print(f"  compare_png:     {res['outputs']['compare_png']}")
+    print(f"  preview_gif:     {res['outputs']['preview_gif']}")
+    if res["outputs"].get("review_manifest"):
+        print(f"  review_manifest: {res['outputs']['review_manifest']}")
     return 0 if ss["all_check_pass"] else 1
 
 
@@ -593,6 +609,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prep.add_argument("--scale", type=int, default=8, help="Integer nearest-neighbor scale (default: 8)")
     p_prep.add_argument("--bg", default="white", help="Background color: white|black|transparent|#RRGGBB (default: white)")
     p_prep.add_argument("--pad", type=int, default=6, help="Native-pixel padding around sprite (default: 6)")
+    p_prep.add_argument("--frame", type=parse_canvas, default=None, help="Optional fixed output frame WxH (e.g. 1080x1920 for 9:16 Veo)")
     p_prep.add_argument("--out", type=Path, default=None, help="Output PNG path")
     add_editor_args(p_prep)
     p_prep.set_defaults(func=cmd_prep_ref)
@@ -816,34 +833,35 @@ def build_parser() -> argparse.ArgumentParser:
     p_rs.add_argument("--who", default=None, help="Optional group label override for all frames")
     p_rs.add_argument("--ms", type=int, default=650, help="Default frame duration ms in manifest (default: 650)")
     p_rs.set_defaults(func=cmd_review_set)
-    # 10. from-clip
+    # 11. from-clip
     p_clip = sub.add_parser(
         "from-clip",
-        help="Convert fixed-camera AI video clip (known grid + flat bg) into clean pixel-art keyframes.",
+        help="Convert fixed-camera AI video clip into separate ref & style-locked final keyframes + clean-review set.",
         description=(
             "Decoupled AI Video -> Pixel-Art Clip Pipeline:\n"
-            "  1. Known-grid sampling (--scale 8) with global micro-drift tracking & subpixel phase snap\n"
+            "  1. Auto-detect pixel scale & grid phase from frame 0 + --ref-start (or use explicit --scale N)\n"
             "  2. Chroma key (--bg 00ff00) + 1px anti-spill suppression + inner-core mode/median + palette lock\n"
-            "  3. Pose-change keyframe selection (2-6 keys, default auto 3-5, 200-400ms desktop-pet cadence)\n"
-            "  4. Steady-state locking against --ref-start + optional puppet --face-parts overlay\n"
-            "  5. Unified post-processing: 1px outline completion, whites cleanup, speckle/check.py, height-line audit\n"
-            "  6. Outputs: key-XX.png, timing.json, compare-8x.png, preview-8x.gif, and style score summary."
+            "  3. Pose-change keyframe selection (2-8 keys, default auto 3-5, 200-400ms cadence, peak shake proposal)\n"
+            "  4. Separate video reference (`ref/`) and style-locked editable final (`final/` & `key-XX.png`)\n"
+            "  5. Steady-state locking + optional --face-parts + 1px outline + whites + speckle + blurry hints\n"
+            "  6. Auto-register clean-review manifest (`review/manifest.json`: left=video ref, right=editable final)."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p_clip.add_argument("video", type=Path, help="Input video file (.mp4/.mov/.webm) or directory of PNG frames")
     p_clip.add_argument("--ref-start", type=Path, required=True, help="Native start-pose reference sprite PNG (e.g. idle-0.png)")
     p_clip.add_argument("--ref-end", type=Path, default=None, help="Optional native end-pose reference sprite PNG")
-    p_clip.add_argument("--scale", type=float, default=8.0, help="Known pixel-art grid scale in video (default: 8)")
+    p_clip.add_argument("--scale", type=str, default=None, help="Pixel grid scale (e.g. 8, 12, or omit/'auto' to auto-detect)")
     p_clip.add_argument("--bg", type=str, default="00ff00", help="Flat chromakey background color (e.g. 00ff00, #00ff00, white, auto)")
     p_clip.add_argument("--bg-tol", type=float, default=68.0, help="Chroma key Euclidean RGB tolerance (default: 68)")
-    p_clip.add_argument("--keys", type=int, default=None, help="Target keyframe count (default: auto 3-5)")
+    p_clip.add_argument("--keys", type=int, default=None, help="Target keyframe count (supports 2-8+; default: auto 3-5)")
     p_clip.add_argument("--fps", type=float, default=None, help="Optional decode/override FPS (default: probe video)")
     p_clip.add_argument("--roi", type=parse_box, default=None, help="Optional crop ROI x0,y0,x1,y1 in video coordinates")
     p_clip.add_argument("--canvas", type=parse_canvas, default=None, help="Optional native output canvas WxH (default: max of refs)")
     p_clip.add_argument("--baseline", type=int, default=None, help="Foot baseline row (default: canvas_h - 1)")
     p_clip.add_argument("--color-thresh", type=float, default=42.0, help="Euclidean RGB threshold for new colors (default: 42)")
     p_clip.add_argument("--max-colors", type=int, default=48, help="Max total palette colors (default: 48)")
+    p_clip.add_argument("--max-new-colors", type=int, default=2, help="Max non-idle new colors allowed on final frames (default: 2)")
     p_clip.add_argument("--steady-thresh", type=float, default=26.0, help="RGB diff threshold for steady-state region locking (default: 26)")
     p_clip.add_argument("--no-steady-lock", action="store_true", help="Disable steady-state locking against reference")
     p_clip.add_argument("--face-parts", type=str, default=None, help="Optional puppet face override, e.g. eyes=closed,mouth=open")
@@ -852,6 +870,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_clip.add_argument("--puppet-src", type=Path, default=None, help="Puppet parts directory (default: auto-detect)")
     p_clip.add_argument("--no-outline-complete", action="store_true", help="Disable 1px outer outline gap completion")
     p_clip.add_argument("--no-whites-clean", action="store_true", help="Disable whites cleanup pass")
+    p_clip.add_argument("--no-speckle-clean", action="store_true", help="Disable high-confidence speckle cleanup on final frames")
+    p_clip.add_argument("--no-review-set", action="store_true", help="Skip generating clean-review editor manifest")
+    p_clip.add_argument("--review-dir", type=Path, default=None, help="Output directory for clean-review manifest (default: <out-dir>/review)")
+    p_clip.add_argument("--who", default="big", help="Group label in clean-review manifest (default: big)")
+    p_clip.add_argument("--no-peak-shake", action="store_true", help="Omit playback shake proposal on peak keyframe in timing.json")
     p_clip.add_argument("--min-ms", type=int, default=200, help="Min suggested keyframe duration ms (default: 200)")
     p_clip.add_argument("--max-ms", type=int, default=400, help="Max suggested keyframe duration ms (default: 400)")
     p_clip.add_argument("--compare-scale", type=int, default=8, help="Scale for compare PNG & preview GIF (default: 8)")

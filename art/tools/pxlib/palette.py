@@ -103,15 +103,37 @@ def prep_reference_image(
     scale: int = 8,
     bg: str = "white",
     pad_native: int = 6,
+    frame_size: Optional[Tuple[int, int]] = None,
 ) -> Image.Image:
     """
     Prepare a crisp nearest-neighbor upscaled reference image on a flat background
-    for Gemini image-to-image editing. Only positive integer `scale` is allowed.
+    for Gemini image-to-image or Veo video generation. Only positive integer `scale` is allowed.
+    When `frame_size=(W, H)` is provided (e.g. `(1080, 1920)` for 9:16 Veo), centers the
+    exact integer-scaled sprite onto a flat `W x H` canvas so the video generator does not
+    crop or rescale it.
     """
     if not isinstance(scale, int) or scale < 1:
         raise ValueError(f"Reference prep scale must be a positive integer; got {scale!r}")
     bg_rgba = parse_bg_color(bg)
     src = sprite_rgba.convert("RGBA")
+    if frame_size is not None:
+        fw, fh = int(frame_size[0]), int(frame_size[1])
+        sw, sh = src.width * scale, src.height * scale
+        if sw > fw or sh > fh:
+            raise ValueError(
+                f"Scaled sprite ({sw}x{sh} at {scale}x) exceeds target --frame {fw}x{fh}; use a smaller integer --scale"
+            )
+        up = src.resize((sw, sh), Image.NEAREST)
+        ox = (fw - sw) // 2
+        oy = (fh - sh) // 2
+        if bg_rgba[3] == 0:
+            out = Image.new("RGBA", (fw, fh), (0, 0, 0, 0))
+            out.alpha_composite(up, (ox, oy))
+            return out
+        flat = Image.new("RGBA", (fw, fh), bg_rgba)
+        flat.alpha_composite(up, (ox, oy))
+        return flat.convert("RGB")
+
     nw = src.width + pad_native * 2
     nh = src.height + pad_native * 2
     padded = Image.new("RGBA", (nw, nh), (0, 0, 0, 0))

@@ -109,6 +109,10 @@ class TestPxPipeline(unittest.TestCase):
         self.assertEqual(ref.mode, "RGB")
         # Corner must be pure white
         self.assertEqual(ref.getpixel((0, 0)), PURE_WHITE)
+        # Fixed 9:16-like frame placement centers integer-scaled sprite cleanly
+        framed = prep_reference_image(sp, scale=10, bg="00ff00", frame_size=(360, 640))
+        self.assertEqual(framed.size, (360, 640))
+        self.assertEqual(framed.getpixel((0, 0)), (0, 255, 0))
         with self.assertRaises(ValueError):
             prep_reference_image(sp, scale=0)
 
@@ -835,6 +839,116 @@ class TestPxPipeline(unittest.TestCase):
             locked, st = apply_steady_lock(noisy, base, rgb_thresh=26.0)
             self.assertTrue(np.array_equal(locked[19:23, 9:15], base[19:23, 9:15]))
             self.assertGreater(st["locked_pct"], 80.0)
+
+    def test_from_clip_autoscale_12_31x_review_set_6_keys_and_peak_shake(self):
+        """
+        Verify v2 `from-clip` improvements on a synthetic 12.31x fractional-scale green-screen MP4:
+          - Auto-detects ~12.31x scale without passing --scale
+          - Supports 6-8 keyframes (--keys 6)
+          - Separates ref/ (video ref) and final/ (style-locked editable) & registers clean-review manifest
+          - Emits playback `shake` proposal on the peak keyframe in timing.json
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            base = make_synthetic_sprite(24, 32)
+            base[26, 7] = INK
+            ref_start_p = td / "idle-0.png"
+            Image.fromarray(base).save(ref_start_p)
+
+            # Build 6 distinct progressive stages (idle -> step1..4 -> peak -> step3 -> idle)
+            stages = []
+            for st_i in range(6):
+                arr = base.copy()
+                arm_h = st_i * 2
+                if arm_h > 0:
+                    y0 = max(1, 14 - arm_h)
+                    arr[y0:16, 3:6] = INK
+                    arr[y0 + 1 : 15, 4:5] = WHITE_CLOTH
+                    if st_i >= 4:
+                        # Closed eyes near peak
+                        arr[11:14, 7:10] = SKIN
+                        arr[11:14, 14:17] = SKIN
+                        arr[12, 7:10] = INK
+                        arr[12, 14:17] = INK
+                stages.append(arr)
+
+            # Render at fractional 12.31x (mimicking Veo 1080x1920 rescaling!) onto 9:16-like green screen
+            true_scale = 12.31
+            vw, vh = 396, 560
+            green = np.array([0, 255, 0], dtype=np.uint8)
+            sw_scaled = int(round(24 * true_scale))
+            sh_scaled = int(round(32 * true_scale))
+            ox0 = (vw - sw_scaled) // 2
+            oy0 = (vh - sh_scaled) // 2
+
+            seq = (
+                [stages[0]] * 3
+                + [stages[1]] * 3
+                + [stages[2]] * 3
+                + [stages[3]] * 3
+                + [stages[4]] * 3
+                + [stages[5]] * 4
+                + [stages[2]] * 3
+                + [stages[0]] * 2
+            )
+            frames = []
+            for sp_arr in seq:
+                canvas = np.broadcast_to(green, (vh, vw, 3)).copy()
+                up_rgb = np.array(
+                    Image.fromarray(sp_arr[..., :3]).resize((sw_scaled, sh_scaled), Image.NEAREST),
+                    dtype=np.uint8,
+                )
+                up_a = np.array(
+                    Image.fromarray(sp_arr[..., 3]).resize((sw_scaled, sh_scaled), Image.NEAREST),
+                    dtype=np.uint8,
+                ) > 127
+                sub = canvas[oy0 : oy0 + sh_scaled, ox0 : ox0 + sw_scaled]
+                sub[up_a] = up_rgb[up_a]
+                frames.append(canvas)
+
+            mp4_p = td / "veo_12_31x.mp4"
+            encode_frames_to_mp4(frames, mp4_p, fps=24.0, crf=18)
+
+            out_dir = td / "clip_auto_out"
+            rc = px.main([
+                "from-clip",
+                str(mp4_p),
+                "--ref-start", str(ref_start_p),
+                # Intentionally omit --scale to test auto-detection!
+                "--bg", "00ff00",
+                "--keys", "6",
+                "--out-dir", str(out_dir),
+                "--compare-scale", "2",
+            ])
+            self.assertEqual(rc, 0)
+
+            info = json.loads((out_dir / "timing.json").read_text(encoding="utf-8"))
+            self.assertEqual(info["scale_mode"], "auto")
+            self.assertAlmostEqual(info["scale"], true_scale, delta=0.25)
+            self.assertEqual(len(info["keys"]), 6)
+            self.assertTrue(info["style_summary"]["all_check_pass"])
+
+            # Verify peak shake proposal is present on exactly the peak frame
+            peak_keys = [k for k in info["keys"] if k.get("shake") is not None]
+            self.assertEqual(len(peak_keys), 1)
+            self.assertEqual(peak_keys[0]["shake"]["amp"], 1)
+            self.assertIn(peak_keys[0]["shake"]["axis"], ("x", "y", "xy"))
+            self.assertGreater(peak_keys[0]["shake"]["periodMs"], 0)
+
+            # Verify separate ref/ and final/ outputs AND clean-review editor manifest
+            for j in range(6):
+                self.assertTrue((out_dir / "ref" / f"key-{j:02d}.png").exists())
+                self.assertTrue((out_dir / "final" / f"key-{j:02d}.png").exists())
+            rev_manifest_p = Path(info["outputs"]["review_manifest"])
+            self.assertTrue(rev_manifest_p.exists())
+            rm = json.loads(rev_manifest_p.read_text(encoding="utf-8"))
+            self.assertEqual(rm["mode"], "clean-review")
+            self.assertEqual(len(rm["frames"]), 6)
+            for fe in rm["frames"]:
+                self.assertTrue((rev_manifest_p.parent / fe["sprite"]).exists())
+                self.assertTrue((rev_manifest_p.parent / fe["orig"]).exists())
+                self.assertTrue((rev_manifest_p.parent / fe["changed"]).exists())
+                self.assertTrue((rev_manifest_p.parent / fe["uncertain"]).exists())
 
 
 if __name__ == "__main__":
