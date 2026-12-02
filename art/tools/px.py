@@ -32,6 +32,7 @@ import check as sprite_check  # noqa: E402
 import cut_parts  # noqa: E402
 import puppet_preview  # noqa: E402
 from pxlib import (  # noqa: E402
+    build_turnaround_sheets,
     clean_orphans_and_align,
     detect_grid_params,
     downsample_on_grid,
@@ -330,6 +331,31 @@ def cmd_preview(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_model_sheet(args: argparse.Namespace) -> int:
+    try:
+        res = build_turnaround_sheets(
+            front_path=args.front,
+            back_path=args.back,
+            out_dir=args.out_dir,
+            side_path=args.side,
+            gap_native=args.gap,
+            scale=args.scale,
+            max_align_diff=args.max_align_diff,
+            strict_align=not args.allow_misalign,
+        )
+    except ValueError as exc:
+        print(f"[FAIL] {exc}", file=sys.stderr)
+        return 1
+
+    print(f"[PASS] Model sheet built in {args.out_dir} (views={' | '.join(res['views'])}, palette={res['palette_count']} colors)")
+    for row in res["align_rows"]:
+        st = "OK" if row["ok"] else "FAIL"
+        print(f"  [{st}] {row['view']}.{row['landmark']}: y={row['view_y']} vs front y={row['ref_y']} (diff={row['diff']}px)")
+    for k, v in res["outputs"].items():
+        print(f"  {k}: {v}")
+    return 0 if res["align_ok"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="px.py",
@@ -414,6 +440,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_prev.add_argument("--scale", type=int, default=4)
     p_prev.add_argument("--step-ms", type=int, default=50)
     p_prev.set_defaults(func=cmd_preview)
+
+    # 6. model-sheet
+    p_ms = sub.add_parser("model-sheet", help="Build turnaround-native.png, turnaround-8x.png, and turnaround-gen.png.")
+    p_ms.add_argument("--front", type=Path, required=True, help="Front view native PNG (e.g. idle-0.png)")
+    p_ms.add_argument("--side", type=Path, default=None, help="Optional right-facing side view native PNG")
+    p_ms.add_argument("--back", type=Path, required=True, help="Back view native PNG (e.g. back.png)")
+    p_ms.add_argument("--out-dir", type=Path, default=REPO_ROOT / "art" / "source" / "model-sheet")
+    p_ms.add_argument("--gap", type=int, default=8, help="Native pixel gap between views (default: 8)")
+    p_ms.add_argument("--scale", type=int, default=8, help="Scale for 8x sheets (default: 8)")
+    p_ms.add_argument("--max-align-diff", type=int, default=1, help="Max allowed height-line diff in px (default: 1)")
+    p_ms.add_argument("--allow-misalign", action="store_true", help="Warn instead of failing if height-line diff > max")
+    p_ms.set_defaults(func=cmd_model_sheet)
 
     return parser
 

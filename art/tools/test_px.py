@@ -24,6 +24,8 @@ if str(TOOLS_DIR) not in sys.path:
 import check as sprite_check  # noqa: E402
 import px  # noqa: E402
 from pxlib import (  # noqa: E402
+    build_turnaround_sheets,
+    check_height_alignment,
     detect_grid_params,
     downsample_on_grid,
     load_palette,
@@ -250,6 +252,64 @@ class TestPxPipeline(unittest.TestCase):
             with Image.open(out_vid) as vid_out_im:
                 # Non-integer 40px target was NOT forced: native height <= 32 preserved
                 self.assertLessEqual(vid_out_im.height, 32)
+
+    def test_model_sheet_generation_and_height_alignment_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            front_arr = make_synthetic_sprite(24, 32)
+            # Aligned back view: top shifted by +1px (within <= 1px tolerance), bottom identical
+            back_ok = front_arr.copy()
+            back_ok[4, :] = 0
+            # Misaligned side view: top shifted down by +3px (> 1px tolerance -> MUST fail!)
+            side_bad = np.zeros_like(front_arr)
+            side_bad[7:29, :] = front_arr[4:26, :]
+
+            f_p = td / "front.png"
+            b_p = td / "back.png"
+            s_bad_p = td / "side_bad.png"
+            out_dir = td / "sheet"
+            Image.fromarray(front_arr).save(f_p)
+            Image.fromarray(back_ok).save(b_p)
+            Image.fromarray(side_bad).save(s_bad_p)
+
+            # 1. Direct alignment check fails when height line deviates > 1px
+            ok_bad, rows_bad = check_height_alignment(
+                {"front": Image.fromarray(front_arr), "side": Image.fromarray(side_bad)},
+                ref_view="front",
+                max_diff=1,
+            )
+            self.assertFalse(ok_bad)
+            self.assertTrue(any((not r["ok"]) and r["landmark"] == "ahoge_top" for r in rows_bad))
+
+            # 2. CLI `px.py model-sheet` returns non-zero when misaligned view is passed
+            rc_fail = px.main([
+                "model-sheet",
+                "--front", str(f_p),
+                "--side", str(s_bad_p),
+                "--back", str(b_p),
+                "--out-dir", str(out_dir),
+            ])
+            self.assertNotEqual(rc_fail, 0)
+
+            # 3. CLI `px.py model-sheet` succeeds when views align within <= 1px and outputs all 3 sheets
+            rc_ok = px.main([
+                "model-sheet",
+                "--front", str(f_p),
+                "--side", str(b_p),
+                "--back", str(b_p),
+                "--out-dir", str(out_dir),
+                "--scale", "4",
+                "--gap", "4",
+            ])
+            self.assertEqual(rc_ok, 0)
+            for fname in ("turnaround-native.png", "turnaround-8x.png", "turnaround-gen.png"):
+                self.assertTrue((out_dir / fname).exists(), f"Missing {fname}")
+            with Image.open(out_dir / "turnaround-native.png") as nat:
+                # 3 views * 24 + 2 gaps * 4 = 80
+                self.assertEqual(nat.size, (80, 32))
+                self.assertEqual(nat.getpixel((0, 0))[3], 0)
+            with Image.open(out_dir / "turnaround-gen.png") as gen:
+                self.assertEqual(gen.getpixel((0, 0)), PURE_WHITE)
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@
 python art/tools/px.py prep-ref G:/hz/codes/agy-mascot/art/source/big/idle-0.png \
   --scale 8 --bg white --out art/source/puppet/_ref_idle0_8x.png
 
-# 2. 用 Gemini 图像编辑只修改眼部/嘴部（提示词见第四节），保存到 gen_expr.png
+# 2. 用 Gemini 图像编辑只修改眼部/嘴部（提示词见第四节，同时附上 turnaround-gen.png 作为三视图规范参考），保存到 gen_expr.png
 
 # 3. 像素化还原回 87x130 原生网格并锁定 idle-0 调色板
 python art/tools/px.py from-gen art/source/puppet/_gen_expr.png \
@@ -95,7 +95,7 @@ python art/tools/pack.py
 python art/tools/px.py prep-ref G:/hz/codes/agy-mascot/art/source/big/idle-0.png \
   --scale 8 --bg white --out art/source/a4/_ref_idle0_8x.png
 
-# 2. 用 Gemini 图像编辑生成新姿势（同一角色、纯白底、8x 像素画风格）
+# 2. 用 Gemini 图像编辑生成新姿势（同一角色、纯白底、8x 像素画风格；同时附上 turnaround-gen.png 锁定正/侧/背比例、蝴蝶结与尾巴结构）
 
 # 3. 像素化、锁色板、对齐基线并登记到编辑器
 python art/tools/px.py from-gen art/source/a4/new_pose/gen-1.png \

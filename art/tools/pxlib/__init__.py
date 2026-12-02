@@ -13,6 +13,12 @@ from .grid_sample import (
     downsample_on_grid,
     sample_uniform_grid,
 )
+from .model_sheet import (
+    DEFAULT_HEIGHT_LINES,
+    build_turnaround_sheets,
+    check_height_alignment,
+    measure_view_extents,
+)
 from .palette import (
     load_palette,
     outline_aware_pixel_rescale,
@@ -23,7 +29,10 @@ from .palette import (
 from .summary import format_check_summary
 
 __all__ = [
+    "DEFAULT_HEIGHT_LINES",
     "build_edge_locked_lines",
+    "build_turnaround_sheets",
+    "check_height_alignment",
     "clean_native_sulk_mask",
     "clean_orphans_and_align",
     "detect_grid_params",
@@ -31,6 +40,7 @@ __all__ = [
     "format_check_summary",
     "is_shelf_or_floor_bg",
     "load_palette",
+    "measure_view_extents",
     "outline_aware_pixel_rescale",
     "prep_reference_image",
     "quantize_to_ref_palette",
