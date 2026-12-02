@@ -7,6 +7,14 @@ from .bg_clean import (
     remove_white_background,
 )
 from .editor_handoff import register_editor_frame
+from .eyewhite import (
+    DEFAULT_EYE_WHITE_HEX,
+    DEFAULT_EYE_WHITE_RGB,
+    clean_eye_whites,
+    locate_eye_pair,
+    render_eyewhite_review,
+    resolve_eye_white_rgb,
+)
 from .grid_sample import (
     build_edge_locked_lines,
     detect_grid_params,
@@ -34,10 +42,13 @@ from .speckle import (
 from .summary import format_check_summary
 
 __all__ = [
+    "DEFAULT_EYE_WHITE_HEX",
+    "DEFAULT_EYE_WHITE_RGB",
     "DEFAULT_HEIGHT_LINES",
     "build_edge_locked_lines",
     "build_turnaround_sheets",
     "check_height_alignment",
+    "clean_eye_whites",
     "clean_native_sulk_mask",
     "clean_orphans_and_align",
     "detect_grid_params",
@@ -46,13 +57,16 @@ __all__ = [
     "format_check_summary",
     "is_shelf_or_floor_bg",
     "load_palette",
+    "locate_eye_pair",
     "measure_view_extents",
     "outline_aware_pixel_rescale",
     "prep_reference_image",
     "quantize_to_ref_palette",
     "register_editor_frame",
     "remove_white_background",
+    "render_eyewhite_review",
     "render_speckle_review",
+    "resolve_eye_white_rgb",
     "sample_uniform_grid",
     "save_speckle_json",
     "scale_sprite_checked",

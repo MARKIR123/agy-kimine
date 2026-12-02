@@ -26,6 +26,7 @@ import px  # noqa: E402
 from pxlib import (  # noqa: E402
     build_turnaround_sheets,
     check_height_alignment,
+    clean_eye_whites,
     detect_grid_params,
     detect_speckles,
     downsample_on_grid,
@@ -369,6 +370,96 @@ class TestPxPipeline(unittest.TestCase):
             data = json.loads(out_json.read_text(encoding="utf-8"))
             self.assertGreaterEqual(data["count"], 1)
             self.assertTrue(any(it["x"] == 10 and it["y"] == 14 for it in data["items"]))
+
+    def test_eyewhite_cleanup_and_speckle_integration(self):
+        # Synthetic open-eyed sprite (36x24) with heterochromia eyes enclosed by dark lashes,
+        # neat 1px upper-lash lavender shadow band, eye specular highlights, and skin bleed in eye whites.
+        arr = np.zeros((24, 36, 4), dtype=np.uint8)
+        arr[2:22, 2:34] = SKIN
+        arr[2, 2:34] = INK
+        arr[21, 2:34] = INK
+        arr[2:22, 2] = INK
+        arr[2:22, 33] = INK
+
+        LASH_SHADOW = (232, 224, 246, 255)  # #e8e0f6
+        GOLD = (255, 218, 96, 255)  # #ffda60
+        # Left eye (x=6..14, y=7..14): dark rim, sclera white, rose iris (x=10..12, y=9..12), highlight (10,9)
+        arr[7, 6:15] = INK
+        arr[8:15, 6] = INK
+        arr[8:15, 14] = INK
+        arr[14, 6:15] = INK
+        arr[8:14, 7:14] = WHITE_CLOTH
+        arr[8, 7:10] = LASH_SHADOW  # neat 3px horizontal shadow band right under upper lash -> MUST be preserved!
+        arr[9:13, 10:13] = ROSE
+        arr[10, 11] = INK  # pupil
+        arr[9, 10] = WHITE_CLOTH  # eye specular highlight
+        # Inject skin-color bleed INSIDE left eye white at (8, 11) and (8, 12)
+        arr[11, 8] = SKIN
+        arr[12, 8] = SKIN
+
+        # Right eye (x=21..29, y=7..14): dark rim, sclera white, gold iris (x=23..25, y=9..12), highlight (23,9)
+        arr[7, 21:30] = INK
+        arr[8:15, 21] = INK
+        arr[8:15, 29] = INK
+        arr[14, 21:30] = INK
+        arr[8:14, 22:29] = WHITE_CLOTH
+        arr[8, 26:29] = LASH_SHADOW  # neat 3px shadow band -> MUST be preserved!
+        arr[9:13, 23:26] = GOLD
+        arr[10, 24] = INK  # pupil
+        arr[9, 23] = WHITE_CLOTH  # highlight
+        # Inject pink bleed INSIDE right eye white at (27, 11)
+        arr[11, 27] = (247, 210, 204, 255)
+
+        res = clean_eye_whites(arr, preserve_shadow=True)
+        self.assertEqual(res["eyes_found"], 2)
+        self.assertEqual(res["white_hex"], "#fdfaff")
+        cleaned = res["cleaned_rgba"]
+
+        # 1. All 3 bleed pixels inside sclera MUST be cleaned to #fdfaff
+        self.assertEqual(tuple(int(v) for v in cleaned[11, 8]), WHITE_CLOTH)
+        self.assertEqual(tuple(int(v) for v in cleaned[12, 8]), WHITE_CLOTH)
+        self.assertEqual(tuple(int(v) for v in cleaned[11, 27]), WHITE_CLOTH)
+        self.assertEqual(res["changed_count"], 3)
+
+        # 2. Irises, pupils, specular highlights, dark lashes, and neat upper-lash shadow band MUST be untouched
+        self.assertEqual(tuple(int(v) for v in cleaned[11, 10]), ROSE)
+        self.assertEqual(tuple(int(v) for v in cleaned[10, 11]), INK)
+        self.assertEqual(tuple(int(v) for v in cleaned[9, 10]), WHITE_CLOTH)
+        self.assertEqual(tuple(int(v) for v in cleaned[11, 23]), GOLD)
+        self.assertEqual(tuple(int(v) for v in cleaned[10, 24]), INK)
+        self.assertEqual(tuple(int(v) for v in cleaned[9, 23]), WHITE_CLOTH)
+        self.assertEqual(tuple(int(v) for v in cleaned[8, 8]), LASH_SHADOW)
+        self.assertEqual(tuple(int(v) for v in cleaned[8, 27]), LASH_SHADOW)
+        self.assertGreaterEqual(res["preserved_shadow_count"], 6)
+
+        # 3. Speckle detector integration MUST flag all 3 eye-white bleed pixels at high confidence (>= 0.90)
+        sp_rep = detect_speckles(arr)
+        sp_coords = {(it["x"], it["y"]): it for it in sp_rep["items"]}
+        for pt in ((8, 11), (8, 12), (27, 11)):
+            self.assertIn(pt, sp_coords)
+            self.assertGreaterEqual(sp_coords[pt]["confidence"], 0.90)
+            self.assertIn("eyewhite_bleed", sp_coords[pt]["reasons"])
+        # Iris, pupil, highlight MUST NOT be flagged
+        for safe_pt in ((10, 9), (11, 10), (10, 11), (23, 9), (24, 10), (23, 11)):
+            self.assertNotIn(safe_pt, sp_coords)
+
+        # 4. CLI `px.py eyewhite` writes new file without altering original, and refuses in-place overwrite
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            src_p = td / "eyes_in.png"
+            out_p = td / "eyes_clean.png"
+            Image.fromarray(arr).save(src_p)
+            orig_bytes = src_p.read_bytes()
+
+            rc_overwrite = px.main(["eyewhite", str(src_p), "--out", str(src_p)])
+            self.assertNotEqual(rc_overwrite, 0)
+
+            rc = px.main(["eyewhite", str(src_p), "--out", str(out_p)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(src_p.read_bytes(), orig_bytes)
+            with Image.open(out_p) as im_out:
+                self.assertEqual(im_out.getpixel((8, 11)), WHITE_CLOTH)
+                self.assertEqual(im_out.getpixel((27, 11)), WHITE_CLOTH)
 
 
 if __name__ == "__main__":

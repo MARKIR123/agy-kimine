@@ -33,6 +33,7 @@ import cut_parts  # noqa: E402
 import puppet_preview  # noqa: E402
 from pxlib import (  # noqa: E402
     build_turnaround_sheets,
+    clean_eye_whites,
     clean_orphans_and_align,
     detect_grid_params,
     detect_speckles,
@@ -43,7 +44,9 @@ from pxlib import (  # noqa: E402
     quantize_to_ref_palette,
     register_editor_frame,
     remove_white_background,
+    render_eyewhite_review,
     render_speckle_review,
+    resolve_eye_white_rgb,
     sample_uniform_grid,
     save_speckle_json,
     scale_sprite_checked,
@@ -417,6 +420,39 @@ def cmd_speckle(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eyewhite(args: argparse.Namespace) -> int:
+    src = args.sprite.resolve()
+    out_path = (args.out or (REPO_ROOT / "art" / "source" / "eyewhite" / src.name)).resolve()
+    if out_path == src:
+        print(f"[ERROR] Refusing to overwrite input sprite in place: {src}", file=sys.stderr)
+        return 2
+
+    ref_path = _resolve_ref_palette(args.ref) if args.ref else (DEFAULT_REF if DEFAULT_REF.exists() else None)
+    white_rgb = resolve_eye_white_rgb(ref_path=ref_path, white_hex=args.white_hex)
+
+    rgba = np.array(Image.open(src).convert("RGBA"), dtype=np.uint8)
+    res = clean_eye_whites(
+        rgba,
+        boxes=args.box,
+        white_rgb=white_rgb,
+        preserve_shadow=not args.no_preserve_shadow,
+    )
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(res["cleaned_rgba"]).save(out_path)
+
+    print(
+        f"[EYEWHITE] {src.name} -> {out_path}  "
+        f"(white={res['white_hex']}, eyes={res['eyes_found']}, "
+        f"changed={res['changed_count']} px, shadow_kept={res['preserved_shadow_count']} px)"
+    )
+    for chg in res["changes"][:20]:
+        print(f"  ({chg['x']:2d},{chg['y']:3d}) [{chg['side']:5s}] {chg['orig_hex']} -> {chg['new_hex']}")
+    if res["changed_count"] > 20:
+        print(f"  ... ({res['changed_count'] - 20} more changed pixels)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="px.py",
@@ -543,6 +579,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_sp.add_argument("--out", type=Path, default=None, help="Output 8x comparison PNG path")
     p_sp.add_argument("--json-out", type=Path, default=None, help="Output JSON report path (default: alongside --out)")
     p_sp.set_defaults(func=cmd_speckle)
+
+    # 8. eyewhite
+    p_ew = sub.add_parser(
+        "eyewhite",
+        help="Clean compression-bleed pixels inside eye whites to pure white (writes new file, never overwrites).",
+        description=(
+            "Locate open heterochromia eye-white (sclera) regions and replace non-white bleed pixels\n"
+            "(e.g. skin #feeae1 / pink #f7d2cc) with pure eye white (#fdfaff from idle-0 palette).\n"
+            "Preserves irises, pupils, specular highlights, cyan tears, outlines, and neat 1px\n"
+            "horizontally continuous upper-lash lavender shadow bands (unless --no-preserve-shadow)."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_ew.add_argument("sprite", type=Path, help="Input sprite PNG (read-only, never overwritten)")
+    p_ew.add_argument(
+        "--box",
+        type=parse_box,
+        action="append",
+        default=None,
+        help="Optional eye ROI x0,y0,x1,y1 (pass once for both eyes or twice for left & right eye)",
+    )
+    p_ew.add_argument("--ref", type=str, default="idle-0", help="Reference sprite for eye-white hex (default: idle-0 -> #fdfaff)")
+    p_ew.add_argument("--white-hex", type=str, default=None, help="Explicit target eye-white hex (overrides --ref)")
+    p_ew.add_argument("--no-preserve-shadow", action="store_true", help="Also flatten continuous 1px upper-lash lavender shadow band")
+    p_ew.add_argument("--out", type=Path, default=None, help="Output cleaned PNG path (must differ from input)")
+    p_ew.set_defaults(func=cmd_eyewhite)
 
     return parser
 
