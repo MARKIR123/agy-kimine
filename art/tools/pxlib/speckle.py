@@ -224,8 +224,9 @@ def detect_speckles(
                     if mc == dom_col:
                         mirror_has_dom = True
 
-            # Protect intentional horizontally symmetric details (e.g. symmetric highlights/blush/buckles)
-            if symmetry_protect and mirror_has_same and abs(x - sym_cx) >= 2.0:
+            # Protect intentional horizontally symmetric details inside flat areas
+            # (do not blindly suppress outline-hugging edge-bleed, which can occur on both sides of a symmetric outline)
+            if symmetry_protect and mirror_has_same and not touches_outline and abs(x - sym_cx) >= 2.0:
                 continue
 
             reasons: List[str] = []
@@ -233,12 +234,13 @@ def detect_speckles(
 
             # Criterion 1: small cluster differing from a PURE dominant surround by small RGB distance
             # Requiring other_ratio >= min_dom_ratio prevents flagging normal 2-band gradient transitions.
+            pure_edge_bar = touches_outline and other_ratio >= 0.99 and dom_cnt4 >= 1
             near_match = (
                 csz <= max_cluster_px
                 and dist <= dist_thresh
                 and other_ratio >= min_dom_ratio
                 and dom_cnt >= min_dom_neighbors
-                and (dom_cnt4 >= 2 or (dom_cnt >= 5 and dom_cnt4 >= 1))
+                and (dom_cnt4 >= 2 or (dom_cnt >= 5 and dom_cnt4 >= 1) or pure_edge_bar)
             )
             if near_match:
                 reasons.append(f"near_neighbor(d={dist:.1f},dom={dom_cnt}/{len(other8)})")
