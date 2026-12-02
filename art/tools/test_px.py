@@ -311,6 +311,19 @@ class TestPxPipeline(unittest.TestCase):
             with Image.open(out_dir / "turnaround-gen.png") as gen:
                 self.assertEqual(gen.getpixel((0, 0)), PURE_WHITE)
 
+            # 4. Omitting --side succeeds with a placeholder slot in turnaround-8x.png
+            out_placeholder = td / "sheet_placeholder"
+            rc_ph = px.main([
+                "model-sheet",
+                "--front", str(f_p),
+                "--back", str(b_p),
+                "--out-dir", str(out_placeholder),
+                "--scale", "4",
+                "--gap", "4",
+            ])
+            self.assertEqual(rc_ph, 0)
+            self.assertTrue((out_placeholder / "turnaround-8x.png").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

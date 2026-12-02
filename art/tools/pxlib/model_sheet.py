@@ -127,6 +127,7 @@ def build_turnaround_sheets(
     back_path: Path,
     out_dir: Path,
     side_path: Optional[Path] = None,
+    side_label: Optional[str] = None,
     gap_native: int = 8,
     scale: int = 8,
     max_align_diff: int = 1,
@@ -135,19 +136,22 @@ def build_turnaround_sheets(
 ) -> Dict:
     """
     Generate the three standard model-sheet images under `out_dir`:
-      1. `turnaround-native.png` : Front | [Side] | Back native pixels, 8px gap, transparent bg
+      1. `turnaround-native.png` : Front | Side (or blank placeholder slot) | Back native pixels, 8px gap, transparent bg
       2. `turnaround-gen.png`    : Same views at 8x on pure solid #FFFFFF white bg, ZERO lines/text
       3. `turnaround-8x.png`     : 8x white-bg design sheet with horizontal height guides, right-side
                                    2x detail callouts (16x native), and bottom palette swatches + hex
     """
     front = Image.open(front_path).convert("RGBA")
     back = Image.open(back_path).convert("RGBA")
-    views_ordered: List[Tuple[str, Image.Image]] = [("front", front)]
+    vw, vh = front.size
+    views_ordered: List[Tuple[str, Optional[Image.Image]]] = [("front", front)]
     views_map: Dict[str, Image.Image] = {"front": front}
     if side_path is not None:
         side = Image.open(side_path).convert("RGBA")
         views_ordered.append(("side", side))
         views_map["side"] = side
+    else:
+        views_ordered.append(("side", None))
     views_ordered.append(("back", back))
     views_map["back"] = back
 
@@ -160,28 +164,32 @@ def build_turnaround_sheets(
         )
         raise ValueError(f"Model sheet height-line alignment failed: {details}")
 
-    vw, vh = front.size
     n_views = len(views_ordered)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. turnaround-native.png (transparent background, 8px gap)
+    # 1. turnaround-native.png (transparent background, 8px gap; omitted side stays transparent slot)
     nat_w = n_views * vw + (n_views - 1) * gap_native
     nat_h = vh
     native_sheet = Image.new("RGBA", (nat_w, nat_h), (0, 0, 0, 0))
     for i, (_, vim) in enumerate(views_ordered):
-        native_sheet.alpha_composite(vim, (i * (vw + gap_native), 0))
+        if vim is not None:
+            native_sheet.alpha_composite(vim, (i * (vw + gap_native), 0))
     p_native = out_dir / "turnaround-native.png"
     native_sheet.save(p_native)
 
     # 2. turnaround-gen.png (8x pure solid #FFFFFF white bg, padding, ZERO annotations/lines/text)
     pad_nat = 6
-    gen_nat_w = nat_w + pad_nat * 2
-    gen_nat_h = nat_h + pad_nat * 2
-    gen_up = Image.new("RGBA", (gen_nat_w * scale, gen_nat_h * scale), (255, 255, 255, 255))
-    nat_up = native_sheet.resize((nat_w * scale, nat_h * scale), Image.NEAREST)
-    gen_up.alpha_composite(nat_up, (pad_nat * scale, pad_nat * scale))
+    gen_views = [vim for _, vim in views_ordered if vim is not None]
+    gen_nat_w = len(gen_views) * vw + (len(gen_views) - 1) * gap_native
+    gen_sheet_nat = Image.new("RGBA", (gen_nat_w, nat_h), (0, 0, 0, 0))
+    for i, vim in enumerate(gen_views):
+        gen_sheet_nat.alpha_composite(vim, (i * (vw + gap_native), 0))
+    gen_up = Image.new("RGBA", ((gen_nat_w + pad_nat * 2) * scale, (nat_h + pad_nat * 2) * scale), (255, 255, 255, 255))
+    gen_up.alpha_composite(gen_sheet_nat.resize((gen_nat_w * scale, nat_h * scale), Image.NEAREST), (pad_nat * scale, pad_nat * scale))
     p_gen = out_dir / "turnaround-gen.png"
     gen_up.convert("RGB").save(p_gen)
+
+    nat_up = native_sheet.resize((nat_w * scale, nat_h * scale), Image.NEAREST)
 
     # 3. turnaround-8x.png (annotated 8x model sheet with height lines, 2x detail callouts, bottom palette)
     f_title = _load_font(22)
@@ -221,7 +229,7 @@ def build_turnaround_sheets(
     # Check if back/side introduced any extra colors not in front
     front_set = set(pal_list)
     for vname, vim in views_ordered:
-        if vname == "front":
+        if vname == "front" or vim is None:
             continue
         va = np.array(vim, dtype=np.uint8)
         vop = va[va[..., 3] > 0][:, :3]
@@ -256,9 +264,13 @@ def build_turnaround_sheets(
     )
 
     # View column headers
-    for i, (vname, _) in enumerate(views_ordered):
+    for i, (vname, vim) in enumerate(views_ordered):
         vx = left_margin + i * (vw + gap_native) * scale
-        draw.text((vx + 6, top_margin - 2), f"{vname.upper()} ({vw}x{vh})", fill=(41, 35, 78, 255), font=f_sub)
+        if vname == "side":
+            col_hdr = side_label or (f"SIDE ({vw}x{vh})" if vim is not None else "SIDE (TBD placeholder)")
+        else:
+            col_hdr = f"{vname.upper()} ({vw}x{vh})"
+        draw.text((vx + 6, top_margin - 2), col_hdr, fill=(41, 35, 78, 255), font=f_sub)
 
     sprite_y0 = top_margin + 22
     # Draw subtle horizontal height guide lines behind sprites
@@ -269,8 +281,22 @@ def build_turnaround_sheets(
             draw.line([(left_margin - 8, gy), (line_x1, gy)], fill=(198, 204, 222, 255), width=1)
             draw.text((10, gy - 7), lbl, fill=(76, 82, 108, 255), font=f_lbl)
 
-    # Composite turnaround views crisp 8x on top of guide lines
+    # Composite turnaround views crisp 8x on top of guide lines; draw clean placeholder box if side is None
     sheet.alpha_composite(nat_up, (left_margin, sprite_y0))
+    for i, (vname, vim) in enumerate(views_ordered):
+        if vim is None:
+            vx = left_margin + i * (vw + gap_native) * scale
+            draw.rectangle(
+                [vx + 8, sprite_y0 + 8, vx + vw * scale - 8, sprite_y0 + vh * scale - 8],
+                outline=(176, 182, 206, 255),
+                width=2,
+            )
+            draw.text(
+                (vx + vw * scale // 2 - 72, sprite_y0 + vh * scale // 2 - 10),
+                "SIDE VIEW (TBD)",
+                fill=(130, 136, 162, 255),
+                font=f_sub,
+            )
 
     # Draw right-side 2x detail callout panel
     rx0 = left_margin + turn_w + 32

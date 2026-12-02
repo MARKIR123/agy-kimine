@@ -338,6 +338,7 @@ def cmd_model_sheet(args: argparse.Namespace) -> int:
             back_path=args.back,
             out_dir=args.out_dir,
             side_path=args.side,
+            side_label=args.side_label,
             gap_native=args.gap,
             scale=args.scale,
             max_align_diff=args.max_align_diff,
@@ -444,7 +445,8 @@ def build_parser() -> argparse.ArgumentParser:
     # 6. model-sheet
     p_ms = sub.add_parser("model-sheet", help="Build turnaround-native.png, turnaround-8x.png, and turnaround-gen.png.")
     p_ms.add_argument("--front", type=Path, required=True, help="Front view native PNG (e.g. idle-0.png)")
-    p_ms.add_argument("--side", type=Path, default=None, help="Optional right-facing side view native PNG")
+    p_ms.add_argument("--side", type=Path, default=None, help="Optional right-facing side view native PNG (omitted -> placeholder)")
+    p_ms.add_argument("--side-label", default=None, help="Optional header label for side slot (e.g. 'SIDE (TBD / temp)')")
     p_ms.add_argument("--back", type=Path, required=True, help="Back view native PNG (e.g. back.png)")
     p_ms.add_argument("--out-dir", type=Path, default=REPO_ROOT / "art" / "source" / "model-sheet")
     p_ms.add_argument("--gap", type=int, default=8, help="Native pixel gap between views (default: 8)")
