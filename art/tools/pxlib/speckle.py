@@ -15,7 +15,8 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .eyewhite import DEFAULT_EYE_WHITE_RGB, clean_eye_whites
+from .eyewhite import DEFAULT_EYE_WHITE_RGB, hex_to_rgb
+from .whites import clean_whites
 
 # Whitelist from art/CHARACTER.md (39-color idle-0 palette role table)
 OUTLINE_HEX: Set[str] = {
@@ -293,36 +294,41 @@ def detect_speckles(
             preview[y, x, :3] = dom_col
             preview[y, x, 3] = 255
 
-    # Integrate eye-white purity rule: any non-white contamination inside an eye-white region is high-confidence
-    ew_res = clean_eye_whites(arr, white_rgb=DEFAULT_EYE_WHITE_RGB, preserve_shadow=True)
-    if ew_res["changes"]:
+    # Integrate white-material purity rule (eyewhite + socks/shoes/white clothes):
+    # skin/pink contamination inside confirmed white regions is always high-confidence.
+    wh_res = clean_whites(arr, white_rgb=DEFAULT_EYE_WHITE_RGB, preserve_eye_shadow=True)
+    if wh_res["changes"]:
         by_coord = {(it["x"], it["y"]): it for it in items}
-        for chg in ew_res["changes"]:
+        for chg in wh_res["changes"]:
             ex, ey = chg["x"], chg["y"]
+            reg = chg["region"]
+            new_rgb = hex_to_rgb(chg["new_hex"])
             c = (int(arr[ey, ex, 0]), int(arr[ey, ex, 1]), int(arr[ey, ex, 2]))
-            d_white = round(_rgb_dist(c, DEFAULT_EYE_WHITE_RGB), 2)
+            d_white = round(_rgb_dist(c, new_rgb), 2)
+            tag = "eyewhite_bleed" if reg == "eyewhite" else f"white_fabric_bleed({reg})"
+            min_c = 0.96 if reg == "eyewhite" else 0.92
             if (ex, ey) in by_coord:
                 it = by_coord[(ex, ey)]
-                if "eyewhite_bleed" not in it["reasons"]:
-                    it["reasons"].insert(0, "eyewhite_bleed")
-                it["suggested_hex"] = ew_res["white_hex"]
+                if tag not in it["reasons"]:
+                    it["reasons"].insert(0, tag)
+                it["suggested_hex"] = chg["new_hex"]
                 it["dist_rgb"] = d_white
-                it["confidence"] = max(it["confidence"], 0.96)
+                it["confidence"] = max(it["confidence"], min_c)
             else:
                 it = {
                     "x": ex,
                     "y": ey,
                     "orig_hex": chg["orig_hex"],
-                    "suggested_hex": ew_res["white_hex"],
+                    "suggested_hex": chg["new_hex"],
                     "dist_rgb": d_white,
                     "cluster_px": int(cc_size[ey, ex]),
                     "global_count": int(global_counts[c]),
-                    "reasons": ["eyewhite_bleed"],
-                    "confidence": 0.96,
+                    "reasons": [tag],
+                    "confidence": min_c,
                 }
                 items.append(it)
                 by_coord[(ex, ey)] = it
-            preview[ey, ex, :3] = DEFAULT_EYE_WHITE_RGB
+            preview[ey, ex, :3] = new_rgb
             preview[ey, ex, 3] = 255
 
     items.sort(key=lambda it: (-it["confidence"], it["y"], it["x"]))

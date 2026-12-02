@@ -27,6 +27,7 @@ from pxlib import (  # noqa: E402
     build_turnaround_sheets,
     check_height_alignment,
     clean_eye_whites,
+    clean_whites,
     detect_grid_params,
     detect_speckles,
     downsample_on_grid,
@@ -460,6 +461,95 @@ class TestPxPipeline(unittest.TestCase):
             with Image.open(out_p) as im_out:
                 self.assertEqual(im_out.getpixel((8, 11)), WHITE_CLOTH)
                 self.assertEqual(im_out.getpixel((27, 11)), WHITE_CLOTH)
+
+    def test_whites_cleanup_protects_thighs_and_hands_and_integrates_speckle(self):
+        # Synthetic full-body sprite (48x80) with:
+        # - White skirt ruffle (y=46..51) with a peach bleed dot -> cleaned
+        # - Hand off to the left (x=4..9, y=42..47, skin-dominant) -> MUST stay skin
+        # - Exposed bare thighs (y=53..57, skin-dominant) above dark sock cuff (y=58) -> MUST stay skin
+        # - White socks below sock cuff (y=59..68) with lavender shadow (#e8e0f6) + peach bleed -> bleed cleaned, shadow kept
+        # - Dark shoes (y=69..77) with enclosed white vamp (y=70) containing 1 peach bleed -> cleaned
+        arr = np.zeros((80, 48, 4), dtype=np.uint8)
+        LAV_SH = (232, 224, 246, 255)  # #e8e0f6
+        PINK_BLEED = (247, 210, 204, 255)
+
+        # Dark upper body block (y=36..45)
+        arr[36:46, 12:36] = INK
+
+        # Hand on left (x=4..9, y=42..47), enclosed by dark outline, skin-dominant
+        arr[41:49, 3:11] = INK
+        arr[42:48, 4:10] = SKIN
+
+        # White skirt ruffle (y=46..51), enclosed by dark outline
+        arr[45:53, 10:38] = INK
+        arr[46:52, 11:37] = WHITE_CLOTH
+        arr[48, 22] = SKIN  # bleed inside white skirt ruffle -> MUST be cleaned!
+
+        # Two legs (left x=14..21, right x=26..33):
+        for lx0, lx1 in ((14, 22), (26, 34)):
+            # Exposed thighs (y=53..57) bordered by dark outline on sides
+            arr[52:78, lx0 - 1] = INK
+            arr[52:78, lx1] = INK
+            arr[53:58, lx0:lx1] = SKIN
+            # Dark sock cuff outline at y=58
+            arr[58, lx0 - 1:lx1 + 1] = INK
+            # White sock below cuff (y=59..68) with lavender shadow band at y=60 and peach bleed dots
+            arr[59:69, lx0:lx1] = WHITE_CLOTH
+            arr[60, lx0:lx1] = LAV_SH  # original lavender shadow -> MUST be preserved!
+            arr[63, lx0 + 2] = SKIN  # bleed inside white sock -> MUST be cleaned!
+            arr[64, lx0 + 3] = PINK_BLEED  # pink bleed inside white sock -> MUST be cleaned!
+            # Dark shoes (y=69..77) with enclosed white vamp at y=70
+            arr[69:78, lx0 - 1:lx1 + 1] = INK
+            arr[70, lx0 + 1:lx1 - 1] = WHITE_CLOTH
+            arr[70, lx0 + 3] = SKIN  # bleed inside shoe white vamp -> MUST be cleaned!
+
+        res = clean_whites(arr, regions=("socks", "shoes", "clothes"))
+        cleaned = res["cleaned_rgba"]
+
+        # 1. Bleed inside skirt, socks, and shoes MUST be cleaned to white scale (#fdfaff / #e8e0f6)
+        self.assertEqual(tuple(int(v) for v in cleaned[48, 22]), WHITE_CLOTH)
+        self.assertEqual(tuple(int(v) for v in cleaned[63, 16]), WHITE_CLOTH)
+        self.assertEqual(tuple(int(v) for v in cleaned[63, 28]), WHITE_CLOTH)
+        self.assertEqual(tuple(int(v) for v in cleaned[70, 17]), WHITE_CLOTH)
+        self.assertEqual(tuple(int(v) for v in cleaned[70, 29]), WHITE_CLOTH)
+        self.assertIn(tuple(int(v) for v in cleaned[64, 17]), (WHITE_CLOTH, LAV_SH))
+        self.assertGreaterEqual(res["by_region"]["socks"], 4)
+        self.assertGreaterEqual(res["by_region"]["shoes"], 2)
+        self.assertGreaterEqual(res["by_region"]["clothes"], 1)
+
+        # 2. Original lavender sock shadow MUST be preserved untouched
+        self.assertEqual(tuple(int(v) for v in cleaned[60, 16]), LAV_SH)
+        self.assertEqual(tuple(int(v) for v in cleaned[60, 28]), LAV_SH)
+
+        # 3. Real skin (hand AND both exposed thighs above sock cuff) MUST stay 100% untouched!
+        self.assertTrue((cleaned[42:48, 4:10] == np.array(SKIN, dtype=np.uint8)).all())
+        self.assertTrue((cleaned[53:58, 14:22] == np.array(SKIN, dtype=np.uint8)).all())
+        self.assertTrue((cleaned[53:58, 26:34] == np.array(SKIN, dtype=np.uint8)).all())
+
+        # 4. Speckle integration MUST flag sock/shoe/clothes skin bleed at high confidence (>= 0.90)
+        sp_rep = detect_speckles(arr)
+        sp_coords = {(it["x"], it["y"]): it for it in sp_rep["items"]}
+        for pt in ((22, 48), (16, 63), (28, 63), (17, 70), (29, 70)):
+            self.assertIn(pt, sp_coords)
+            self.assertGreaterEqual(sp_coords[pt]["confidence"], 0.90)
+        # Real thigh & hand skin MUST NOT be flagged as white_fabric_bleed
+        for real_skin_pt in ((6, 44), (17, 55), (29, 55)):
+            if real_skin_pt in sp_coords:
+                self.assertFalse(any(r.startswith("white_fabric_bleed") for r in sp_coords[real_skin_pt]["reasons"]))
+
+        # 5. CLI `px.py whites` writes new file without modifying original
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            src_p = td / "body_in.png"
+            out_p = td / "body_clean.png"
+            Image.fromarray(arr).save(src_p)
+            orig_bytes = src_p.read_bytes()
+            rc = px.main(["whites", str(src_p), "--out", str(out_p)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(src_p.read_bytes(), orig_bytes)
+            with Image.open(out_p) as im_out:
+                self.assertEqual(im_out.getpixel((16, 63)), WHITE_CLOTH)
+                self.assertEqual(im_out.getpixel((17, 55)), SKIN)
 
 
 if __name__ == "__main__":

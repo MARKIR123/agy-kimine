@@ -239,6 +239,60 @@ def locate_eye_pair(
     return best
 
 
+def locate_single_side_eye(
+    rgba: np.ndarray,
+    boxes: Optional[Sequence[Tuple[int, int, int, int]]] = None,
+) -> Optional[Tuple[str, List[Tuple[int, int]]]]:
+    """Fallback for side-profile sprites showing a single open eye (rose or gold iris + dark lash + white sclera)."""
+    arr = np.asarray(rgba, dtype=np.uint8)
+    h, w = arr.shape[:2]
+    alpha = arr[..., 3] >= 128
+    if boxes:
+        roi_mask = np.zeros((h, w), dtype=bool)
+        for x0, y0, x1, y1 in boxes:
+            roi_mask[max(0, y0):min(h, y1), max(0, x0):min(w, x1)] = True
+    elif h <= 40:
+        return None
+    else:
+        roi_mask = np.zeros((h, w), dtype=bool)
+        roi_mask[int(h * 0.28):int(h * 0.48), int(w * 0.20):int(w * 0.86)] = True
+
+    rose_m = np.zeros((h, w), dtype=bool)
+    gold_m = np.zeros((h, w), dtype=bool)
+    dark_m = np.zeros((h, w), dtype=bool)
+    white_m = np.zeros((h, w), dtype=bool)
+    ys, xs = np.where(alpha & roi_mask)
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        c = (int(arr[y, x, 0]), int(arr[y, x, 1]), int(arr[y, x, 2]))
+        if _is_rose_iris(c):
+            rose_m[y, x] = True
+        elif _is_gold_iris(c):
+            gold_m[y, x] = True
+        elif _is_dark_outline(c):
+            dark_m[y, x] = True
+        elif _is_eye_white(c):
+            white_m[y, x] = True
+
+    best: Optional[Tuple[str, List[Tuple[int, int]]]] = None
+    best_score = 0
+    for side, mask in (("left", rose_m), ("right", gold_m)):
+        for comp in _find_components_8(mask):
+            if len(comp) < 6:
+                continue
+            x0, x1 = min(p[0] for p in comp), max(p[0] for p in comp)
+            y0, y1 = min(p[1] for p in comp), max(p[1] for p in comp)
+            cy = (y0 + y1) / 2.0
+            if not boxes and cy > h * 0.42:
+                continue
+            # Side-profile eye must have white sclera BESIDE the iris on the same rows [y0..y1] and dark lash nearby
+            nd = int(dark_m[max(0, y0 - 3):min(h, y1 + 1), max(0, x0 - 3):min(w, x1 + 4)].sum())
+            nw_side = int(white_m[y0:min(h, y1 + 1), max(0, x0 - 5):min(w, x1 + 6)].sum())
+            if nd >= 3 and nw_side >= 5 and len(comp) + nw_side > best_score:
+                best_score = len(comp) + nw_side
+                best = (side, comp)
+    return best
+
+
 def clean_eye_whites(
     rgba: np.ndarray,
     boxes: Optional[Sequence[Tuple[int, int, int, int]]] = None,
@@ -269,25 +323,30 @@ def clean_eye_whites(
     white_hex = rgb_to_hex(white_rgb)
 
     pair = locate_eye_pair(arr, boxes=boxes)
-    if pair is None:
-        return {
-            "cleaned_rgba": out,
-            "white_hex": white_hex,
-            "eyes_found": 0,
-            "eye_boxes": [],
-            "changed_count": 0,
-            "changes": [],
-            "preserved_shadow_count": 0,
-            "preserved_shadow": [],
-            "sclera_mask": sclera_mask,
-        }
+    if pair is not None:
+        rc, gc = pair
+        rcx = sum(p[0] for p in rc) / len(rc)
+        gcx = sum(p[0] for p in gc) / len(gc)
+        mid_x: Optional[int] = int(round((rcx + gcx) / 2.0))
+        eye_list: List[Tuple[str, List[Tuple[int, int]]]] = [("left", rc), ("right", gc)]
+    else:
+        single = locate_single_side_eye(arr, boxes=boxes)
+        if single is None:
+            return {
+                "cleaned_rgba": out,
+                "white_hex": white_hex,
+                "eyes_found": 0,
+                "eye_boxes": [],
+                "changed_count": 0,
+                "changes": [],
+                "preserved_shadow_count": 0,
+                "preserved_shadow": [],
+                "sclera_mask": sclera_mask,
+            }
+        mid_x = None
+        eye_list = [single]
 
-    rc, gc = pair
-    rcx = sum(p[0] for p in rc) / len(rc)
-    gcx = sum(p[0] for p in gc) / len(gc)
-    mid_x = int(round((rcx + gcx) / 2.0))
-
-    for side_idx, (side, iris_pts) in enumerate([("left", rc), ("right", gc)]):
+    for side_idx, (side, iris_pts) in enumerate(eye_list):
         ix0 = min(p[0] for p in iris_pts)
         ix1 = max(p[0] for p in iris_pts)
         iy0 = min(p[1] for p in iris_pts)
@@ -295,7 +354,7 @@ def clean_eye_whites(
         iw, ih = ix1 - ix0 + 1, iy1 - iy0 + 1
         tiny_iris = (iw <= 4 and ih <= 4)
 
-        if boxes and len(boxes) == 2:
+        if boxes and len(boxes) == len(eye_list) and len(boxes) == 2:
             bx0, by0, bx1, by1 = boxes[side_idx]
             wx0, wy0, wx1, wy1 = max(0, bx0), max(0, by0), min(w - 1, bx1 - 1), min(h - 1, by1 - 1)
         else:
@@ -304,10 +363,11 @@ def clean_eye_whites(
             pad_y_dn = 5 if tiny_iris else 3
             wx0 = max(0, ix0 - pad_x)
             wx1 = min(w - 1, ix1 + pad_x)
-            if side == "left":
-                wx1 = min(wx1, mid_x - 1)
-            else:
-                wx0 = max(wx0, mid_x + 1)
+            if mid_x is not None:
+                if side == "left":
+                    wx1 = min(wx1, mid_x - 1)
+                else:
+                    wx0 = max(wx0, mid_x + 1)
             wy0 = max(0, iy0 - pad_y_up)
             wy1 = min(h - 1, iy1 + pad_y_dn)
             if boxes and len(boxes) == 1:
@@ -571,7 +631,7 @@ def clean_eye_whites(
     return {
         "cleaned_rgba": out,
         "white_hex": white_hex,
-        "eyes_found": 2,
+        "eyes_found": len(eye_list),
         "eye_boxes": eye_boxes,
         "changed_count": len(changes),
         "changes": changes,

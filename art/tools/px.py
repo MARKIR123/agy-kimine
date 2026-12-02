@@ -35,17 +35,20 @@ from pxlib import (  # noqa: E402
     build_turnaround_sheets,
     clean_eye_whites,
     clean_orphans_and_align,
+    clean_whites,
     detect_grid_params,
     detect_speckles,
     downsample_on_grid,
     format_check_summary,
     load_palette,
+    parse_regions,
     prep_reference_image,
     quantize_to_ref_palette,
     register_editor_frame,
     remove_white_background,
     render_eyewhite_review,
     render_speckle_review,
+    render_whites_review,
     resolve_eye_white_rgb,
     sample_uniform_grid,
     save_speckle_json,
@@ -453,6 +456,43 @@ def cmd_eyewhite(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_whites(args: argparse.Namespace) -> int:
+    src = args.sprite.resolve()
+    out_path = (args.out or (REPO_ROOT / "art" / "source" / "whites" / src.name)).resolve()
+    if out_path == src:
+        print(f"[ERROR] Refusing to overwrite input sprite in place: {src}", file=sys.stderr)
+        return 2
+
+    regions = parse_regions(args.regions)
+    ref_path = _resolve_ref_palette(args.ref) if args.ref else (DEFAULT_REF if DEFAULT_REF.exists() else None)
+    white_rgb = resolve_eye_white_rgb(ref_path=ref_path, white_hex=args.white_hex)
+
+    rgba = np.array(Image.open(src).convert("RGBA"), dtype=np.uint8)
+    res = clean_whites(
+        rgba,
+        regions=regions,
+        eye_boxes=args.box,
+        white_rgb=white_rgb,
+        preserve_eye_shadow=not args.no_preserve_shadow,
+    )
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(res["cleaned_rgba"]).save(out_path)
+
+    br = res["by_region"]
+    print(
+        f"[WHITES] {src.name} -> {out_path}  "
+        f"(scale={'/'.join(res['white_scale_hex'])}, changed={res['changed_count']} px "
+        f"[eye={br['eyewhite']}, socks={br['socks']}, shoes={br['shoes']}, clothes={br['clothes']}], "
+        f"uncertain={res['uncertain_count']} px)"
+    )
+    for chg in res["changes"][:20]:
+        print(f"  ({chg['x']:2d},{chg['y']:3d}) [{chg['region']:8s}] {chg['orig_hex']} -> {chg['new_hex']}")
+    if res["changed_count"] > 20:
+        print(f"  ... ({res['changed_count'] - 20} more changed pixels)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="px.py",
@@ -605,6 +645,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_ew.add_argument("--no-preserve-shadow", action="store_true", help="Also flatten continuous 1px upper-lash lavender shadow band")
     p_ew.add_argument("--out", type=Path, default=None, help="Output cleaned PNG path (must differ from input)")
     p_ew.set_defaults(func=cmd_eyewhite)
+
+    # 9. whites
+    p_wh = sub.add_parser(
+        "whites",
+        help="Clean skin/pink compression bleed across white materials (eyewhite, socks, shoes, white clothes).",
+        description=(
+            "Clean warm skin/pink bleed pixels (#feeae1, #f7d2cc, #fab4b7, etc.) inside confirmed white\n"
+            "materials (eyewhite, socks, shoes, white clothes/lace/sleeves) by snapping to the closest tone\n"
+            "in the white cloth scale (#fdfaff / #e8e0f6 / #ccc0e4). Existing lavender shadows are preserved;\n"
+            "real skin (face, hands, thighs above dark sock cuffs) is strictly protected; uncertain regions\n"
+            "are annotated only and never overwritten."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_wh.add_argument("sprite", type=Path, help="Input sprite PNG (read-only, never overwritten)")
+    p_wh.add_argument(
+        "--regions",
+        type=str,
+        default="all",
+        help="Comma-separated regions: all or subset of eyewhite,socks,shoes,clothes (default: all)",
+    )
+    p_wh.add_argument(
+        "--box",
+        type=parse_box,
+        action="append",
+        default=None,
+        help="Optional eye ROI x0,y0,x1,y1 for eyewhite region",
+    )
+    p_wh.add_argument("--ref", type=str, default="idle-0", help="Reference sprite for pure white hex (default: idle-0 -> #fdfaff)")
+    p_wh.add_argument("--white-hex", type=str, default=None, help="Explicit pure white hex (overrides --ref)")
+    p_wh.add_argument("--no-preserve-shadow", action="store_true", help="Do not preserve continuous 1px upper-lash eye shadow")
+    p_wh.add_argument("--out", type=Path, default=None, help="Output cleaned PNG path (must differ from input)")
+    p_wh.set_defaults(func=cmd_whites)
 
     return parser
 

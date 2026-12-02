@@ -19,7 +19,7 @@
 
 ## 二、统一命令速查（`art/tools/px.py`）
 
-所有核心能力抽取在 `art/tools/pxlib/`，`px.py` 提供 8 个子命令；凡是产出图片的子命令都支持 `--editor`（自动生成同尺度 `.ref.png` / `.diff.png` 并登记到 `art/source/edit/manifest.json`）并输出统一质检摘要（尺寸、bbox、baseline、颜色数、新增颜色、孤立像素、`check.py` 结果、疑似杂色数）。
+所有核心能力抽取在 `art/tools/pxlib/`，`px.py` 提供 9 个子命令；凡是产出图片的子命令都支持 `--editor`（自动生成同尺度 `.ref.png` / `.diff.png` 并登记到 `art/source/edit/manifest.json`）并输出统一质检摘要（尺寸、bbox、baseline、颜色数、新增颜色、孤立像素、`check.py` 结果、疑似杂色数）。
 
 | 子命令 | 用途 | 关键参数 |
 | --- | --- | --- |
@@ -28,9 +28,10 @@
 | `px.py from-video <frame.png>` | 视频帧 → 网格 →（可选）SAM3 混合抠图 → 锁色板 → 整数倍缩放检查 → 质检 | `--roi x0,y0,x1,y1 --scale 4 [--sam --box ...] [--resize-to H] --editor` |
 | `px.py cut-part <src.png>` | 对齐 `idle-0` 切出 `eyes/mouth/blush/ears/tail` 部件并写回 `rig.json` anchor | `--slot eyes --name <n> --ref idle-0.png --rig art/puppet/rig.json [--brows] --editor` |
 | `px.py preview <anim\|all>` | 按运行时契约渲染 4× GIF（`all` 同时出底图/部件/动作总览图） | `--scale 4 --step-ms 50` |
-| `px.py model-sheet` | 一键拼版正/侧/背三视图（含高度线 ≤1px 校验、8× 设定图与无标注生图版） | `--front idle-0.png [--side side-1.png] --back back.png --out-dir art/source/model-sheet` |
+| `px.py model-sheet` | 一键拼版正/侧/背三视图（含高度线 ≤1px 校验、8× 设定图与无标注生图版） | `--front idle-0.png [--side side-1-clean.png] --back back.png --out-dir art/source/model-sheet` |
 | `px.py speckle <sprite.png>` | 只读检测压缩杂色（输出 8× 三列对照图 + JSON 清单，绝不改原图） | `--ref-palette idle-0 --dist-thresh 42 --max-cluster 3 --min-dom-ratio 0.70 --out ...` |
 | `px.py eyewhite <sprite.png>` | 清理睁眼帧眼白内的肤色/粉色渗色为纯白 `#fdfaff`（保留连续 1px 上睫毛阴影带，不覆盖原图） | `[--box x0,y0,x1,y1] --ref idle-0 --out ...` |
+| `px.py whites <sprite.png>` | 统一清理白色材质（眼白/鞋袜/白裙边/衣袖）内肉色渗色为白-淡紫色阶，保护真皮肤与原有阴影，不覆盖原图 | `--regions all\|eyewhite,socks,shoes,clothes --out ...` |
 
 > **SAM3 路径说明**：`--sam` 只读使用现有 SAM3 仓库与权重，需在 `sam3` conda 环境运行（`X:/ProgramData/Anaconda3/envs/sam3/python.exe`）。权重路径可通过 `--sam-ckpt` 或环境变量 `AGY_SAM3_CKPT` 覆盖，仓库路径通过 `--sam-repo` 或 `AGY_SAM3_REPO` 覆盖。
 
@@ -181,7 +182,7 @@ Pure solid flat #FFFFFF white background, zero floor, zero drop shadow, zero tex
 
 - [ ] **质检通过**：所有新增/修改 PNG 运行 `python art/tools/check.py <files...>` 全部 `PASS`（`non_binary_alpha_px == 0`、`orphan_px == 0`、`color_count <= 48`）。
 - [ ] **杂色核查**：跑一遍 `python art/tools/px.py speckle <sprite.png>` 看一下对照图与疑似点清单，确认皮肤与白衣无 h264 压缩渗色/振铃残留（只标注不自动覆盖，经人工确认后再修）。
-- [ ] **眼白纯白**：所有睁眼帧（尤其是受惊瞪大眼）眼白区域保持纯白平涂（`#fdfaff`，可保留紧贴上睫毛的整齐 1px 淡紫阴影带），不得残留肤色/粉色血丝状压缩渗色；必要时跑 `python art/tools/px.py eyewhite <sprite.png> --out <new.png>` 审查并清理。
+- [ ] **眼白与白色材质纯白**：所有睁眼帧眼白、白袜、鞋面白色、白裙边蕾丝与白衣袖保持干净白色色阶（`#fdfaff` / `#e8e0f6` / `#ccc0e4`，保留原有淡紫阴影），不得残留肉色/粉色压缩渗色且不得误伤腿/手/脸真皮肤；跑 `python art/tools/px.py whites <sprite.png> --out <new.png>` 审查并清理。
 - [ ] **调色板干净**：优先 100% 使用 `idle-0` 的 39 色；若 `px.py` 摘要报出 `new_colors`，须确认每一色都有明确视觉理由（如口腔/泪光），不含背景杂色。
 - [ ] **左右眼齐平**：所有 `eyes/*` 部件贴回 `idle-0` 后，左右眼特征中心垂直高度差 `|L - R| <= 1 px`，且下缘不漏出底图死鱼眼虹膜像素。
 - [ ] **拼接无缝**：`ears`、`tail`、`eyes`、`mouth`、`blush` 叠在 `base/idle-0` 与 `idle-1`（含 `headOffset=[0,1]`）上均无接缝、无浮空、不盖坏刘海。

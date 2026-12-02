@@ -17,7 +17,7 @@
 - **统一画布规格**：`87 × 130` 原生艺术像素，脚底基线 **`baseline = 129`**（底部留白 0 px，头顶预留 1 px）。
 - **基准文件**：
   - 正面：`art/source/big/idle-0.png`（`bbox = 87×129`，主工作区只读基准）
-  - 侧面：`art/source/model-sheet/side-1.png` / `side-2.png`（向右正侧面，**临时待定候选**，待 `art/CATALOG.md` 原视频逐帧目录产出后再决定采用原片还原或保留）
+  - 侧面：`art/source/model-sheet/side-1-clean.png`（向右正侧面定稿，基于 `side-1.png` 经 `eyewhite` + `whites` + `speckle` 清理，`bbox = 66×128`，32 色全部落在 `idle-0` 39 色板内；`side-2.png` 保留为备选，不进三视图拼版）
   - 背面：`art/source/model-sheet/back.png`（基于 `sulk-0.png` 清理描边台阶与杂点，`bbox = 82×128`，外轮廓尺寸与原图完全一致）
 - **关键高度线（三视图误差须 ≤ 1 像素）**：
 
@@ -105,7 +105,7 @@
   ```bash
   python art/tools/px.py model-sheet \
     --front G:/hz/codes/agy-mascot/art/source/big/idle-0.png \
-    --side art/source/model-sheet/side-1.png \
+    --side art/source/model-sheet/side-1-clean.png \
     --back art/source/model-sheet/back.png \
     --out-dir art/source/model-sheet
   ```
