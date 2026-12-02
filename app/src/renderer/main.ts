@@ -405,32 +405,36 @@ async function boot(): Promise<void> {
   // Dev-only animation preview panel (Ctrl+Alt+P); tree-shaken in production builds
   if (import.meta.env.DEV) {
     const { DevPreviewPanel: DevPreviewPanelCtor } = await import('./ui/dev-preview.js');
-    devPreviewPanel = new DevPreviewPanelCtor(listAllAtlasAnims(bigAtlas), {
-      onSelectAnim: (anim) => {
-        devPreviewAnim = anim;
-        if (anim) {
-          const sel = selectBigPlayback(bigAtlas, anim);
-          if (sel.mode === 'puppet' && bigPuppetPlayer) {
-            bigPuppetPlayer.play(sel.anim, { restart: true, forceLoop: true });
-          } else {
-            bigPlayer.play(sel.anim, { restart: true });
+    devPreviewPanel = new DevPreviewPanelCtor(
+      listAllAtlasAnims(bigAtlas),
+      {
+        onSelectAnim: (anim) => {
+          devPreviewAnim = anim;
+          if (anim) {
+            const sel = selectBigPlayback(bigAtlas, anim);
+            if (sel.mode === 'puppet' && bigPuppetPlayer) {
+              bigPuppetPlayer.play(sel.anim, { restart: true, forceLoop: true });
+            } else {
+              bigPlayer.play(sel.anim, { restart: true });
+            }
           }
-        }
-      },
-      onToggle: (open) => {
-        if (open) {
-          if (contextMenu.isVisible) {
-            contextMenuOpenSeq++;
-            contextMenu.close({ immediate: true });
+        },
+        onToggle: (open) => {
+          if (open) {
+            if (contextMenu.isVisible) {
+              contextMenuOpenSeq++;
+              contextMenu.close({ immediate: true });
+            }
+            if (inputBubble.isOpen) inputBubble.close();
+            if (sessionTray.isOpen) sessionTray.close();
+            closeAllStatusCards();
           }
-          if (inputBubble.isOpen) inputBubble.close();
-          if (sessionTray.isOpen) sessionTray.close();
-          closeAllStatusCards();
-        }
-        syncStatusCards(performance.now());
+          syncStatusCards(performance.now());
+        },
+        onLayoutChange: () => scheduleLayoutSync(),
       },
-      onLayoutChange: () => scheduleLayoutSync(),
-    });
+      bigImageData ? { atlas: bigAtlas, atlasData: bigImageData } : undefined,
+    );
     uiRoot.appendChild(devPreviewPanel.element);
 
     bigPlayer.onEnd((finishedAnim) => {

@@ -1,5 +1,9 @@
+import type { AtlasJson } from '../sprites/atlas.js';
 import type { ListedAtlasAnim } from '../sprites/variants.js';
+import { PhysicsLightingSpikeView } from '../spike/panel.js';
 import { createPixelIcon } from './icons.js';
+
+export type DevPreviewTab = 'anims' | 'spike';
 
 export interface DevPreviewCallbacks {
   onSelectAnim(anim: string | null): void;
@@ -7,22 +11,37 @@ export interface DevPreviewCallbacks {
   onLayoutChange(): void;
 }
 
+export interface DevPreviewSpikeSource {
+  atlas: AtlasJson;
+  atlasData: ImageData;
+}
+
 /**
  * Dev-only pixel animation preview panel (toggled via Ctrl+Alt+P in `npm run dev`).
- * Lists every available frame-by-frame and puppet animation; clicking an item loops
- * it continuously on Big Cat until another item is chosen or the panel closes.
+ * Lists every available frame-by-frame and puppet animation, and hosts the dev-only
+ * "物理/光照" pixel physics & ramp lighting spike tab.
  */
 export class DevPreviewPanel {
   readonly element: HTMLDivElement;
 
   private readonly callbacks: DevPreviewCallbacks;
   private readonly anims: readonly ListedAtlasAnim[];
+  private readonly animSectionEl: HTMLDivElement;
+  private readonly spikeSectionEl: HTMLDivElement;
   private readonly listEl: HTMLDivElement;
   private readonly countEl: HTMLSpanElement;
+  private readonly tabAnimsBtn: HTMLButtonElement;
+  private readonly tabSpikeBtn: HTMLButtonElement;
+  private readonly spikeView: PhysicsLightingSpikeView | null;
   private _open = false;
+  private _tab: DevPreviewTab = 'anims';
   private _selected: string | null = null;
 
-  constructor(anims: readonly ListedAtlasAnim[], callbacks: DevPreviewCallbacks) {
+  constructor(
+    anims: readonly ListedAtlasAnim[],
+    callbacks: DevPreviewCallbacks,
+    spikeSource?: DevPreviewSpikeSource,
+  ) {
     this.anims = anims;
     this.callbacks = callbacks;
 
@@ -58,6 +77,27 @@ export class DevPreviewPanel {
 
     titlebar.append(dots, titleText, this.countEl, closeBtn);
 
+    // Tab switcher: 动作列表 | 物理/光照
+    const tabs = document.createElement('div');
+    tabs.className = 'px-dev-tabs';
+
+    this.tabAnimsBtn = document.createElement('button');
+    this.tabAnimsBtn.type = 'button';
+    this.tabAnimsBtn.className = 'px-dev-tab px-dev-tab--active';
+    this.tabAnimsBtn.textContent = '动作列表';
+    this.tabAnimsBtn.addEventListener('click', () => this.setTab('anims'));
+
+    this.tabSpikeBtn = document.createElement('button');
+    this.tabSpikeBtn.type = 'button';
+    this.tabSpikeBtn.className = 'px-dev-tab';
+    this.tabSpikeBtn.textContent = '物理/光照';
+    this.tabSpikeBtn.addEventListener('click', () => this.setTab('spike'));
+
+    tabs.append(this.tabAnimsBtn, this.tabSpikeBtn);
+
+    this.animSectionEl = document.createElement('div');
+    this.animSectionEl.className = 'px-dev-section';
+
     const toolbar = document.createElement('div');
     toolbar.className = 'px-dev-preview-bar';
 
@@ -79,11 +119,27 @@ export class DevPreviewPanel {
 
     this.listEl = document.createElement('div');
     this.listEl.className = 'px-dev-preview-list';
+    this.animSectionEl.append(toolbar, this.listEl);
+
+    this.spikeSectionEl = document.createElement('div');
+    this.spikeSectionEl.className = 'px-dev-section';
+    this.spikeSectionEl.hidden = true;
+
+    if (spikeSource) {
+      this.spikeView = new PhysicsLightingSpikeView(
+        spikeSource.atlas,
+        spikeSource.atlasData,
+      );
+      this.spikeSectionEl.appendChild(this.spikeView.element);
+    } else {
+      this.spikeView = null;
+      this.tabSpikeBtn.hidden = true;
+    }
 
     const tail = document.createElement('div');
     tail.className = 'px-bubble-tail';
 
-    this.element.append(titlebar, toolbar, this.listEl, tail);
+    this.element.append(titlebar, tabs, this.animSectionEl, this.spikeSectionEl, tail);
     this.render();
   }
 
@@ -91,8 +147,31 @@ export class DevPreviewPanel {
     return this._open;
   }
 
+  get activeTab(): DevPreviewTab {
+    return this._tab;
+  }
+
   get selectedAnim(): string | null {
     return this._selected;
+  }
+
+  setTab(tab: DevPreviewTab): void {
+    if (tab === 'spike' && !this.spikeView) return;
+    if (this._tab === tab) return;
+    this._tab = tab;
+    this.tabAnimsBtn.classList.toggle('px-dev-tab--active', tab === 'anims');
+    this.tabSpikeBtn.classList.toggle('px-dev-tab--active', tab === 'spike');
+    this.animSectionEl.hidden = tab !== 'anims';
+    this.spikeSectionEl.hidden = tab !== 'spike';
+    this.element.classList.toggle('px-dev-preview--spike', tab === 'spike');
+    if (this._open) {
+      if (tab === 'spike') {
+        this.spikeView?.start();
+      } else {
+        this.spikeView?.stop();
+      }
+    }
+    this.callbacks.onLayoutChange();
   }
 
   open(): void {
@@ -100,6 +179,9 @@ export class DevPreviewPanel {
     this._open = true;
     this.element.hidden = false;
     this.render();
+    if (this._tab === 'spike') {
+      this.spikeView?.start();
+    }
     this.callbacks.onToggle(true);
     this.callbacks.onLayoutChange();
   }
@@ -108,6 +190,7 @@ export class DevPreviewPanel {
     if (!this._open) return;
     this._open = false;
     this._selected = null;
+    this.spikeView?.stop();
     this.element.hidden = true;
     this.callbacks.onSelectAnim(null);
     this.callbacks.onToggle(false);

@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "outline": "#1b142e",
+  "palette": [
+    "#1b142e",
+    "#29234e",
+    "#34234e",
+    "#3a346c",
+    "#544c8e",
+    "#563872",
+    "#6e1c42",
+    "#7066d0",
+    "#76b2f8",
+    "#8a80e8",
+    "#8e56b8",
+    "#98561c",
+    "#9ae8ff",
+    "#a670d4",
+    "#a6a4fe",
+    "#a89acc",
+    "#c284e6",
+    "#c2c0ff",
+    "#c62a6c",
+    "#c69e4c",
+    "#c6a0fd",
+    "#ccc0e4",
+    "#d886e0",
+    "#da8096",
+    "#dca8fc",
+    "#e0aef8",
+    "#e89e2c",
+    "#e8e0f6",
+    "#f292a6",
+    "#f46a9e",
+    "#f6d87a",
+    "#f7b2fb",
+    "#f7d2cc",
+    "#fab4b7",
+    "#fdfaff",
+    "#feeae1",
+    "#ffccd6",
+    "#ffcefc",
+    "#ffda60"
+  ],
+  "unlit": [
+    "#1b142e",
+    "#6e1c42"
+  ],
+  "emissive": {
+    "hairpin": ["#76b2f8", "#9ae8ff", "#f6d87a", "#c69e4c"],
+    "hairpinGlow": "#9ae8ff",
+    "hairpinCore": "#fdfaff",
+    "ahogeGlow": "#c2c0ff",
+    "ahogeCore": "#ffcefc",
+    "haloOuter": "#76b2f8",
+    "haloInner": "#9ae8ff"
+  },
+  "ramps": {
+    "hair_purple": {
+      "label": "头发紫",
+      "material": "hair",
+      "colors": ["#7066d0", "#8a80e8", "#a6a4fe", "#c2c0ff"],
+      "shadow": "#544c8e",
+      "highlight": "#c2c0ff",
+      "rim": "#ffcefc"
+    },
+    "hair_pink": {
+      "label": "头发粉",
+      "material": "hair",
+      "colors": ["#c6a0fd", "#dca8fc", "#e0aef8", "#f7b2fb", "#ffcefc"],
+      "shadow": "#a670d4",
+      "highlight": "#ffcefc",
+      "rim": "#fdfaff"
+    },
+    "bow_purple": {
+      "label": "紫饰与蝴蝶结",
+      "material": "hair",
+      "colors": ["#34234e", "#563872", "#8e56b8", "#a670d4", "#c284e6", "#d886e0"],
+      "shadow": "#29234e",
+      "highlight": "#f7b2fb",
+      "rim": "#ffcefc"
+    },
+    "navy": {
+      "label": "藏青服饰",
+      "material": "navy",
+      "colors": ["#29234e", "#3a346c", "#544c8e"],
+      "shadow": "#29234e",
+      "highlight": "#7066d0",
+      "rim": "#8a80e8"
+    },
+    "white": {
+      "label": "白色衣物与眼白",
+      "material": "white",
+      "colors": ["#a89acc", "#ccc0e4", "#e8e0f6", "#fdfaff"],
+      "shadow": "#a89acc",
+      "highlight": "#fdfaff",
+      "rim": "#fdfaff"
+    },
+    "skin": {
+      "label": "皮肤",
+      "material": "skin",
+      "colors": ["#f7d2cc", "#feeae1"],
+      "shadow": "#da8096",
+      "highlight": "#fdfaff",
+      "rim": "#fdfaff"
+    },
+    "blush": {
+      "label": "腮红与耳内粉",
+      "material": "blush",
+      "colors": ["#da8096", "#f292a6", "#fab4b7", "#ffccd6"],
+      "shadow": "#da8096",
+      "highlight": "#feeae1",
+      "rim": "#ffcefc"
+    },
+    "gold": {
+      "label": "服装金边",
+      "material": "gold",
+      "colors": ["#c69e4c", "#f6d87a"],
+      "shadow": "#98561c",
+      "highlight": "#ffda60",
+      "rim": "#fdfaff"
+    },
+    "eye_rose": {
+      "label": "左眼玫红虹膜",
+      "material": "eye",
+      "colors": ["#c62a6c", "#f46a9e"],
+      "shadow": "#6e1c42",
+      "highlight": "#ffccd6",
+      "rim": "#ffcefc"
+    },
+    "eye_amber": {
+      "label": "右眼琥珀虹膜",
+      "material": "eye",
+      "colors": ["#98561c", "#e89e2c", "#ffda60"],
+      "shadow": "#98561c",
+      "highlight": "#f6d87a",
+      "rim": "#fdfaff"
+    },
+    "hairpin_cyan": {
+      "label": "星形发卡青蓝",
+      "material": "hairpin",
+      "colors": ["#76b2f8", "#9ae8ff"],
+      "shadow": "#7066d0",
+      "highlight": "#fdfaff",
+      "rim": "#fdfaff"
+    }
+  }
+}
