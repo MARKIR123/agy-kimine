@@ -24,13 +24,16 @@ if str(TOOLS_DIR) not in sys.path:
 import check as sprite_check  # noqa: E402
 import px  # noqa: E402
 from pxlib import (  # noqa: E402
+    apply_steady_lock,
     build_turnaround_sheets,
     check_height_alignment,
     clean_eye_whites,
     clean_whites,
+    count_and_complete_outer_outline,
     detect_grid_params,
     detect_speckles,
     downsample_on_grid,
+    encode_frames_to_mp4,
     load_palette,
     prep_reference_image,
     quantize_to_ref_palette,
@@ -670,6 +673,168 @@ class TestPxPipeline(unittest.TestCase):
             self.assertEqual(len(backups), 1)
             manifest_backups = list((out_dir / "_backup").glob("*/manifest.json"))
             self.assertEqual(len(manifest_backups), 1)
+
+    def test_from_clip_synthetic_mp4_known_grid_drift_keys_and_steady_lock(self):
+        """
+        End-to-end test of `px.py from-clip` on a synthetic h264 MP4 rendered on #00FF00:
+          1. Known grid (--scale 8 --bg 00ff00) recovers exact native colors & suppresses green spill
+          2. Global frame drift (e.g. +5px/-3px video shift) snaps cleanly onto grid origin
+          3. Keyframe count selection (--keys 3) picks start/mid/peak and writes timing.json + compare + GIF
+          4. Steady-state locking preserves untouched static regions byte-for-byte from ref_start
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            # Base sprite (24x32) with solid outline (close the 1px doorway on synthetic sprite)
+            base = make_synthetic_sprite(24, 32)
+            base[26, 7] = INK
+            ref_start_p = td / "idle-0.png"
+            Image.fromarray(base).save(ref_start_p)
+
+            # Build a 3-stage pose sequence: idle -> mid-raise -> peak raised arms + closed eyes
+            mid = base.copy()
+            # Raise two small arms on sides (x=3..5, y=12..17 and x=19..21, y=12..17)
+            mid[12:18, 3:6] = INK
+            mid[13:17, 4:5] = WHITE_CLOTH
+            mid[12:18, 18:21] = INK
+            mid[13:17, 19:20] = WHITE_CLOTH
+
+            peak = base.copy()
+            # High raised arms overhead (y=1..12) + closed sleepy eyes
+            peak[1:13, 3:6] = INK
+            peak[2:12, 4:5] = WHITE_CLOTH
+            peak[1:13, 18:21] = INK
+            peak[2:12, 19:20] = WHITE_CLOTH
+            peak[11:14, 7:10] = SKIN
+            peak[11:14, 14:17] = SKIN
+            peak[12, 7:10] = INK
+            peak[12, 14:17] = INK
+            ref_end_p = td / "stretch-end.png"
+            Image.fromarray(peak).save(ref_end_p)
+
+            # Render 18-frame 8x green-screen (#00FF00) video with global drift & slight noise on static skirt/socks
+            scale = 8
+            pad_nat = 6
+            vw = (24 + pad_nat * 2) * scale
+            vh = (32 + pad_nat * 2) * scale
+            green = np.array([0, 255, 0], dtype=np.uint8)
+            frames = []
+            seq = (
+                [(base, 0, 0)] * 5
+                + [(mid, 4, -3)] * 5
+                + [(peak, -5, 4)] * 5
+                + [(mid, 2, -2)] * 3
+            )
+            for idx, (sp_arr, dx_v, dy_v) in enumerate(seq):
+                canvas = np.broadcast_to(green, (vh, vw, 3)).copy()
+                up = np.array(
+                    Image.fromarray(sp_arr).resize((24 * scale, 32 * scale), Image.NEAREST),
+                    dtype=np.uint8,
+                )
+                ox = pad_nat * scale + dx_v
+                oy = pad_nat * scale + dy_v
+                m = up[..., 3] > 0
+                sub = canvas[oy : oy + 32 * scale, ox : ox + 24 * scale]
+                sub[m] = up[m, :3]
+                # Inject slight compression-like tint shift (+10 on hair/body) on moving frames to test steady-lock!
+                if idx >= 5:
+                    body_roi = canvas[oy + 19 * scale : oy + 23 * scale, ox + 9 * scale : ox + 15 * scale]
+                    body_roi[:] = np.clip(body_roi.astype(np.int16) + np.array([8, -6, -4]), 0, 255).astype(np.uint8)
+                frames.append(canvas)
+
+            mp4_p = td / "synthetic_stretch.mp4"
+            encode_frames_to_mp4(frames, mp4_p, fps=24.0, crf=18)
+
+            out_dir = td / "clip_out"
+            rc = px.main([
+                "from-clip",
+                str(mp4_p),
+                "--ref-start", str(ref_start_p),
+                "--ref-end", str(ref_end_p),
+                "--scale", "8",
+                "--bg", "00ff00",
+                "--keys", "3",
+                "--out-dir", str(out_dir),
+                "--compare-scale", "4",
+            ])
+            self.assertEqual(rc, 0)
+
+            timing_p = out_dir / "timing.json"
+            self.assertTrue(timing_p.exists())
+            self.assertTrue((out_dir / "compare-4x.png").exists())
+            self.assertTrue((out_dir / "preview-4x.gif").exists())
+
+            info = json.loads(timing_p.read_text(encoding="utf-8"))
+            self.assertEqual(len(info["keys"]), 3)
+            self.assertTrue(info["style_summary"]["all_check_pass"])
+            self.assertEqual(info["style_summary"]["total_outline_breaks_after"], 0)
+
+            # Verify drift was actually tracked on shifted keyframes (frame >= 5 had nonzero drift)
+            drifts = [k["drift_px"] for k in info["keys"]]
+            self.assertTrue(any(abs(d[0]) >= 2.0 or abs(d[1]) >= 2.0 for d in drifts))
+
+            # Verify known-grid accuracy on key-00 (should recover exact idle-0 rose & amber eyes!)
+            k0 = np.array(Image.open(out_dir / "key-00.png").convert("RGBA"), dtype=np.uint8)
+            self.assertEqual(tuple(int(v) for v in k0[12, 8]), ROSE)
+            self.assertEqual(tuple(int(v) for v in k0[12, 15]), AMBER)
+            # No green-screen leakage anywhere
+            fg0 = k0[k0[..., 3] > 0][:, :3]
+            self.assertFalse(np.any((fg0[:, 1].astype(np.int16) - np.maximum(fg0[:, 0], fg0[:, 2])) > 25))
+
+            # Verify steady-state locking kept static white socks & body strictly identical to ref_start
+            # even on the peak frame (which had +8/-6/-4 tint noise injected on the body!)
+            peak_entry = max(info["keys"], key=lambda k: k["pose_diff_from_start"])
+            k_peak = np.array(Image.open(out_dir / peak_entry["file"]).convert("RGBA"), dtype=np.uint8)
+            self.assertTrue(np.array_equal(k_peak[25:28, 9:15], base[25:28, 9:15]))
+            self.assertTrue(np.array_equal(k_peak[19:23, 9:15], base[19:23, 9:15]))
+            # While the genuinely raised arms on the peak frame were NOT erased by steady-lock!
+            self.assertGreater(int(np.sum(k_peak[2:12, 3:6, 3] > 0)), 18)
+
+            # Verify --face-parts overlay replaces face region cleanly with puppet part
+            part_dir = td / "puppet" / "parts" / "eyes"
+            part_dir.mkdir(parents=True, exist_ok=True)
+            eyes_part = np.zeros((3, 10, 4), dtype=np.uint8)
+            eyes_part[:, :] = SKIN
+            eyes_part[1, 0:3] = INK
+            eyes_part[1, 7:10] = INK
+            Image.fromarray(eyes_part).save(part_dir / "closed.png")
+            rig_p = td / "rig.json"
+            rig_p.write_text(json.dumps({
+                "canvas": {"w": 24, "h": 32},
+                "parts": {"eyes/closed": {"anchor": [7, 11]}},
+            }), encoding="utf-8")
+            out_fp_dir = td / "clip_fp_out"
+            rc_fp = px.main([
+                "from-clip",
+                str(mp4_p),
+                "--ref-start", str(ref_start_p),
+                "--scale", "8",
+                "--bg", "00ff00",
+                "--keys", "2",
+                "--face-parts", "eyes=closed",
+                "--rig", str(rig_p),
+                "--puppet-src", str(td / "puppet"),
+                "--out-dir", str(out_fp_dir),
+                "--compare-scale", "2",
+            ])
+            self.assertEqual(rc_fp, 0)
+            k0_fp = np.array(Image.open(out_fp_dir / "key-00.png").convert("RGBA"), dtype=np.uint8)
+            # Eyes on key-00 MUST now be closed INK line instead of ROSE/AMBER!
+            self.assertEqual(tuple(int(v) for v in k0_fp[12, 8]), INK)
+            self.assertEqual(tuple(int(v) for v in k0_fp[12, 15]), INK)
+
+            # Also verify steady-lock unit behavior & outline break completion directly
+            broken = base.copy()
+            broken[5, 5] = SKIN  # deliberate 1px break in dark outer outline
+            fixed, b_before, b_after = count_and_complete_outer_outline(broken)
+            self.assertGreaterEqual(b_before, 1)
+            self.assertEqual(b_after, 0)
+            self.assertEqual(tuple(int(v) for v in fixed[5, 5]), INK)
+
+            noisy = base.copy()
+            noisy[19:23, 9:15, :3] = np.clip(noisy[19:23, 9:15, :3].astype(np.int16) + 12, 0, 255).astype(np.uint8)
+            locked, st = apply_steady_lock(noisy, base, rgb_thresh=26.0)
+            self.assertTrue(np.array_equal(locked[19:23, 9:15], base[19:23, 9:15]))
+            self.assertGreater(st["locked_pct"], 80.0)
 
 
 if __name__ == "__main__":

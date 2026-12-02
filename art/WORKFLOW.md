@@ -19,7 +19,7 @@
 
 ## 二、统一命令速查（`art/tools/px.py`）
 
-所有核心能力抽取在 `art/tools/pxlib/`，`px.py` 提供 9 个子命令；凡是产出图片的子命令都支持 `--editor`（自动生成同尺度 `.ref.png` / `.diff.png` 并登记到 `art/source/edit/manifest.json`）并输出统一质检摘要（尺寸、bbox、baseline、颜色数、新增颜色、孤立像素、`check.py` 结果、疑似杂色数）。
+所有核心能力抽取在 `art/tools/pxlib/`，`px.py` 提供 10 个子命令；凡是产出图片的子命令都支持 `--editor`（自动生成同尺度 `.ref.png` / `.diff.png` 并登记到 `art/source/edit/manifest.json`）并输出统一质检摘要（尺寸、bbox、baseline、颜色数、新增颜色、孤立像素、`check.py` 结果、疑似杂色数）。
 
 | 子命令 | 用途 | 关键参数 |
 | --- | --- | --- |
@@ -32,12 +32,13 @@
 | `px.py speckle <sprite.png>` | 只读检测压缩杂色（输出 8× 三列对照图 + JSON 清单，绝不改原图） | `--ref-palette idle-0 --dist-thresh 42 --max-cluster 3 --min-dom-ratio 0.70 --out ...` |
 | `px.py eyewhite <sprite.png>` | 清理睁眼帧眼白内的肤色/粉色渗色为纯白 `#fdfaff`（保留连续 1px 上睫毛阴影带，不覆盖原图） | `[--box x0,y0,x1,y1] --ref idle-0 --out ...` |
 | `px.py whites <sprite.png>` | 统一清理白色材质（眼白/鞋袜/白裙边/衣袖）内肉色渗色为白-淡紫色阶，保护真皮肤与原有阴影，不覆盖原图 | `--regions all\|eyewhite,socks,shoes,clothes --out ...` |
+| `px.py from-clip <video.mp4>` | AI 视频（或解耦帧目录）→ 已知网格漂移吸附 → 色键抠像防溢边 → 挑 2–6 关键张 → 稳态锁定 + 可选木偶脸部覆盖 → 统一后处理与风格评分 | `--ref-start start.png [--ref-end end.png] --scale 8 --bg 00ff00 [--keys N] [--face-parts eyes=...,mouth=...]` |
 
 > **SAM3 路径说明**：`--sam` 只读使用现有 SAM3 仓库与权重，需在 `sam3` conda 环境运行（`X:/ProgramData/Anaconda3/envs/sam3/python.exe`）。权重路径可通过 `--sam-ckpt` 或环境变量 `AGY_SAM3_CKPT` 覆盖，仓库路径通过 `--sam-repo` 或 `AGY_SAM3_REPO` 覆盖。
 
 ---
 
-## 三、三条标准流程（可直接照抄）
+## 三、四条标准流程（可直接照抄）
 
 ### 流程 A：新增表情 / 新增部件
 
@@ -129,6 +130,44 @@ python art/tools/pack.py
    python art/tools/pack.py
    # 启动 App 后按 Ctrl+Alt+P 打开开发预览面板，直接切换任意动作与分区撸猫测试
    ```
+
+### 流程 D：AI 视频 → 像素动作（复杂动作 · `px.py from-clip`）
+
+> 适用场景：原视频里没有、靠单张生图难以保持帧间连贯性的复杂连续动作（如「伸懒腰打哈欠」「转圈」「抱抱」）。视频生成后端（Veo / Google Flow / 其他图生视频服务）与像素化流水线完全解耦——任何固定机位、纯色抠像底的 8× 视频都可以直接喂进 `px.py from-clip`。
+
+```bash
+# 1. 准备首尾关键姿势原生图（起始帧用只读 idle-0.png；目标帧按流程 B2 附 turnaround-gen.png 生图 → from-gen → whites/speckle → check.py）
+#    两帧统一画布宽高与脚底 baseline 后，用 prep-ref 放大 8× 铺纯绿幕 #00FF00（避开氖猫 39 色板）
+python art/tools/px.py prep-ref art/source/video-gen/<action>/start-native.png \
+  --scale 8 --bg 00ff00 --pad 12 --out art/source/video-gen/<action>/start-8x-green.png
+python art/tools/px.py prep-ref art/source/video-gen/<action>/end-native.png \
+  --scale 8 --bg 00ff00 --pad 12 --out art/source/video-gen/<action>/end-8x-green.png
+
+# 2. 在 Veo / Google Flow 中用「首尾帧图生视频（Frames to Video）」生成 2–4 s 固定机位视频
+#    约束：固定机位无运镜、#00FF00 纯色背景不变、无地面/阴影/光效/景深模糊、保持 8× 像素硬边
+#    生成 2–3 个版本，下载 mp4 放回 art/source/video-gen/<action>/raw/
+
+# 3. 运行解耦像素化流水线：已知网格漂移吸附 → 色键抠像 + 1px 防溢边 → 内芯取色锁色板 → 挑 3–5 关键张
+#    → 稳态锁定（静止区域直用参考底图防闪烁）→ 1px 外描边补全 + whites + speckle/check.py + 三视图高度线校验
+python art/tools/px.py from-clip art/source/video-gen/<action>/raw/veo-v1.mp4 \
+  --ref-start art/source/video-gen/<action>/start-native.png \
+  --ref-end art/source/video-gen/<action>/end-native.png \
+  --scale 8 --bg 00ff00 \
+  --out-dir art/source/video-gen/<action>/out-v1
+
+# 4. （可选）视频模型容易把小脸画糊，可按需用木偶原版眼/嘴部件覆盖指定帧（all | non-start | peak | 0,1,2）
+python art/tools/px.py from-clip art/source/video-gen/<action>/raw/veo-v1.mp4 \
+  --ref-start art/source/video-gen/<action>/start-native.png \
+  --ref-end art/source/video-gen/<action>/end-native.png \
+  --scale 8 --bg 00ff00 --keys 4 \
+  --face-parts eyes=squeeze,mouth=open --face-parts-frames peak \
+  --out-dir art/source/video-gen/<action>/out-v1-facefix
+```
+
+**输出与验收要点**：
+- `key-00.png` ~ `key-0N.png`：挑出的 2–6 张原生关键张（非 24fps 逐帧），每张均经过 `check.py`。
+- `timing.json`：来源帧号、全局漂移量、原作节奏建议时长（`200–400 ms`/张）与逐帧风格评分（新增色数、杂色数、描边断点数、高度线偏差 >1px 警告、稳态锁定占比）。
+- `compare-8x.png` & `preview-8x.gif`：8× 三列对照（视频原帧 | 像素化清理前 | 稳态锁定清理后）与预览动图；确认无明显风格偏移后，再送进像素编辑器精修收口并打包。
 
 ---
 

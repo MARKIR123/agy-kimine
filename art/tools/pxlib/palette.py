@@ -93,6 +93,8 @@ def parse_bg_color(bg: str) -> Tuple[int, int, int, int]:
         return (0, 0, 0, 0)
     if s.startswith("#") and len(s) == 7:
         return (int(s[1:3], 16), int(s[3:5], 16), int(s[5:7], 16), 255)
+    if len(s) == 6 and all(c in "0123456789abcdef" for c in s):
+        return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16), 255)
     raise ValueError(f"Unsupported --bg color: {bg!r} (expected white, black, transparent, or #RRGGBB)")
 
 
