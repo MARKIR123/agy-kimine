@@ -95,6 +95,8 @@ export interface DeformOutput {
   rgba: Uint8ClampedArray;
   regions: Uint8Array;
   emissive: Uint8Array;
+  /** Optional deformed 2.5D height map (width * height, normalized [0..1], 0 = transparent) */
+  depth?: Float32Array;
   /** Optional pre-allocated scratch mask (width * height) for zero-GC outline repair */
   outlineScratch?: Uint8Array;
 }
@@ -659,8 +661,15 @@ export class PixelPhysicsSim {
    * Deform `source` (87x130) onto `out` (with native-pixel padding `padX`, `padY`)
    * using strictly nearest-neighbor inverse mapping + integer torso row squash/stretch
    * + orphan fragment cleanup + optional 1px auto outline repair.
+   * When `srcDepth` and `out.depth` are provided, the height map is warped with the
+   * exact same inverse pixel mapping alongside RGBA.
    */
-  deform(source: IdleFrameSource, params: PhysicsParams, out: DeformOutput): void {
+  deform(
+    source: IdleFrameSource,
+    params: PhysicsParams,
+    out: DeformOutput,
+    srcDepth?: Float32Array | null,
+  ): void {
     const sw = source.width;
     const sh = source.height;
     const ow = out.width;
@@ -671,6 +680,8 @@ export class PixelPhysicsSim {
     const outRgba = out.rgba;
     const outRegions = out.regions;
     const outEmissive = out.emissive;
+    const outDepth = out.depth && srcDepth && srcDepth.length === sw * sh ? out.depth : null;
+    const inDepth = outDepth ? srcDepth! : null;
     const baseRgba = source.baseRgba;
     const baseRegions = source.baseRegions;
     const baseEmissive = source.emissiveMask;
@@ -680,6 +691,9 @@ export class PixelPhysicsSim {
     outRgba.fill(0);
     outRegions.fill(REGION_EMPTY);
     outEmissive.fill(0);
+    if (out.depth) {
+      out.depth.fill(0);
+    }
 
     const enabled = params.enabled;
     const maxD = enabled ? Math.max(1, Math.round(params.maxDisplacement)) : 0;
@@ -750,6 +764,7 @@ export class PixelPhysicsSim {
           outRgba[dO + 2] = tailRgba[so + 2];
           outRgba[dO + 3] = 255;
           outRegions[di] = REGION_TAIL;
+          if (outDepth && inDepth) outDepth[di] = inDepth[si];
         }
       }
     } else {
@@ -767,6 +782,7 @@ export class PixelPhysicsSim {
           outRgba[dO + 2] = tailRgba[so + 2];
           outRgba[dO + 3] = 255;
           outRegions[di] = REGION_TAIL;
+          if (outDepth && inDepth) outDepth[di] = inDepth[si];
         }
       }
     }
@@ -806,6 +822,7 @@ export class PixelPhysicsSim {
           outRgba[dO + 3] = 255;
           outRegions[di] = REGION_HAIR_L;
           outEmissive[di] = baseEmissive[si];
+          if (outDepth && inDepth) outDepth[di] = inDepth[si];
         }
       }
 
@@ -827,6 +844,7 @@ export class PixelPhysicsSim {
           outRgba[dO + 3] = 255;
           outRegions[di] = REGION_HAIR_R;
           outEmissive[di] = baseEmissive[si];
+          if (outDepth && inDepth) outDepth[di] = inDepth[si];
         }
       }
     }
@@ -853,6 +871,7 @@ export class PixelPhysicsSim {
         outRgba[dO + 3] = 255;
         outRegions[di] = REGION_BODY;
         outEmissive[di] = baseEmissive[si];
+        if (outDepth && inDepth) outDepth[di] = inDepth[si];
       }
     }
 
@@ -893,6 +912,7 @@ export class PixelPhysicsSim {
         outRgba[dO + 3] = 255;
         outRegions[di] = REGION_SKIRT;
         outEmissive[di] = baseEmissive[si];
+        if (outDepth && inDepth) outDepth[di] = inDepth[si];
       }
     }
 
@@ -929,6 +949,7 @@ export class PixelPhysicsSim {
           outRgba[dO + 3] = 255;
           outRegions[di] = REGION_AHOGE;
           outEmissive[di] = baseEmissive[si];
+          if (outDepth && inDepth) outDepth[di] = inDepth[si];
         }
       }
 
@@ -951,6 +972,7 @@ export class PixelPhysicsSim {
           outRgba[dO + 3] = 255;
           outRegions[di] = REGION_EAR_L;
           outEmissive[di] = baseEmissive[si];
+          if (outDepth && inDepth) outDepth[di] = inDepth[si];
         }
       }
 
@@ -972,6 +994,7 @@ export class PixelPhysicsSim {
           outRgba[dO + 3] = 255;
           outRegions[di] = REGION_EAR_R;
           outEmissive[di] = baseEmissive[si];
+          if (outDepth && inDepth) outDepth[di] = inDepth[si];
         }
       }
     }
@@ -991,7 +1014,7 @@ export class PixelPhysicsSim {
  * deformable regions before outline repair so hair wisps never shatter into dots.
  */
 export function cleanIsolatedFragments(out: DeformOutput): void {
-  const { width: w, height: h, rgba, regions, emissive } = out;
+  const { width: w, height: h, rgba, regions, emissive, depth } = out;
   for (let y = 1; y < h - 1; y++) {
     const rowOff = y * w;
     for (let x = 1; x < w - 1; x++) {
@@ -1011,6 +1034,7 @@ export function cleanIsolatedFragments(out: DeformOutput): void {
         rgba[o + 3] = 0;
         regions[i] = REGION_EMPTY;
         emissive[i] = 0;
+        if (depth) depth[i] = 0;
       }
     }
   }
@@ -1022,7 +1046,7 @@ export function cleanIsolatedFragments(out: DeformOutput): void {
  * and ahoge edges never lose their crisp 1px contour during deformation.
  */
 export function repairOuterOutline(out: DeformOutput): void {
-  const { width: w, height: h, rgba, regions } = out;
+  const { width: w, height: h, rgba, regions, depth } = out;
   const or = OUTLINE_RGB[0];
   const og = OUTLINE_RGB[1];
   const ob = OUTLINE_RGB[2];
@@ -1043,25 +1067,30 @@ export function repairOuterOutline(out: DeformOutput): void {
       if (rgba[(i << 2) + 3] >= 128) continue;
 
       let reg = 0;
+      let neighborZ = 0;
       const n0 = i - w;
       const o0 = n0 << 2;
       if (rgba[o0 + 3] >= 128 && (rgba[o0] !== or || rgba[o0 + 1] !== og || rgba[o0 + 2] !== ob)) {
         reg = regions[n0] || REGION_BODY;
+        if (depth) neighborZ = depth[n0];
       } else {
         const n1 = i + w;
         const o1 = n1 << 2;
         if (rgba[o1 + 3] >= 128 && (rgba[o1] !== or || rgba[o1 + 1] !== og || rgba[o1 + 2] !== ob)) {
           reg = regions[n1] || REGION_BODY;
+          if (depth) neighborZ = depth[n1];
         } else {
           const n2 = i - 1;
           const o2 = n2 << 2;
           if (rgba[o2 + 3] >= 128 && (rgba[o2] !== or || rgba[o2 + 1] !== og || rgba[o2 + 2] !== ob)) {
             reg = regions[n2] || REGION_BODY;
+            if (depth) neighborZ = depth[n2];
           } else {
             const n3 = i + 1;
             const o3 = n3 << 2;
             if (rgba[o3 + 3] >= 128 && (rgba[o3] !== or || rgba[o3 + 1] !== og || rgba[o3 + 2] !== ob)) {
               reg = regions[n3] || REGION_BODY;
+              if (depth) neighborZ = depth[n3];
             }
           }
         }
@@ -1069,6 +1098,7 @@ export function repairOuterOutline(out: DeformOutput): void {
 
       if (reg !== 0) {
         addMask[i] = reg;
+        if (depth) depth[i] = neighborZ;
         anyAdded = true;
       }
     }
@@ -1106,6 +1136,7 @@ export function repairOuterOutline(out: DeformOutput): void {
         rgba[o + 2] = 0;
         rgba[o + 3] = 0;
         regions[i] = REGION_EMPTY;
+        if (depth) depth[i] = 0;
       }
     }
   }

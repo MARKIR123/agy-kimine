@@ -360,6 +360,58 @@ export function buildEmissiveMask(
   return mask;
 }
 
+export type DepthSourceId = 'distance' | 'a' | 'b' | 'c';
+export type ConcreteDepthSourceId = 'a' | 'b' | 'c';
+
+export const DEPTH_MIN_OPAQUE_U16 = 4096;
+export const DEPTH_MAX_OPAQUE_U16 = 65535;
+
+/**
+ * Decode a 16-bit grayscale height map buffer (0 = transparent, 4096..65535 = back..front)
+ * into normalized Float32Array [0..1] (0 for transparent).
+ */
+export function decodeDepthFromU16(
+  u16: Uint16Array,
+  w: number,
+  h: number,
+): Float32Array {
+  const n = w * h;
+  const out = new Float32Array(n);
+  const invSpan = 1 / (DEPTH_MAX_OPAQUE_U16 - DEPTH_MIN_OPAQUE_U16);
+  for (let i = 0; i < n; i++) {
+    const v = u16[i];
+    if (v === 0) continue;
+    const t = (v - DEPTH_MIN_OPAQUE_U16) * invSpan;
+    out[i] = t < 0 ? 0.001 : t > 1 ? 1 : t;
+  }
+  return out;
+}
+
+/**
+ * Decode an 8-bit RGBA ImageData (from a browser-decoded 16-bit grayscale PNG or
+ * an editor-saved 8-bit grayscale RGBA depth layer) into normalized Float32Array [0..1].
+ */
+export function decodeDepthFromRgba(
+  rgba: Uint8ClampedArray | Uint8Array,
+  w: number,
+  h: number,
+): Float32Array {
+  const n = w * h;
+  const out = new Float32Array(n);
+  // 4096 / 65535 * 255 ~= 15.94
+  const minByte = 16;
+  const invSpan = 1 / (255 - minByte);
+  for (let i = 0; i < n; i++) {
+    const o = i << 2;
+    if (rgba[o + 3] < 128) continue;
+    const g = rgba[o];
+    if (g === 0) continue;
+    const t = (g - minByte) * invSpan;
+    out[i] = t < 0 ? 0.001 : t > 1 ? 1 : t;
+  }
+  return out;
+}
+
 export interface IdleFrameSource {
   width: number;
   height: number;
@@ -376,6 +428,16 @@ export interface IdleFrameSource {
   tailRegions: Uint8Array;
   /** Emissive mask (1=hairpin, 2=ahoge) */
   emissiveMask: Uint8Array;
+  /** Optional 2.5D height maps per source ('a' three-view, 'b' AI depth, 'c' hybrid), normalized [0..1] */
+  depthMaps?: Partial<Record<ConcreteDepthSourceId, Float32Array>>;
+}
+
+export function selectSourceDepthMap(
+  source: IdleFrameSource,
+  depthSource: DepthSourceId,
+): Float32Array | null {
+  if (depthSource === 'distance') return null;
+  return source.depthMaps?.[depthSource] ?? null;
 }
 
 function blitAtlasFrame(

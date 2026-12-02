@@ -13,12 +13,56 @@ import {
   type DeformOutput,
   type PhysicsParams,
 } from './physics.js';
-import { buildIdleSourcesFromAtlas, type IdleFrameSource } from './regions.js';
+import {
+  buildIdleSourcesFromAtlas,
+  decodeDepthFromRgba,
+  selectSourceDepthMap,
+  type ConcreteDepthSourceId,
+  type DepthSourceId,
+  type IdleFrameSource,
+} from './regions.js';
 
 const SANDBOX_W = 140;
 const SANDBOX_H = 156;
 const PAD_X = 10;
 const PAD_Y = 8;
+
+// Dev-only optional depth map URLs (panel.ts is dynamically imported only inside `import.meta.env.DEV`,
+// so production builds tree-shake this module completely).
+const DEV_DEPTH_URLS: Record<string, string> = import.meta.glob(
+  '../../../../art/source/puppet/base/idle-*.depth*.png',
+  { query: '?url', import: 'default', eager: true },
+) as Record<string, string>;
+
+async function loadImageDepth(
+  url: string,
+  expectedW: number,
+  expectedH: number,
+): Promise<Float32Array | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = expectedW;
+        c.height = expectedH;
+        const ctx = c.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, 0, 0, expectedW, expectedH);
+        const data = ctx.getImageData(0, 0, expectedW, expectedH).data;
+        resolve(decodeDepthFromRgba(data, expectedW, expectedH));
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
 
 export class PhysicsLightingSpikeView {
   readonly element: HTMLDivElement;
@@ -72,8 +116,12 @@ export class PhysicsLightingSpikeView {
       rgba: new Uint8ClampedArray(this.workW * this.workH * 4),
       regions: new Uint8Array(this.workW * this.workH),
       emissive: new Uint8Array(this.workW * this.workH),
+      depth: new Float32Array(this.workW * this.workH),
     };
     this.lightingScratch = createLightingScratch(this.workW, this.workH);
+
+    // Kick off async dev-mode loading of idle-{0,1}.depth-{a,b,c}.png if generated
+    void this.loadDevDepthMaps();
 
     // Default centered resting position on sandbox floor
     const restX = Math.floor((SANDBOX_W - baseW) / 2);
@@ -105,7 +153,7 @@ export class PhysicsLightingSpikeView {
 
     const hint = document.createElement('div');
     hint.className = 'px-spike-hint';
-    hint.textContent = '拖猫甩动·松手下落 · 移鼠标打光';
+    hint.textContent = '拖猫甩动·松手下落 · 移鼠标打光 (Z<0背光)';
 
     this.perfEl = document.createElement('div');
     this.perfEl.className = 'px-spike-perf';
@@ -131,7 +179,33 @@ export class PhysicsLightingSpikeView {
       }),
     );
 
-    // Row 2: Feature toggles
+    // Row 2: Height-map source switcher (距离变换 / A / B / C)
+    const depthRow = document.createElement('div');
+    depthRow.className = 'px-spike-row';
+    const depthButtons: Partial<Record<DepthSourceId, HTMLButtonElement>> = {};
+    const syncDepthButtons = (): void => {
+      for (const [id, b] of Object.entries(depthButtons)) {
+        b?.classList.toggle('px-spike-chip--on', this.lightingParams.depthSource === id);
+      }
+    };
+    const makeDepthBtn = (id: DepthSourceId, label: string): HTMLButtonElement => {
+      const btn = this.makeButton(label, () => {
+        this.lightingParams.depthSource = id;
+        syncDepthButtons();
+      });
+      btn.classList.add('px-spike-chip');
+      depthButtons[id] = btn;
+      return btn;
+    };
+    depthRow.append(
+      makeDepthBtn('distance', '距离变换'),
+      makeDepthBtn('a', 'A三视图'),
+      makeDepthBtn('b', 'B深度AI'),
+      makeDepthBtn('c', 'C混合'),
+    );
+    syncDepthButtons();
+
+    // Row 3: Feature toggles
     const toggleRow = document.createElement('div');
     toggleRow.className = 'px-spike-row';
     toggleRow.append(
@@ -140,6 +214,9 @@ export class PhysicsLightingSpikeView {
       }),
       this.makeToggle('光照', this.lightingParams.enabled, (v) => {
         this.lightingParams.enabled = v;
+      }),
+      this.makeToggle('自投影', this.lightingParams.selfShadow, (v) => {
+        this.lightingParams.selfShadow = v;
       }),
       this.makeToggle('边缘光', this.lightingParams.rimLight, (v) => {
         this.lightingParams.rimLight = v;
@@ -152,7 +229,7 @@ export class PhysicsLightingSpikeView {
       }),
     );
 
-    // Row 3: Light mode & time presets
+    // Row 4: Light mode & time presets
     const lightRow = document.createElement('div');
     lightRow.className = 'px-spike-row';
     const modeButtons: Partial<Record<LightMode, HTMLButtonElement>> = {};
@@ -199,10 +276,16 @@ export class PhysicsLightingSpikeView {
     );
     syncLightButtons();
 
-    // Row 4: Parameter sliders
+    // Row 5: Parameter sliders
     const sliders = document.createElement('div');
     sliders.className = 'px-spike-sliders';
     sliders.append(
+      this.makeSlider('光源Z', -50, 70, 2, this.lightingParams.lightZ, (v) => {
+        this.lightingParams.lightZ = v;
+      }, (v) => `${v >= 0 ? '+' : ''}${v}`),
+      this.makeSlider('法线', 0, 1.8, 0.05, this.lightingParams.normalStrength, (v) => {
+        this.lightingParams.normalStrength = v;
+      }, (v) => v.toFixed(2)),
       this.makeSlider('位移', 1, 10, 1, this.physicsParams.maxDisplacement, (v) => {
         this.physicsParams.maxDisplacement = v;
       }, (v) => `${v}px`),
@@ -212,15 +295,42 @@ export class PhysicsLightingSpikeView {
       this.makeSlider('阻尼', 0.6, 0.97, 0.01, this.physicsParams.damping, (v) => {
         this.physicsParams.damping = v;
       }, (v) => v.toFixed(2)),
-      this.makeSlider('法线', 0, 1.5, 0.05, this.lightingParams.normalStrength, (v) => {
-        this.lightingParams.normalStrength = v;
-      }, (v) => v.toFixed(2)),
     );
 
-    controls.append(actionRow, toggleRow, lightRow, sliders);
+    controls.append(actionRow, depthRow, toggleRow, lightRow, sliders);
     this.element.append(stageWrap, controls);
 
     this.bindPointerEvents();
+  }
+
+  private async loadDevDepthMaps(): Promise<void> {
+    const entries = Object.entries(DEV_DEPTH_URLS);
+    if (entries.length === 0) return;
+
+    const findUrl = (frameIdx: number, suffix: string): string | undefined => {
+      const target = `/idle-${frameIdx}.${suffix}.png`;
+      for (const [k, url] of entries) {
+        if (k.endsWith(target)) return url;
+      }
+      return undefined;
+    };
+
+    await Promise.all(
+      this.sources.map(async (src, idx) => {
+        const maps: Partial<Record<ConcreteDepthSourceId, Float32Array>> = {};
+        const pairs: Array<[ConcreteDepthSourceId, string | undefined]> = [
+          ['a', findUrl(idx, 'depth-a')],
+          ['b', findUrl(idx, 'depth-b')],
+          ['c', findUrl(idx, 'depth-c') ?? findUrl(idx, 'depth')],
+        ];
+        for (const [id, url] of pairs) {
+          if (!url) continue;
+          const decoded = await loadImageDepth(url, src.width, src.height);
+          if (decoded) maps[id] = decoded;
+        }
+        src.depthMaps = maps;
+      }),
+    );
   }
 
   start(): void {
@@ -328,13 +438,15 @@ export class PhysicsLightingSpikeView {
     const src = this.sources[breathIdx];
     if (!src) return;
 
-    // 1. Physics step + nearest-neighbor deformation
+    const activeSrcDepth = selectSourceDepthMap(src, this.lightingParams.depthSource);
+
+    // 1. Physics step + nearest-neighbor deformation (RGBA + height map warped together!)
     const t0 = performance.now();
     this.sim.step(dtMs, this.physicsParams, bounds);
-    this.sim.deform(src, this.physicsParams, this.deformOut);
+    this.sim.deform(src, this.physicsParams, this.deformOut, activeSrcDepth);
     const t1 = performance.now();
 
-    // 2. Pixel ramp lighting
+    // 2. Pixel 2.5D ramp lighting
     this.lightingParams.lightX = this.mouseSandboxX - (this.sim.bodyX - PAD_X);
     this.lightingParams.lightY = this.mouseSandboxY - (this.sim.bodyY - PAD_Y);
     this.lightingParams.timeMs = now;
@@ -345,6 +457,8 @@ export class PhysicsLightingSpikeView {
       this.workH,
       this.lightingParams,
       this.lightingScratch,
+      undefined,
+      activeSrcDepth ? (this.deformOut.depth ?? null) : null,
     );
     const t2 = performance.now();
 
@@ -382,15 +496,16 @@ export class PhysicsLightingSpikeView {
       Math.round(this.sim.bodyY - PAD_Y),
     );
 
-    // Draw tiny pixel light indicator when in mouse-light mode
+    // Draw tiny pixel light indicator when in mouse-light mode (cyan ring when backlit Z<0)
     if (this.lightingParams.enabled && this.lightingParams.mode === 'mouse') {
       const lx = Math.round(this.mouseSandboxX);
       const ly = Math.round(this.mouseSandboxY);
-      this.ctx.fillStyle = '#ffda60';
+      const backlit = this.lightingParams.lightZ < 0;
+      this.ctx.fillStyle = backlit ? '#76b2f8' : '#ffda60';
       this.ctx.fillRect(lx - 1, ly - 1, 3, 3);
       this.ctx.fillStyle = '#fdfaff';
       this.ctx.fillRect(lx, ly, 1, 1);
-      this.ctx.fillStyle = '#f6d87a';
+      this.ctx.fillStyle = backlit ? '#9ae8ff' : '#f6d87a';
       this.ctx.fillRect(lx - 3, ly, 1, 1);
       this.ctx.fillRect(lx + 3, ly, 1, 1);
       this.ctx.fillRect(lx, ly - 3, 1, 1);

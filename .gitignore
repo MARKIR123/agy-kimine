@@ -5,3 +5,4 @@ dist/
 art/source/
 app/src/renderer/sprites/neon/
 __pycache__/
+.venv-depth/
