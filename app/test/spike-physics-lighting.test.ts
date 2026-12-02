@@ -205,7 +205,11 @@ describe('pixel ramp lighting palette invariant', () => {
 });
 
 describe('pixel physics Verlet simulation & squash/stretch', () => {
-  it('trails behind drag motion, respects maxDisplacement, and squashes on floor landing', () => {
+  it('uses clean defaults (maxDisplacement=3, bayerDither=false), trails drag, squashes on landing, and leaves zero orphan pixels', () => {
+    expect(DEFAULT_PHYSICS_PARAMS.maxDisplacement).toBe(3);
+    expect(DEFAULT_LIGHTING_PARAMS.bayerDither).toBe(false);
+
+    const src = makeSynthetic39ColorSource();
     const sim = new PixelPhysicsSim();
     const bounds = { minX: 0, maxX: 60, minY: 0, floorY: 22 };
     sim.reset(26, 22);
@@ -217,13 +221,45 @@ describe('pixel physics Verlet simulation & squash/stretch', () => {
       sim.step(16.67, DEFAULT_PHYSICS_PARAMS, bounds);
     }
 
-    // Tail tip should lag behind (negative dx relative to rest) within maxDisplacement
+    // Tail tip should lag behind (negative dx relative to rest) within maxDisplacement (3px)
     const tailTip = sim.chains.tail.nodes[sim.chains.tail.nodes.length - 1];
     const tailDx = tailTip.x - tailTip.restX;
     expect(tailDx).toBeLessThan(-0.5);
     expect(Math.hypot(tailDx, tailTip.y - tailTip.restY)).toBeLessThanOrEqual(
       DEFAULT_PHYSICS_PARAMS.maxDisplacement + 0.01,
     );
+
+    // Deform mid-drag and assert zero isolated 4-disconnected fragments
+    const padX = 8;
+    const padY = 8;
+    const workW = src.width + padX * 2;
+    const workH = src.height + padY * 2;
+    const out: DeformOutput = {
+      width: workW,
+      height: workH,
+      padX,
+      padY,
+      rgba: new Uint8ClampedArray(workW * workH * 4),
+      regions: new Uint8Array(workW * workH),
+      emissive: new Uint8Array(workW * workH),
+    };
+    sim.deform(src, DEFAULT_PHYSICS_PARAMS, out);
+    let orphans = 0;
+    for (let y = 1; y < workH - 1; y++) {
+      for (let x = 1; x < workW - 1; x++) {
+        const i = y * workW + x;
+        if (out.rgba[i * 4 + 3] < 128) continue;
+        if (
+          out.rgba[(i - workW) * 4 + 3] < 128 &&
+          out.rgba[(i + workW) * 4 + 3] < 128 &&
+          out.rgba[(i - 1) * 4 + 3] < 128 &&
+          out.rgba[(i + 1) * 4 + 3] < 128
+        ) {
+          orphans++;
+        }
+      }
+    }
+    expect(orphans).toBe(0);
 
     // Release and step until floor landing triggers negative squashRows
     sim.endDrag();

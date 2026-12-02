@@ -56,7 +56,7 @@ export const DEFAULT_LIGHTING_PARAMS: LightingParams = {
   lightY: 28,
   normalStrength: 0.75,
   rimLight: true,
-  bayerDither: true,
+  bayerDither: false,
   neonThinking: false,
   timeMs: 0,
 };
@@ -201,6 +201,9 @@ export interface LightingScratch {
   dist: Uint8Array;
   heightField: Float32Array;
   isContour: Uint8Array;
+  shiftGrid: Int8Array;
+  shiftClean: Int8Array;
+  ndotlGrid: Float32Array;
   srcCopy: Uint8ClampedArray;
 }
 
@@ -214,6 +217,9 @@ export function createLightingScratch(width: number, height: number): LightingSc
     dist: new Uint8Array(n),
     heightField: new Float32Array(n),
     isContour: new Uint8Array(n),
+    shiftGrid: new Int8Array(n),
+    shiftClean: new Int8Array(n),
+    ndotlGrid: new Float32Array(n),
     srcCopy: new Uint8ClampedArray(n * 4),
   };
 }
@@ -246,7 +252,17 @@ export function applyPixelLighting(
   scratch: LightingScratch,
   compiled: CompiledRamps = COMPILED_RAMPS,
 ): void {
-  const { matId, entryIdx, dist, heightField, isContour, srcCopy } = scratch;
+  const {
+    matId,
+    entryIdx,
+    dist,
+    heightField,
+    isContour,
+    shiftGrid,
+    shiftClean,
+    ndotlGrid,
+    srcCopy,
+  } = scratch;
 
   if (!params.enabled && !params.neonThinking) {
     return;
@@ -387,7 +403,8 @@ export function applyPixelLighting(
       const useDither = params.bayerDither;
       const useRimFlag = params.rimLight;
 
-      // Pass 3: Shade every lit pixel strictly using compiled ramp table (zero Map lookups, zero Math.hypot)
+      // Pass 3a: Compute N·L and base shift bands (clean hard cut by default;
+      // optional Bayer dither strictly restricted to a narrow ~1px transition band)
       for (let y = minY; y <= maxY; y++) {
         const rowOff = y * width;
         const bayerRow = BAYER_2X2[y & 1];
@@ -433,16 +450,82 @@ export function applyPixelLighting(
           }
 
           const ndotl = (nx * lx + ny * ly + nz * lz) * atten;
-          const litVal = useDither ? ndotl + bayerRow[x & 1] * 0.14 : ndotl;
+          ndotlGrid[i] = ndotl;
+
+          // Narrow ~1px transition band when Bayer dither is explicitly toggled on
+          let litVal = ndotl;
+          if (useDither) {
+            const nearHi = Math.abs(ndotl - 0.62) < 0.045;
+            const nearLo = Math.abs(ndotl - 0.34) < 0.045;
+            if (nearHi || nearLo) {
+              litVal = ndotl + bayerRow[x & 1] * 0.09;
+            }
+          }
 
           let shift = 0;
           if (litVal > 0.62) shift = 1;
           else if (litVal < 0.34) shift = -1;
+          shiftGrid[i] = shift;
+        }
+      }
+
+      // Pass 3b: De-speckle isolated 1px lighting pimples when hard-cut mode (bayerDither=false)
+      if (!useDither) {
+        for (let y = minY; y <= maxY; y++) {
+          const rowOff = y * width;
+          for (let x = minX; x <= maxX; x++) {
+            const i = rowOff + x;
+            if (entryIdx[i] < 0) continue;
+            const s = shiftGrid[i];
+            const m = matId[i];
+            let same = 0;
+            let otherCount = 0;
+            let otherSum = 0;
+            if (x > 0 && matId[i - 1] === m && entryIdx[i - 1] >= 0) {
+              const ns = shiftGrid[i - 1];
+              if (ns === s) same++; else { otherCount++; otherSum += ns; }
+            }
+            if (x + 1 < width && matId[i + 1] === m && entryIdx[i + 1] >= 0) {
+              const ns = shiftGrid[i + 1];
+              if (ns === s) same++; else { otherCount++; otherSum += ns; }
+            }
+            if (y > 0 && matId[i - width] === m && entryIdx[i - width] >= 0) {
+              const ns = shiftGrid[i - width];
+              if (ns === s) same++; else { otherCount++; otherSum += ns; }
+            }
+            if (y + 1 < height && matId[i + width] === m && entryIdx[i + width] >= 0) {
+              const ns = shiftGrid[i + width];
+              if (ns === s) same++; else { otherCount++; otherSum += ns; }
+            }
+            shiftClean[i] =
+              same === 0 && otherCount >= 2 ? Math.round(otherSum / otherCount) : s;
+          }
+        }
+      }
+
+      // Pass 3c: Write final palette-locked colors + optional 1px light-facing contour rim (+2)
+      const activeShifts = useDither ? shiftGrid : shiftClean;
+      for (let y = minY; y <= maxY; y++) {
+        const rowOff = y * width;
+        const dlyBase = ply - y;
+        for (let x = minX; x <= maxX; x++) {
+          const i = rowOff + x;
+          const eIdx = entryIdx[i];
+          if (eIdx < 0) continue;
 
           const entry = entries[eIdx];
           const o = i << 2;
+          const ndotl = ndotlGrid[i];
 
           if (useRimFlag && isContour[i] && ndotl > 0.25) {
+            let lx = presetLx;
+            let ly = presetLy;
+            if (isMouse) {
+              const dlx = plx - x;
+              const invD = 1.0 / Math.sqrt(dlx * dlx + dlyBase * dlyBase + pointZSq);
+              lx = dlx * invD;
+              ly = dlyBase * invD;
+            }
             const rx = x - cx;
             const ry = y - cy;
             const outDot = (rx * lx + ry * ly) / Math.max(1, Math.sqrt(rx * rx + ry * ry));
@@ -456,7 +539,7 @@ export function applyPixelLighting(
             }
           }
 
-          let finalShift = shift + globalShift;
+          let finalShift = activeShifts[i] + globalShift;
           if (finalShift < -2) finalShift = -2;
           else if (finalShift > 2) finalShift = 2;
           const col = entry.shifted[finalShift + 2];
@@ -468,31 +551,30 @@ export function applyPixelLighting(
     }
   }
 
-  // Pass 5: Neon self-emission on ahoge & hairpin (thinking state) + 1px checkerboard pixel halo
+  // Pass 5: Neon self-emission on ahoge & hairpin (thinking state) + continuous solid 1px glow rim
   if (params.neonThinking) {
-    const pulse = Math.floor(((params.timeMs ?? 0) / 360) % 2) === 0;
+    const pulse = Math.floor(((params.timeMs ?? 0) / 420) % 2) === 0;
     const { hairpinGlow, hairpinCore, ahogeGlow, ahogeCore, haloInner, haloOuter } =
       compiled.emissive;
 
-    // Brighten emissive interior pixels strictly within palette
+    // Brighten emissive interior pixels cleanly (solid tone per pulse, zero checkerboard noise)
     for (let y = 0; y < height; y++) {
       const rowOff = y * width;
       for (let x = 0; x < width; x++) {
         const i = rowOff + x;
         const em = emissiveMask[i];
         if (em === 0) continue;
-        const o = i * 4;
+        const o = i << 2;
         if (rgba[o + 3] < 128) continue;
-        const key = packRgb(srcCopy[o], srcCopy[o + 1], srcCopy[o + 2]);
+        const key = (srcCopy[o] << 16) | (srcCopy[o + 1] << 8) | srcCopy[o + 2];
         if (key === compiled.outlinePacked) continue;
 
-        const checker = ((x + y) & 1) === (pulse ? 0 : 1);
         const col =
           em === 1
-            ? checker
+            ? pulse
               ? hairpinCore
               : hairpinGlow
-            : checker
+            : pulse
               ? ahogeCore
               : ahogeGlow;
         rgba[o] = col[0];
@@ -501,15 +583,14 @@ export function applyPixelLighting(
       }
     }
 
-    // 1px outer dithered pixel glow halo around emissive regions (strictly palette colors!)
+    // Continuous 1px solid pixel glow edge around ahoge (transparent exterior) and hairpin
     for (let y = 1; y < height - 1; y++) {
       const rowOff = y * width;
       for (let x = 1; x < width - 1; x++) {
         const i = rowOff + x;
-        const o = i * 4;
-        if (rgba[o + 3] >= 128) continue; // only paint transparent halo outside silhouette
+        const o = i << 2;
+        if (rgba[o + 3] >= 128) continue;
 
-        // Check if within 1px (4-connected) of an emissive pixel (including emissive outline)
         let adjEm = 0;
         if (emissiveMask[i - 1]) adjEm = emissiveMask[i - 1];
         else if (emissiveMask[i + 1]) adjEm = emissiveMask[i + 1];
@@ -517,9 +598,14 @@ export function applyPixelLighting(
         else if (emissiveMask[i + width]) adjEm = emissiveMask[i + width];
 
         if (adjEm === 0) continue;
-        // Dithered 1px neon halo (checkerboard pattern, animates cleanly)
-        if (((x + y) & 1) !== (pulse ? 0 : 1)) continue;
-        const haloCol = adjEm === 1 ? haloInner : haloOuter;
+        const haloCol =
+          adjEm === 1
+            ? pulse
+              ? haloInner
+              : haloOuter
+            : pulse
+              ? haloInner
+              : haloOuter;
         rgba[o] = haloCol[0];
         rgba[o + 1] = haloCol[1];
         rgba[o + 2] = haloCol[2];

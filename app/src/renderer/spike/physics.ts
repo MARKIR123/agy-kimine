@@ -28,7 +28,7 @@ export interface PhysicsParams {
 
 export const DEFAULT_PHYSICS_PARAMS: PhysicsParams = {
   enabled: true,
-  maxDisplacement: 5,
+  maxDisplacement: 3,
   stiffness: 0.26,
   damping: 0.86,
   gravity: 0.35,
@@ -513,10 +513,152 @@ export class PixelPhysicsSim {
     this.tmpDy = rdy;
   }
 
+  private readonly hairLDx = new Int8Array(160);
+  private readonly hairLDy = new Int8Array(160);
+  private readonly hairRDx = new Int8Array(160);
+  private readonly hairRDy = new Int8Array(160);
+  private readonly tailDx = new Int8Array(128);
+  private readonly tailDy = new Int8Array(128);
+
+  /**
+   * Build a smooth 1D Lipschitz-1 integer displacement LUT parameterized by `y`
+   * along a vertical bone chain (hair_l / hair_r). Guaranteeing |dx(y)-dx(y-1)|<=1
+   * and |dy(y)-dy(y-1)|<=1 ensures every horizontal hair slice moves coherently and
+   * thin 1px hair wisps never shatter into isolated dots.
+   */
+  private buildVerticalDispLut(
+    chain: BoneChain,
+    maxDisp: number,
+    outDx: Int8Array,
+    outDy: Int8Array,
+    maxY: number,
+  ): void {
+    const nodes = chain.nodes;
+    const lastIdx = nodes.length - 1;
+    const rootY = nodes[0].restY;
+    let prevDx = 0;
+    let prevDy = 0;
+
+    for (let y = 0; y < maxY; y++) {
+      let fdx = 0;
+      let fdy = 0;
+      if (y <= rootY) {
+        fdx = 0;
+        fdy = 0;
+      } else if (y >= nodes[lastIdx].restY) {
+        fdx = nodes[lastIdx].x - nodes[lastIdx].restX;
+        fdy = nodes[lastIdx].y - nodes[lastIdx].restY;
+      } else {
+        for (let i = 0; i < lastIdx; i++) {
+          const a = nodes[i];
+          const b = nodes[i + 1];
+          if (y >= a.restY && y <= b.restY) {
+            const span = Math.max(1e-4, b.restY - a.restY);
+            const t = (y - a.restY) / span;
+            const dax = a.x - a.restX;
+            const day = a.y - a.restY;
+            const dbx = b.x - b.restX;
+            const dby = b.y - b.restY;
+            fdx = dax + (dbx - dax) * t;
+            fdy = day + (dby - day) * t;
+            break;
+          }
+        }
+      }
+
+      let rdx = Math.round(fdx);
+      let rdy = Math.round(fdy);
+      if (rdx < -maxDisp) rdx = -maxDisp;
+      else if (rdx > maxDisp) rdx = maxDisp;
+      if (rdy < -maxDisp) rdy = -maxDisp;
+      else if (rdy > maxDisp) rdy = maxDisp;
+
+      // Enforce Lipschitz-1 step limit from previous scanline (prevents 1px curl tearing)
+      if (y > 0) {
+        if (rdx > prevDx + 1) rdx = prevDx + 1;
+        else if (rdx < prevDx - 1) rdx = prevDx - 1;
+        // Never allow dy to increase by >0 in 1 row if it would skip 2 source rows,
+        // and clamp step to [-1, +1]
+        if (rdy > prevDy + 1) rdy = prevDy + 1;
+        else if (rdy < prevDy - 1) rdy = prevDy - 1;
+      }
+
+      outDx[y] = rdx;
+      outDy[y] = rdy;
+      prevDx = rdx;
+      prevDy = rdy;
+    }
+  }
+
+  /**
+   * Build a smooth 1D Lipschitz-1 integer displacement LUT parameterized by `x`
+   * along the horizontal tail bone chain (root x=59 -> tip x=78).
+   */
+  private buildHorizontalDispLut(
+    chain: BoneChain,
+    maxDisp: number,
+    outDx: Int8Array,
+    outDy: Int8Array,
+    maxX: number,
+  ): void {
+    const nodes = chain.nodes;
+    const lastIdx = nodes.length - 1;
+    const rootX = nodes[0].restX;
+    let prevDx = 0;
+    let prevDy = 0;
+
+    for (let x = 0; x < maxX; x++) {
+      let fdx = 0;
+      let fdy = 0;
+      if (x <= rootX) {
+        fdx = 0;
+        fdy = 0;
+      } else if (x >= nodes[lastIdx].restX) {
+        fdx = nodes[lastIdx].x - nodes[lastIdx].restX;
+        fdy = nodes[lastIdx].y - nodes[lastIdx].restY;
+      } else {
+        for (let i = 0; i < lastIdx; i++) {
+          const a = nodes[i];
+          const b = nodes[i + 1];
+          if (x >= a.restX && x <= b.restX) {
+            const span = Math.max(1e-4, b.restX - a.restX);
+            const t = (x - a.restX) / span;
+            const dax = a.x - a.restX;
+            const day = a.y - a.restY;
+            const dbx = b.x - b.restX;
+            const dby = b.y - b.restY;
+            fdx = dax + (dbx - dax) * t;
+            fdy = day + (dby - day) * t;
+            break;
+          }
+        }
+      }
+
+      let rdx = Math.round(fdx);
+      let rdy = Math.round(fdy);
+      if (rdx < -maxDisp) rdx = -maxDisp;
+      else if (rdx > maxDisp) rdx = maxDisp;
+      if (rdy < -maxDisp) rdy = -maxDisp;
+      else if (rdy > maxDisp) rdy = maxDisp;
+
+      if (x > 0) {
+        if (rdx > prevDx + 1) rdx = prevDx + 1;
+        else if (rdx < prevDx - 1) rdx = prevDx - 1;
+        if (rdy > prevDy + 1) rdy = prevDy + 1;
+        else if (rdy < prevDy - 1) rdy = prevDy - 1;
+      }
+
+      outDx[x] = rdx;
+      outDy[x] = rdy;
+      prevDx = rdx;
+      prevDy = rdy;
+    }
+  }
+
   /**
    * Deform `source` (87x130) onto `out` (with native-pixel padding `padX`, `padY`)
    * using strictly nearest-neighbor inverse mapping + integer torso row squash/stretch
-   * + optional 1px auto outline repair. Zero color blending, zero rotation, zero scaling.
+   * + orphan fragment cleanup + optional 1px auto outline repair.
    */
   deform(source: IdleFrameSource, params: PhysicsParams, out: DeformOutput): void {
     const sw = source.width;
@@ -558,13 +700,17 @@ export class PixelPhysicsSim {
       return srcSpaceY;
     };
 
-    // Single-segment chain tip displacements
+    // Precompute smooth Lipschitz-1 1D displacement tables for hair_l, hair_r, and tail
     let ahogeDx = 0, ahogeDy = 0;
     let earLDx = 0, earLDy = 0;
     let earRDx = 0, earRDy = 0;
     let skLDx = 0, skLDy = 0;
     let skRDx = 0, skRDy = 0;
     if (enabled) {
+      this.buildVerticalDispLut(this.chains.hair_l, maxD, this.hairLDx, this.hairLDy, sh + 16);
+      this.buildVerticalDispLut(this.chains.hair_r, maxD, this.hairRDx, this.hairRDy, sh + 16);
+      this.buildHorizontalDispLut(this.chains.tail, maxD, this.tailDx, this.tailDy, sw + 16);
+
       this.sampleChainDispInto(this.chains.ahoge, 42, 4, maxD);
       ahogeDx = this.tmpDx; ahogeDy = this.tmpDy;
       this.sampleChainDispInto(this.chains.ear_l, 21, 14, maxD);
@@ -577,21 +723,22 @@ export class PixelPhysicsSim {
       skRDx = this.tmpDx; skRDy = this.tmpDy;
     }
 
-    // Layer 1: Tail (independent layer behind body)
+    // Layer 1: Tail (independent layer behind body, smooth 1D horizontal LUT)
     if (enabled) {
       const txMin = Math.max(0, padX + 48 - maxD);
       const txMax = Math.min(ow - 1, padX + 86 + maxD);
       const tyMin = Math.max(0, padY + 92 - maxD);
       const tyMax = Math.min(oh - 1, padY + 120 + maxD);
-      const tailChain = this.chains.tail;
+      const tDx = this.tailDx;
+      const tDy = this.tailDy;
       for (let dy = tyMin; dy <= tyMax; dy++) {
         const yLocal = dy - padY;
         const dRow = dy * ow;
         for (let dx = txMin; dx <= txMax; dx++) {
           const xLocal = dx - padX;
-          this.sampleChainDispInto(tailChain, xLocal, yLocal, maxD);
-          const sx = xLocal - this.tmpDx;
-          const sy = yLocal - this.tmpDy;
+          const lutX = xLocal < 0 ? 0 : xLocal >= sw + 15 ? sw + 15 : xLocal;
+          const sx = xLocal - tDx[lutX];
+          const sy = yLocal - tDy[lutX];
           if (sx < 0 || sx >= sw || sy < 0 || sy >= sh) continue;
           const si = sy * sw + sx;
           if (tailRegions[si] !== REGION_TAIL) continue;
@@ -624,62 +771,63 @@ export class PixelPhysicsSim {
       }
     }
 
-    // Layer 2: Flowing hair_l & hair_r (drawn behind body sleeves so sleeves naturally occlude)
+    // Layer 2: Flowing hair_l & hair_r (drawn behind body sleeves; coherent scanline shifts!)
     const hairYMin = Math.max(0, padY + 44 - maxD);
     const hairYMax = Math.min(oh - 1, padY + 102 + maxD);
     const hlXMin = Math.max(0, padX - maxD);
     const hlXMax = Math.min(ow - 1, padX + 35 + maxD);
     const hrXMin = Math.max(0, padX + 52 - maxD);
     const hrXMax = Math.min(ow - 1, padX + sw - 1 + maxD);
-    const hairLChain = this.chains.hair_l;
-    const hairRChain = this.chains.hair_r;
+    const hlDx = this.hairLDx;
+    const hlDy = this.hairLDy;
+    const hrDx = this.hairRDx;
+    const hrDy = this.hairRDy;
 
     for (let dy = hairYMin; dy <= hairYMax; dy++) {
       const ySquashed = mapDestYToSrcY(dy - padY);
+      const lutY = ySquashed < 0 ? 0 : ySquashed >= sh + 15 ? sh + 15 : ySquashed;
       const dRow = dy * ow;
-      for (let dx = hlXMin; dx <= hlXMax; dx++) {
-        const xLocal = dx - padX;
-        let sx = xLocal;
-        let sy = ySquashed;
-        if (enabled) {
-          this.sampleChainDispInto(hairLChain, xLocal, ySquashed, maxD);
-          sx -= this.tmpDx;
-          sy -= this.tmpDy;
+
+      const lOx = enabled ? hlDx[lutY] : 0;
+      const lSy = ySquashed - (enabled ? hlDy[lutY] : 0);
+      if (lSy >= 0 && lSy < sh) {
+        const sRow = lSy * sw;
+        for (let dx = hlXMin; dx <= hlXMax; dx++) {
+          const sx = dx - padX - lOx;
+          if (sx < 0 || sx >= sw) continue;
+          const si = sRow + sx;
+          if (baseRegions[si] !== REGION_HAIR_L) continue;
+          const so = si << 2;
+          const di = dRow + dx;
+          const dO = di << 2;
+          outRgba[dO] = baseRgba[so];
+          outRgba[dO + 1] = baseRgba[so + 1];
+          outRgba[dO + 2] = baseRgba[so + 2];
+          outRgba[dO + 3] = 255;
+          outRegions[di] = REGION_HAIR_L;
+          outEmissive[di] = baseEmissive[si];
         }
-        if (sx < 0 || sx >= sw || sy < 0 || sy >= sh) continue;
-        const si = sy * sw + sx;
-        if (baseRegions[si] !== REGION_HAIR_L) continue;
-        const so = si << 2;
-        const di = dRow + dx;
-        const dO = di << 2;
-        outRgba[dO] = baseRgba[so];
-        outRgba[dO + 1] = baseRgba[so + 1];
-        outRgba[dO + 2] = baseRgba[so + 2];
-        outRgba[dO + 3] = 255;
-        outRegions[di] = REGION_HAIR_L;
-        outEmissive[di] = baseEmissive[si];
       }
-      for (let dx = hrXMin; dx <= hrXMax; dx++) {
-        const xLocal = dx - padX;
-        let sx = xLocal;
-        let sy = ySquashed;
-        if (enabled) {
-          this.sampleChainDispInto(hairRChain, xLocal, ySquashed, maxD);
-          sx -= this.tmpDx;
-          sy -= this.tmpDy;
+
+      const rOx = enabled ? hrDx[lutY] : 0;
+      const rSy = ySquashed - (enabled ? hrDy[lutY] : 0);
+      if (rSy >= 0 && rSy < sh) {
+        const sRow = rSy * sw;
+        for (let dx = hrXMin; dx <= hrXMax; dx++) {
+          const sx = dx - padX - rOx;
+          if (sx < 0 || sx >= sw) continue;
+          const si = sRow + sx;
+          if (baseRegions[si] !== REGION_HAIR_R) continue;
+          const so = si << 2;
+          const di = dRow + dx;
+          const dO = di << 2;
+          outRgba[dO] = baseRgba[so];
+          outRgba[dO + 1] = baseRgba[so + 1];
+          outRgba[dO + 2] = baseRgba[so + 2];
+          outRgba[dO + 3] = 255;
+          outRegions[di] = REGION_HAIR_R;
+          outEmissive[di] = baseEmissive[si];
         }
-        if (sx < 0 || sx >= sw || sy < 0 || sy >= sh) continue;
-        const si = sy * sw + sx;
-        if (baseRegions[si] !== REGION_HAIR_R) continue;
-        const so = si << 2;
-        const di = dRow + dx;
-        const dO = di << 2;
-        outRgba[dO] = baseRgba[so];
-        outRgba[dO + 1] = baseRgba[so + 1];
-        outRgba[dO + 2] = baseRgba[so + 2];
-        outRgba[dO + 3] = 255;
-        outRegions[di] = REGION_HAIR_R;
-        outEmissive[di] = baseEmissive[si];
       }
     }
 
@@ -828,17 +976,50 @@ export class PixelPhysicsSim {
       }
     }
 
-    // Layer 6: Auto 1px outer outline repair so exposed fill pixels never lose their crisp #1b142e border
-    if (enabled && params.outlineRepair) {
-      repairOuterOutline(out);
+    // Layer 6: Clean any isolated 1px deformed fragments, then repair 1px outer outline
+    if (enabled) {
+      cleanIsolatedFragments(out);
+      if (params.outlineRepair) {
+        repairOuterOutline(out);
+      }
+    }
+  }
+}
+
+/**
+ * Remove isolated 1px fragments (opaque pixels with 0 opaque 4-neighbors) in
+ * deformable regions before outline repair so hair wisps never shatter into dots.
+ */
+export function cleanIsolatedFragments(out: DeformOutput): void {
+  const { width: w, height: h, rgba, regions, emissive } = out;
+  for (let y = 1; y < h - 1; y++) {
+    const rowOff = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      const i = rowOff + x;
+      const o = i << 2;
+      if (rgba[o + 3] < 128) continue;
+      if (regions[i] === REGION_BODY) continue;
+      if (
+        rgba[((i - w) << 2) + 3] < 128 &&
+        rgba[((i + w) << 2) + 3] < 128 &&
+        rgba[((i - 1) << 2) + 3] < 128 &&
+        rgba[((i + 1) << 2) + 3] < 128
+      ) {
+        rgba[o] = 0;
+        rgba[o + 1] = 0;
+        rgba[o + 2] = 0;
+        rgba[o + 3] = 0;
+        regions[i] = REGION_EMPTY;
+        emissive[i] = 0;
+      }
     }
   }
 }
 
 /**
  * Any transparent pixel 4-adjacent to a non-outline opaque fill pixel gets filled
- * with the exact idle outline color (#1b142e). When the sprite is undeformed,
- * every fill pixel is already enclosed by outline/fill, so zero extra pixels are added.
+ * with the exact idle outline color (#1b142e), ensuring outer hair, tail, skirt,
+ * and ahoge edges never lose their crisp 1px contour during deformation.
  */
 export function repairOuterOutline(out: DeformOutput): void {
   const { width: w, height: h, rgba, regions } = out;
@@ -906,7 +1087,7 @@ export function repairOuterOutline(out: DeformOutput): void {
     }
   }
 
-  // Remove isolated 4-disconnected stray outline dots that can split off thin hair tips
+  // Final sweep: drop any isolated 0-neighbor stray outline dot
   for (let y = 1; y < h - 1; y++) {
     const rowOff = y * w;
     for (let x = 1; x < w - 1; x++) {
