@@ -32,6 +32,7 @@ import check as sprite_check  # noqa: E402
 import cut_parts  # noqa: E402
 import puppet_preview  # noqa: E402
 from pxlib import (  # noqa: E402
+    build_review_set,
     build_turnaround_sheets,
     clean_eye_whites,
     clean_orphans_and_align,
@@ -493,6 +494,32 @@ def cmd_whites(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_review_set(args: argparse.Namespace) -> int:
+    try:
+        res = build_review_set(
+            orig_paths=args.orig,
+            clean_paths=args.clean,
+            out_dir=args.out,
+            uncertain_paths=args.uncertain,
+            force=args.force,
+            who_override=args.who,
+            default_ms=args.ms,
+        )
+    except (FileExistsError, FileNotFoundError, ValueError) as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
+
+    backup_note = f"  backup={res['backup_dir']}" if res["backup_dir"] else ""
+    print(
+        f"[REVIEW-SET] {res['frame_count']} frame(s) -> {res['out_dir']}  "
+        f"(changed={res['total_changed']} px, uncertain={res['total_uncertain']} px){backup_note}"
+    )
+    print(f"  manifest: {res['manifest']}")
+    if res["unmatched"]:
+        print(f"  unmatched clean files ({len(res['unmatched'])}): {', '.join(res['unmatched'][:5])}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="px.py",
@@ -678,6 +705,57 @@ def build_parser() -> argparse.ArgumentParser:
     p_wh.add_argument("--no-preserve-shadow", action="store_true", help="Do not preserve continuous 1px upper-lash eye shadow")
     p_wh.add_argument("--out", type=Path, default=None, help="Output cleaned PNG path (must differ from input)")
     p_wh.set_defaults(func=cmd_whites)
+
+    # 10. review-set
+    p_rs = sub.add_parser(
+        "review-set",
+        help="Build isolated clean-review dataset (orig, clean, changed, uncertain + manifest.json) for the pixel editor.",
+        description=(
+            "Create a standalone review directory containing editable copies of cleaned sprites,\n"
+            "read-only .orig.png references, pixel-diff .changed.png and .uncertain.png overlays,\n"
+            "and a manifest.json for side-by-side compare mode in art/tools/editor/.\n"
+            "Never overwrites existing files unless --force is given (with automatic _backup/)."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_rs.add_argument(
+        "--orig",
+        type=Path,
+        nargs="+",
+        action="extend",
+        required=True,
+        help="Original sprite directory(ies) or PNG file(s) (read-only)",
+    )
+    p_rs.add_argument(
+        "--clean",
+        type=Path,
+        nargs="+",
+        action="extend",
+        required=True,
+        help="Cleaned sprite directory(ies) or PNG file(s) (e.g. art/source/whites)",
+    )
+    p_rs.add_argument(
+        "--out",
+        type=Path,
+        default=REPO_ROOT / "art" / "source" / "clean-review",
+        help="Output review directory (default: art/source/clean-review)",
+    )
+    p_rs.add_argument(
+        "--uncertain",
+        type=Path,
+        nargs="+",
+        action="extend",
+        default=None,
+        help="Optional whites/speckle JSON file(s) or directory with uncertain pixel coordinates",
+    )
+    p_rs.add_argument(
+        "--force",
+        action="store_true",
+        help="Backup existing targets to <out>/_backup/<timestamp>/ before overwriting",
+    )
+    p_rs.add_argument("--who", default=None, help="Optional group label override for all frames")
+    p_rs.add_argument("--ms", type=int, default=650, help="Default frame duration ms in manifest (default: 650)")
+    p_rs.set_defaults(func=cmd_review_set)
 
     return parser
 

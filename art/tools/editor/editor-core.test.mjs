@@ -3,22 +3,35 @@ import assert from 'node:assert/strict';
 
 import {
   FrameHistory,
+  STANDARD_PALETTE,
   applyStroke,
   clearResidueFromDiff,
   computeBaseline,
+  computeCompareLayout,
   computeOnionSkinOffset,
   createPixelBuffer,
   erasePixel,
+  extractOpaqueCoords,
   extractPalette,
   fillMissingFromDiff,
+  findClosestStandardColor,
+  findStandardColor,
   getPixel,
+  getStandardPaletteGroups,
+  hsvToRgb,
   isDiffRed,
   isDiffYellow,
+  isValidHex,
+  mapComparePointer,
+  normalizeHex,
   paintPixel,
   pickColor,
+  pushRecentColor,
   regionErase,
   regionRestore,
+  replaceColor,
   restorePixel,
+  rgbToHsv,
   setPixel,
 } from './editor-core.js';
 
@@ -334,5 +347,131 @@ describe('diff one-click fill and clear residue', () => {
     assert.deepEqual(getPixel(sprite, 1, 0), [105, 205, 125, 255]);
     assert.deepEqual(getPixel(sprite, 2, 2), [40, 30, 60, 255]);
     assert.equal(history.isDirty(), false);
+  });
+});
+
+describe('standard palette, hex/HSV validation, color replace, and compare coordinates', () => {
+  it('STANDARD_PALETTE contains all 39 unique idle-0 colors grouped with usage text', () => {
+    assert.equal(STANDARD_PALETTE.length, 39);
+    const uniqueHex = new Set(STANDARD_PALETTE.map((c) => c.hex));
+    assert.equal(uniqueHex.size, 39);
+    const groups = getStandardPaletteGroups();
+    assert.equal(groups.length, 9);
+    assert.equal(findStandardColor('#FDFAFF').group, '白色衣物与眼白');
+    assert.equal(findStandardColor('#123456'), null);
+  });
+
+  it('validates and normalizes hex colors and round-trips HSV <-> RGB', () => {
+    assert.equal(normalizeHex('#ABC'), '#aabbcc');
+    assert.equal(normalizeHex('  FDFAFF '), '#fdfaff');
+    assert.equal(normalizeHex('#12345'), null);
+    assert.equal(normalizeHex('xyz123'), null);
+    assert.equal(isValidHex('#1b142e'), true);
+    assert.equal(isValidHex('not-hex'), false);
+
+    const hsv = rgbToHsv(244, 106, 158);
+    const rgb = hsvToRgb(hsv.h, hsv.s, hsv.v);
+    assert.ok(Math.abs(rgb[0] - 244) <= 3);
+    assert.ok(Math.abs(rgb[1] - 106) <= 3);
+    assert.ok(Math.abs(rgb[2] - 158) <= 3);
+  });
+
+  it('finds closest standard color for off-palette colors and manages recent list (max 8)', () => {
+    const exact = findClosestStandardColor('#fdfaff');
+    assert.equal(exact.exact, true);
+    assert.equal(exact.distance, 0);
+    assert.equal(exact.entry.hex, '#fdfaff');
+
+    const nearWhite = findClosestStandardColor('#fcf8fd');
+    assert.equal(nearWhite.exact, false);
+    assert.equal(nearWhite.entry.hex, '#fdfaff');
+    assert.ok(nearWhite.distance > 0 && nearWhite.distance < 10);
+
+    let recent = [];
+    for (let i = 0; i < 10; i++) {
+      recent = pushRecentColor(recent, `#00000${i}`, 8);
+    }
+    assert.equal(recent.length, 8);
+    assert.equal(recent[0], '#000009');
+    recent = pushRecentColor(recent, '#000005', 8);
+    assert.equal(recent[0], '#000005');
+    assert.equal(recent.length, 8);
+  });
+
+  it('replaceColor replaces matching pixels across full frame or region and supports single undo', () => {
+    const sprite = createPixelBuffer(4, 4);
+    setPixel(sprite, 0, 0, [254, 234, 225, 255]); // #feeae1 inside region
+    setPixel(sprite, 1, 1, [254, 234, 225, 255]); // #feeae1 inside region
+    setPixel(sprite, 3, 3, [254, 234, 225, 255]); // #feeae1 outside region
+    setPixel(sprite, 0, 1, [27, 20, 46, 255]); // #1b142e unrelated
+
+    const history = new FrameHistory(sprite.data, 10);
+
+    // Replace only inside region [0..2, 0..2)
+    const rReg = replaceColor(sprite, '#feeae1', '#fdfaff', {
+      region: { x0: 0, y0: 0, x1: 2, y1: 2 },
+    });
+    assert.deepEqual(rReg, { changed: true, count: 2 });
+    assert.deepEqual(getPixel(sprite, 0, 0), [253, 250, 255, 255]);
+    assert.deepEqual(getPixel(sprite, 1, 1), [253, 250, 255, 255]);
+    assert.deepEqual(getPixel(sprite, 3, 3), [254, 234, 225, 255]); // untouched
+    assert.deepEqual(getPixel(sprite, 0, 1), [27, 20, 46, 255]); // untouched
+
+    // Full frame replace catches remaining (3,3)
+    const rFull = replaceColor(sprite, '#feeae1', '#e8e0f6');
+    assert.deepEqual(rFull, { changed: true, count: 1 });
+    assert.deepEqual(getPixel(sprite, 3, 3), [232, 224, 246, 255]);
+
+    history.push(sprite.data);
+    const undone = history.undo();
+    sprite.data.set(undone);
+    assert.deepEqual(getPixel(sprite, 0, 0), [254, 234, 225, 255]);
+    assert.deepEqual(getPixel(sprite, 3, 3), [254, 234, 225, 255]);
+  });
+
+  it('compare layout and pointer mapping synchronize left and right panes to identical pixel coords', () => {
+    const layout = computeCompareLayout(812, 526, 40, 50, { gap: 12, headerH: 26 });
+    assert.equal(layout.leftPane.w, 400);
+    assert.equal(layout.rightPane.x, 412);
+    const { zoom, panX, panY } = layout.fit;
+
+    // Pick pixel (10, 15) center in left pane and right pane -> both must map to (10, 15)
+    const leftLocalX = layout.leftPane.x + panX + 10 * zoom + zoom / 2;
+    const leftLocalY = layout.leftPane.y + panY + 15 * zoom + zoom / 2;
+    const rightLocalX = layout.rightPane.x + panX + 10 * zoom + zoom / 2;
+    const rightLocalY = layout.rightPane.y + panY + 15 * zoom + zoom / 2;
+
+    assert.deepEqual(
+      mapComparePointer(leftLocalX, leftLocalY, 812, 526, panX, panY, zoom, 40, 50, {
+        gap: 12,
+        headerH: 26,
+      }),
+      { side: 'left', x: 10, y: 15 }
+    );
+    assert.deepEqual(
+      mapComparePointer(rightLocalX, rightLocalY, 812, 526, panX, panY, zoom, 40, 50, {
+        gap: 12,
+        headerH: 26,
+      }),
+      { side: 'right', x: 10, y: 15 }
+    );
+
+    // Divider gap returns null
+    assert.equal(
+      mapComparePointer(405, leftLocalY, 812, 526, panX, panY, zoom, 40, 50, {
+        gap: 12,
+        headerH: 26,
+      }),
+      null
+    );
+
+    // extractOpaqueCoords extracts marked overlay points
+    const overlay = createPixelBuffer(4, 4);
+    setPixel(overlay, 1, 2, [0, 224, 255, 255]);
+    setPixel(overlay, 3, 0, [255, 145, 36, 255]);
+    assert.deepEqual(extractOpaqueCoords(overlay), [
+      { x: 3, y: 0 },
+      { x: 1, y: 2 },
+    ]);
   });
 });

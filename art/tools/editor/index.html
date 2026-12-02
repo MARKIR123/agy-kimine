@@ -21,8 +21,13 @@
         <button id="btnUndo" class="btn" type="button" disabled title="撤销上一步修改 (Ctrl+Z)">撤销</button>
         <button id="btnRedo" class="btn" type="button" disabled title="重做已撤销的修改 (Ctrl+Y)">重做</button>
         <span class="divider"></span>
-        <button id="btnSave" class="btn btn-primary" type="button" disabled title="保存当前精灵并自动运行 check.py 质检 (Ctrl+S)">保存</button>
-        <button id="btnCheck" class="btn" type="button" disabled title="对已保存的精灵文件运行 check.py 质检">质检</button>
+        <button id="btnSave" class="btn btn-primary" type="button" disabled title="保存当前精灵到审阅目录并自动运行 check.py 与 speckle 摘要 (Ctrl+S)">保存</button>
+        <button id="btnCheck" class="btn" type="button" disabled title="对已保存的精灵文件运行 check.py 与 speckle 杂色检测">质检</button>
+        <span class="divider"></span>
+        <div class="segmented" role="group" aria-label="视图模式">
+          <button id="viewSingle" class="seg-btn active" type="button" data-view="single" title="单图编辑视图 (快捷键 C 切换)">单图</button>
+          <button id="viewCompare" class="seg-btn" type="button" data-view="compare" title="左右对照视图：左=只读原图，右=可编辑清理图，缩放平移与光标同步 (快捷键 C 切换)">左右对照 <kbd>C</kbd></button>
+        </div>
         <span class="divider"></span>
         <div class="segmented" role="group" aria-label="画布背景">
           <button id="bgChecker" class="seg-btn active" type="button" data-bg="checker" title="棋盘格透明背景">棋盘格</button>
@@ -71,6 +76,10 @@
           title="平移 (H)：拖动画布视角（任意工具下也可中键拖动，或按住空格+左键拖动）">
           <span class="tool-name">平移</span><kbd>H</kbd>
         </button>
+        <button class="tool-btn" type="button" data-tool="select"
+          title="框选区域 (M)：拖出矩形选区，供按色替换限定范围使用">
+          <span class="tool-name">框选</span><kbd>M</kbd>
+        </button>
         <span class="divider"></span>
         <button id="btnFillMissing" class="action-btn action-btn-fill" type="button" disabled
           title="把差异提示里所有红色（可能缺失）的像素从参考图恢复到精灵 (Ctrl+Shift+R)">
@@ -87,11 +96,14 @@
       </div>
 
       <div class="tool-options">
-        <label class="option-item" title="当前画笔颜色，可直接选色或点击右侧调色板">
-          <span>当前色</span>
-          <input id="colorPicker" type="color" value="#2a2238" />
-          <span id="colorHexLabel" class="mono">#2a2238</span>
-        </label>
+        <div class="option-item" title="当前色与上一色（点击上一色可快速切回）">
+          <span>颜色</span>
+          <div class="dual-swatch">
+            <span id="toolbarCurrentSwatch" class="swatch-cur" title="当前色"></span>
+            <button id="toolbarPrevSwatch" class="swatch-prev" type="button" title="上一色：点击切换回上一色"></button>
+          </div>
+          <span id="colorHexLabel" class="mono">#1b142e</span>
+        </div>
 
         <div class="option-item" title="恢复 / 擦除 / 画笔工具的笔刷尺寸">
           <span>笔刷</span>
@@ -194,16 +206,134 @@
               <input id="layerOnionOpacity" type="range" min="0" max="100" value="40" />
               <span id="layerOnionOpacityVal" class="mono pct">40%</span>
             </div>
+
+            <div class="overlay-toggles">
+              <label class="layer-toggle overlay-chip" title="高亮清理过程中改动过的像素（细青框，可单独开关）">
+                <input id="layerChangedVisible" type="checkbox" checked />
+                <i class="dot dot-cyan"></i>
+                <span>改动框 (changed)</span>
+                <span id="changedCountMeta" class="muted-meta mono"></span>
+              </label>
+              <label class="layer-toggle overlay-chip" title="高亮工具拿不准的存疑像素（橙框，可单独开关）">
+                <input id="layerUncertainVisible" type="checkbox" checked />
+                <i class="dot dot-orange"></i>
+                <span>存疑框 (uncertain)</span>
+                <span id="uncertainCountMeta" class="muted-meta mono"></span>
+              </label>
+            </div>
           </div>
         </section>
 
-        <!-- 自动调色板 -->
+        <!-- 自选颜色：HSV 拾色器 + Hex + 当前/上一色 + 标准色板校验 -->
         <section class="panel-section">
           <div class="panel-header">
-            <span>当前精灵调色板</span>
-            <span id="paletteCount" class="muted-meta">0 色</span>
+            <span>自选颜色与拾色器</span>
+            <span id="hsvReadout" class="muted-meta mono">H:256 S:57 V:18</span>
           </div>
-          <div id="paletteGrid" class="palette-grid" aria-label="当前精灵用到的颜色"></div>
+          <div class="color-picker-panel">
+            <div class="hsv-sv-wrap">
+              <canvas id="hsvSvCanvas" width="276" height="106" title="点击或拖动选择饱和度与明度"></canvas>
+            </div>
+            <div class="hsv-hue-row">
+              <span class="muted-meta">色相</span>
+              <input id="hsvHueSlider" class="hue-slider" type="range" min="0" max="359" value="256" title="拖动调节色相 (0°–359°)" />
+            </div>
+            <div class="color-hex-row">
+              <div class="color-pair" title="左侧为当前色，右侧为上一色（点击上一色可互换）">
+                <div class="color-pair-item">
+                  <span class="pair-lbl">当前</span>
+                  <span id="pickerCurrentSwatch" class="pair-swatch"></span>
+                </div>
+                <button id="btnSwapPrevColor" class="color-pair-item pair-btn" type="button" title="点击切换回上一色">
+                  <span class="pair-lbl">上一色</span>
+                  <span id="pickerPrevSwatch" class="pair-swatch"></span>
+                </button>
+              </div>
+              <label class="hex-input-wrap" title="输入 6 位十六进制颜色值，如 #fdfaff">
+                <span class="muted-meta">Hex</span>
+                <input id="colorHexInput" class="hex-input mono" type="text" value="#1b142e" maxlength="7" spellcheck="false" />
+              </label>
+            </div>
+
+            <!-- 标准色板合规提示 / 一键替换最接近色 -->
+            <div id="paletteComplianceBox" class="compliance-box compliance-ok">
+              <div id="complianceText" class="compliance-text">标准色板 · 描边与暗部 — 主外轮廓 1px 深紫黑描边、眼睫</div>
+              <div id="complianceClosestRow" class="compliance-closest hidden">
+                <span id="closestSwatch" class="swatch-mini"></span>
+                <span id="closestLabel" class="mono"></span>
+                <button id="btnSnapClosest" class="btn btn-sm" type="button" title="把当前色直接替换为最接近的 idle-0 标准色">替换为最接近色</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 三组调色板 -->
+        <section class="panel-section">
+          <div class="panel-header">
+            <span>调色板（标准 / 当前帧 / 最近）</span>
+            <span id="paletteCount" class="muted-meta">0 / 48 色</span>
+          </div>
+
+          <div class="palette-groups-wrap">
+            <!-- (a) 标准色板：idle-0 39 色按 CHARACTER.md 用途分组 -->
+            <details class="palette-subsection" open>
+              <summary class="palette-sub-title">
+                <span>标准色板（idle-0 · 39 色）</span>
+                <span class="muted-meta">悬停看用途</span>
+              </summary>
+              <div id="standardPaletteContainer" class="std-palette-list"></div>
+            </details>
+
+            <!-- (b) 当前帧用到的颜色 -->
+            <div class="palette-subsection">
+              <div class="palette-sub-title">
+                <span>当前帧颜色</span>
+                <span id="framePaletteMeta" class="muted-meta">0 色</span>
+              </div>
+              <div id="paletteGrid" class="palette-grid" aria-label="当前精灵用到的颜色"></div>
+            </div>
+
+            <!-- (c) 最近使用（8 个） -->
+            <div class="palette-subsection">
+              <div class="palette-sub-title">
+                <span>最近使用（最多 8 个）</span>
+                <span id="recentPaletteMeta" class="muted-meta">0/8</span>
+              </div>
+              <div id="recentPaletteGrid" class="palette-grid palette-grid-compact" aria-label="最近使用的颜色"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 按色替换（整帧 / 选区内） -->
+        <section class="panel-section">
+          <div class="panel-header">
+            <span>按色替换</span>
+            <span id="selectionInfoMeta" class="muted-meta">无选区</span>
+          </div>
+          <div class="replace-panel">
+            <div class="replace-colors-row">
+              <div class="replace-slot">
+                <span class="muted-meta">源色</span>
+                <span id="replaceFromSwatch" class="swatch-mini"></span>
+                <span id="replaceFromHex" class="mono">#feeae1</span>
+                <button id="btnSetReplaceFrom" class="btn btn-sm" type="button" title="将当前色设为待替换的源色">用当前色</button>
+              </div>
+              <span class="replace-arrow">→</span>
+              <div class="replace-slot">
+                <span class="muted-meta">目标</span>
+                <span id="replaceToSwatch" class="swatch-mini"></span>
+                <span id="replaceToHex" class="mono">#1b142e</span>
+              </div>
+            </div>
+            <div class="replace-actions-row">
+              <div class="segmented segmented-sm" role="group" aria-label="替换范围">
+                <button id="replaceScopeFull" class="seg-btn active" type="button" data-replace-scope="full">整帧</button>
+                <button id="replaceScopeSel" class="seg-btn" type="button" data-replace-scope="selection" title="仅替换框选矩形内的像素（先用 M 工具框选）">选区内</button>
+              </div>
+              <button id="btnClearSelection" class="btn btn-sm hidden" type="button" title="清除当前矩形选区">清选区</button>
+              <button id="btnRunReplaceColor" class="btn btn-sm btn-primary" type="button" title="将范围内所有与源色相同的像素替换为当前色（一次可撤销）">按色替换</button>
+            </div>
+          </div>
         </section>
 
         <!-- 1x / 2x 真实大小预览 -->
@@ -255,14 +385,14 @@
           </div>
         </section>
 
-        <!-- check.py 质检结果 -->
+        <!-- check.py & speckle 质检结果 -->
         <section class="panel-section">
           <div class="panel-header">
-            <span>质检结果 (check.py)</span>
+            <span>质检与杂色摘要 (check / speckle)</span>
             <span id="checkStatusBadge" class="status-badge status-idle">未检查</span>
           </div>
           <div id="checkMetrics" class="check-metrics"></div>
-          <pre id="checkOutput" class="check-output">保存帧（Ctrl+S）后将自动运行 check.py 显示质检结果。</pre>
+          <pre id="checkOutput" class="check-output">保存帧（Ctrl+S）后将自动运行 check.py 与 px.py speckle 显示结果。</pre>
         </section>
       </aside>
     </main>
@@ -272,10 +402,11 @@
       <div class="status-group">
         <span class="status-item">坐标：<strong id="statusCoord" class="mono">—</strong></span>
         <span class="status-item">
-          精灵：<span id="statusSpriteSwatch" class="swatch-mini"></span><strong id="statusSpriteColor" class="mono">—</strong>
+          <span id="statusLeftLabel">精灵</span>：<span id="statusSpriteSwatch" class="swatch-mini"></span><strong id="statusSpriteColor" class="mono">—</strong>
         </span>
         <span class="status-item">
-          参考图：<span id="statusRefSwatch" class="swatch-mini"></span><strong id="statusRefColor" class="mono">—</strong>
+          <span id="statusRightLabel">参考图</span>：<span id="statusRefSwatch" class="swatch-mini"></span><strong id="statusRefColor" class="mono">—</strong>
+          <span id="statusDiffTag" class="diff-chip hidden">不同</span>
         </span>
         <span class="status-item">尺寸：<strong id="statusSize" class="mono">—</strong></span>
         <span class="status-item">工具：<strong id="statusTool">恢复 (R)</strong></span>

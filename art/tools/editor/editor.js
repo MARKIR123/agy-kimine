@@ -3,20 +3,32 @@ import {
   applyStroke,
   clearResidueFromDiff,
   computeBaseline,
+  computeCompareLayout,
   computeOnionSkinOffset,
   createPixelBuffer,
+  extractOpaqueCoords,
   extractPalette,
   fillMissingFromDiff,
+  findClosestStandardColor,
+  findStandardColor,
   getPixel,
+  getStandardPaletteGroups,
   hexToRgba,
+  hsvToRgb,
+  mapComparePointer,
+  normalizeHex,
   pickColor,
+  pushRecentColor,
   regionErase,
   regionRestore,
+  replaceColor,
+  rgbToHsv,
   rgbaToHex,
 } from './editor-core.js';
 
 const MIN_ZOOM = 2;
 const MAX_ZOOM = 32;
+const COMPARE_OPTS = { gap: 12, headerH: 26, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM };
 
 const TOOL_LABELS = {
   restore: '恢复 (R)',
@@ -26,11 +38,13 @@ const TOOL_LABELS = {
   'region-restore': '区域恢复 (Shift+R)',
   'region-erase': '区域擦除 (Shift+E)',
   pan: '平移 (H)',
+  select: '框选 (M)',
 };
 
 const WHO_LABELS = {
   big: '大氖猫 (big)',
   mini: '小氖猫 (mini)',
+  eyes: '木偶眼睛 (eyes)',
 };
 
 const els = {
@@ -40,6 +54,8 @@ const els = {
   btnRedo: document.getElementById('btnRedo'),
   btnSave: document.getElementById('btnSave'),
   btnCheck: document.getElementById('btnCheck'),
+  viewSingle: document.getElementById('viewSingle'),
+  viewCompare: document.getElementById('viewCompare'),
   btnGrid: document.getElementById('btnGrid'),
   btnZoomOut: document.getElementById('btnZoomOut'),
   btnZoomIn: document.getElementById('btnZoomIn'),
@@ -53,7 +69,8 @@ const els = {
   ctxFillCurrent: document.getElementById('ctxFillCurrent'),
   ctxClearCurrent: document.getElementById('ctxClearCurrent'),
   ctxFillAll: document.getElementById('ctxFillAll'),
-  colorPicker: document.getElementById('colorPicker'),
+  toolbarCurrentSwatch: document.getElementById('toolbarCurrentSwatch'),
+  toolbarPrevSwatch: document.getElementById('toolbarPrevSwatch'),
   colorHexLabel: document.getElementById('colorHexLabel'),
   toleranceSlider: document.getElementById('toleranceSlider'),
   toleranceValue: document.getElementById('toleranceValue'),
@@ -81,9 +98,40 @@ const els = {
   layerOnionVisible: document.getElementById('layerOnionVisible'),
   layerOnionOpacity: document.getElementById('layerOnionOpacity'),
   layerOnionOpacityVal: document.getElementById('layerOnionOpacityVal'),
+  layerChangedVisible: document.getElementById('layerChangedVisible'),
+  layerUncertainVisible: document.getElementById('layerUncertainVisible'),
+  changedCountMeta: document.getElementById('changedCountMeta'),
+  uncertainCountMeta: document.getElementById('uncertainCountMeta'),
   onionOffsetLabel: document.getElementById('onionOffsetLabel'),
+  hsvReadout: document.getElementById('hsvReadout'),
+  hsvSvCanvas: document.getElementById('hsvSvCanvas'),
+  hsvHueSlider: document.getElementById('hsvHueSlider'),
+  pickerCurrentSwatch: document.getElementById('pickerCurrentSwatch'),
+  pickerPrevSwatch: document.getElementById('pickerPrevSwatch'),
+  btnSwapPrevColor: document.getElementById('btnSwapPrevColor'),
+  colorHexInput: document.getElementById('colorHexInput'),
+  paletteComplianceBox: document.getElementById('paletteComplianceBox'),
+  complianceText: document.getElementById('complianceText'),
+  complianceClosestRow: document.getElementById('complianceClosestRow'),
+  closestSwatch: document.getElementById('closestSwatch'),
+  closestLabel: document.getElementById('closestLabel'),
+  btnSnapClosest: document.getElementById('btnSnapClosest'),
   paletteCount: document.getElementById('paletteCount'),
+  standardPaletteContainer: document.getElementById('standardPaletteContainer'),
+  framePaletteMeta: document.getElementById('framePaletteMeta'),
   paletteGrid: document.getElementById('paletteGrid'),
+  recentPaletteMeta: document.getElementById('recentPaletteMeta'),
+  recentPaletteGrid: document.getElementById('recentPaletteGrid'),
+  selectionInfoMeta: document.getElementById('selectionInfoMeta'),
+  replaceFromSwatch: document.getElementById('replaceFromSwatch'),
+  replaceFromHex: document.getElementById('replaceFromHex'),
+  btnSetReplaceFrom: document.getElementById('btnSetReplaceFrom'),
+  replaceToSwatch: document.getElementById('replaceToSwatch'),
+  replaceToHex: document.getElementById('replaceToHex'),
+  replaceScopeFull: document.getElementById('replaceScopeFull'),
+  replaceScopeSel: document.getElementById('replaceScopeSel'),
+  btnClearSelection: document.getElementById('btnClearSelection'),
+  btnRunReplaceColor: document.getElementById('btnRunReplaceColor'),
   preview1xLight: document.getElementById('preview1xLight'),
   preview1xDark: document.getElementById('preview1xDark'),
   preview2xLight: document.getElementById('preview2xLight'),
@@ -96,10 +144,13 @@ const els = {
   checkMetrics: document.getElementById('checkMetrics'),
   checkOutput: document.getElementById('checkOutput'),
   statusCoord: document.getElementById('statusCoord'),
+  statusLeftLabel: document.getElementById('statusLeftLabel'),
+  statusRightLabel: document.getElementById('statusRightLabel'),
   statusSpriteSwatch: document.getElementById('statusSpriteSwatch'),
   statusSpriteColor: document.getElementById('statusSpriteColor'),
   statusRefSwatch: document.getElementById('statusRefSwatch'),
   statusRefColor: document.getElementById('statusRefColor'),
+  statusDiffTag: document.getElementById('statusDiffTag'),
   statusSize: document.getElementById('statusSize'),
   statusTool: document.getElementById('statusTool'),
   statusMessage: document.getElementById('statusMessage'),
@@ -115,11 +166,23 @@ const state = {
   frameItems: new Map(), // index -> HTMLButtonElement
   animRawCanvases: new Map(), // spritePath -> HTMLCanvasElement
 
+  viewMode: 'single', // 'single' | 'compare'
   tool: 'restore',
   brushSize: 1,
   tolerance: 24,
-  currentColor: '#2a2238',
-  currentRgba: [42, 34, 56, 255],
+  currentColor: '#1b142e',
+  previousColor: '#fdfaff',
+  currentRgba: [27, 20, 46, 255],
+  hsv: { h: 256, s: 57, v: 18 },
+  recentColors: ['#1b142e', '#fdfaff'],
+  closestStandardHex: null,
+
+  replaceFromColor: '#feeae1',
+  replaceFromPinned: false,
+  replaceScope: 'full', // 'full' | 'selection'
+  selection: null, // { x0, y0, x1, y1 } | null
+  isSelecting: false,
+  selectStart: null,
 
   zoom: 8,
   panX: 40,
@@ -132,15 +195,19 @@ const state = {
     sprite: { visible: true, opacity: 1.0 },
     diff: { visible: true, opacity: 0.75 },
     onion: { visible: false, opacity: 0.4 },
+    changed: { visible: true },
+    uncertain: { visible: true },
   },
 
   hoverPixel: null, // { x, y } | null
+  hoverSide: null, // 'left' | 'right' | null
   isDrawing: false,
   strokeChanged: false,
   lastStrokePixel: null,
   isPanning: false,
   panStartClient: null,
   panStartOffset: null,
+  isDraggingSv: false,
   spaceDown: false,
   altDown: false,
 
@@ -158,6 +225,7 @@ const state = {
 };
 
 const stageCtx = els.stageCanvas.getContext('2d', { alpha: true });
+const svCtx = els.hsvSvCanvas.getContext('2d', { alpha: false });
 
 /* ==================== 工具函数 ==================== */
 
@@ -262,6 +330,30 @@ function initTheme() {
   }
 }
 
+/* ==================== 视图模式（单图 / 左右对照） ==================== */
+
+function setViewMode(mode, { silent = false } = {}) {
+  const resolved = mode === 'compare' ? 'compare' : 'single';
+  state.viewMode = resolved;
+  els.viewSingle.classList.toggle('active', resolved === 'single');
+  els.viewCompare.classList.toggle('active', resolved === 'compare');
+
+  if (resolved === 'compare') {
+    els.statusLeftLabel.textContent = '原图';
+    els.statusRightLabel.textContent = '清理图';
+  } else {
+    els.statusLeftLabel.textContent = '精灵';
+    els.statusRightLabel.textContent = '参考图';
+    els.statusDiffTag.classList.add('hidden');
+  }
+
+  fitCanvasToStage();
+  updateHoverStatus();
+  if (!silent) {
+    setToast(resolved === 'compare' ? '已切换至左右对照视图（左原图 / 右清理图）' : '已切换至单图视图');
+  }
+}
+
 /* ==================== 帧列表与缩略图 ==================== */
 
 function renderFrameList() {
@@ -269,7 +361,7 @@ function renderFrameList() {
   state.thumbCanvases.clear();
   state.frameItems.clear();
 
-  const grouped = new Map(); // who -> Map(anim -> [{ frame, index }])
+  const grouped = new Map();
   state.frames.forEach((frame, index) => {
     const who = frame.who || 'other';
     const anim = frame.anim || 'default';
@@ -300,7 +392,11 @@ function renderFrameList() {
         btn.className = 'frame-item';
         btn.dataset.index = String(index);
         btn.setAttribute('role', 'option');
-        btn.title = `${frame.sprite}（${frame.ms ?? '—'}ms，基线 ${frame.baseline ?? '—'}）`;
+        const extraNote =
+          typeof frame.changedCount === 'number'
+            ? `，改动 ${frame.changedCount}px / 存疑 ${frame.uncertainCount ?? 0}px`
+            : '';
+        btn.title = `${frame.sprite}（${frame.ms ?? '—'}ms，基线 ${frame.baseline ?? '—'}${extraNote}）`;
 
         const thumbWrap = document.createElement('div');
         thumbWrap.className = 'frame-thumb-wrap';
@@ -329,7 +425,11 @@ function renderFrameList() {
 
         const sub = document.createElement('span');
         sub.className = 'frame-sub mono';
-        sub.textContent = `${frame.ms ?? 0}ms · y=${frame.baseline ?? '—'}`;
+        if (typeof frame.changedCount === 'number') {
+          sub.textContent = `改${frame.changedCount} · 疑${frame.uncertainCount ?? 0} · y=${frame.baseline ?? '—'}`;
+        } else {
+          sub.textContent = `${frame.ms ?? 0}ms · y=${frame.baseline ?? '—'}`;
+        }
 
         meta.appendChild(titleRow);
         meta.appendChild(sub);
@@ -411,7 +511,6 @@ async function ensureIdleOnionSkin(who) {
   if (!who || !state.manifest?.idle?.[who]) return null;
   const idlePath = state.manifest.idle[who];
 
-  // 若 idle-0 就在 manifest.frames 中且已被打开编辑，直接使用其实时画布
   const idleFrameIdx = state.frames.findIndex((f) => f.sprite === idlePath);
   if (idleFrameIdx >= 0 && state.frameCache.has(idleFrameIdx)) {
     const rt = state.frameCache.get(idleFrameIdx);
@@ -452,22 +551,39 @@ async function loadFrameRuntime(index) {
     return state.frameCache.get(index);
   }
   const meta = state.frames[index];
-  const [spriteLoaded, refLoaded, diffLoaded] = await Promise.all([
-    fetchImageBuffer(meta.sprite),
-    fetchImageBuffer(meta.ref, { optional: true }),
-    fetchImageBuffer(meta.diff, { optional: true }),
-  ]);
+  const refPath = meta.ref || meta.orig || null;
+  const origPath = meta.orig || meta.ref || null;
 
+  const [spriteLoaded, refLoaded, origLoaded, diffLoaded, changedLoaded, uncertainLoaded] =
+    await Promise.all([
+      fetchImageBuffer(meta.sprite),
+      fetchImageBuffer(refPath, { optional: true }),
+      origPath && origPath !== refPath
+        ? fetchImageBuffer(origPath, { optional: true })
+        : Promise.resolve(null),
+      fetchImageBuffer(meta.diff, { optional: true }),
+      fetchImageBuffer(meta.changed, { optional: true }),
+      fetchImageBuffer(meta.uncertain, { optional: true }),
+    ]);
+
+  const effectiveOrig = origLoaded || refLoaded;
   const rt = {
     meta,
     sprite: spriteLoaded.buffer,
     spriteCanvas: spriteLoaded.canvas,
-    ref: refLoaded ? refLoaded.buffer : null,
-    refCanvas: refLoaded ? refLoaded.canvas : null,
+    ref: refLoaded ? refLoaded.buffer : effectiveOrig ? effectiveOrig.buffer : null,
+    refCanvas: refLoaded ? refLoaded.canvas : effectiveOrig ? effectiveOrig.canvas : null,
+    orig: effectiveOrig ? effectiveOrig.buffer : null,
+    origCanvas: effectiveOrig ? effectiveOrig.canvas : null,
     diff: diffLoaded ? diffLoaded.buffer : null,
     diffCanvas: diffLoaded ? diffLoaded.canvas : null,
+    changed: changedLoaded ? changedLoaded.buffer : null,
+    changedCoords: changedLoaded ? extractOpaqueCoords(changedLoaded.buffer) : [],
+    uncertain: uncertainLoaded ? uncertainLoaded.buffer : null,
+    uncertainCoords: uncertainLoaded ? extractOpaqueCoords(uncertainLoaded.buffer) : [],
     history: new FrameHistory(spriteLoaded.buffer.data, 100),
     lastCheck: null,
+    lastSpeckle: null,
   };
   state.frameCache.set(index, rt);
   state.animRawCanvases.set(meta.sprite, rt.spriteCanvas);
@@ -510,6 +626,8 @@ async function switchToFrame(index, { fit = false } = {}) {
     const nextSize = `${rt.sprite.width}x${rt.sprite.height}`;
 
     state.activeIndex = index;
+    state.selection = null;
+    syncSelectionUI();
     await ensureIdleOnionSkin(rt.meta.who);
 
     if (prevIndex >= 0) updateFrameItemState(prevIndex);
@@ -526,8 +644,9 @@ async function switchToFrame(index, { fit = false } = {}) {
     refreshPalette();
     renderPreviews();
     setupAnimGroup(rt.meta);
-    renderCheckPanel(rt.lastCheck);
+    renderCheckPanel(rt.lastCheck, rt.lastSpeckle);
     updateOnionOffsetLabel();
+    updateOverlayMeta(rt);
     renderStage();
 
     setToast(`已切换到 ${rt.meta.sprite}`);
@@ -537,6 +656,16 @@ async function switchToFrame(index, { fit = false } = {}) {
     return;
   }
   hideOverlay();
+}
+
+function updateOverlayMeta(rt) {
+  if (!rt) {
+    els.changedCountMeta.textContent = '';
+    els.uncertainCountMeta.textContent = '';
+    return;
+  }
+  els.changedCountMeta.textContent = rt.changed ? `${rt.changedCoords.length} px` : '无';
+  els.uncertainCountMeta.textContent = rt.uncertain ? `${rt.uncertainCoords.length} px` : '无';
 }
 
 /* ==================== 视角、网格与主画布渲染 ==================== */
@@ -556,13 +685,26 @@ function fitCanvasToStage() {
   const rt = getActiveRuntime();
   if (!rt) return;
   const rect = els.canvasStage.getBoundingClientRect();
-  const margin = 48;
-  const availW = Math.max(80, rect.width - margin);
-  const availH = Math.max(80, rect.height - margin);
-  const ideal = Math.floor(Math.min(availW / rt.sprite.width, availH / rt.sprite.height));
-  state.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, ideal || 4));
-  state.panX = Math.round((rect.width - rt.sprite.width * state.zoom) / 2);
-  state.panY = Math.round((rect.height - rt.sprite.height * state.zoom) / 2);
+  if (state.viewMode === 'compare') {
+    const layout = computeCompareLayout(
+      rect.width,
+      rect.height,
+      rt.sprite.width,
+      rt.sprite.height,
+      COMPARE_OPTS
+    );
+    state.zoom = layout.fit.zoom;
+    state.panX = layout.fit.panX;
+    state.panY = layout.fit.panY;
+  } else {
+    const margin = 48;
+    const availW = Math.max(80, rect.width - margin);
+    const availH = Math.max(80, rect.height - margin);
+    const ideal = Math.floor(Math.min(availW / rt.sprite.width, availH / rt.sprite.height));
+    state.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, ideal || 4));
+    state.panX = Math.round((rect.width - rt.sprite.width * state.zoom) / 2);
+    state.panY = Math.round((rect.height - rt.sprite.height * state.zoom) / 2);
+  }
   els.zoomLabel.textContent = `${state.zoom}×`;
   renderStage();
 }
@@ -571,9 +713,34 @@ function setZoom(nextZoom, anchorClient = null) {
   const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(nextZoom)));
   if (clamped === state.zoom) return;
 
+  const rt = getActiveRuntime();
   const rect = els.canvasStage.getBoundingClientRect();
-  const ax = anchorClient ? anchorClient.x - rect.left : rect.width / 2;
-  const ay = anchorClient ? anchorClient.y - rect.top : rect.height / 2;
+  let ax;
+  let ay;
+
+  if (state.viewMode === 'compare' && rt) {
+    const layout = computeCompareLayout(
+      rect.width,
+      rect.height,
+      rt.sprite.width,
+      rt.sprite.height,
+      COMPARE_OPTS
+    );
+    if (anchorClient) {
+      const lx = anchorClient.x - rect.left;
+      const ly = anchorClient.y - rect.top;
+      const pane = lx >= layout.rightPane.x ? layout.rightPane : layout.leftPane;
+      ax = lx - pane.x;
+      ay = ly - pane.y;
+    } else {
+      ax = layout.leftPane.w / 2;
+      ay = layout.leftPane.h / 2;
+    }
+  } else {
+    ax = anchorClient ? anchorClient.x - rect.left : rect.width / 2;
+    ay = anchorClient ? anchorClient.y - rect.top : rect.height / 2;
+  }
+
   const imgX = (ax - state.panX) / state.zoom;
   const imgY = (ay - state.panY) / state.zoom;
 
@@ -584,18 +751,34 @@ function setZoom(nextZoom, anchorClient = null) {
   renderStage();
 }
 
-function clientToPixel(clientX, clientY) {
+function clientToStageHit(clientX, clientY) {
   const rt = getActiveRuntime();
   if (!rt) return null;
   const rect = els.stageCanvas.getBoundingClientRect();
   const sx = clientX - rect.left;
   const sy = clientY - rect.top;
+
+  if (state.viewMode === 'compare') {
+    return mapComparePointer(
+      sx,
+      sy,
+      rect.width,
+      rect.height,
+      state.panX,
+      state.panY,
+      state.zoom,
+      rt.sprite.width,
+      rt.sprite.height,
+      COMPARE_OPTS
+    );
+  }
+
   const px = Math.floor((sx - state.panX) / state.zoom);
   const py = Math.floor((sy - state.panY) / state.zoom);
   if (px < 0 || py < 0 || px >= rt.sprite.width || py >= rt.sprite.height) {
     return null;
   }
-  return { x: px, y: py };
+  return { side: 'right', x: px, y: py };
 }
 
 function getOnionSkinInfo() {
@@ -665,6 +848,192 @@ function drawCheckerboard(ctx, x, y, w, h, cellSize) {
   }
 }
 
+function drawCanvasBackground(ctx, ox, oy, drawW, drawH, z) {
+  if (state.canvasBg === 'checker') {
+    const cell = Math.max(6, Math.min(16, z));
+    drawCheckerboard(ctx, ox, oy, drawW, drawH, cell);
+  } else if (state.canvasBg === 'dark') {
+    ctx.fillStyle = '#171920';
+    ctx.fillRect(ox, oy, drawW, drawH);
+  } else {
+    ctx.fillStyle = '#f4f6fa';
+    ctx.fillRect(ox, oy, drawW, drawH);
+  }
+}
+
+function drawPixelGrid(ctx, ox, oy, w, h, z) {
+  if (!state.showGrid || z < 3) return;
+  const drawW = w * z;
+  const drawH = h * z;
+  ctx.save();
+  ctx.strokeStyle =
+    state.canvasBg === 'light' ? 'rgba(0, 0, 0, 0.14)' : 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 1; x < w; x++) {
+    const gx = ox + x * z + 0.5;
+    ctx.moveTo(gx, oy);
+    ctx.lineTo(gx, oy + drawH);
+  }
+  for (let y = 1; y < h; y++) {
+    const gy = oy + y * z + 0.5;
+    ctx.moveTo(ox, gy);
+    ctx.lineTo(ox + drawW, gy);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawOutlineOverlay(ctx, coords, ox, oy, z, strokeColor, lineWidth = 1) {
+  if (!coords || coords.length === 0) return;
+  ctx.save();
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = lineWidth;
+  const inset = lineWidth === 1 ? 0.5 : 1;
+  const size = Math.max(1, z - inset * 2);
+  for (let i = 0; i < coords.length; i++) {
+    const pt = coords[i];
+    ctx.strokeRect(ox + pt.x * z + inset, oy + pt.y * z + inset, size, size);
+  }
+  ctx.restore();
+}
+
+function drawSelectionRect(ctx, ox, oy, z) {
+  if (!state.selection) return;
+  const s = state.selection;
+  const sx = ox + s.x0 * z;
+  const sy = oy + s.y0 * z;
+  const sw = (s.x1 - s.x0) * z;
+  const sh = (s.y1 - s.y0) * z;
+  ctx.save();
+  ctx.fillStyle = 'rgba(155, 123, 255, 0.14)';
+  ctx.fillRect(sx, sy, sw, sh);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 3]);
+  ctx.strokeRect(sx + 0.5, sy + 0.5, Math.max(1, sw - 1), Math.max(1, sh - 1));
+  ctx.strokeStyle = '#6c47e5';
+  ctx.lineDashOffset = 4;
+  ctx.strokeRect(sx + 0.5, sy + 0.5, Math.max(1, sw - 1), Math.max(1, sh - 1));
+  ctx.restore();
+}
+
+function drawHoverCursor(ctx, ox, oy, w, h, z, { isMirror = false } = {}) {
+  if (!state.hoverPixel || state.isPanning || state.tool === 'pan') return;
+  const usesBrush =
+    !isMirror &&
+    !state.altDown &&
+    (state.tool === 'restore' || state.tool === 'erase' || state.tool === 'brush');
+  const size = usesBrush ? state.brushSize : 1;
+  const halfBefore = Math.floor((size - 1) / 2);
+  const hx = ox + (state.hoverPixel.x - halfBefore) * z;
+  const hy = oy + (state.hoverPixel.y - halfBefore) * z;
+  const hw = size * z;
+  const hh = size * z;
+
+  // Synchronized crosshair lines on mirror side (or subtle guide in compare mode)
+  if (isMirror) {
+    const cx = ox + (state.hoverPixel.x + 0.5) * z;
+    const cy = oy + (state.hoverPixel.y + 0.5) * z;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0, 224, 255, 0.75)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(ox, cy);
+    ctx.lineTo(ox + w * z, cy);
+    ctx.moveTo(cx, oy);
+    ctx.lineTo(cx, oy + h * z);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.strokeStyle = isMirror ? '#00e0ff' : 'rgba(0, 0, 0, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(hx + 0.5, hy + 0.5, hw - 1, hh - 1);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(hx + 1.5, hy + 1.5, Math.max(1, hw - 3), Math.max(1, hh - 3));
+  ctx.restore();
+}
+
+function renderEditableLayers(ctx, rt, ox, oy, z) {
+  const drawW = rt.sprite.width * z;
+  const drawH = rt.sprite.height * z;
+
+  drawCanvasBackground(ctx, ox, oy, drawW, drawH, z);
+  ctx.imageSmoothingEnabled = false;
+
+  if (state.layers.ref.visible && rt.refCanvas && state.layers.ref.opacity > 0) {
+    ctx.save();
+    ctx.globalAlpha = state.layers.ref.opacity;
+    ctx.drawImage(rt.refCanvas, ox, oy, drawW, drawH);
+    ctx.restore();
+  }
+
+  if (state.layers.sprite.visible && state.layers.sprite.opacity > 0) {
+    ctx.save();
+    ctx.globalAlpha = state.layers.sprite.opacity;
+    ctx.drawImage(rt.spriteCanvas, ox, oy, drawW, drawH);
+    ctx.restore();
+  }
+
+  if (state.layers.diff.visible && rt.diffCanvas && state.layers.diff.opacity > 0) {
+    ctx.save();
+    ctx.globalAlpha = state.layers.diff.opacity;
+    ctx.drawImage(rt.diffCanvas, ox, oy, drawW, drawH);
+    ctx.restore();
+  }
+
+  if (state.layers.onion.visible && state.layers.onion.opacity > 0) {
+    const onion = getOnionSkinInfo();
+    if (onion) {
+      ctx.save();
+      ctx.globalAlpha = state.layers.onion.opacity;
+      ctx.drawImage(
+        onion.canvas,
+        ox + onion.dx * z,
+        oy + onion.dy * z,
+        onion.width * z,
+        onion.height * z
+      );
+      ctx.restore();
+
+      if (onion.curBaseline >= 0) {
+        const lineY = oy + (onion.curBaseline + 1) * z + 0.5;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(155, 123, 255, 0.85)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(ox, lineY);
+        ctx.lineTo(ox + drawW, lineY);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  drawPixelGrid(ctx, ox, oy, rt.sprite.width, rt.sprite.height, z);
+
+  // changed（细青框）与 uncertain（橙框）叠加层
+  if (state.layers.changed.visible && rt.changedCoords.length > 0) {
+    drawOutlineOverlay(ctx, rt.changedCoords, ox, oy, z, '#00e0ff', 1);
+  }
+  if (state.layers.uncertain.visible && rt.uncertainCoords.length > 0) {
+    drawOutlineOverlay(ctx, rt.uncertainCoords, ox, oy, z, '#ff9124', z >= 8 ? 2 : 1);
+  }
+
+  drawSelectionRect(ctx, ox, oy, z);
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(155, 123, 255, 0.55)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(ox - 0.5, oy - 0.5, drawW + 1, drawH + 1);
+  ctx.restore();
+}
+
 function renderStage() {
   resizeStageCanvas();
   const dpr = window.devicePixelRatio || 1;
@@ -678,128 +1047,305 @@ function renderStage() {
   if (!rt) return;
 
   const z = state.zoom;
-  const ox = state.panX;
-  const oy = state.panY;
-  const drawW = rt.sprite.width * z;
-  const drawH = rt.sprite.height * z;
 
-  // 1. 画布背景
-  if (state.canvasBg === 'checker') {
-    const cell = Math.max(6, Math.min(16, z));
-    drawCheckerboard(stageCtx, ox, oy, drawW, drawH, cell);
-  } else if (state.canvasBg === 'dark') {
-    stageCtx.fillStyle = '#171920';
-    stageCtx.fillRect(ox, oy, drawW, drawH);
-  } else {
-    stageCtx.fillStyle = '#f4f6fa';
-    stageCtx.fillRect(ox, oy, drawW, drawH);
-  }
+  if (state.viewMode === 'compare') {
+    const layout = computeCompareLayout(
+      cssW,
+      cssH,
+      rt.sprite.width,
+      rt.sprite.height,
+      COMPARE_OPTS
+    );
+    const { leftPane, rightPane, headerH, dividerX } = layout;
+    const style = getComputedStyle(document.documentElement);
+    const hdrBg = style.getPropertyValue('--bg-panel').trim() || '#191c24';
+    const bdr = style.getPropertyValue('--border').trim() || '#2c3242';
+    const textCol = style.getPropertyValue('--text').trim() || '#e6eaf2';
+    const mutedCol = style.getPropertyValue('--text-muted').trim() || '#98a2b8';
 
-  stageCtx.imageSmoothingEnabled = false;
-
-  // 2. 参考图 ref（默认 30% 垫在下面）
-  if (state.layers.ref.visible && rt.refCanvas && state.layers.ref.opacity > 0) {
+    // 顶部对照标题条
     stageCtx.save();
-    stageCtx.globalAlpha = state.layers.ref.opacity;
-    stageCtx.drawImage(rt.refCanvas, ox, oy, drawW, drawH);
-    stageCtx.restore();
-  }
-
-  // 3. 精灵 sprite
-  if (state.layers.sprite.visible && state.layers.sprite.opacity > 0) {
-    stageCtx.save();
-    stageCtx.globalAlpha = state.layers.sprite.opacity;
-    stageCtx.drawImage(rt.spriteCanvas, ox, oy, drawW, drawH);
-    stageCtx.restore();
-  }
-
-  // 4. 差异提示 diff
-  if (state.layers.diff.visible && rt.diffCanvas && state.layers.diff.opacity > 0) {
-    stageCtx.save();
-    stageCtx.globalAlpha = state.layers.diff.opacity;
-    stageCtx.drawImage(rt.diffCanvas, ox, oy, drawW, drawH);
-    stageCtx.restore();
-  }
-
-  // 5. 洋葱皮（同 who 的 idle-0 按脚底基线对齐叠在上面）
-  if (state.layers.onion.visible && state.layers.onion.opacity > 0) {
-    const onion = getOnionSkinInfo();
-    if (onion) {
-      stageCtx.save();
-      stageCtx.globalAlpha = state.layers.onion.opacity;
-      stageCtx.drawImage(
-        onion.canvas,
-        ox + onion.dx * z,
-        oy + onion.dy * z,
-        onion.width * z,
-        onion.height * z
-      );
-      stageCtx.restore();
-
-      // 脚底基线参考线
-      if (onion.curBaseline >= 0) {
-        const lineY = oy + (onion.curBaseline + 1) * z + 0.5;
-        stageCtx.save();
-        stageCtx.strokeStyle = 'rgba(155, 123, 255, 0.85)';
-        stageCtx.lineWidth = 1;
-        stageCtx.setLineDash([5, 4]);
-        stageCtx.beginPath();
-        stageCtx.moveTo(ox, lineY);
-        stageCtx.lineTo(ox + drawW, lineY);
-        stageCtx.stroke();
-        stageCtx.restore();
-      }
-    }
-  }
-
-  // 6. 像素网格线
-  if (state.showGrid && z >= 3) {
-    stageCtx.save();
-    stageCtx.strokeStyle =
-      state.canvasBg === 'light' ? 'rgba(0, 0, 0, 0.14)' : 'rgba(255, 255, 255, 0.14)';
+    stageCtx.fillStyle = hdrBg;
+    stageCtx.fillRect(0, 0, cssW, headerH);
+    stageCtx.strokeStyle = bdr;
     stageCtx.lineWidth = 1;
     stageCtx.beginPath();
-    for (let x = 1; x < rt.sprite.width; x++) {
-      const gx = ox + x * z + 0.5;
-      stageCtx.moveTo(gx, oy);
-      stageCtx.lineTo(gx, oy + drawH);
-    }
-    for (let y = 1; y < rt.sprite.height; y++) {
-      const gy = oy + y * z + 0.5;
-      stageCtx.moveTo(ox, gy);
-      stageCtx.lineTo(ox + drawW, gy);
-    }
+    stageCtx.moveTo(0, headerH - 0.5);
+    stageCtx.lineTo(cssW, headerH - 0.5);
+    stageCtx.moveTo(dividerX + 0.5, 0);
+    stageCtx.lineTo(dividerX + 0.5, cssH);
     stageCtx.stroke();
+
+    stageCtx.font = '600 12px "Microsoft YaHei UI", "Segoe UI", sans-serif';
+    stageCtx.textBaseline = 'middle';
+    stageCtx.fillStyle = mutedCol;
+    stageCtx.fillText('原图（只读 · 可吸管取色）', leftPane.x + 12, headerH / 2);
+    stageCtx.fillStyle = textCol;
+    stageCtx.fillText('清理图（可编辑 · R 从原图恢复）', rightPane.x + 12, headerH / 2);
     stageCtx.restore();
+
+    // 左侧：原图（只读）
+    stageCtx.save();
+    stageCtx.beginPath();
+    stageCtx.rect(leftPane.x, leftPane.y, leftPane.w, leftPane.h);
+    stageCtx.clip();
+    const lox = leftPane.x + state.panX;
+    const loy = leftPane.y + state.panY;
+    const drawW = rt.sprite.width * z;
+    const drawH = rt.sprite.height * z;
+    drawCanvasBackground(stageCtx, lox, loy, drawW, drawH, z);
+    stageCtx.imageSmoothingEnabled = false;
+    const origSrc = rt.origCanvas || rt.refCanvas || rt.spriteCanvas;
+    if (origSrc) {
+      stageCtx.drawImage(origSrc, lox, loy, drawW, drawH);
+    }
+    drawPixelGrid(stageCtx, lox, loy, rt.sprite.width, rt.sprite.height, z);
+    stageCtx.strokeStyle = 'rgba(152, 162, 184, 0.5)';
+    stageCtx.lineWidth = 1;
+    stageCtx.strokeRect(lox - 0.5, loy - 0.5, drawW + 1, drawH + 1);
+    drawHoverCursor(stageCtx, lox, loy, rt.sprite.width, rt.sprite.height, z, {
+      isMirror: state.hoverSide !== 'left',
+    });
+    stageCtx.restore();
+
+    // 右侧：清理图（可编辑）
+    stageCtx.save();
+    stageCtx.beginPath();
+    stageCtx.rect(rightPane.x, rightPane.y, rightPane.w, rightPane.h);
+    stageCtx.clip();
+    const rox = rightPane.x + state.panX;
+    const roy = rightPane.y + state.panY;
+    renderEditableLayers(stageCtx, rt, rox, roy, z);
+    drawHoverCursor(stageCtx, rox, roy, rt.sprite.width, rt.sprite.height, z, {
+      isMirror: state.hoverSide === 'left',
+    });
+    stageCtx.restore();
+    return;
   }
 
-  // 画布外框
-  stageCtx.save();
-  stageCtx.strokeStyle = 'rgba(155, 123, 255, 0.55)';
-  stageCtx.lineWidth = 1;
-  stageCtx.strokeRect(ox - 0.5, oy - 0.5, drawW + 1, drawH + 1);
-  stageCtx.restore();
+  // 单图模式
+  renderEditableLayers(stageCtx, rt, state.panX, state.panY, z);
+  drawHoverCursor(stageCtx, state.panX, state.panY, rt.sprite.width, rt.sprite.height, z);
+}
 
-  // 7. 鼠标悬停像素高亮框
-  if (state.hoverPixel && !state.isPanning && state.tool !== 'pan') {
-    const usesBrush =
-      !state.altDown &&
-      (state.tool === 'restore' || state.tool === 'erase' || state.tool === 'brush');
-    const size = usesBrush ? state.brushSize : 1;
-    const halfBefore = Math.floor((size - 1) / 2);
-    const hx = ox + (state.hoverPixel.x - halfBefore) * z;
-    const hy = oy + (state.hoverPixel.y - halfBefore) * z;
-    const hw = size * z;
-    const hh = size * z;
+/* ==================== 自选颜色（HSV + Hex + 标准色板 + 最近使用 + 按色替换） ==================== */
 
-    stageCtx.save();
-    stageCtx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
-    stageCtx.lineWidth = 2;
-    stageCtx.strokeRect(hx + 0.5, hy + 0.5, hw - 1, hh - 1);
-    stageCtx.strokeStyle = '#ffffff';
-    stageCtx.lineWidth = 1;
-    stageCtx.strokeRect(hx + 1.5, hy + 1.5, Math.max(1, hw - 3), Math.max(1, hh - 3));
-    stageCtx.restore();
+function renderStandardPalette() {
+  els.standardPaletteContainer.innerHTML = '';
+  const groups = getStandardPaletteGroups();
+  for (const grp of groups) {
+    const row = document.createElement('div');
+    row.className = 'std-group-row';
+
+    const lbl = document.createElement('div');
+    lbl.className = 'std-group-label';
+    lbl.textContent = `${grp.group}（${grp.items.length}）`;
+    row.appendChild(lbl);
+
+    const swatches = document.createElement('div');
+    swatches.className = 'std-group-swatches';
+    for (const item of grp.items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'palette-swatch';
+      btn.dataset.hex = item.hex;
+      btn.style.backgroundColor = item.hex;
+      btn.title = `${item.hex} · ${item.group} — ${item.usage}`;
+      btn.addEventListener('click', () => {
+        setCurrentColor(item.hex);
+        setToast(`已选标准色 ${item.hex}（${item.usage}）`);
+      });
+      swatches.appendChild(btn);
+    }
+    row.appendChild(swatches);
+    els.standardPaletteContainer.appendChild(row);
+  }
+}
+
+function renderRecentPalette() {
+  els.recentPaletteGrid.innerHTML = '';
+  els.recentPaletteMeta.textContent = `${state.recentColors.length}/8`;
+  for (const hex of state.recentColors) {
+    const std = findStandardColor(hex);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'palette-swatch';
+    btn.dataset.hex = hex;
+    btn.style.backgroundColor = hex;
+    btn.title = std ? `${hex} · ${std.group} — ${std.usage}` : `${hex}（自定义色）· 点击设为当前色`;
+    btn.addEventListener('click', () => {
+      setCurrentColor(hex);
+      setToast(`已选择最近使用色 ${hex}`);
+    });
+    els.recentPaletteGrid.appendChild(btn);
+  }
+  highlightMatchingSwatches();
+}
+
+function renderHsvSvCanvas() {
+  const w = els.hsvSvCanvas.width;
+  const h = els.hsvSvCanvas.height;
+  const [hr, hg, hb] = hsvToRgb(state.hsv.h, 100, 100);
+
+  svCtx.fillStyle = `rgb(${hr},${hg},${hb})`;
+  svCtx.fillRect(0, 0, w, h);
+
+  const whiteGrad = svCtx.createLinearGradient(0, 0, w, 0);
+  whiteGrad.addColorStop(0, '#ffffff');
+  whiteGrad.addColorStop(1, 'rgba(255,255,255,0)');
+  svCtx.fillStyle = whiteGrad;
+  svCtx.fillRect(0, 0, w, h);
+
+  const blackGrad = svCtx.createLinearGradient(0, 0, 0, h);
+  blackGrad.addColorStop(0, 'rgba(0,0,0,0)');
+  blackGrad.addColorStop(1, '#000000');
+  svCtx.fillStyle = blackGrad;
+  svCtx.fillRect(0, 0, w, h);
+
+  const cx = Math.round((state.hsv.s / 100) * (w - 1));
+  const cy = Math.round(((100 - state.hsv.v) / 100) * (h - 1));
+  svCtx.beginPath();
+  svCtx.arc(cx, cy, 6, 0, Math.PI * 2);
+  svCtx.strokeStyle = '#000000';
+  svCtx.lineWidth = 2.5;
+  svCtx.stroke();
+  svCtx.beginPath();
+  svCtx.arc(cx, cy, 5, 0, Math.PI * 2);
+  svCtx.strokeStyle = '#ffffff';
+  svCtx.lineWidth = 1.5;
+  svCtx.stroke();
+}
+
+function updatePaletteCompliance() {
+  const std = findStandardColor(state.currentColor);
+  if (std) {
+    state.closestStandardHex = null;
+    els.paletteComplianceBox.classList.remove('compliance-warn');
+    els.paletteComplianceBox.classList.add('compliance-ok');
+    els.complianceText.textContent = `标准色板 · ${std.group} — ${std.usage}`;
+    els.complianceClosestRow.classList.add('hidden');
+  } else {
+    const closest = findClosestStandardColor(state.currentColor);
+    state.closestStandardHex = closest.entry.hex;
+    els.paletteComplianceBox.classList.remove('compliance-ok');
+    els.paletteComplianceBox.classList.add('compliance-warn');
+    els.complianceText.textContent = '不在 idle 调色板内';
+    els.closestSwatch.style.background = closest.entry.hex;
+    els.closestLabel.textContent = `最接近 ${closest.entry.hex}（${closest.entry.group}，d=${closest.distance}）`;
+    els.complianceClosestRow.classList.remove('hidden');
+  }
+}
+
+function highlightMatchingSwatches() {
+  const active = state.currentColor.toLowerCase();
+  const containers = [
+    els.standardPaletteContainer,
+    els.paletteGrid,
+    els.recentPaletteGrid,
+  ];
+  for (const box of containers) {
+    for (const sw of box.querySelectorAll('.palette-swatch')) {
+      const hex = (sw.dataset.hex || '').toLowerCase();
+      sw.classList.toggle('active', hex === active);
+    }
+  }
+}
+
+function syncReplaceColorsUI() {
+  els.replaceFromSwatch.style.background = state.replaceFromColor;
+  els.replaceFromHex.textContent = state.replaceFromColor;
+  els.replaceToSwatch.style.background = state.currentColor;
+  els.replaceToHex.textContent = state.currentColor;
+}
+
+function syncSelectionUI() {
+  if (state.selection) {
+    const w = state.selection.x1 - state.selection.x0;
+    const h = state.selection.y1 - state.selection.y0;
+    els.selectionInfoMeta.textContent = `选区 ${w}×${h} (${state.selection.x0},${state.selection.y0})`;
+    els.btnClearSelection.classList.remove('hidden');
+  } else {
+    els.selectionInfoMeta.textContent = '无选区';
+    els.btnClearSelection.classList.add('hidden');
+  }
+}
+
+function setReplaceScope(scope) {
+  state.replaceScope = scope === 'selection' ? 'selection' : 'full';
+  els.replaceScopeFull.classList.toggle('active', state.replaceScope === 'full');
+  els.replaceScopeSel.classList.toggle('active', state.replaceScope === 'selection');
+}
+
+function setCurrentColor(hex, { recordRecent = true, recordPrev = true, fromHsv = false } = {}) {
+  const norm = normalizeHex(hex);
+  if (!norm) return false;
+
+  if (recordPrev && norm !== state.currentColor) {
+    state.previousColor = state.currentColor;
+    if (!state.replaceFromPinned) {
+      state.replaceFromColor = state.previousColor;
+    }
+  }
+
+  state.currentColor = norm;
+  state.currentRgba = hexToRgba(norm);
+  if (!fromHsv) {
+    state.hsv = rgbToHsv(state.currentRgba[0], state.currentRgba[1], state.currentRgba[2]);
+  }
+  if (recordRecent) {
+    state.recentColors = pushRecentColor(state.recentColors, norm, 8);
+  }
+
+  els.toolbarCurrentSwatch.style.background = state.currentColor;
+  els.toolbarPrevSwatch.style.background = state.previousColor;
+  els.pickerCurrentSwatch.style.background = state.currentColor;
+  els.pickerPrevSwatch.style.background = state.previousColor;
+  els.colorHexLabel.textContent = state.currentColor;
+
+  if (document.activeElement !== els.colorHexInput) {
+    els.colorHexInput.value = state.currentColor;
+  }
+  els.colorHexInput.classList.remove('invalid');
+
+  els.hsvHueSlider.value = String(state.hsv.h);
+  els.hsvReadout.textContent = `H:${state.hsv.h} S:${state.hsv.s} V:${state.hsv.v}`;
+  renderHsvSvCanvas();
+  updatePaletteCompliance();
+  renderRecentPalette();
+  syncReplaceColorsUI();
+  return true;
+}
+
+function updateHsvFromSvPointer(clientX, clientY) {
+  const rect = els.hsvSvCanvas.getBoundingClientRect();
+  const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
+  const y = Math.max(0, Math.min(rect.height, clientY - rect.top));
+  const s = Math.round((x / Math.max(1, rect.width)) * 100);
+  const v = Math.round((1 - y / Math.max(1, rect.height)) * 100);
+  state.hsv = { h: state.hsv.h, s, v };
+  const [r, g, b] = hsvToRgb(state.hsv.h, s, v);
+  setCurrentColor(rgbaToHex(r, g, b), { recordRecent: false, recordPrev: false, fromHsv: true });
+}
+
+function doReplaceColor() {
+  const rt = getActiveRuntime();
+  if (!rt || state.isBatchRunning) return;
+  if (state.replaceScope === 'selection' && !state.selection) {
+    setToast('请先用框选工具 (M) 拖出选区，或切换到「整帧」范围');
+    return;
+  }
+  const region = state.replaceScope === 'selection' ? state.selection : null;
+  const res = replaceColor(rt.sprite, state.replaceFromColor, state.currentColor, { region });
+  if (res.changed) {
+    syncSpriteCanvasFromBuffer(rt);
+    commitEdit(rt);
+    updateHoverStatus();
+    const scopeName = region ? '选区内' : '整帧';
+    setToast(
+      `已按色替换（${scopeName}）：${state.replaceFromColor} → ${state.currentColor}（共 ${res.count} 个像素）`
+    );
+  } else {
+    setToast(`未找到可替换的 ${state.replaceFromColor} 像素`);
   }
 }
 
@@ -832,34 +1378,26 @@ function refreshPalette() {
   const palette = extractPalette(rt.sprite);
   els.paletteCount.textContent = `${palette.length} / 48 色`;
   els.paletteCount.classList.toggle('palette-warn', palette.length > 48);
+  els.framePaletteMeta.textContent = `${palette.length} 色`;
 
   els.paletteGrid.innerHTML = '';
   for (const entry of palette) {
+    const std = findStandardColor(entry.hex);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'palette-swatch';
-    if (entry.hex.toLowerCase() === state.currentColor.toLowerCase()) {
-      btn.classList.add('active');
-    }
+    btn.dataset.hex = entry.hex;
     btn.style.backgroundColor = entry.hex;
-    btn.title = `${entry.hex}（${entry.count} 像素）· 点击设为当前画笔颜色`;
+    btn.title = std
+      ? `${entry.hex}（${entry.count} 像素）· ${std.group} — ${std.usage}`
+      : `${entry.hex}（${entry.count} 像素 · 不在 idle 标准色板内）· 点击设为当前色`;
     btn.addEventListener('click', () => {
       setCurrentColor(entry.hex);
       setToast(`已选择颜色 ${entry.hex}`);
     });
     els.paletteGrid.appendChild(btn);
   }
-}
-
-function setCurrentColor(hex) {
-  state.currentColor = hex.toLowerCase();
-  state.currentRgba = hexToRgba(state.currentColor);
-  els.colorPicker.value = state.currentColor;
-  els.colorHexLabel.textContent = state.currentColor;
-  for (const sw of els.paletteGrid.querySelectorAll('.palette-swatch')) {
-    const titleHex = (sw.title || '').slice(0, 7).toLowerCase();
-    sw.classList.toggle('active', titleHex === state.currentColor);
-  }
+  highlightMatchingSwatches();
 }
 
 function stopAnimLoop() {
@@ -991,6 +1529,12 @@ function syncHeaderAndToolbar() {
   updateFrameItemState(state.activeIndex);
 }
 
+function formatPixelText(px, emptyLabel = '透明') {
+  if (!px || px[3] === 0) return { text: emptyLabel, hex: null };
+  const hex = rgbaToHex(px[0], px[1], px[2]);
+  return { text: px[3] === 255 ? hex : `${hex} (a=${px[3]})`, hex };
+}
+
 function updateHoverStatus() {
   const rt = getActiveRuntime();
   const p = state.hoverPixel;
@@ -1000,31 +1544,42 @@ function updateHoverStatus() {
     els.statusSpriteSwatch.style.background = 'transparent';
     els.statusRefColor.textContent = '—';
     els.statusRefSwatch.style.background = 'transparent';
+    els.statusDiffTag.classList.add('hidden');
     return;
   }
 
   els.statusCoord.textContent = `(${p.x}, ${p.y})`;
 
-  const sp = getPixel(rt.sprite, p.x, p.y);
-  if (sp && sp[3] > 0) {
-    const hex = rgbaToHex(sp[0], sp[1], sp[2]);
-    els.statusSpriteColor.textContent = `${hex} (a=${sp[3]})`;
-    els.statusSpriteSwatch.style.background = hex;
-  } else {
-    els.statusSpriteColor.textContent = '透明';
-    els.statusSpriteSwatch.style.background = 'transparent';
+  if (state.viewMode === 'compare') {
+    const origBuf = rt.orig || rt.ref;
+    const op = origBuf ? getPixel(origBuf, p.x, p.y) : null;
+    const sp = getPixel(rt.sprite, p.x, p.y);
+    const oFmt = origBuf ? formatPixelText(op) : { text: '无原图', hex: null };
+    const sFmt = formatPixelText(sp);
+
+    els.statusSpriteColor.textContent = oFmt.text;
+    els.statusSpriteSwatch.style.background = oFmt.hex || 'transparent';
+    els.statusRefColor.textContent = sFmt.text;
+    els.statusRefSwatch.style.background = sFmt.hex || 'transparent';
+
+    const differs =
+      Boolean(op && sp) &&
+      (op[0] !== sp[0] || op[1] !== sp[1] || op[2] !== sp[2] || op[3] !== sp[3]);
+    els.statusDiffTag.classList.toggle('hidden', !differs);
+    return;
   }
+
+  els.statusDiffTag.classList.add('hidden');
+  const sp = getPixel(rt.sprite, p.x, p.y);
+  const sFmt = formatPixelText(sp);
+  els.statusSpriteColor.textContent = sFmt.text;
+  els.statusSpriteSwatch.style.background = sFmt.hex || 'transparent';
 
   if (rt.ref) {
     const rp = getPixel(rt.ref, p.x, p.y);
-    if (rp && rp[3] > 0) {
-      const hex = rgbaToHex(rp[0], rp[1], rp[2]);
-      els.statusRefColor.textContent = hex;
-      els.statusRefSwatch.style.background = hex;
-    } else {
-      els.statusRefColor.textContent = '透明';
-      els.statusRefSwatch.style.background = 'transparent';
-    }
+    const rFmt = formatPixelText(rp);
+    els.statusRefColor.textContent = rFmt.text;
+    els.statusRefSwatch.style.background = rFmt.hex || 'transparent';
   } else {
     els.statusRefColor.textContent = '无参考图';
     els.statusRefSwatch.style.background = 'transparent';
@@ -1171,49 +1726,61 @@ function showFrameContextMenu(clientX, clientY) {
   els.frameContextMenu.style.top = `${y}px`;
 }
 
-function renderCheckPanel(result) {
+function renderCheckPanel(result, speckle = null) {
   els.checkMetrics.innerHTML = '';
-  if (!result) {
+  if (!result && !speckle) {
     els.checkStatusBadge.className = 'status-badge status-idle';
     els.checkStatusBadge.textContent = '未检查';
-    els.checkOutput.textContent = '保存帧（Ctrl+S）后将自动运行 check.py 显示质检结果。';
+    els.checkOutput.textContent = '保存帧（Ctrl+S）后将自动运行 check.py 与 px.py speckle 显示结果。';
     return;
   }
 
-  if (!result.ok) {
-    els.checkStatusBadge.className = 'status-badge status-error';
-    els.checkStatusBadge.textContent = '执行错误';
-    els.checkOutput.textContent = result.output || result.error || '质检失败';
-    return;
+  const addPill = (text, tone) => {
+    const span = document.createElement('span');
+    span.className = `metric-pill ${tone || ''}`;
+    span.textContent = text;
+    els.checkMetrics.appendChild(span);
+  };
+
+  if (result) {
+    if (!result.ok) {
+      els.checkStatusBadge.className = 'status-badge status-error';
+      els.checkStatusBadge.textContent = '执行错误';
+    } else {
+      els.checkStatusBadge.className = `status-badge ${result.passed ? 'status-pass' : 'status-fail'}`;
+      els.checkStatusBadge.textContent = result.passed ? '通过' : '未通过';
+    }
+
+    const p = result.parsed;
+    if (p) {
+      if (p.orphanPx !== null) {
+        addPill(`孤立像素：${p.orphanPx}`, p.orphanPx === 0 ? 'ok' : 'bad');
+      }
+      if (p.colorCount !== null) {
+        const maxC = p.maxColors ?? 48;
+        addPill(`颜色数：${p.colorCount}/${maxC}`, p.colorCount <= maxC ? 'ok' : 'bad');
+      }
+      if (p.nonBinaryAlphaPx !== null) {
+        addPill(`半透明像素：${p.nonBinaryAlphaPx}`, p.nonBinaryAlphaPx === 0 ? 'ok' : 'bad');
+      }
+      if (p.baseline !== null) {
+        addPill(`基线：y=${p.baseline}`, '');
+      }
+    }
   }
 
-  els.checkStatusBadge.className = `status-badge ${result.passed ? 'status-pass' : 'status-fail'}`;
-  els.checkStatusBadge.textContent = result.passed ? '通过' : '未通过';
-
-  const p = result.parsed;
-  if (p) {
-    const addPill = (text, okState) => {
-      const span = document.createElement('span');
-      span.className = `metric-pill ${okState === true ? 'ok' : okState === false ? 'bad' : ''}`;
-      span.textContent = text;
-      els.checkMetrics.appendChild(span);
-    };
-    if (p.orphanPx !== null) {
-      addPill(`孤立像素：${p.orphanPx}`, p.orphanPx === 0);
-    }
-    if (p.colorCount !== null) {
-      const maxC = p.maxColors ?? 48;
-      addPill(`颜色数：${p.colorCount}/${maxC}`, p.colorCount <= maxC);
-    }
-    if (p.nonBinaryAlphaPx !== null) {
-      addPill(`半透明像素：${p.nonBinaryAlphaPx}`, p.nonBinaryAlphaPx === 0);
-    }
-    if (p.baseline !== null) {
-      addPill(`基线：y=${p.baseline}`, null);
+  if (speckle) {
+    if (speckle.ok && typeof speckle.count === 'number') {
+      addPill(`剩余疑似杂色：${speckle.count} px`, speckle.count === 0 ? 'ok' : 'warn');
+    } else if (speckle.error) {
+      addPill('speckle 错误', 'warn');
     }
   }
 
-  els.checkOutput.textContent = result.output || '';
+  const outputParts = [];
+  if (result) outputParts.push(result.output || result.error || '');
+  if (speckle) outputParts.push(speckle.output || speckle.error || '');
+  els.checkOutput.textContent = outputParts.filter(Boolean).join('\n');
 }
 
 async function runCheckForCurrentFrame() {
@@ -1222,20 +1789,34 @@ async function runCheckForCurrentFrame() {
   els.checkStatusBadge.className = 'status-badge status-idle';
   els.checkStatusBadge.textContent = '检查中…';
   try {
-    const resp = await fetch('/api/check', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: rt.meta.sprite }),
-    });
-    const data = await resp.json();
-    rt.lastCheck = data;
-    renderCheckPanel(data);
-    return data;
+    const payload = JSON.stringify({ path: rt.meta.sprite });
+    const [chkResp, spResp] = await Promise.all([
+      fetch('/api/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+      }),
+      fetch('/api/speckle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+      }),
+    ]);
+    const [chkData, spData] = await Promise.all([chkResp.json(), spResp.json()]);
+    rt.lastCheck = chkData;
+    rt.lastSpeckle = spData;
+    renderCheckPanel(chkData, spData);
+    return { check: chkData, speckle: spData };
   } catch (err) {
-    const fallback = { ok: false, passed: false, error: err.message, output: `请求质检失败：${err.message}` };
+    const fallback = {
+      ok: false,
+      passed: false,
+      error: err.message,
+      output: `请求质检失败：${err.message}`,
+    };
     rt.lastCheck = fallback;
-    renderCheckPanel(fallback);
-    return fallback;
+    renderCheckPanel(fallback, null);
+    return { check: fallback, speckle: null };
   }
 }
 
@@ -1263,9 +1844,10 @@ async function saveCurrentFrame() {
     const backupNote = data.backupPath ? `（旧文件已备份至 ${data.backupPath}）` : '';
     setToast(`已保存 ${rt.meta.sprite}${backupNote}`);
 
-    // 自动运行 check.py 并滚动展示质检结果
     await runCheckForCurrentFrame();
-    els.checkOutput.closest('.panel-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    els.checkOutput
+      .closest('.panel-section')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     return true;
   } catch (err) {
     setToast(`保存失败：${err.message}`);
@@ -1278,17 +1860,30 @@ async function saveCurrentFrame() {
 
 /* ==================== 画布指针交互 ==================== */
 
-function handleEyedropperAt(px, py) {
+function handleEyedropperAt(px, py, side = 'right') {
   const rt = getActiveRuntime();
   if (!rt) return;
-  const picked = pickColor(rt.sprite, rt.ref, px, py, 'auto');
+
+  let picked = null;
+  if (state.viewMode === 'compare' && side === 'left') {
+    const origBuf = rt.orig || rt.ref;
+    picked = pickColor(origBuf, null, px, py, 'sprite');
+    if (picked) picked.source = 'orig';
+  } else {
+    picked = pickColor(rt.sprite, rt.ref, px, py, 'auto');
+  }
+
   if (!picked) {
     setToast(`坐标 (${px}, ${py}) 为透明像素，无法取色`);
     return;
   }
+
   setCurrentColor(picked.hex);
-  const srcName = picked.source === 'sprite' ? '精灵' : '参考图';
-  setToast(`已从${srcName}取色：${picked.hex}`);
+  const srcName =
+    picked.source === 'orig' ? '原图' : picked.source === 'sprite' ? '精灵' : '参考图';
+  const std = findStandardColor(picked.hex);
+  const stdNote = std ? ` · ${std.group}` : ' · 不在标准色板内';
+  setToast(`已从${srcName}取色：${picked.hex}${stdNote}`);
 }
 
 function handlePointerDown(e) {
@@ -1296,7 +1891,7 @@ function handlePointerDown(e) {
   const rt = getActiveRuntime();
   if (!rt) return;
 
-  // 中键拖动、空格+左键拖动、或平移工具 -> 平移画布
+  // 中键拖动、空格+左键拖动、或平移工具 -> 同步平移画布
   if (e.button === 1 || (e.button === 0 && (state.spaceDown || state.tool === 'pan'))) {
     e.preventDefault();
     state.isPanning = true;
@@ -1310,22 +1905,39 @@ function handlePointerDown(e) {
   if (e.button !== 0) return;
   e.preventDefault();
 
-  const p = clientToPixel(e.clientX, e.clientY);
-  if (!p) return;
+  const hit = clientToStageHit(e.clientX, e.clientY);
+  if (!hit) return;
 
-  // 按住 Alt 临时吸管 或 吸管工具
+  // 吸管（I 或 按住 Alt 临时吸管）：左右两侧均可取色
   if (e.altKey || state.altDown || state.tool === 'eyedropper') {
-    handleEyedropperAt(p.x, p.y);
+    handleEyedropperAt(hit.x, hit.y, hit.side);
     return;
   }
 
-  // 区域恢复（Shift+R）
+  // 对照模式下左侧原图为只读
+  if (state.viewMode === 'compare' && hit.side === 'left') {
+    setToast('左侧为只读原图，请在右侧清理图编辑（左侧可用吸管 I / Alt 取色）');
+    return;
+  }
+
+  // 框选工具 (M)
+  if (state.tool === 'select') {
+    state.isSelecting = true;
+    state.selectStart = { x: hit.x, y: hit.y };
+    state.selection = { x0: hit.x, y0: hit.y, x1: hit.x + 1, y1: hit.y + 1 };
+    els.stageCanvas.setPointerCapture(e.pointerId);
+    syncSelectionUI();
+    renderStage();
+    return;
+  }
+
+  // 区域恢复（Shift+R）：从原图/参考图整块恢复
   if (state.tool === 'region-restore') {
     if (!rt.ref) {
-      setToast('当前帧缺少参考图 (ref)，无法区域恢复');
+      setToast('当前帧缺少参考图 / 原图，无法区域恢复');
       return;
     }
-    const res = regionRestore(rt.sprite, rt.ref, p.x, p.y, state.tolerance);
+    const res = regionRestore(rt.sprite, rt.ref, hit.x, hit.y, state.tolerance);
     if (res.changed) {
       syncSpriteCanvasFromBuffer(rt);
       commitEdit(rt);
@@ -1339,7 +1951,7 @@ function handlePointerDown(e) {
 
   // 区域擦除（Shift+E）
   if (state.tool === 'region-erase') {
-    const res = regionErase(rt.sprite, p.x, p.y, state.tolerance);
+    const res = regionErase(rt.sprite, hit.x, hit.y, state.tolerance);
     if (res.changed) {
       syncSpriteCanvasFromBuffer(rt);
       commitEdit(rt);
@@ -1353,16 +1965,21 @@ function handlePointerDown(e) {
 
   // 连续笔刷类工具：restore / erase / brush
   if (state.tool === 'restore' && !rt.ref) {
-    setToast('当前帧缺少参考图 (ref)，无法使用恢复工具');
+    setToast('当前帧缺少参考图 / 原图，无法使用恢复工具');
     return;
+  }
+
+  if (state.tool === 'brush') {
+    state.recentColors = pushRecentColor(state.recentColors, state.currentColor, 8);
+    renderRecentPalette();
   }
 
   state.isDrawing = true;
   state.strokeChanged = false;
-  state.lastStrokePixel = p;
+  state.lastStrokePixel = { x: hit.x, y: hit.y };
   els.stageCanvas.setPointerCapture(e.pointerId);
 
-  const res = applyStroke(rt.sprite, rt.ref, state.tool, p.x, p.y, p.x, p.y, {
+  const res = applyStroke(rt.sprite, rt.ref, state.tool, hit.x, hit.y, hit.x, hit.y, {
     size: state.brushSize,
     color: state.currentRgba,
   });
@@ -1381,13 +1998,29 @@ function handlePointerMove(e) {
     return;
   }
 
-  const p = clientToPixel(e.clientX, e.clientY);
+  const hit = clientToStageHit(e.clientX, e.clientY);
+  const p = hit ? { x: hit.x, y: hit.y } : null;
+  const side = hit ? hit.side : null;
   const changedHover =
     (p === null) !== (state.hoverPixel === null) ||
+    side !== state.hoverSide ||
     (p && state.hoverPixel && (p.x !== state.hoverPixel.x || p.y !== state.hoverPixel.y));
   state.hoverPixel = p;
+  state.hoverSide = side;
 
-  if (state.isDrawing && p) {
+  if (state.isSelecting && p && state.selectStart) {
+    state.selection = {
+      x0: Math.min(state.selectStart.x, p.x),
+      y0: Math.min(state.selectStart.y, p.y),
+      x1: Math.max(state.selectStart.x, p.x) + 1,
+      y1: Math.max(state.selectStart.y, p.y) + 1,
+    };
+    syncSelectionUI();
+    renderStage();
+    return;
+  }
+
+  if (state.isDrawing && p && (state.viewMode !== 'compare' || side === 'right')) {
     const rt = getActiveRuntime();
     if (rt) {
       const prev = state.lastStrokePixel || p;
@@ -1416,6 +2049,18 @@ function handlePointerUp(e) {
     updateCanvasCursor();
     return;
   }
+  if (state.isSelecting) {
+    state.isSelecting = false;
+    state.selectStart = null;
+    els.stageCanvas.releasePointerCapture?.(e.pointerId);
+    if (state.selection) {
+      setReplaceScope('selection');
+      const w = state.selection.x1 - state.selection.x0;
+      const h = state.selection.y1 - state.selection.y0;
+      setToast(`已框选 ${w}×${h} 区域，可点击「按色替换」仅替换选区内像素`);
+    }
+    return;
+  }
   if (state.isDrawing) {
     state.isDrawing = false;
     state.lastStrokePixel = null;
@@ -1436,6 +2081,8 @@ function bindEvents() {
   els.btnRedo.addEventListener('click', doRedo);
   els.btnSave.addEventListener('click', () => saveCurrentFrame());
   els.btnCheck.addEventListener('click', () => runCheckForCurrentFrame());
+  els.viewSingle.addEventListener('click', () => setViewMode('single'));
+  els.viewCompare.addEventListener('click', () => setViewMode('compare'));
   els.btnGrid.addEventListener('click', () => {
     state.showGrid = !state.showGrid;
     els.btnGrid.classList.toggle('active', state.showGrid);
@@ -1497,7 +2144,7 @@ function bindEvents() {
     }
   });
 
-  // 画笔尺寸
+  // 画笔尺寸与容差
   for (const btn of document.querySelectorAll('[data-size]')) {
     btn.addEventListener('click', () => {
       state.brushSize = Number(btn.dataset.size) || 1;
@@ -1507,13 +2154,94 @@ function bindEvents() {
       renderStage();
     });
   }
-
-  // 当前色与容差
-  els.colorPicker.addEventListener('input', (e) => setCurrentColor(e.target.value));
   els.toleranceSlider.addEventListener('input', (e) => {
     state.tolerance = Number(e.target.value) || 0;
     els.toleranceValue.textContent = String(state.tolerance);
   });
+
+  // HSV 拾色器 & Hex 输入 & 上一色互换 & 替换为最接近标准色
+  els.hsvSvCanvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    state.previousColor = state.currentColor;
+    state.isDraggingSv = true;
+    els.hsvSvCanvas.setPointerCapture(e.pointerId);
+    updateHsvFromSvPointer(e.clientX, e.clientY);
+  });
+  els.hsvSvCanvas.addEventListener('pointermove', (e) => {
+    if (!state.isDraggingSv) return;
+    updateHsvFromSvPointer(e.clientX, e.clientY);
+  });
+  els.hsvSvCanvas.addEventListener('pointerup', (e) => {
+    if (!state.isDraggingSv) return;
+    state.isDraggingSv = false;
+    els.hsvSvCanvas.releasePointerCapture?.(e.pointerId);
+    state.recentColors = pushRecentColor(state.recentColors, state.currentColor, 8);
+    renderRecentPalette();
+  });
+
+  els.hsvHueSlider.addEventListener('input', (e) => {
+    state.hsv = { ...state.hsv, h: Number(e.target.value) || 0 };
+    const [r, g, b] = hsvToRgb(state.hsv.h, state.hsv.s, state.hsv.v);
+    setCurrentColor(rgbaToHex(r, g, b), { recordRecent: false, recordPrev: false, fromHsv: true });
+  });
+  els.hsvHueSlider.addEventListener('change', () => {
+    state.recentColors = pushRecentColor(state.recentColors, state.currentColor, 8);
+    renderRecentPalette();
+  });
+
+  els.colorHexInput.addEventListener('input', () => {
+    const val = els.colorHexInput.value.trim();
+    const norm = normalizeHex(val);
+    if (norm) {
+      els.colorHexInput.classList.remove('invalid');
+      setCurrentColor(norm);
+    } else {
+      els.colorHexInput.classList.add('invalid');
+    }
+  });
+  els.colorHexInput.addEventListener('blur', () => {
+    const norm = normalizeHex(els.colorHexInput.value.trim());
+    if (norm) {
+      els.colorHexInput.value = norm;
+      els.colorHexInput.classList.remove('invalid');
+      setCurrentColor(norm);
+    } else {
+      els.colorHexInput.value = state.currentColor;
+      els.colorHexInput.classList.remove('invalid');
+    }
+  });
+
+  const swapPrevColor = () => {
+    const target = state.previousColor;
+    setCurrentColor(target);
+    setToast(`已切回上一色 ${target}`);
+  };
+  els.btnSwapPrevColor.addEventListener('click', swapPrevColor);
+  els.toolbarPrevSwatch.addEventListener('click', swapPrevColor);
+
+  els.btnSnapClosest.addEventListener('click', () => {
+    if (!state.closestStandardHex) return;
+    const snapped = state.closestStandardHex;
+    setCurrentColor(snapped);
+    setToast(`已替换为最接近的标准色 ${snapped}`);
+  });
+
+  // 按色替换控件
+  els.btnSetReplaceFrom.addEventListener('click', () => {
+    state.replaceFromColor = state.currentColor;
+    state.replaceFromPinned = true;
+    syncReplaceColorsUI();
+    setToast(`已将按色替换源色设为 ${state.replaceFromColor}`);
+  });
+  els.replaceScopeFull.addEventListener('click', () => setReplaceScope('full'));
+  els.replaceScopeSel.addEventListener('click', () => setReplaceScope('selection'));
+  els.btnClearSelection.addEventListener('click', () => {
+    state.selection = null;
+    setReplaceScope('full');
+    syncSelectionUI();
+    renderStage();
+  });
+  els.btnRunReplaceColor.addEventListener('click', doReplaceColor);
 
   // 图层开关与透明度
   const bindLayer = (key, chkEl, rangeEl, valEl) => {
@@ -1533,6 +2261,15 @@ function bindEvents() {
   bindLayer('diff', els.layerDiffVisible, els.layerDiffOpacity, els.layerDiffOpacityVal);
   bindLayer('onion', els.layerOnionVisible, els.layerOnionOpacity, els.layerOnionOpacityVal);
 
+  els.layerChangedVisible.addEventListener('change', () => {
+    state.layers.changed.visible = els.layerChangedVisible.checked;
+    renderStage();
+  });
+  els.layerUncertainVisible.addEventListener('change', () => {
+    state.layers.uncertain.visible = els.layerUncertainVisible.checked;
+    renderStage();
+  });
+
   // 动画预览控制
   els.btnAnimToggle.addEventListener('click', () => {
     state.animPlaying = !state.animPlaying;
@@ -1540,7 +2277,6 @@ function bindEvents() {
     if (state.animPlaying) scheduleNextAnimTick();
     else stopAnimLoop();
   });
-
   for (const btn of document.querySelectorAll('[data-anim-scale]')) {
     btn.addEventListener('click', () => {
       state.animScale = Number(btn.dataset.animScale) || 2;
@@ -1550,7 +2286,6 @@ function bindEvents() {
       renderAnimFrame();
     });
   }
-
   for (const btn of document.querySelectorAll('[data-anim-bg]')) {
     btn.addEventListener('click', () => {
       state.animBg = btn.dataset.animBg;
@@ -1596,8 +2331,9 @@ function bindEvents() {
   els.stageCanvas.addEventListener('pointerup', handlePointerUp);
   els.stageCanvas.addEventListener('pointercancel', handlePointerUp);
   els.stageCanvas.addEventListener('pointerleave', () => {
-    if (!state.isDrawing && !state.isPanning) {
+    if (!state.isDrawing && !state.isPanning && !state.isSelecting) {
       state.hoverPixel = null;
+      state.hoverSide = null;
       updateHoverStatus();
       renderStage();
     }
@@ -1621,14 +2357,12 @@ function bindEvents() {
     const tag = (e.target && e.target.tagName) || '';
     const inTextField = tag === 'TEXTAREA' || (tag === 'INPUT' && e.target.type === 'text');
 
-    // Ctrl+S 始终保存
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       saveCurrentFrame();
       return;
     }
 
-    // 弹窗或右键菜单打开时，Esc 关闭
     if (e.key === 'Escape' && !els.frameContextMenu.classList.contains('hidden')) {
       e.preventDefault();
       hideFrameContextMenu();
@@ -1697,7 +2431,10 @@ function bindEvents() {
     }
 
     const lower = e.key.toLowerCase();
-    if (lower === 'r') {
+    if (lower === 'c') {
+      e.preventDefault();
+      setViewMode(state.viewMode === 'compare' ? 'single' : 'compare');
+    } else if (lower === 'r') {
       e.preventDefault();
       setTool(e.shiftKey ? 'region-restore' : 'restore');
     } else if (lower === 'e') {
@@ -1712,8 +2449,10 @@ function bindEvents() {
     } else if (lower === 'h') {
       e.preventDefault();
       setTool('pan');
+    } else if (lower === 'm') {
+      e.preventDefault();
+      setTool('select');
     } else if (lower === 'q') {
-      // Q: flip the reference layer (source frame with its background) on/off for quick comparison.
       e.preventDefault();
       els.layerRefVisible.checked = !els.layerRefVisible.checked;
       if (els.layerRefVisible.checked && Number(els.layerRefOpacity.value) === 0) {
@@ -1759,8 +2498,10 @@ function bindEvents() {
 
 async function bootstrap() {
   initTheme();
+  renderStandardPalette();
+  setCurrentColor('#1b142e', { recordRecent: true, recordPrev: false });
   bindEvents();
-  showOverlay('正在读取 edit/manifest.json…');
+  showOverlay('正在读取 manifest.json…');
 
   try {
     const resp = await fetch('/api/manifest', { cache: 'no-store' });
@@ -1774,11 +2515,22 @@ async function bootstrap() {
 
     state.manifest = data;
     state.frames = data.frames;
+
+    // 审阅数据集自动切入左右对照视图，并默认关闭右侧 30% ref 叠底以清晰对照
+    const isReviewDataset =
+      data.mode === 'clean-review' ||
+      data.frames.some((f) => Boolean(f.orig || f.changed || f.uncertain));
+    if (isReviewDataset) {
+      state.layers.ref.visible = false;
+      els.layerRefVisible.checked = false;
+      setViewMode('compare', { silent: true });
+    }
+
     renderFrameList();
     await switchToFrame(0, { fit: true });
   } catch (err) {
     showOverlay(
-      `无法加载精灵清单：\n${err.message}\n\n请确认 --root 目录中已生成 edit/manifest.json。`
+      `无法加载精灵清单：\n${err.message}\n\n请确认 --root 目录中已生成 edit/manifest.json 或 manifest.json，或使用 --manifest 指定清单路径。`
     );
     setToast('加载 manifest 失败');
   }

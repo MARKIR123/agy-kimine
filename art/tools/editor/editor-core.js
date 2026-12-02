@@ -66,17 +66,206 @@ export function rgbaToHex(r, g, b) {
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }
 
+/**
+ * Normalize a hex color string (`#rgb`, `rgb`, `#rrggbb`, `rrggbb`) to lowercase `#rrggbb`.
+ * Returns `null` if invalid.
+ */
+export function normalizeHex(input) {
+  if (typeof input !== 'string') return null;
+  const clean = input.trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+    const expanded = clean
+      .split('')
+      .map((ch) => ch + ch)
+      .join('');
+    return `#${expanded.toLowerCase()}`;
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return `#${clean.toLowerCase()}`;
+  }
+  return null;
+}
+
+export function isValidHex(input) {
+  return normalizeHex(input) !== null;
+}
+
 export function hexToRgba(hex) {
-  const clean = String(hex || '').trim().replace(/^#/, '');
-  if (!/^[0-9a-fA-F]{6}$/.test(clean)) {
+  const norm = normalizeHex(hex);
+  if (!norm) {
     throw new Error(`Invalid hex color: ${hex}`);
   }
+  const clean = norm.slice(1);
   return [
     parseInt(clean.slice(0, 2), 16),
     parseInt(clean.slice(2, 4), 16),
     parseInt(clean.slice(4, 6), 16),
     255,
   ];
+}
+
+export function rgbToHsv(r, g, b) {
+  const rn = Math.max(0, Math.min(255, r)) / 255;
+  const gn = Math.max(0, Math.min(255, g)) / 255;
+  const bn = Math.max(0, Math.min(255, b)) / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const d = max - min;
+
+  let h = 0;
+  if (d !== 0) {
+    if (max === rn) h = ((gn - bn) / d) % 6;
+    else if (max === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  const s = max === 0 ? 0 : (d / max) * 100;
+  const v = max * 100;
+  return {
+    h: Math.round(h) % 360,
+    s: Math.round(s),
+    v: Math.round(v),
+  };
+}
+
+export function hsvToRgb(h, s, v) {
+  const hh = (((Number(h) || 0) % 360) + 360) % 360;
+  const ss = Math.max(0, Math.min(100, Number(s) || 0)) / 100;
+  const vv = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
+
+  const c = vv * ss;
+  const x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
+  const m = vv - c;
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  if (hh < 60) [r1, g1, b1] = [c, x, 0];
+  else if (hh < 120) [r1, g1, b1] = [x, c, 0];
+  else if (hh < 180) [r1, g1, b1] = [0, c, x];
+  else if (hh < 240) [r1, g1, b1] = [0, x, c];
+  else if (hh < 300) [r1, g1, b1] = [x, 0, c];
+  else [r1, g1, b1] = [c, 0, x];
+
+  return [
+    Math.round((r1 + m) * 255),
+    Math.round((g1 + m) * 255),
+    Math.round((b1 + m) * 255),
+  ];
+}
+
+/**
+ * Canonical 39-color idle-0 palette grouped by usage per art/CHARACTER.md.
+ */
+export const STANDARD_PALETTE = Object.freeze([
+  // 描边与暗部 (6)
+  { group: '描边与暗部', hex: '#1b142e', rgb: [27, 20, 46], usage: '主外轮廓 1px 深紫黑描边、眼睫' },
+  { group: '描边与暗部', hex: '#29234e', rgb: [41, 35, 78], usage: '藏青裙暗部、鞋面暗部、次级深描边' },
+  { group: '描边与暗部', hex: '#34234e', rgb: [52, 35, 78], usage: '偏暖深紫阴影（袖口/发丝交界）' },
+  { group: '描边与暗部', hex: '#3a346c', rgb: [58, 52, 108], usage: '藏青裙主色、鞋面主色、柔和眉毛' },
+  { group: '描边与暗部', hex: '#544c8e', rgb: [84, 76, 142], usage: '藏青亮部、发侧深紫阴影' },
+  { group: '描边与暗部', hex: '#563872', rgb: [86, 56, 114], usage: '蝴蝶结与发尾暖紫暗影' },
+  // 头发渐变（紫→粉）(9)
+  { group: '头发渐变（紫→粉）', hex: '#7066d0', rgb: [112, 102, 208], usage: '长发内层暗紫、尾巴根部主色' },
+  { group: '头发渐变（紫→粉）', hex: '#8a80e8', rgb: [138, 128, 232], usage: '长发中深蓝紫过渡' },
+  { group: '头发渐变（紫→粉）', hex: '#a6a4fe', rgb: [166, 164, 254], usage: '头部与中上层长发主蓝紫色（占比最高）' },
+  { group: '头发渐变（紫→粉）', hex: '#c2c0ff', rgb: [194, 192, 255], usage: '头顶天使环高光、发髻亮部' },
+  { group: '头发渐变（紫→粉）', hex: '#c6a0fd', rgb: [198, 160, 253], usage: '中段薰衣草紫过渡、鞋底紫' },
+  { group: '头发渐变（紫→粉）', hex: '#dca8fc', rgb: [220, 168, 252], usage: '中下段粉紫发色、蝴蝶结中调' },
+  { group: '头发渐变（紫→粉）', hex: '#e0aef8', rgb: [224, 174, 248], usage: '柔和丁香紫发丝与尾巴中段' },
+  { group: '头发渐变（紫→粉）', hex: '#f7b2fb', rgb: [247, 178, 251], usage: '发尾与尾尖亮粉色、后腰大蝴蝶结主色' },
+  { group: '头发渐变（紫→粉）', hex: '#ffcefc', rgb: [255, 206, 252], usage: '发尾与蝴蝶结最亮粉高光' },
+  // 蝴蝶结与紫饰阴影 (4)
+  { group: '蝴蝶结与紫饰阴影', hex: '#8e56b8', rgb: [142, 86, 184], usage: '胸前/后腰蝴蝶结深紫折痕' },
+  { group: '蝴蝶结与紫饰阴影', hex: '#a670d4', rgb: [166, 112, 212], usage: '蝴蝶结中暗紫阴影' },
+  { group: '蝴蝶结与紫饰阴影', hex: '#c284e6', rgb: [194, 132, 230], usage: '蝴蝶结与发卷粉紫暗调' },
+  { group: '蝴蝶结与紫饰阴影', hex: '#d886e0', rgb: [216, 134, 224], usage: '粉紫蝴蝶结过渡阴影' },
+  // 皮肤与腮红/耳内 (6)
+  { group: '皮肤与腮红/耳内', hex: '#feeae1', rgb: [254, 234, 225], usage: '脸、手、大腿主肤色' },
+  { group: '皮肤与腮红/耳内', hex: '#f7d2cc', rgb: [247, 210, 204], usage: '肤色暖阴影' },
+  { group: '皮肤与腮红/耳内', hex: '#ffccd6', rgb: [255, 204, 214], usage: '浅粉过渡（腮红边缘/耳内柔光）' },
+  { group: '皮肤与腮红/耳内', hex: '#fab4b7', rgb: [250, 180, 183], usage: '猫耳内粉、脸颊腮红主色' },
+  { group: '皮肤与腮红/耳内', hex: '#f292a6', rgb: [242, 146, 166], usage: '腮红深点、口腔浅粉' },
+  { group: '皮肤与腮红/耳内', hex: '#da8096', rgb: [218, 128, 150], usage: '耳内阴影、口腔/嘴部暖红' },
+  // 白色衣物与眼白 (4)
+  { group: '白色衣物与眼白', hex: '#fdfaff', rgb: [253, 250, 255], usage: '眼白、耳内绒毛、白袖、蕾丝裙边、白袜主色' },
+  { group: '白色衣物与眼白', hex: '#e8e0f6', rgb: [232, 224, 246], usage: '白色衣物浅紫灰阴影' },
+  { group: '白色衣物与眼白', hex: '#ccc0e4', rgb: [204, 192, 228], usage: '白色衣物/蕾丝/白袜中灰紫阴影' },
+  { group: '白色衣物与眼白', hex: '#a89acc', rgb: [168, 154, 204], usage: '白色衣物深灰紫折痕' },
+  // 左眼玫红虹膜 (3)
+  { group: '左眼玫红虹膜', hex: '#6e1c42', rgb: [110, 28, 66], usage: '左眼瞳孔深酒红' },
+  { group: '左眼玫红虹膜', hex: '#c62a6c', rgb: [198, 42, 108], usage: '左眼虹膜深玫红' },
+  { group: '左眼玫红虹膜', hex: '#f46a9e', rgb: [244, 106, 158], usage: '左眼虹膜主玫红（侧面朝右时的可见眼）' },
+  // 右眼琥珀虹膜 (3)
+  { group: '右眼琥珀虹膜', hex: '#98561c', rgb: [152, 86, 28], usage: '右眼虹膜上缘深棕琥珀' },
+  { group: '右眼琥珀虹膜', hex: '#e89e2c', rgb: [232, 158, 44], usage: '右眼虹膜中暖琥珀' },
+  { group: '右眼琥珀虹膜', hex: '#ffda60', rgb: [255, 218, 96], usage: '右眼虹膜亮琥珀金' },
+  // 服装金边 (2)
+  { group: '服装金边', hex: '#c69e4c', rgb: [198, 158, 76], usage: '金边暗金过渡' },
+  { group: '服装金边', hex: '#f6d87a', rgb: [246, 216, 122], usage: '藏青裙/袖口/发卡金边与小星星' },
+  // 星形发卡青蓝高光 (2)
+  { group: '星形发卡青蓝高光', hex: '#76b2f8', rgb: [118, 178, 248], usage: '前右刘海四角星发卡蓝色切面' },
+  { group: '星形发卡青蓝高光', hex: '#9ae8ff', rgb: [154, 232, 255], usage: '四角星发卡青白亮面（亦可用于泪光高光）' },
+]);
+
+const STANDARD_PALETTE_BY_HEX = new Map(
+  STANDARD_PALETTE.map((entry) => [entry.hex.toLowerCase(), entry])
+);
+
+export function getStandardPaletteGroups(palette = STANDARD_PALETTE) {
+  const groups = [];
+  const byName = new Map();
+  for (const item of palette) {
+    let bucket = byName.get(item.group);
+    if (!bucket) {
+      bucket = { group: item.group, items: [] };
+      byName.set(item.group, bucket);
+      groups.push(bucket);
+    }
+    bucket.items.push(item);
+  }
+  return groups;
+}
+
+export function findStandardColor(hex) {
+  const norm = normalizeHex(hex);
+  if (!norm) return null;
+  return STANDARD_PALETTE_BY_HEX.get(norm) || null;
+}
+
+export function findClosestStandardColor(hexOrRgb, palette = STANDARD_PALETTE) {
+  const targetRgb =
+    typeof hexOrRgb === 'string' ? hexToRgba(hexOrRgb) : [hexOrRgb[0], hexOrRgb[1], hexOrRgb[2]];
+  let bestEntry = null;
+  let bestDist = Infinity;
+  for (const entry of palette) {
+    const dist = colorDistance(targetRgb, entry.rgb);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestEntry = entry;
+    }
+  }
+  return {
+    entry: bestEntry,
+    distance: Math.round(bestDist * 100) / 100,
+    exact: bestDist === 0,
+  };
+}
+
+export function pushRecentColor(list, hex, max = 8) {
+  const norm = normalizeHex(hex);
+  if (!norm) return Array.isArray(list) ? [...list] : [];
+  const next = [norm];
+  if (Array.isArray(list)) {
+    for (const item of list) {
+      const existing = normalizeHex(item);
+      if (existing && existing !== norm) {
+        next.push(existing);
+      }
+      if (next.length >= max) break;
+    }
+  }
+  return next.slice(0, max);
 }
 
 export function colorDistance(c1, c2) {
@@ -451,6 +640,169 @@ export function clearResidueFromDiff(sprite, diff) {
     }
   }
   return { changed: count > 0, count, matched };
+}
+
+/**
+ * Replace all opaque pixels matching `fromHexOrRgb` (within optional RGB tolerance)
+ * with `toHexOrRgb`, either across the entire frame or restricted to `region` (`{ x0, y0, x1, y1 }`).
+ */
+export function replaceColor(sprite, fromHexOrRgb, toHexOrRgb, options = {}) {
+  if (!sprite) return { changed: false, count: 0 };
+  const fromRgb =
+    typeof fromHexOrRgb === 'string'
+      ? hexToRgba(fromHexOrRgb)
+      : [fromHexOrRgb[0] & 255, fromHexOrRgb[1] & 255, fromHexOrRgb[2] & 255, 255];
+  const toRgb =
+    typeof toHexOrRgb === 'string'
+      ? hexToRgba(toHexOrRgb)
+      : [toHexOrRgb[0] & 255, toHexOrRgb[1] & 255, toHexOrRgb[2] & 255, 255];
+
+  const tol = Math.max(0, Number(options.tolerance) || 0);
+  const { width: w, height: h, data } = sprite;
+  const reg = options.region || null;
+  const x0 = reg ? Math.max(0, Math.min(w, Math.floor(Math.min(reg.x0, reg.x1)))) : 0;
+  const y0 = reg ? Math.max(0, Math.min(h, Math.floor(Math.min(reg.y0, reg.y1)))) : 0;
+  const x1 = reg ? Math.max(0, Math.min(w, Math.ceil(Math.max(reg.x0, reg.x1)))) : w;
+  const y1 = reg ? Math.max(0, Math.min(h, Math.ceil(Math.max(reg.y0, reg.y1)))) : h;
+
+  let count = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const off = (y * w + x) * 4;
+      if (data[off + 3] === 0) continue;
+      const dist =
+        tol === 0
+          ? data[off] === fromRgb[0] &&
+            data[off + 1] === fromRgb[1] &&
+            data[off + 2] === fromRgb[2]
+            ? 0
+            : Infinity
+          : colorDistance([data[off], data[off + 1], data[off + 2]], fromRgb);
+      if (dist <= tol) {
+        if (
+          data[off] !== toRgb[0] ||
+          data[off + 1] !== toRgb[1] ||
+          data[off + 2] !== toRgb[2] ||
+          data[off + 3] !== 255
+        ) {
+          data[off] = toRgb[0];
+          data[off + 1] = toRgb[1];
+          data[off + 2] = toRgb[2];
+          data[off + 3] = 255;
+          count++;
+        }
+      }
+    }
+  }
+  return { changed: count > 0, count };
+}
+
+/**
+ * Extract coordinates of all non-transparent pixels in an overlay buffer
+ * (used for drawing thin crisp outline boxes around `changed` and `uncertain` pixels).
+ */
+export function extractOpaqueCoords(buf) {
+  if (!buf) return [];
+  const coords = [];
+  const { width: w, height: h, data } = buf;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (data[(y * w + x) * 4 + 3] > 0) {
+        coords.push({ x, y });
+      }
+    }
+  }
+  return coords;
+}
+
+/**
+ * Compute synchronized side-by-side compare pane layout and centered fit view.
+ */
+export function computeCompareLayout(
+  stageWidth,
+  stageHeight,
+  imgWidth,
+  imgHeight,
+  options = {}
+) {
+  const gap = Math.max(0, Number(options.gap ?? 12));
+  const headerH = Math.max(0, Number(options.headerH ?? 26));
+  const minZoom = Number(options.minZoom ?? 2);
+  const maxZoom = Number(options.maxZoom ?? 32);
+
+  const paneW = Math.max(1, Math.floor((stageWidth - gap) / 2));
+  const paneH = Math.max(1, Math.floor(stageHeight - headerH));
+  const leftPane = { x: 0, y: headerH, w: paneW, h: paneH };
+  const rightPane = { x: paneW + gap, y: headerH, w: Math.max(1, stageWidth - paneW - gap), h: paneH };
+
+  const margin = 32;
+  const availW = Math.max(40, paneW - margin);
+  const availH = Math.max(40, paneH - margin);
+  const ideal = Math.floor(Math.min(availW / Math.max(1, imgWidth), availH / Math.max(1, imgHeight)));
+  const zoom = Math.max(minZoom, Math.min(maxZoom, ideal || minZoom));
+  const panX = Math.round((paneW - imgWidth * zoom) / 2);
+  const panY = Math.round((paneH - imgHeight * zoom) / 2);
+
+  return {
+    headerH,
+    gap,
+    dividerX: paneW + Math.floor(gap / 2),
+    leftPane,
+    rightPane,
+    fit: { zoom, panX, panY },
+  };
+}
+
+/**
+ * Map a stage-local CSS pointer position `(localX, localY)` in side-by-side compare mode
+ * into synchronized image pixel coordinates `{ side: 'left' | 'right', x, y }` or `null`.
+ */
+export function mapComparePointer(
+  localX,
+  localY,
+  stageWidth,
+  stageHeight,
+  panX,
+  panY,
+  zoom,
+  imgWidth,
+  imgHeight,
+  options = {}
+) {
+  const layout = computeCompareLayout(stageWidth, stageHeight, imgWidth, imgHeight, options);
+  const { leftPane, rightPane } = layout;
+
+  let side = null;
+  let relX = 0;
+  let relY = 0;
+  if (
+    localX >= leftPane.x &&
+    localX < leftPane.x + leftPane.w &&
+    localY >= leftPane.y &&
+    localY < leftPane.y + leftPane.h
+  ) {
+    side = 'left';
+    relX = localX - leftPane.x;
+    relY = localY - leftPane.y;
+  } else if (
+    localX >= rightPane.x &&
+    localX < rightPane.x + rightPane.w &&
+    localY >= rightPane.y &&
+    localY < rightPane.y + rightPane.h
+  ) {
+    side = 'right';
+    relX = localX - rightPane.x;
+    relY = localY - rightPane.y;
+  } else {
+    return null;
+  }
+
+  const px = Math.floor((relX - panX) / zoom);
+  const py = Math.floor((relY - panY) / zoom);
+  if (px < 0 || py < 0 || px >= imgWidth || py >= imgHeight) {
+    return null;
+  }
+  return { side, x: px, y: py };
 }
 
 /**

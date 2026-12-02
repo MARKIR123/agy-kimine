@@ -551,6 +551,126 @@ class TestPxPipeline(unittest.TestCase):
                 self.assertEqual(im_out.getpixel((16, 63)), WHITE_CLOTH)
                 self.assertEqual(im_out.getpixel((17, 55)), SKIN)
 
+    def test_review_set_builds_manifest_overlays_and_protects_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            orig_big = td / "orig" / "big"
+            orig_eyes = td / "orig" / "puppet" / "parts" / "eyes"
+            clean_dir = td / "clean"
+            out_dir = td / "clean-review"
+            orig_big.mkdir(parents=True)
+            orig_eyes.mkdir(parents=True)
+            (clean_dir / "big").mkdir(parents=True)
+            (clean_dir / "eyes").mkdir(parents=True)
+
+            # Frame 1: big/idle-0.png (6x6, 2 pixels changed between orig and clean)
+            orig1 = np.zeros((6, 6, 4), dtype=np.uint8)
+            orig1[1:5, 1:5] = WHITE_CLOTH
+            orig1[2, 2] = SKIN
+            orig1[3, 3] = SKIN
+            clean1 = orig1.copy()
+            clean1[2, 2] = WHITE_CLOTH
+            clean1[3, 3] = WHITE_CLOTH
+
+            Image.fromarray(orig1).save(orig_big / "idle-0.png")
+            Image.fromarray(clean1).save(clean_dir / "big" / "idle-0.png")
+
+            # Frame 2: eyes/happy_1.png (4x4, 1 pixel changed)
+            orig2 = np.zeros((4, 4, 4), dtype=np.uint8)
+            orig2[1:3, 1:3] = SKIN
+            clean2 = orig2.copy()
+            clean2[1, 1] = WHITE_CLOTH
+            Image.fromarray(orig2).save(orig_eyes / "happy_1.png")
+            Image.fromarray(clean2).save(clean_dir / "eyes" / "happy_1.png")
+
+            # Uncertain JSON (speckle/whites format)
+            unc_json = td / "uncertain.json"
+            unc_json.write_text(
+                json.dumps(
+                    {
+                        "big/idle-0.png": {"uncertain": [{"x": 4, "y": 4, "region": "socks"}]},
+                        "happy_1.png": {"items": [{"x": 2, "y": 2, "confidence": 0.7}]},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            rc = px.main(
+                [
+                    "review-set",
+                    "--orig",
+                    str(orig_big),
+                    str(orig_eyes),
+                    "--clean",
+                    str(clean_dir),
+                    "--out",
+                    str(out_dir),
+                    "--uncertain",
+                    str(unc_json),
+                ]
+            )
+            self.assertEqual(rc, 0)
+
+            manifest_p = out_dir / "manifest.json"
+            self.assertTrue(manifest_p.exists())
+            manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["mode"], "clean-review")
+            self.assertEqual(len(manifest["frames"]), 2)
+            self.assertEqual(manifest["idle"].get("big"), "big/idle-0.png")
+
+            f_big = next(f for f in manifest["frames"] if f["sprite"] == "big/idle-0.png")
+            self.assertEqual(f_big["ref"], "big/idle-0.orig.png")
+            self.assertEqual(f_big["orig"], "big/idle-0.orig.png")
+            self.assertEqual(f_big["changed"], "big/idle-0.changed.png")
+            self.assertEqual(f_big["uncertain"], "big/idle-0.uncertain.png")
+            self.assertEqual(f_big["changedCount"], 2)
+            self.assertEqual(f_big["uncertainCount"], 1)
+            self.assertEqual(f_big["baseline"], 4)
+
+            # Verify changed.png marks exactly (2,2) and (3,3), uncertain.png marks (4,4)
+            chg_arr = np.array(Image.open(out_dir / f_big["changed"]).convert("RGBA"))
+            self.assertEqual(int((chg_arr[..., 3] > 0).sum()), 2)
+            self.assertGreater(int(chg_arr[2, 2, 3]), 0)
+            self.assertGreater(int(chg_arr[3, 3, 3]), 0)
+            unc_arr = np.array(Image.open(out_dir / f_big["uncertain"]).convert("RGBA"))
+            self.assertEqual(int((unc_arr[..., 3] > 0).sum()), 1)
+            self.assertGreater(int(unc_arr[4, 4, 3]), 0)
+
+            # Re-running without --force MUST refuse to overwrite
+            rc_dup = px.main(
+                [
+                    "review-set",
+                    "--orig",
+                    str(orig_big),
+                    str(orig_eyes),
+                    "--clean",
+                    str(clean_dir),
+                    "--out",
+                    str(out_dir),
+                ]
+            )
+            self.assertNotEqual(rc_dup, 0)
+
+            # Re-running WITH --force backs up existing files to _backup/<ts>/ first
+            rc_force = px.main(
+                [
+                    "review-set",
+                    "--orig",
+                    str(orig_big),
+                    str(orig_eyes),
+                    "--clean",
+                    str(clean_dir),
+                    "--out",
+                    str(out_dir),
+                    "--force",
+                ]
+            )
+            self.assertEqual(rc_force, 0)
+            backups = list((out_dir / "_backup").glob("*/big/idle-0.png"))
+            self.assertEqual(len(backups), 1)
+            manifest_backups = list((out_dir / "_backup").glob("*/manifest.json"))
+            self.assertEqual(len(manifest_backups), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

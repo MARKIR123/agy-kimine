@@ -34,6 +34,12 @@ from .palette import (
     quantize_to_ref_palette,
     scale_sprite_checked,
 )
+from .review_set import (
+    CHANGED_RGBA,
+    UNCERTAIN_RGBA,
+    build_review_set,
+    load_uncertain_map,
+)
 from .speckle import (
     detect_speckles,
     render_speckle_review,
@@ -50,11 +56,14 @@ from .whites import (
 
 __all__ = [
     "ALL_WHITE_REGIONS",
+    "CHANGED_RGBA",
     "DEFAULT_EYE_WHITE_HEX",
     "DEFAULT_EYE_WHITE_RGB",
     "DEFAULT_HEIGHT_LINES",
     "DEFAULT_WHITE_SCALE",
+    "UNCERTAIN_RGBA",
     "build_edge_locked_lines",
+    "build_review_set",
     "build_turnaround_sheets",
     "check_height_alignment",
     "clean_eye_whites",
@@ -67,6 +76,7 @@ __all__ = [
     "format_check_summary",
     "is_shelf_or_floor_bg",
     "load_palette",
+    "load_uncertain_map",
     "locate_eye_pair",
     "measure_view_extents",
     "outline_aware_pixel_rescale",

@@ -6,7 +6,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
-import { createEditorServer, parseCheckOutput, resolveSafePath } from './server.mjs';
+import { createEditorServer, parseCheckOutput, parseCliArgs, resolveSafePath } from './server.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -315,5 +315,79 @@ describe('server.mjs security and endpoints', () => {
     assert.equal(parsed.colorCount, 19);
     assert.equal(parsed.maxColors, 48);
     assert.equal(parsed.components, 3);
+  });
+
+  it('supports standalone clean-review manifest via --manifest or --root, blocks .orig.png overwrite, and runs speckle summary', async () => {
+    const reviewDir = path.join(tmpBase, 'clean-review');
+    await fs.mkdir(path.join(reviewDir, 'big'), { recursive: true });
+    const cleanPng = makeSolidPng(6, 6, [253, 250, 255, 255]);
+    await fs.writeFile(path.join(reviewDir, 'big', 'idle-0.png'), cleanPng);
+    await fs.writeFile(path.join(reviewDir, 'big', 'idle-0.orig.png'), cleanPng);
+    await fs.writeFile(
+      path.join(reviewDir, 'manifest.json'),
+      JSON.stringify({
+        mode: 'clean-review',
+        frames: [
+          {
+            who: 'big',
+            anim: 'idle',
+            n: 0,
+            sprite: 'big/idle-0.png',
+            ref: 'big/idle-0.orig.png',
+            orig: 'big/idle-0.orig.png',
+            changed: null,
+            uncertain: null,
+            baseline: 5,
+            ms: 650,
+          },
+        ],
+        idle: { big: 'big/idle-0.png' },
+      }),
+      'utf8'
+    );
+
+    const parsedCli = parseCliArgs(['--manifest', path.join(reviewDir, 'manifest.json')]);
+    assert.equal(parsedCli.rootDir, reviewDir);
+
+    const reviewSrv = await startServer({
+      manifestPath: path.join(reviewDir, 'manifest.json'),
+      checkScript: REAL_CHECK_PY,
+    });
+    try {
+      const mResp = await fetch(`${reviewSrv.baseUrl}/api/manifest`);
+      assert.equal(mResp.status, 200);
+      const manifest = await mResp.json();
+      assert.equal(manifest.mode, 'clean-review');
+      assert.equal(manifest.frames[0].orig, 'big/idle-0.orig.png');
+
+      // Refuses overwriting read-only .orig.png
+      const origSave = await fetch(`${reviewSrv.baseUrl}/api/save?path=big/idle-0.orig.png`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/png' },
+        body: cleanPng,
+      });
+      assert.equal(origSave.status, 403);
+
+      // Refuses path traversal on /api/speckle
+      const spAttack = await fetch(`${reviewSrv.baseUrl}/api/speckle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: '../outside-secret.txt' }),
+      });
+      assert.equal(spAttack.status, 403);
+
+      // Runs real px.py speckle summary cleanly
+      const spResp = await fetch(`${reviewSrv.baseUrl}/api/speckle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'big/idle-0.png' }),
+      });
+      assert.equal(spResp.status, 200);
+      const spData = await spResp.json();
+      assert.equal(spData.ok, true);
+      assert.equal(typeof spData.count, 'number');
+    } finally {
+      await reviewSrv.close();
+    }
   });
 });

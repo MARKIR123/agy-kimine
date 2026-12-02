@@ -9,6 +9,7 @@
 
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +21,7 @@ const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 47950;
 const DEFAULT_ROOT = path.resolve(__dirname, '../../source');
 const DEFAULT_CHECK_SCRIPT = path.resolve(__dirname, '../check.py');
+const DEFAULT_PX_SCRIPT = path.resolve(__dirname, '../px.py');
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -301,6 +303,90 @@ export async function runCheckScript({
   };
 }
 
+export async function runSpeckleSummary({
+  pxScript = DEFAULT_PX_SCRIPT,
+  targetPath,
+  pythonBin = process.env.PYTHON || 'python',
+  timeoutMs = 20000,
+}) {
+  try {
+    await fs.access(pxScript);
+  } catch {
+    const msg = `px.py 不存在：${pxScript}`;
+    return {
+      ok: false,
+      count: null,
+      items: [],
+      output: msg,
+      error: msg,
+    };
+  }
+
+  try {
+    await fs.access(targetPath);
+  } catch {
+    const msg = `待检文件不存在：${targetPath}`;
+    return {
+      ok: false,
+      count: null,
+      items: [],
+      output: msg,
+      error: msg,
+    };
+  }
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-editor-speckle-'));
+  const tmpPng = path.join(tmpDir, 'review.png');
+  const tmpJson = path.join(tmpDir, 'report.json');
+  try {
+    const args = [pxScript, 'speckle', targetPath, '--out', tmpPng, '--json-out', tmpJson];
+    let run = await spawnCommand(pythonBin, args, { timeoutMs });
+    if (run.spawnError && run.spawnError.code === 'ENOENT' && pythonBin === 'python') {
+      run = await spawnCommand('python3', args, { timeoutMs });
+    }
+    if (run.spawnError) {
+      const msg = `无法执行 px.py speckle（${pythonBin}）：${run.spawnError.message}`;
+      return { ok: false, count: null, items: [], output: msg, error: msg };
+    }
+
+    const combined = [run.stdout.trim(), run.stderr.trim()].filter(Boolean).join('\n');
+    let report = null;
+    try {
+      const raw = await fs.readFile(tmpJson, 'utf8');
+      report = JSON.parse(raw);
+    } catch {
+      report = null;
+    }
+
+    if (!report && run.exitCode !== 0) {
+      const errMsg = combined || `px.py speckle 异常退出（exit ${run.exitCode}）`;
+      return { ok: false, count: null, items: [], output: errMsg, error: errMsg };
+    }
+
+    const count = report && typeof report.count === 'number' ? report.count : 0;
+    const items = Array.isArray(report?.items) ? report.items.slice(0, 20) : [];
+    const lines = [`[SPECKLE] 剩余疑似杂色：${count} 个像素`];
+    for (const it of items.slice(0, 8)) {
+      lines.push(
+        `  (${it.x}, ${it.y}) ${it.orig_hex} -> ${it.suggested_hex} (conf=${it.confidence})`
+      );
+    }
+    if (count > 8) {
+      lines.push(`  ... 其余 ${count - 8} 个`);
+    }
+
+    return {
+      ok: true,
+      count,
+      items,
+      output: lines.join('\n'),
+      error: null,
+    };
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
@@ -357,8 +443,19 @@ function guessContentType(filePath) {
 }
 
 export function createEditorServer(options = {}) {
-  const rootDir = path.resolve(options.rootDir || DEFAULT_ROOT);
+  let rootDir = path.resolve(options.rootDir || DEFAULT_ROOT);
+  let manifestRelOverride = null;
+  if (options.manifestPath) {
+    const manifestAbs = path.resolve(options.manifestPath);
+    if (!options.rootDir) {
+      const mDir = path.dirname(manifestAbs);
+      rootDir = path.basename(mDir) === 'edit' ? path.dirname(mDir) : mDir;
+    }
+    manifestRelOverride = path.relative(rootDir, manifestAbs).replace(/\\/g, '/');
+  }
+
   const checkScript = path.resolve(options.checkScript || DEFAULT_CHECK_SCRIPT);
+  const pxScript = path.resolve(options.pxScript || DEFAULT_PX_SCRIPT);
   const pythonBin = options.pythonBin || process.env.PYTHON || 'python';
   const staticDir = options.staticDir || __dirname;
   let lastBackupStamp = '';
@@ -393,21 +490,30 @@ export function createEditorServer(options = {}) {
         return;
       }
 
-      // 2. GET /api/manifest -> <root>/edit/manifest.json
+      // 2. GET /api/manifest -> explicit --manifest, or <root>/edit/manifest.json, or <root>/manifest.json
       if (req.method === 'GET' && pathname === '/api/manifest') {
-        const safe = await resolveSafePath(rootDir, 'edit/manifest.json');
-        let raw;
-        try {
-          raw = await fs.readFile(safe.absPath, 'utf8');
-        } catch (err) {
-          if (err.code === 'ENOENT') {
-            sendJson(res, 404, {
-              error: `未找到清单文件：${safe.absPath}`,
-              hint: '请确认 --root 目录中包含 edit/manifest.json',
-            });
-            return;
+        const candidates = manifestRelOverride
+          ? [manifestRelOverride]
+          : ['edit/manifest.json', 'manifest.json'];
+        let raw = null;
+        let lastAbs = null;
+        for (const cand of candidates) {
+          const safe = await resolveSafePath(rootDir, cand);
+          lastAbs = safe.absPath;
+          try {
+            raw = await fs.readFile(safe.absPath, 'utf8');
+            break;
+          } catch (err) {
+            if (err.code === 'ENOENT') continue;
+            throw err;
           }
-          throw err;
+        }
+        if (raw === null) {
+          sendJson(res, 404, {
+            error: `未找到清单文件：${lastAbs}`,
+            hint: '请确认 --root 目录中包含 edit/manifest.json 或 manifest.json，或使用 --manifest 指定清单路径',
+          });
+          return;
         }
         let parsed;
         try {
@@ -454,6 +560,10 @@ export function createEditorServer(options = {}) {
         const safe = await resolveSafePath(rootDir, relPath);
         if (safe.segments[0] === '_backup') {
           sendJson(res, 403, { error: '禁止直接覆写 _backup 备份目录' });
+          return;
+        }
+        if (safe.relPosix.toLowerCase().endsWith('.orig.png')) {
+          sendJson(res, 403, { error: '禁止覆写只读原图 (.orig.png)' });
           return;
         }
 
@@ -527,6 +637,34 @@ export function createEditorServer(options = {}) {
         return;
       }
 
+      // 6. POST /api/speckle (JSON { path } or ?path=...)
+      if (req.method === 'POST' && pathname === '/api/speckle') {
+        let relPath = url.searchParams.get('path') || '';
+        if (!relPath) {
+          const body = await readRequestBody(req, 64 * 1024);
+          if (body.length > 0) {
+            try {
+              const parsed = JSON.parse(body.toString('utf8'));
+              if (parsed && typeof parsed.path === 'string') {
+                relPath = parsed.path;
+              }
+            } catch {
+              sendJson(res, 400, { ok: false, error: '请求体 JSON 格式错误' });
+              return;
+            }
+          }
+        }
+
+        const safe = await resolveSafePath(rootDir, relPath);
+        const result = await runSpeckleSummary({
+          pxScript,
+          targetPath: safe.absPath,
+          pythonBin,
+        });
+        sendJson(res, 200, { path: safe.relPosix, ...result });
+        return;
+      }
+
       sendJson(res, 404, { error: `未知接口：${req.method} ${pathname}` });
     } catch (err) {
       if (err instanceof PathTraversalError) {
@@ -567,8 +705,11 @@ function openBrowser(url) {
 export function parseCliArgs(argv) {
   const opts = {
     rootDir: DEFAULT_ROOT,
+    hasExplicitRoot: false,
+    manifestPath: null,
     port: DEFAULT_PORT,
     checkScript: DEFAULT_CHECK_SCRIPT,
+    pxScript: DEFAULT_PX_SCRIPT,
     open: true,
     help: false,
   };
@@ -577,19 +718,32 @@ export function parseCliArgs(argv) {
     const arg = argv[i];
     if (arg === '--root' && argv[i + 1]) {
       opts.rootDir = path.resolve(argv[++i]);
+      opts.hasExplicitRoot = true;
     } else if (arg.startsWith('--root=')) {
       opts.rootDir = path.resolve(arg.slice('--root='.length));
+      opts.hasExplicitRoot = true;
+    } else if (arg === '--manifest' && argv[i + 1]) {
+      opts.manifestPath = path.resolve(argv[++i]);
+    } else if (arg.startsWith('--manifest=')) {
+      opts.manifestPath = path.resolve(arg.slice('--manifest='.length));
     } else if (arg === '--port' && argv[i + 1]) {
       opts.port = Number.parseInt(argv[++i], 10);
     } else if (arg.startsWith('--port=')) {
       opts.port = Number.parseInt(arg.slice('--port='.length), 10);
     } else if (arg === '--check-script' && argv[i + 1]) {
       opts.checkScript = path.resolve(argv[++i]);
+    } else if (arg === '--px-script' && argv[i + 1]) {
+      opts.pxScript = path.resolve(argv[++i]);
     } else if (arg === '--no-open') {
       opts.open = false;
     } else if (arg === '-h' || arg === '--help') {
       opts.help = true;
     }
+  }
+
+  if (opts.manifestPath && !opts.hasExplicitRoot) {
+    const mDir = path.dirname(opts.manifestPath);
+    opts.rootDir = path.basename(mDir) === 'edit' ? path.dirname(mDir) : mDir;
   }
   return opts;
 }
@@ -604,9 +758,11 @@ if (isMain) {
       [
         '氖猫像素精灵编辑器服务',
         '用法：node art/tools/editor/server.mjs [选项]',
-        '  --root <路径>          指定 art/source 目录（默认：仓库内 art/source）',
+        '  --root <路径>          指定素材根目录（默认：仓库内 art/source，自动查找 edit/manifest.json 或 manifest.json）',
+        '  --manifest <路径>      直接指定 manifest.json 路径（自动推导根目录）',
         '  --port <端口>          监听端口（默认：47950，仅绑定 127.0.0.1）',
         '  --check-script <路径>  指定 check.py 路径（默认：art/tools/check.py）',
+        '  --px-script <路径>     指定 px.py 路径（默认：art/tools/px.py）',
         '  --no-open              启动后不自动打开浏览器',
       ].join('\n')
     );
@@ -614,8 +770,10 @@ if (isMain) {
   }
 
   const server = createEditorServer({
-    rootDir: opts.rootDir,
+    rootDir: opts.hasExplicitRoot ? opts.rootDir : opts.manifestPath ? undefined : opts.rootDir,
+    manifestPath: opts.manifestPath,
     checkScript: opts.checkScript,
+    pxScript: opts.pxScript,
   });
 
   server.listen(opts.port, DEFAULT_HOST, () => {
