@@ -81,8 +81,23 @@ const POP_OUT_MS = 70;
 /**
  * Pure menu model builder matching the native tray menu options and current state.
  */
-export function buildContextMenuModel(state: MenuState): ContextMenuEntry[] {
+export function buildContextMenuModel(
+  state: MenuState,
+  opts: { devPreview?: boolean } = {},
+): ContextMenuEntry[] {
+  const devEntries: ContextMenuEntry[] = opts.devPreview
+    ? [
+        {
+          kind: 'action',
+          id: 'devPreview',
+          label: '开发预览',
+          icon: 'magnifier',
+          action: 'devPreview',
+        },
+      ]
+    : [];
   return [
+    ...devEntries,
     {
       kind: 'action',
       id: 'hide',
@@ -440,8 +455,11 @@ export class PixelContextMenu {
   private lastPointer: Point2D = { x: 0, y: 0 };
   private lastScale = 2;
 
-  constructor(callbacks: PixelContextMenuCallbacks) {
+  private readonly devPreview: boolean;
+
+  constructor(callbacks: PixelContextMenuCallbacks, opts: { devPreview?: boolean } = {}) {
     this.callbacks = callbacks;
+    this.devPreview = opts.devPreview ?? false;
 
     this.element = document.createElement('div');
     this.element.className = 'px-context-menu-layer';
@@ -486,7 +504,7 @@ export class PixelContextMenu {
     this._open = true;
     this._closing = false;
     this.lastPointer = { x: pointer.x, y: pointer.y };
-    this.entries = buildContextMenuModel(state);
+    this.entries = buildContextMenuModel(state, { devPreview: this.devPreview });
     this.nav = createInitialNavState(this.entries);
 
     this.element.hidden = false;

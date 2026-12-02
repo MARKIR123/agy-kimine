@@ -112,7 +112,9 @@ export type MenuAction =
   | 'hide'
   | `setScale:${1 | 2 | 3 | 4}`
   | `setBrainModel:${string}`
-  | 'quit';
+  | 'quit'
+  /** Dev-only: handled in the renderer, never sent to main. */
+  | 'devPreview';
 
 export interface SessionsPayload {
   shown: SessionView[];

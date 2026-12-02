@@ -27,6 +27,13 @@ import {
 } from '../src/renderer/ui/layout.js';
 
 describe('buildContextMenuModel', () => {
+  it('adds the dev preview item first only when devPreview is enabled', () => {
+    const state: MenuState = { visible: true, scale: 2, brainModel: BRAIN_MODEL_NEON };
+    expect(buildContextMenuModel(state).some((e) => e.id === 'devPreview')).toBe(false);
+    const dev = buildContextMenuModel(state, { devPreview: true });
+    expect(dev[0]).toMatchObject({ kind: 'action', id: 'devPreview', action: 'devPreview' });
+  });
+
   it('builds menu items matching the native tray menu with active checkmarks for scale and brainModel', () => {
     const state: MenuState = {
       visible: true,

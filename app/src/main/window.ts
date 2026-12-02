@@ -707,6 +707,11 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       devPreviewShortcutRegistered = globalShortcut.register(devPreviewShortcut, () => {
         send('pet:dev-preview-toggle');
       });
+      if (!devPreviewShortcutRegistered) {
+        console.warn(
+          `[window] Dev shortcut ${devPreviewShortcut} is taken by another app; use the right-click menu item 开发预览 instead.`,
+        );
+      }
     } catch (err) {
       console.warn(`[window] Failed to register dev shortcut ${devPreviewShortcut}:`, err);
     }

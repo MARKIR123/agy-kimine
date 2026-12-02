@@ -358,6 +358,10 @@ async function boot(): Promise<void> {
 
   const contextMenu = new PixelContextMenu({
     onAction: (action) => {
+      if (action === 'devPreview') {
+        devPreviewPanel?.toggle();
+        return;
+      }
       window.pet?.menuAction(action);
     },
     onOpenChange: (open) => {
@@ -387,7 +391,7 @@ async function boot(): Promise<void> {
       positionUiElements();
     },
     onLayoutChange: () => scheduleLayoutSync(),
-  });
+  }, { devPreview: import.meta.env.DEV });
   contextMenu.element.addEventListener('contextmenu', (e) => {
     e.preventDefault();
   });
