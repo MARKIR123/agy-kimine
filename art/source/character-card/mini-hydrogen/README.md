@@ -11,6 +11,8 @@
 | `views/back.png` | [v4 背面](../review-mini/hydrogen-v4-back.png)，后颈露出衣领 |
 | `expressions/idle.png`、`happy.png`、`cheer.png`、`shock.png`、`cry.png` | 从小氢猫的旧表情移植眼睛、嘴、腮红和泪滴，叠在 v4 正面。头发、耳朵、身体沿用 v4，眼线和睫毛画在刘海上面 |
 
+哭脸按小氖猫定稿重新对位，震惊表情的下半脸改回待机肤色。
+
 旧图保存在 `views/_old/` 和 `expressions/_old/`。卡片列出本版实际使用的 39 个共用色和 17 个角色专用色。
 
 原作来自 `BV1jdyyzUEsb`。飞行 M-067 在 `63.833 s`，大氖猫牵着小氢猫的 M-068 在 `65.533 s`。两段附近的 1080p 帧用于核对轮廓和服装。
