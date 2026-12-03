@@ -100,7 +100,8 @@ python art/tools/pack.py
 python art/tools/px.py prep-ref G:/hz/codes/agy-mascot/art/source/big/idle-0.png \
   --scale 8 --bg white --out art/source/a4/_ref_idle0_8x.png
 
-# 2. 用 Gemini 图像编辑生成新姿势（同一角色、纯白底、8x 像素画风格；同时附上 turnaround-gen.png 锁定正/侧/背比例、蝴蝶结与尾巴结构）
+# 2. 用 Codex 内置图像编辑生成新姿势。传入 8x 白底原图和最相关的侧视、动作或局部设定图，
+#    逐张标明用途，要求保留同一角色、纯白底和统一的方形像素网格。将生成图复制为下方的 gen-1.png。
 
 # 3. 像素化、锁色板、对齐基线并登记到编辑器
 python art/tools/px.py from-gen art/source/a4/new_pose/gen-1.png \
