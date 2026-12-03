@@ -53,7 +53,7 @@ main {
 .video-list, .entries { display: grid; gap: 8px; margin-top: 10px; color: var(--muted); }
 .video-link { display: grid; gap: 2px; text-align: left; overflow-wrap: anywhere; }
 .video-link small, .entry-detail small { color: var(--muted); font-size: .8rem; }
-.video-link[aria-current="true"], .choices button[aria-pressed="true"] {
+.video-link[aria-current="true"], .entry-detail[aria-current="true"], .choices button[aria-pressed="true"] {
   border-color: #a48cda;
   color: #eee4ff;
   background: #423354;
@@ -91,6 +91,15 @@ main {
 .roi-info { font-size: .875rem; color: var(--muted); }
 .quiet { background: transparent; }
 .annotation { padding: 12px; display: grid; gap: 10px; }
+.text-fields { display: grid; gap: 10px; }
+.edit-notice {
+  padding: 6px 9px;
+  background: #423354;
+  border-radius: 6px;
+  color: #eee4ff;
+  font-size: .875rem;
+  font-weight: 650;
+}
 .annotation label { display: grid; gap: 4px; font-size: .875rem; }
 .annotation .description { display: block; }
 .description span { color: var(--accent); }

@@ -6,6 +6,8 @@ const description = $('description');
 const surface = $('roi-surface');
 const box = $('roi-box');
 const timeline = $('timeline');
+const extraFields = form.querySelectorAll('input[name]');
+const otherFields = $('other-fields');
 const dimensions = { width: 0, height: 0 };
 const labels = {
   angle: ['正面', '3/4右', '3/4左', '正侧右', '正侧左', '背面', '毛球'],
@@ -15,7 +17,6 @@ const labels = {
 };
 const remembered = ['angle', 'who'];
 const fields = Object.fromEntries(Object.keys(labels).map((key) => [key, '']));
-const choiceButtons = {};
 let videos = [];
 let entries = [];
 let selectedVideo;
@@ -25,6 +26,8 @@ let roi = null;
 let drag = null;
 let busy = false;
 let sourceChange = 0;
+let edit = null;
+let clipboardUrl;
 
 async function api(url, options) {
   const response = await fetch(url, options);
@@ -41,34 +44,60 @@ function report(error) {
   status(error.message, true);
 }
 
+function choiceButton(key, value, label) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.value = value;
+  button.textContent = label;
+  button.addEventListener('click', () => {
+    setChoice(key, fields[key] === value ? '' : value);
+    if (!edit && remembered.includes(key)) localStorage.setItem(`picker.${key}`, fields[key]);
+  });
+  return button;
+}
+
 function setChoice(key, value) {
+  const group = $(key);
+  const custom = group.querySelector('[data-custom]');
+  if (custom && custom.value !== value) custom.remove();
+  if (value && !Array.from(group.children).some((button) => button.value === value)) {
+    const button = choiceButton(key, value, value);
+    button.dataset.custom = '';
+    group.append(button);
+  }
   fields[key] = value;
-  for (const button of choiceButtons[key]) button.setAttribute('aria-pressed', button.value === value);
+  for (const button of group.children) button.setAttribute('aria-pressed', button.value === value);
 }
 
 for (const [key, options] of Object.entries(labels)) {
-  choiceButtons[key] = options.map((option) => {
+  for (const option of options) {
     const [value, label] = Array.isArray(option) ? option : [option, option];
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.value = value;
-    button.textContent = label;
-    button.addEventListener('click', () => {
-      setChoice(key, fields[key] === value ? '' : value);
-      if (remembered.includes(key)) localStorage.setItem(`picker.${key}`, fields[key]);
-    });
-    $(key).append(button);
-    return button;
-  });
+    $(key).append(choiceButton(key, value, label));
+  }
   setChoice(key, remembered.includes(key) ? localStorage.getItem(`picker.${key}`) ?? '' : '');
+}
+
+function getTextFields() {
+  const extra = Object.fromEntries(Array.from(extraFields, (input) => [input.name, input.value]));
+  return { ...extra, ...fields, description: description.value };
+}
+
+function setTextFields(text) {
+  description.value = text.description ?? '';
+  for (const key of Object.keys(fields)) setChoice(key, text[key] ?? '');
+  for (const input of extraFields) input.value = text[input.name] ?? '';
 }
 
 function mediaReady() {
   return Boolean(dimensions.width) && (mode === 'pasted' || video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
 }
 
-function canSelect() {
+function frameReady() {
   return mediaReady() && (mode === 'pasted' || (video.paused && !video.seeking));
+}
+
+function canDraw() {
+  return !edit && !busy && frameReady();
 }
 
 function maxFrame() {
@@ -79,22 +108,24 @@ function maxFrame() {
 function update() {
   const isVideo = mode === 'video';
   const ready = mediaReady();
-  const canDraw = canSelect();
+  const drawing = canDraw();
+  const sourceLocked = Boolean(edit) || busy;
   $('frame').hidden = !ready;
   $('placeholder').hidden = ready;
   video.hidden = !isVideo;
   pasted.hidden = isVideo;
   $('transport').hidden = !isVideo;
   $('paste-fields').hidden = isVideo;
-  $('back-video').hidden = isVideo || !selectedVideo;
+  $('back-video').hidden = isVideo || !selectedVideo || Boolean(edit);
+  $('back-video').disabled = busy;
   $('play').textContent = video.paused ? '播放' : '暂停';
-  for (const id of ['play', 'prev', 'next', 'timeline']) $(id).disabled = !ready;
+  for (const id of ['play', 'prev', 'next', 'timeline']) $(id).disabled = !ready || sourceLocked;
   $('time').textContent = ready && isVideo ? `${(frameNumber / selectedVideo.fps).toFixed(3)} 秒 · 第 ${frameNumber} 帧` : '—';
   timeline.max = isVideo && selectedVideo ? maxFrame() : 0;
   timeline.value = frameNumber;
 
-  surface.setAttribute('aria-disabled', !canDraw);
-  box.hidden = !roi || !canDraw;
+  surface.setAttribute('aria-disabled', !drawing);
+  box.hidden = !roi || !frameReady();
   if (!box.hidden) {
     const [x0, y0, x1, y1] = roi;
     box.style.left = `${100 * x0 / dimensions.width}%`;
@@ -102,12 +133,29 @@ function update() {
     box.style.width = `${100 * (x1 - x0) / dimensions.width}%`;
     box.style.height = `${100 * (y1 - y0) / dimensions.height}%`;
   }
-  $('roi-size').textContent = !box.hidden ? `框选 ${roi[2] - roi[0]} × ${roi[3] - roi[1]} px`
+  $('roi-size').textContent = !box.hidden ? `${edit ? '原框选（只读）' : '框选'} ${roi[2] - roi[0]} × ${roi[3] - roi[1]} px`
+    : edit ? '已保存条目的画面（只读）'
     : mode === 'pasted' ? (ready ? `整张截图 ${dimensions.width} × ${dimensions.height} px，可拖动裁剪` : '正在读取截图…')
       : '暂停后拖动鼠标框选角色';
-  $('clear-roi').disabled = !roi || !canDraw;
-  $('save').disabled = busy || !canDraw || Boolean(drag) || (isVideo && !roi);
+  $('clear-roi').disabled = !roi || !drawing;
+  $('edit-notice').hidden = !edit;
+  $('edit-notice').textContent = edit ? `正在编辑 ${edit.id}` : '';
+  $('save-label').textContent = edit ? '保存修改' : '保存条目';
+  $('cancel-edit').hidden = !edit;
+  $('cancel-edit').disabled = busy;
+  $('text-fields').disabled = busy;
+  $('paste-bv').disabled = sourceLocked;
+  $('paste-time').disabled = sourceLocked;
+  $('save').disabled = busy || (!edit && (!drawing || Boolean(drag) || (isVideo && !roi)));
   $('export').disabled = busy || !entries.length;
+  for (const button of $('video-list').querySelectorAll('button')) {
+    button.disabled = sourceLocked;
+    button.setAttribute('aria-current', button.value === selectedVideo?.bv);
+  }
+  for (const button of $('entries').querySelectorAll('.entry-detail')) {
+    button.disabled = sourceLocked;
+    button.setAttribute('aria-current', button.value === edit?.id);
+  }
 }
 
 function setDimensions(width, height) {
@@ -144,9 +192,6 @@ function showVideo(info, number = 0, selectedRoi = null) {
     setDimensions(0, 0);
     frameNumber = number;
     video.src = url;
-  }
-  for (const button of $('video-list').querySelectorAll('button')) {
-    button.setAttribute('aria-current', button.value === info.bv);
   }
   update();
 }
@@ -202,7 +247,7 @@ function pointerPoint(event) {
 }
 
 surface.addEventListener('pointerdown', (event) => {
-  if (!canSelect() || drag || event.button !== 0) return;
+  if (!canDraw() || drag || event.button !== 0) return;
   drag = { id: event.pointerId, start: pointerPoint(event), previous: roi };
   roi = null;
   surface.setPointerCapture(event.pointerId);
@@ -234,15 +279,15 @@ surface.addEventListener('lostpointercapture', (event) => {
   update();
 });
 
-async function showPaste(src, bv = '', seconds = null) {
+async function showImage(src, { bv = '', seconds = null, bounds = null, title = '粘贴条目' } = {}) {
   const change = ++sourceChange;
   if (mode === 'video' && selectedVideo && !video.paused) seekFrame(Math.floor(video.currentTime * selectedVideo.fps));
   mode = 'pasted';
-  roi = null;
+  roi = bounds;
   drag = null;
   setDimensions(0, 0);
-  $('source-title').textContent = '粘贴条目';
-  $('placeholder').textContent = '正在读取截图…';
+  $('source-title').textContent = title;
+  $('placeholder').textContent = '正在读取图片…';
   $('paste-bv').value = bv;
   $('paste-time').value = seconds ?? '';
   pasted.src = src;
@@ -253,7 +298,7 @@ async function showPaste(src, bv = '', seconds = null) {
     setDimensions(pasted.naturalWidth, pasted.naturalHeight);
   } catch {
     if (change !== sourceChange) return;
-    $('placeholder').textContent = '无法读取截图，请重新粘贴。';
+    $('placeholder').textContent = '无法读取图片。';
   }
   update();
 }
@@ -262,19 +307,17 @@ document.addEventListener('paste', async (event) => {
   const file = Array.from(event.clipboardData?.items ?? []).find((item) => item.type.startsWith('image/'))?.getAsFile();
   if (!file) return;
   event.preventDefault();
-  // The decoded image remains drawable after its object URL is revoked.
-  const url = URL.createObjectURL(file);
-  try {
-    await showPaste(url);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  if (edit || busy) return;
+  // Keep the original screenshot available when returning from an entry edit.
+  if (clipboardUrl) URL.revokeObjectURL(clipboardUrl);
+  clipboardUrl = URL.createObjectURL(file);
+  await showImage(clipboardUrl);
 });
 
 document.addEventListener('keydown', (event) => {
   if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
       event.target.closest('input, textarea, select, summary, [contenteditable]')) return;
-  if (mode === 'video' && ['Space', 'Comma', 'Period'].includes(event.code)) {
+  if (mode === 'video' && !edit && !busy && ['Space', 'Comma', 'Period'].includes(event.code)) {
     event.preventDefault();
     if (event.code === 'Space') {
       if (!event.repeat) togglePlay();
@@ -313,62 +356,108 @@ function capture() {
 }
 
 async function runTask(operation) {
-  if (busy) return;
+  if (busy) return false;
   busy = true;
   update();
   try {
     await operation();
+    return true;
   } catch (error) {
     report(error);
+    return false;
   } finally {
     busy = false;
     update();
   }
 }
 
-form.addEventListener('submit', (event) => {
+form.addEventListener('submit', async (event) => {
   event.preventDefault();
   if ($('save').disabled) return;
-  const draft = description.value;
-  if (!draft.trim()) {
+  const text = getTextFields();
+  text.description = text.description.trim();
+  if (!text.description) {
     status('请输入描述', true);
     description.focus();
     return;
   }
-  runTask(async () => {
-    const isVideo = mode === 'video';
-    const data = { ...Object.fromEntries(new FormData(form)), ...fields, description: draft.trim(), kind: mode,
-      bv: isVideo ? selectedVideo.bv : $('paste-bv').value,
-      rep_f: isVideo ? frameNumber : null,
-      rep_t: isVideo || $('paste-time').value === '' ? null : $('paste-time').valueAsNumber,
-      ...capture() };
-    status('正在保存…');
-    const entry = await api('/api/entries', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data) });
-    if (description.value === draft) {
+  const saved = await runTask(async () => {
+    status(edit ? '正在保存修改…' : '正在保存…');
+    const headers = { 'Content-Type': 'application/json' };
+    if (edit) {
+      const entry = await api(`/api/entries/${edit.id}`, { method: 'PATCH', headers, body: JSON.stringify(text) });
+      entries = entries.map((item) => item.id === entry.id ? entry : item);
+      closeEdit();
+      status(`已保存修改 ${entry.id}`);
+    } else {
+      const isVideo = mode === 'video';
+      const data = { ...text, kind: mode, bv: isVideo ? selectedVideo.bv : $('paste-bv').value,
+        rep_f: isVideo ? frameNumber : null,
+        rep_t: isVideo || $('paste-time').value === '' ? null : $('paste-time').valueAsNumber,
+        ...capture() };
+      const entry = await api('/api/entries', { method: 'POST', headers, body: JSON.stringify(data) });
+      entries.push(entry);
+      roi = null;
       description.value = '';
-      for (const field of form.querySelectorAll('input[name]')) {
-        if (field.value === data[field.name]) field.value = '';
-      }
-      for (const key of ['expr', 'usability']) if (fields[key] === data[key]) setChoice(key, '');
+      for (const input of extraFields) input.value = '';
+      status(`已保存 ${entry.id}`);
     }
-    entries.push(entry);
     renderEntries();
-    status(`已保存 ${entry.id}`);
   });
+  if (saved) description.focus();
 });
 
-const imageUrl = (entry) => `/api/image?id=${entry.id}&kind=crop`;
+const imageUrl = (entry, kind = 'crop') => `/api/image?id=${entry.id}&kind=${kind}`;
 
 function openEntry(entry) {
+  if (edit || busy) return;
+  const draft = {
+    mode, video: selectedVideo, frame: frameNumber, roi, text: getTextFields(), detailsOpen: otherFields.open,
+    pasteSrc: pasted.getAttribute('src'), pasteBv: $('paste-bv').value, pasteTime: $('paste-time').value,
+  };
+  edit = { id: entry.id, draft };
+  setTextFields(entry);
+  otherFields.open = Array.from(extraFields).some((input) => input.value);
+  status('');
   if (entry.kind === 'pasted') {
-    showPaste(imageUrl(entry), entry.bv, entry.rep_t);
+    showImage(imageUrl(entry), { bv: entry.bv, seconds: entry.rep_t, title: '已保存的截图' });
   } else {
     const info = videos.find((item) => item.bv === entry.bv);
     if (info) showVideo(info, entry.rep_f, entry.roi);
-    else status(`找不到原视频 ${entry.bv}`, true);
+    else showImage(imageUrl(entry, 'full'), { bv: entry.bv, seconds: entry.rep_t, bounds: entry.roi,
+      title: `已保存的整帧 · ${entry.bv}` });
+  }
+  description.focus();
+}
+
+function closeEdit() {
+  const { draft } = edit;
+  edit = null;
+  setTextFields(draft.text);
+  otherFields.open = draft.detailsOpen;
+  selectedVideo = draft.video;
+  frameNumber = draft.frame;
+  if (draft.mode === 'pasted') {
+    showImage(draft.pasteSrc, { bv: draft.pasteBv, seconds: draft.pasteTime, bounds: draft.roi });
+  } else if (draft.video) {
+    showVideo(draft.video, draft.frame, draft.roi);
+  } else {
+    sourceChange += 1;
+    mode = 'video';
+    roi = null;
+    setDimensions(0, 0);
+    pasted.removeAttribute('src');
+    $('source-title').textContent = '选择原视频';
+    $('placeholder').textContent = '选择左侧视频，或按 Ctrl+V 粘贴截图。';
+    update();
   }
 }
+
+$('cancel-edit').addEventListener('click', () => {
+  closeEdit();
+  status('');
+  description.focus();
+});
 
 function renderEntries() {
   $('count').textContent = entries.length;
@@ -377,6 +466,7 @@ function renderEntries() {
     row.className = 'entry';
     const open = document.createElement('button');
     open.type = 'button';
+    open.value = entry.id;
     open.className = 'entry-detail';
     open.addEventListener('click', () => openEntry(entry));
     const image = new Image();
@@ -398,6 +488,7 @@ function renderEntries() {
       runTask(async () => {
         await api(`/api/entries?id=${entry.id}`, { method: 'DELETE' });
         entries = entries.filter((item) => item.id !== entry.id);
+        if (edit?.id === entry.id) closeEdit();
         renderEntries();
         status(`已删除 ${entry.id}`);
       });
@@ -497,8 +588,9 @@ async function loadVideos() {
   if (videos.length && mode === 'video' && !selectedVideo) showVideo(videos[0]);
 }
 
-loadVideos().catch((error) => { $('video-list').textContent = error.message; });
-api('/api/entries').then((items) => {
+const videosReady = loadVideos().catch((error) => { $('video-list').textContent = error.message; });
+api('/api/entries').then(async (items) => {
+  await videosReady;
   entries = items;
   renderEntries();
   update();

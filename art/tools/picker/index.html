@@ -48,33 +48,37 @@
       </div>
 
       <form id="annotation" class="panel annotation">
+        <p id="edit-notice" class="edit-notice" hidden></p>
         <div id="paste-fields" class="paste-fields" hidden>
           <label>所属 BV（可选）<select id="paste-bv"><option value="">未指定</option></select></label>
           <label>大概时间（秒）<input id="paste-time" type="number" min="0" max="999999999" step="any" placeholder="可留空"></label>
         </div>
-        <label class="description">描述 <span>*</span>
-          <input id="description" maxlength="160" required placeholder="例如：挥手打招呼，眯眼笑">
-        </label>
-        <div class="fields">
-          <fieldset><legend>视角</legend><div id="angle" class="choices"></div></fieldset>
-          <fieldset><legend>角色</legend><div id="who" class="choices"></div></fieldset>
-          <fieldset><legend>表情</legend><div id="expr" class="choices"></div></fieldset>
-          <fieldset><legend>可用度</legend><div id="usability" class="choices"></div></fieldset>
-        </div>
-        <details>
-          <summary>其他字段（可选）</summary>
-          <div class="extra-fields">
-            <label>姿势<input name="pose" maxlength="160"></label>
-            <label>手部<input name="hands" maxlength="160"></label>
-            <label>尾巴<input name="tail" maxlength="160"></label>
-            <label>耳朵<input name="ears" maxlength="160"></label>
-            <label>遮挡<input name="occlusion" maxlength="160"></label>
-            <label>对应动作<input name="mapped_action" maxlength="160"></label>
-            <label>备注<input name="notes" maxlength="160"></label>
+        <fieldset id="text-fields" class="text-fields">
+          <label class="description">描述 <span>*</span>
+            <input id="description" maxlength="160" required placeholder="例如：挥手打招呼，眯眼笑">
+          </label>
+          <div class="fields">
+            <fieldset><legend>视角</legend><div id="angle" class="choices"></div></fieldset>
+            <fieldset><legend>角色</legend><div id="who" class="choices"></div></fieldset>
+            <fieldset><legend>表情</legend><div id="expr" class="choices"></div></fieldset>
+            <fieldset><legend>可用度</legend><div id="usability" class="choices"></div></fieldset>
           </div>
-        </details>
+          <details id="other-fields">
+            <summary>其他字段（可选）</summary>
+            <div class="extra-fields">
+              <label>姿势<input name="pose" maxlength="160"></label>
+              <label>手部<input name="hands" maxlength="160"></label>
+              <label>尾巴<input name="tail" maxlength="160"></label>
+              <label>耳朵<input name="ears" maxlength="160"></label>
+              <label>遮挡<input name="occlusion" maxlength="160"></label>
+              <label>对应动作<input name="mapped_action" maxlength="160"></label>
+              <label>备注<input name="notes" maxlength="160"></label>
+            </div>
+          </details>
+        </fieldset>
         <div class="save-row">
-          <button id="save" class="primary" type="submit" disabled>保存条目 <kbd>Enter</kbd></button>
+          <button id="save" class="primary" type="submit" disabled><span id="save-label">保存条目</span> <kbd>Enter</kbd></button>
+          <button id="cancel-edit" type="button" hidden>取消</button>
           <p id="status" role="status" aria-live="polite"></p>
         </div>
       </form>

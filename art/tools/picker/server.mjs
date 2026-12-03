@@ -17,6 +17,8 @@ const defaults = {
 };
 const host = '127.0.0.1';
 const bvPattern = /^BV[0-9A-Za-z]{10}$/;
+const textFields = ['description', 'who', 'angle', 'pose', 'hands', 'tail', 'ears',
+  'expr', 'occlusion', 'usability', 'mapped_action', 'notes'];
 const staticTypes = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/picker.css', ['picker.css', 'text/css; charset=utf-8']],
@@ -193,20 +195,38 @@ function readText(input, key) {
   return value.trim();
 }
 
-async function parseEntry(raw, videosDir) {
+function readEntryJson(raw) {
   let input;
   try {
     input = JSON.parse(raw);
   } catch {
     throw httpError(400, '条目 JSON 无效');
   }
-  const { kind, bv = '', roi } = input ?? {};
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw httpError(400, '条目 JSON 无效');
+  return input;
+}
+
+function readTextFields(input, keys) {
+  const fields = Object.fromEntries(keys.map((key) => [key, readText(input, key)]));
+  if (Object.hasOwn(fields, 'description') && !fields.description) throw httpError(400, '请输入描述');
+  if (fields.who && !['big', 'mini'].includes(fields.who)) throw httpError(400, '角色大小无效');
+  return fields;
+}
+
+function parsePatch(raw) {
+  const input = readEntryJson(raw);
+  const keys = Object.keys(input);
+  if (!keys.length) throw httpError(400, '请提供要修改的文字字段');
+  if (keys.some((key) => !textFields.includes(key))) throw httpError(400, '只能修改文字字段');
+  return readTextFields(input, keys);
+}
+
+async function parseEntry(raw, videosDir) {
+  const input = readEntryJson(raw);
+  const { kind, bv = '', roi } = input;
   if (kind !== 'video' && kind !== 'pasted') throw httpError(400, '来源类型无效');
   if (typeof bv !== 'string' || (bv && !bvPattern.test(bv))) throw httpError(403, '无效的 BV 号');
-  const fields = Object.fromEntries(['description', 'who', 'angle', 'pose', 'hands', 'tail', 'ears',
-    'expr', 'occlusion', 'usability', 'mapped_action', 'notes'].map((key) => [key, readText(input, key)]));
-  if (!fields.description) throw httpError(400, '请输入描述');
-  if (fields.who && !['big', 'mini'].includes(fields.who)) throw httpError(400, '角色大小无效');
+  const fields = readTextFields(input, textFields);
 
   const crop = decodePng(input.crop);
   const [cropWidth, cropHeight] = pngSize(crop);
@@ -239,6 +259,10 @@ async function parseEntry(raw, videosDir) {
   };
 }
 
+async function writeCatalog(outDir, catalog) {
+  await atomicWrite(await outputPath(outDir, 'manual.json'), JSON.stringify(catalog, null, 2) + '\n');
+}
+
 async function saveEntry(outDir, parsed) {
   const catalog = await readCatalog(outDir);
   const id = `M-${String(catalog.next_id).padStart(3, '0')}`;
@@ -261,7 +285,7 @@ async function saveEntry(outDir, parsed) {
     }
     catalog.next_id += 1;
     catalog.segments.push(entry);
-    await atomicWrite(await outputPath(outDir, 'manual.json'), JSON.stringify(catalog, null, 2) + '\n');
+    await writeCatalog(outDir, catalog);
     return entry;
   } catch (error) {
     await Promise.all(written.map((target) => fs.rm(target, { force: true })));
@@ -273,6 +297,14 @@ function findEntry(catalog, id) {
   if (!/^M-\d{3,}$/.test(id)) throw httpError(403, '无效的条目编号');
   const entry = catalog.segments.find((item) => item.id === id);
   if (!entry) throw httpError(404, '找不到条目');
+  return entry;
+}
+
+async function updateEntry(outDir, id, text) {
+  const catalog = await readCatalog(outDir);
+  const entry = findEntry(catalog, id);
+  Object.assign(entry, text);
+  await writeCatalog(outDir, catalog);
   return entry;
 }
 
@@ -292,7 +324,7 @@ async function deleteEntry(outDir, id) {
       }
     }
     catalog.segments = catalog.segments.filter((item) => item !== entry);
-    await atomicWrite(await outputPath(outDir, 'manual.json'), JSON.stringify(catalog, null, 2) + '\n');
+    await writeCatalog(outDir, catalog);
   } catch (error) {
     await Promise.all(moved.map(({ target, temp }) => fs.rename(temp, target)));
     throw error;
@@ -343,6 +375,10 @@ export function createPickerServer(options = {}) {
       } else if (pathname === '/api/entries' && method === 'DELETE') {
         await mutate(() => deleteEntry(outDir, url.searchParams.get('id') ?? ''));
         res.writeHead(204).end();
+      } else if (method === 'PATCH' && pathname.startsWith('/api/entries/')) {
+        const id = pathname.slice('/api/entries/'.length);
+        const text = parsePatch(await readBody(req, 'application/json'));
+        sendJson(res, 200, await mutate(() => updateEntry(outDir, id, text)));
       } else if (pathname === '/api/image' && method === 'GET') {
         const entry = findEntry(await readCatalog(outDir), url.searchParams.get('id') ?? '');
         const kind = url.searchParams.get('kind');
