@@ -23,6 +23,7 @@ const staticTypes = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/picker.css', ['picker.css', 'text/css; charset=utf-8']],
   ['/picker.js', ['picker.js', 'text/javascript; charset=utf-8']],
+  ['/player-controls.mjs', ['player-controls.mjs', 'text/javascript; charset=utf-8']],
 ]);
 
 function httpError(status, message) {

@@ -1,3 +1,5 @@
+import { frameKeyDelta, seekRequestedFrame } from './player-controls.mjs';
+
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const pasted = $('pasted');
@@ -22,6 +24,7 @@ let entries = [];
 let selectedVideo;
 let mode = 'video';
 let frameNumber = 0;
+let hasVisibleFrame = false;
 let roi = null;
 let drag = null;
 let busy = false;
@@ -110,8 +113,10 @@ function update() {
   const ready = mediaReady();
   const drawing = canDraw();
   const sourceLocked = Boolean(edit) || busy;
-  $('frame').hidden = !ready;
-  $('placeholder').hidden = ready;
+  // Seeking temporarily drops readyState, but the video can still show its last decoded frame.
+  hasVisibleFrame ||= ready;
+  $('frame').hidden = !hasVisibleFrame;
+  $('placeholder').hidden = hasVisibleFrame;
   video.hidden = !isVideo;
   pasted.hidden = isVideo;
   $('transport').hidden = !isVideo;
@@ -119,13 +124,14 @@ function update() {
   $('back-video').hidden = isVideo || !selectedVideo || Boolean(edit);
   $('back-video').disabled = busy;
   $('play').textContent = video.paused ? '播放' : '暂停';
-  for (const id of ['play', 'prev', 'next', 'timeline']) $(id).disabled = !ready || sourceLocked;
-  $('time').textContent = ready && isVideo ? `${(frameNumber / selectedVideo.fps).toFixed(3)} 秒 · 第 ${frameNumber} 帧` : '—';
+  $('play').disabled = !ready || sourceLocked;
+  for (const id of ['prev', 'next', 'timeline']) $(id).disabled = !hasVisibleFrame || sourceLocked;
+  $('time').textContent = hasVisibleFrame && isVideo ? `${(frameNumber / selectedVideo.fps).toFixed(3)} 秒 · 第 ${frameNumber} 帧` : '—';
   timeline.max = isVideo && selectedVideo ? maxFrame() : 0;
   timeline.value = frameNumber;
 
   surface.setAttribute('aria-disabled', !drawing);
-  box.hidden = !roi || !frameReady();
+  box.hidden = !roi || !hasVisibleFrame || (isVideo && !video.paused);
   if (!box.hidden) {
     const [x0, y0, x1, y1] = roi;
     box.style.left = `${100 * x0 / dimensions.width}%`;
@@ -162,15 +168,14 @@ function setDimensions(width, height) {
   dimensions.width = width;
   dimensions.height = height;
   if (width && height) $('frame').style.setProperty('--ratio', width / height);
+  else hasVisibleFrame = false;
 }
 
 function seekFrame(number) {
   if (!selectedVideo || !Number.isFinite(video.duration)) return;
   video.pause();
   frameNumber = Math.max(0, Math.min(maxFrame(), number));
-  // Seek inside the requested frame, away from rounded media timestamps.
-  const seconds = Math.min((frameNumber + 0.5) / selectedVideo.fps, video.duration - 0.000001);
-  if (Math.abs(video.currentTime - seconds) > 0.000001) video.currentTime = Math.max(0, seconds);
+  seekRequestedFrame(video, frameNumber, selectedVideo.fps);
   update();
 }
 
@@ -206,7 +211,11 @@ video.addEventListener('timeupdate', () => {
   frameNumber = Math.min(maxFrame(), Math.floor(video.currentTime * selectedVideo.fps));
   update();
 });
-for (const event of ['loadeddata', 'seeked', 'play', 'pause']) video.addEventListener(event, update);
+for (const event of ['loadeddata', 'play', 'pause']) video.addEventListener(event, update);
+video.addEventListener('seeked', () => {
+  if (mode === 'video' && selectedVideo && video.paused) seekRequestedFrame(video, frameNumber, selectedVideo.fps);
+  update();
+});
 video.addEventListener('ended', () => {
   if (mode === 'video') seekFrame(maxFrame());
 });
@@ -315,15 +324,17 @@ document.addEventListener('paste', async (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
+  const delta = mode === 'video' && !edit && !busy ? frameKeyDelta(event) : 0;
+  if (delta) {
+    event.preventDefault();
+    step(delta);
+    return;
+  }
   if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
       event.target.closest('input, textarea, select, summary, [contenteditable]')) return;
-  if (mode === 'video' && !edit && !busy && ['Space', 'Comma', 'Period'].includes(event.code)) {
+  if (mode === 'video' && !edit && !busy && event.code === 'Space') {
     event.preventDefault();
-    if (event.code === 'Space') {
-      if (!event.repeat) togglePlay();
-    } else {
-      step((event.code === 'Comma' ? -1 : 1) * (event.shiftKey ? 10 : 1));
-    }
+    if (!event.repeat) togglePlay();
   } else if (event.key === 'Enter' && !event.target.closest('button') && !$('save').disabled) {
     event.preventDefault();
     if (!event.repeat) form.requestSubmit();

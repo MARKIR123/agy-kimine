@@ -23,10 +23,12 @@ node art/tools/picker/server.mjs --videos G:/hz/codes/agy-mascot/art/source/vide
 | 快捷键 | 操作 |
 | --- | --- |
 | `Space` | 播放或暂停 |
-| `,` / `.` | 后退或前进 1 帧 |
-| `Shift+,` / `Shift+.` | 后退或前进 10 帧 |
+| `A` / `D` 或 `,` / `.` | 后退或前进 1 帧 |
+| `Shift+A` / `Shift+D` 或 `Shift+,` / `Shift+.` | 后退或前进 10 帧 |
 | `Enter` | 保存当前条目 |
 | `Ctrl+V` | 粘贴截图 |
+
+长按 `A` 或 `D` 可连续跳帧。焦点在描述等文本框时，这些按键照常输入文字。
 
 用 `Win+Shift+S` 截图后，可以在网页任意位置按 `Ctrl+V`。粘贴模式默认保存整张截图，也可以拖框裁剪。所属 BV 和大概时间都可以留空。
 
@@ -46,7 +48,7 @@ node art/tools/picker/server.mjs --videos G:/hz/codes/agy-mascot/art/source/vide
 ## 测试与抓帧对比
 
 ```powershell
-node --test art/tools/picker/server.test.mjs
+node --test art/tools/picker/*.test.mjs
 node art/tools/picker/verify-frames.mjs art/source/videos art/source/catalog/manual
 ```
 
