@@ -39,8 +39,8 @@
 | `12-sleepy` | 困 | M-063 |
 | `13-dizzy` | 眩晕 | M-057 |
 
-素材来自[手动截帧目录](../../catalog/manual/manual.json)收录的 1080p 整帧。用 `px.py from-video` 还原原生像素后分别取眼、嘴、腮红和表情细节。侧头、纸盒遮挡或镜头放大的帧按正面五官位置重新对齐，头部剪影取自同一张底图。
+按[手动截帧目录](../../catalog/manual/manual.json)的时间点在 1080p 原视频里选帧。`px.py from-video` 按每段的实际像素间距还原，并锁定 39 色。眼、嘴、腮红和泪滴从还原帧逐像素搬到正面头部底图。侧头帧逐个移动五官来对齐位置。近景的放大倍率在取样时去除，搬移时保留五官的原生尺寸。
 
-[`expressions.json`](expressions/expressions.json) 记录编号、名称、来源 M 号、PNG 文件名和改动范围。坐标从左上角的 0 开始，格式为 `[left, top, right, bottom)`，右边和下边不包含在范围内。叠加时从表情 PNG 裁出该框，放回底图的 `(left, top)`，包含擦除旧表情所需的皮肤像素。
+[原作与差分对照图](expressions/compare-source-8x.png)每行对应一个表情，左边是原视频还原的脸，右边是正面差分，两边都是 8 倍最近邻放大。
 
-原生图已核对二值透明度、锁色色板、最近邻放大和差分框。表情完成后逐张运行 `whites` 与 `speckle`，检查眼白与表情内的疑似杂点。
+[`expressions.json`](expressions/expressions.json) 记录编号、名称、来源 M 号、PNG 文件名、改动范围，以及选取的视频、帧号、时间、取样区域和像素间距参数。差分坐标从左上角的 0 开始，格式为 `[left, top, right, bottom)`，右边和下边不包含在范围内。叠加时从表情 PNG 裁出该框，放回底图的 `(left, top)`，包含擦除旧表情所需的皮肤像素。

@@ -16,11 +16,23 @@
       "source": "M-004",
       "file": "01-deadpan.png",
       "bbox": [
-        27,
+        26,
         47,
-        59,
+        58,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1241GzGEru.mp4",
+        "frame": 54,
+        "time_s": 1.8,
+        "roi": [
+          210,
+          732,
+          835,
+          1677
+        ],
+        "scale": 6.42
+      }
     },
     {
       "id": 2,
@@ -32,7 +44,19 @@
         47,
         59,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1jdyyzUEsb.mp4",
+        "frame": 1360,
+        "time_s": 45.333,
+        "roi": [
+          494,
+          256,
+          1029,
+          897
+        ],
+        "scale": 6.0
+      }
     },
     {
       "id": 3,
@@ -44,7 +68,19 @@
         47,
         59,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1JUyyzWEXB.mp4",
+        "frame": 560,
+        "time_s": 18.667,
+        "roi": [
+          248,
+          512,
+          839,
+          1272
+        ],
+        "scale": 8.0
+      }
     },
     {
       "id": 4,
@@ -53,10 +89,22 @@
       "file": "04-happy-open.png",
       "bbox": [
         27,
-        47,
-        59,
+        46,
+        60,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1241GzGEru.mp4",
+        "frame": 496,
+        "time_s": 16.533,
+        "roi": [
+          276,
+          383,
+          839,
+          1222
+        ],
+        "scale": 6.05
+      }
     },
     {
       "id": 5,
@@ -65,10 +113,22 @@
       "file": "05-laughing.png",
       "bbox": [
         27,
-        47,
-        60,
+        45,
+        59,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1241GzGEru.mp4",
+        "frame": 155,
+        "time_s": 5.167,
+        "roi": [
+          176,
+          870,
+          854,
+          1611
+        ],
+        "scale": 6.04
+      }
     },
     {
       "id": 6,
@@ -80,7 +140,19 @@
         47,
         59,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1SAk6zDE84.mp4",
+        "frame": 345,
+        "time_s": 11.5,
+        "roi": [
+          52,
+          157,
+          815,
+          1080
+        ],
+        "scale": 14.38
+      }
     },
     {
       "id": 7,
@@ -88,11 +160,23 @@
       "source": "M-022",
       "file": "07-annoyed.png",
       "bbox": [
-        27,
-        46,
+        26,
+        44,
         59,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1JUyyzWEXB.mp4",
+        "frame": 180,
+        "time_s": 6.0,
+        "roi": [
+          223,
+          587,
+          876,
+          1341
+        ],
+        "scale": 8.0
+      }
     },
     {
       "id": 8,
@@ -101,10 +185,22 @@
       "file": "08-side-eye.png",
       "bbox": [
         27,
-        47,
+        46,
         59,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1jdyyzUEsb.mp4",
+        "frame": 1703,
+        "time_s": 56.767,
+        "roi": [
+          647,
+          42,
+          1230,
+          714
+        ],
+        "scale": 6.0
+      }
     },
     {
       "id": 9,
@@ -113,10 +209,22 @@
       "file": "09-shocked.png",
       "bbox": [
         27,
-        44,
-        60,
+        43,
+        59,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1SAk6zDE84.mp4",
+        "frame": 773,
+        "time_s": 25.767,
+        "roi": [
+          40,
+          295,
+          845,
+          1080
+        ],
+        "scale": 14.4
+      }
     },
     {
       "id": 10,
@@ -124,11 +232,23 @@
       "source": "M-010",
       "file": "10-crying.png",
       "bbox": [
-        26,
+        25,
         43,
-        60,
+        59,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1241GzGEru.mp4",
+        "frame": 361,
+        "time_s": 12.033,
+        "roi": [
+          3,
+          383,
+          1080,
+          1920
+        ],
+        "scale": 14.28
+      }
     },
     {
       "id": 11,
@@ -136,11 +256,23 @@
       "source": "M-046",
       "file": "11-thinking.png",
       "bbox": [
-        27,
-        45,
-        59,
+        26,
+        44,
+        60,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1jdyyzUEsb.mp4",
+        "frame": 418,
+        "time_s": 13.933,
+        "roi": [
+          103,
+          244,
+          745,
+          1080
+        ],
+        "scale": 6.0
+      }
     },
     {
       "id": 12,
@@ -152,7 +284,19 @@
         47,
         59,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1jdyyzUEsb.mp4",
+        "frame": 1507,
+        "time_s": 50.233,
+        "roi": [
+          778,
+          314,
+          1259,
+          853
+        ],
+        "scale": 6.0
+      }
     },
     {
       "id": 13,
@@ -160,11 +304,23 @@
       "source": "M-057",
       "file": "13-dizzy.png",
       "bbox": [
-        27,
-        44,
+        26,
+        43,
         59,
         63
-      ]
+      ],
+      "source_frame": {
+        "video": "BV1jdyyzUEsb.mp4",
+        "frame": 1270,
+        "time_s": 42.333,
+        "roi": [
+          586,
+          373,
+          1264,
+          1080
+        ],
+        "scale": 6.0
+      }
     }
   ]
 }
