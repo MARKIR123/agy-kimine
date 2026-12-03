@@ -9,6 +9,130 @@
   ],
   "base": "../views/front.png",
   "bbox_format": "[left, top, right, bottom), in native head pixels",
+  "removed_ids": {
+    "6": {
+      "name": "无语",
+      "duplicate_of": 1
+    }
+  },
+  "review_v4": {
+    "front_diffs": "../review/front-diffs-v4-8x.png",
+    "front_diff_ids": [1, 2, 4, 5, 9, 10, 12, 13],
+    "poses": "../review/poses-v4-8x.png",
+    "pose_ids": [3, 7, 8, 11],
+    "additional_pose_source": "M-054"
+  },
+  "final": {
+    "canvas": [
+      87,
+      132
+    ],
+    "expressions": [
+      {
+        "id": "01",
+        "name": "待机／死鱼眼",
+        "source": "M-004",
+        "source_method": "原作像素移植",
+        "file": "../expressions-final/01-deadpan.png",
+        "file_8x": "../expressions-final/01-deadpan@8x.png",
+        "approved_source": "../views/front.png"
+      },
+      {
+        "id": "02",
+        "name": "闭眼",
+        "source": "M-060",
+        "source_method": "照原图转描",
+        "file": "../expressions-final/02-closed-eyes.png",
+        "file_8x": "../expressions-final/02-closed-eyes@8x.png",
+        "approved_source": "../expressions-v9/02-closed-eyes.png"
+      },
+      {
+        "id": "04",
+        "name": "开心张嘴",
+        "source": "M-013",
+        "source_method": "照原图转描",
+        "file": "../expressions-final/04-happy-open.png",
+        "file_8x": "../expressions-final/04-happy-open@8x.png",
+        "approved_source": "../expressions-v10/04-happy-open.png"
+      },
+      {
+        "id": "05",
+        "name": "大笑",
+        "source": "M-008",
+        "source_method": "照原图转描",
+        "file": "../expressions-final/05-laugh.png",
+        "file_8x": "../expressions-final/05-laugh@8x.png",
+        "approved_source": "../expressions-v10/05-laugh.png"
+      },
+      {
+        "id": "09",
+        "name": "震惊",
+        "source": "M-032",
+        "source_method": "原作像素移植",
+        "file": "../expressions-final/09-shock.png",
+        "file_8x": "../expressions-final/09-shock@8x.png",
+        "approved_source": "../expressions-v14/09-shock.png",
+        "notes": "眼白和睫毛经修整。"
+      },
+      {
+        "id": "10-A",
+        "name": "哭 A · 轻",
+        "source": "M-010",
+        "source_method": "照原图转描",
+        "file": "../expressions-final/10-cry-A.png",
+        "file_8x": "../expressions-final/10-cry-A@8x.png",
+        "approved_source": "../expressions-v8/10-cry-A.png",
+        "cry": {
+          "grade": "A",
+          "intensity": "轻"
+        }
+      },
+      {
+        "id": "10-B",
+        "name": "哭 B · 中",
+        "source": "M-010",
+        "source_method": "照原图转描",
+        "file": "../expressions-final/10-cry-B.png",
+        "file_8x": "../expressions-final/10-cry-B@8x.png",
+        "approved_source": "../expressions-v8/10-cry-B.png",
+        "cry": {
+          "grade": "B",
+          "intensity": "中"
+        }
+      },
+      {
+        "id": "10-C",
+        "name": "哭 C · 强",
+        "source": "M-010",
+        "source_method": "照原图转描",
+        "file": "../expressions-final/10-cry-C.png",
+        "file_8x": "../expressions-final/10-cry-C@8x.png",
+        "approved_source": "../expressions-v14/10-cry-C.png",
+        "cry": {
+          "grade": "C",
+          "intensity": "强"
+        }
+      },
+      {
+        "id": "12",
+        "name": "困",
+        "source": "M-063",
+        "source_method": "照原图转描",
+        "file": "../expressions-final/12-sleepy.png",
+        "file_8x": "../expressions-final/12-sleepy@8x.png",
+        "approved_source": "../expressions-v5/12-sleepy.png"
+      },
+      {
+        "id": "13",
+        "name": "眩晕",
+        "source": "M-057",
+        "source_method": "照原图转描",
+        "file": "../expressions-final/13-dizzy.png",
+        "file_8x": "../expressions-final/13-dizzy@8x.png",
+        "approved_source": "../expressions-v9/13-dizzy.png"
+      }
+    ]
+  },
   "expressions": [
     {
       "id": 1,
@@ -128,30 +252,6 @@
           1611
         ],
         "scale": 6.04
-      }
-    },
-    {
-      "id": 6,
-      "name": "无语",
-      "source": "M-028",
-      "file": "06-speechless.png",
-      "bbox": [
-        27,
-        47,
-        59,
-        63
-      ],
-      "source_frame": {
-        "video": "BV1SAk6zDE84.mp4",
-        "frame": 345,
-        "time_s": 11.5,
-        "roi": [
-          52,
-          157,
-          815,
-          1080
-        ],
-        "scale": 14.38
       }
     },
     {
