@@ -359,7 +359,7 @@ class TestPack(unittest.TestCase):
                 json.dumps(
                     {
                         "big": [
-                            {"zone": "head", "x": 6, "y": 4, "w": 8, "h": 6},
+                            {"zone": "head_m", "x": 6, "y": 4, "w": 8, "h": 6},
                             {"zone": "tail", "x": 12, "y": 14, "w": 4, "h": 4},
                         ]
                     }
@@ -384,7 +384,7 @@ class TestPack(unittest.TestCase):
             head_z = big["petZones"][0]
             tail_z = big["petZones"][1]
             # Head zone must align exactly with idle_0's placed top-left (ox, oy)!
-            self.assertEqual(head_z["zone"], "head")
+            self.assertEqual(head_z["zone"], "head_m")
             self.assertEqual(head_z["x"], idle_f["ox"])
             self.assertEqual(head_z["y"], idle_f["oy"])
             self.assertEqual(head_z["w"], 8)

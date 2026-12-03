@@ -3,6 +3,7 @@ import type { AtlasJson, PetZoneRect } from '../src/renderer/sprites/atlas.js';
 import {
   getAnimDurationMs,
   hitPetZone,
+  hitPetZoneSticky,
   listVariants,
   pickRandomVariant,
   resolveAnim,
@@ -90,27 +91,90 @@ describe('animation variants and pet zones', () => {
 
   describe('hitPetZone', () => {
     const zones: PetZoneRect[] = [
-      { zone: 'head', x: 10, y: 2, w: 60, h: 35 },
-      { zone: 'face', x: 25, y: 30, w: 30, h: 25 }, // overlaps head on y=[30..36] to verify priority
+      { zone: 'ear', x: 10, y: 2, w: 12, h: 16 }, // overlaps head_l on x=[10..21], y=[6..17]
+      { zone: 'ear', x: 58, y: 2, w: 12, h: 16 },
+      { zone: 'chin', x: 30, y: 58, w: 20, h: 6 },
+      { zone: 'face', x: 25, y: 36, w: 30, h: 22 },
+      { zone: 'head_l', x: 10, y: 6, w: 20, h: 30 },
+      { zone: 'head_m', x: 30, y: 6, w: 20, h: 30 },
+      { zone: 'head_r', x: 50, y: 6, w: 20, h: 30 },
+      { zone: 'belly', x: 28, y: 74, w: 24, h: 18 },
       { zone: 'tail', x: 60, y: 95, w: 22, h: 20 },
     ];
 
-    it('matches zones in list priority order and defaults to body on miss', () => {
-      expect(hitPetZone(zones, 20, 10)).toBe('head');
-      // Overlapping point prefers earlier entry ('head')
-      expect(hitPetZone(zones, 30, 32)).toBe('head');
-      // Below head bottom (y=37), hits face
-      expect(hitPetZone(zones, 30, 37)).toBe('face');
-      // Tail hit
+    it('matches zones in array priority order (ear over head_l)', () => {
+      // Ear overlaps head_l -> returns earlier entry ('ear')
+      expect(hitPetZone(zones, 15, 10)).toBe('ear');
+      // Right ear
+      expect(hitPetZone(zones, 62, 10)).toBe('ear');
+      // Non-overlapped head_l, head_m, head_r
+      expect(hitPetZone(zones, 25, 20)).toBe('head_l');
+      expect(hitPetZone(zones, 40, 20)).toBe('head_m');
+      expect(hitPetZone(zones, 55, 20)).toBe('head_r');
+      // Face, chin, belly, tail
+      expect(hitPetZone(zones, 35, 45)).toBe('face');
+      expect(hitPetZone(zones, 35, 60)).toBe('chin');
+      expect(hitPetZone(zones, 40, 82)).toBe('belly');
       expect(hitPetZone(zones, 70, 105)).toBe('tail');
+    });
+
+    it('outside all rects is body', () => {
       // Right/bottom edges are exclusive
       expect(hitPetZone(zones, 82, 105)).toBe('body');
       expect(hitPetZone(zones, 70, 115)).toBe('body');
-      // Torso / legs -> default body
-      expect(hitPetZone(zones, 40, 80)).toBe('body');
-      // Missing zones -> default body
+      // Torso / legs outside any rect -> body
+      expect(hitPetZone(zones, 40, 100)).toBe('body');
+      // Coordinates outside idle canvas (e.g. tilted pose overhang) -> body without throwing
+      expect(hitPetZone(zones, -5, 20)).toBe('body');
+      expect(hitPetZone(zones, 120, 150)).toBe('body');
+      // Missing/empty zones or non-finite coords -> body
       expect(hitPetZone(undefined, 20, 10)).toBe('body');
       expect(hitPetZone([], 20, 10)).toBe('body');
+      expect(hitPetZone(zones, Number.NaN, 10)).toBe('body');
+    });
+  });
+
+  describe('hitPetZoneSticky', () => {
+    const zones: PetZoneRect[] = [
+      { zone: 'ear', x: 10, y: 2, w: 12, h: 16 },
+      { zone: 'chin', x: 30, y: 58, w: 20, h: 6 },
+      { zone: 'face', x: 25, y: 36, w: 30, h: 22 },
+      { zone: 'head_l', x: 10, y: 18, w: 20, h: 18 },
+      { zone: 'head_m', x: 30, y: 18, w: 20, h: 18 },
+      { zone: 'head_r', x: 50, y: 18, w: 20, h: 18 },
+      { zone: 'belly', x: 28, y: 74, w: 24, h: 18 },
+      { zone: 'tail', x: 60, y: 95, w: 22, h: 20 },
+    ];
+
+    it('keeps current zone when pointer leaves rect by 1 px, switches at 2 px', () => {
+      // head_m spans x=[30, 50), y=[18, 36)
+      // Left edge (x=30): 1 px outside is x=29 (stays head_m), 2 px outside is x=28 (switches to head_l)
+      expect(hitPetZoneSticky(zones, 29, 25, 'head_m')).toBe('head_m');
+      expect(hitPetZoneSticky(zones, 28, 25, 'head_m')).toBe('head_l');
+
+      // Right edge (last inside pixel x=49, rect.x+w=50): 1 px outside is x=50 (stays head_m), 2 px is x=51 (head_r)
+      expect(hitPetZoneSticky(zones, 50, 25, 'head_m')).toBe('head_m');
+      expect(hitPetZoneSticky(zones, 51, 25, 'head_m')).toBe('head_r');
+
+      // Bottom edge (last inside pixel y=35, rect.y+h=36): 1 px outside is y=36 (stays head_m), 2 px is y=37 (face)
+      expect(hitPetZoneSticky(zones, 40, 36, 'head_m')).toBe('head_m');
+      expect(hitPetZoneSticky(zones, 40, 37, 'head_m')).toBe('face');
+
+      // Top edge (y=18): 1 px outside is y=17 (stays head_m), 2 px is y=16 (body)
+      expect(hitPetZoneSticky(zones, 40, 17, 'head_m')).toBe('head_m');
+      expect(hitPetZoneSticky(zones, 40, 16, 'head_m')).toBe('body');
+    });
+
+    it('behaves like hitPetZone when current is null', () => {
+      expect(hitPetZoneSticky(zones, 15, 10, null)).toBe('ear');
+      expect(hitPetZoneSticky(zones, 29, 25, null)).toBe('head_l');
+      expect(hitPetZoneSticky(zones, 40, 100, null)).toBe('body');
+    });
+
+    it('does not stick when current is body', () => {
+      expect(hitPetZoneSticky(zones, 30, 25, 'body')).toBe('head_m');
+      expect(hitPetZoneSticky(zones, 35, 60, 'body')).toBe('chin');
+      expect(hitPetZoneSticky(zones, 40, 82, 'body')).toBe('belly');
     });
   });
 

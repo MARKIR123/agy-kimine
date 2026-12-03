@@ -321,7 +321,7 @@ describe('BigCatBrain', () => {
       const atlas = makeVariantAtlas(true);
       const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
 
-      brain.pet(0, 'head');
+      brain.pet(0, 'head_m');
       expect(brain.patience).toBeCloseTo(6.5);
       expect(brain.update(0)).toBe('pet_enjoy@head');
 
@@ -353,26 +353,26 @@ describe('BigCatBrain', () => {
       const brain = new BigCatBrain({ now: 0, atlas, headSmugStreak: 5, random: () => 0.99 });
 
       // 3 head pets, then interrupted by face -> streak resets
-      brain.pet(0, 'head');
+      brain.pet(0, 'head_m');
       expect(brain.update(0)).toBe('pet_enjoy@head');
-      brain.pet(200, 'head');
-      brain.pet(400, 'head');
+      brain.pet(200, 'head_m');
+      brain.pet(400, 'head_m');
       brain.pet(600, 'face');
       expect(brain.update(600)).toBe('pet_enjoy@face');
 
       // Wait for full patience recovery, then 5 slow head pets -> 5th triggers smug once
       let t = 15_000;
       for (let i = 1; i <= 4; i++) {
-        brain.pet(t, 'head');
+        brain.pet(t, 'head_m');
         expect(brain.update(t)).toBe('pet_enjoy@head');
         t += 2000; // let pet_enjoy return to idle between slow head pets
       }
-      brain.pet(t, 'head');
+      brain.pet(t, 'head_m');
       expect(brain.update(t)).toBe('pet_enjoy@smug');
 
       // Next head pet returns to regular pet_enjoy@head (streak reset after firing once)
       t += 2000;
-      brain.pet(t, 'head');
+      brain.pet(t, 'head_m');
       expect(brain.update(t)).toBe('pet_enjoy@head');
 
       // Dropping into annoyed (via tail) resets streak as well
@@ -381,11 +381,11 @@ describe('BigCatBrain', () => {
       expect(brain.update(t)).toBe('pet_annoyed');
       t += 10_000;
       for (let i = 1; i <= 4; i++) {
-        brain.pet(t, 'head');
+        brain.pet(t, 'head_m');
         expect(brain.update(t)).toBe('pet_enjoy@head');
         t += 300;
       }
-      brain.pet(t, 'head');
+      brain.pet(t, 'head_m');
       expect(brain.update(t)).toBe('pet_enjoy@smug');
     });
 
@@ -429,9 +429,9 @@ describe('BigCatBrain', () => {
       const atlas = makeVariantAtlas(false);
       const brain = new BigCatBrain({ now: 0, atlas, headSmugStreak: 2, random: () => 0.5 });
 
-      brain.pet(0, 'head');
+      brain.pet(0, 'head_m');
       expect(brain.update(0)).toBe('pet_enjoy');
-      brain.pet(200, 'head');
+      brain.pet(200, 'head_m');
       expect(brain.update(200)).toBe('pet_enjoy'); // smug falls back to pet_enjoy
       brain.pet(400, 'face');
       expect(brain.update(400)).toBe('pet_enjoy');

@@ -14,11 +14,20 @@ export type BigCatAnimId =
   | PuppetIdleVariantAnim;
 
 export const DEFAULT_ZONE_COST_MULTIPLIERS: Readonly<Record<PetZone, number>> = {
-  head: 0.5,
+  head_l: 0.5,
+  head_m: 0.5,
+  head_r: 0.5,
+  ear: 1,
   face: 0.75,
+  chin: 0.5,
+  belly: 1.5,
   body: 1,
   tail: 2,
 };
+
+function isHeadZone(zone: PetZone): boolean {
+  return zone === 'head_l' || zone === 'head_m' || zone === 'head_r';
+}
 
 export interface BigCatOptions {
   /** Initial timestamp in milliseconds (default 0). */
@@ -156,8 +165,13 @@ export class BigCatBrain {
     this.dozeAfterMs = Math.max(0, opts.dozeAfterMs ?? 600_000);
     this.atlas = opts.atlas ?? null;
     this.zoneCostMultipliers = {
-      head: Math.max(0, opts.zoneCostMultipliers?.head ?? DEFAULT_ZONE_COST_MULTIPLIERS.head),
+      head_l: Math.max(0, opts.zoneCostMultipliers?.head_l ?? DEFAULT_ZONE_COST_MULTIPLIERS.head_l),
+      head_m: Math.max(0, opts.zoneCostMultipliers?.head_m ?? DEFAULT_ZONE_COST_MULTIPLIERS.head_m),
+      head_r: Math.max(0, opts.zoneCostMultipliers?.head_r ?? DEFAULT_ZONE_COST_MULTIPLIERS.head_r),
+      ear: Math.max(0, opts.zoneCostMultipliers?.ear ?? DEFAULT_ZONE_COST_MULTIPLIERS.ear),
       face: Math.max(0, opts.zoneCostMultipliers?.face ?? DEFAULT_ZONE_COST_MULTIPLIERS.face),
+      chin: Math.max(0, opts.zoneCostMultipliers?.chin ?? DEFAULT_ZONE_COST_MULTIPLIERS.chin),
+      belly: Math.max(0, opts.zoneCostMultipliers?.belly ?? DEFAULT_ZONE_COST_MULTIPLIERS.belly),
       body: Math.max(0, opts.zoneCostMultipliers?.body ?? DEFAULT_ZONE_COST_MULTIPLIERS.body),
       tail: Math.max(0, opts.zoneCostMultipliers?.tail ?? DEFAULT_ZONE_COST_MULTIPLIERS.tail),
     };
@@ -194,7 +208,7 @@ export class BigCatBrain {
     this.patienceSyncAt = now;
 
     if (this.activeReport !== null || this.reportQueue.length > 0) {
-      if (zone !== 'head') {
+      if (!isHeadZone(zone)) {
         this.headStreak = 0;
       }
       return;
@@ -223,7 +237,7 @@ export class BigCatBrain {
     }
 
     // Enjoy stage (patience strictly above annoyedThreshold, non-tail zone)
-    if (zone === 'head') {
+    if (isHeadZone(zone)) {
       this.headStreak += 1;
       if (this.headStreak >= this.headSmugStreak) {
         this.activeEnjoyAnim = this.resolveTaggedAnim('pet_enjoy', 'smug');

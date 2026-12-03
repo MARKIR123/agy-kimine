@@ -75,7 +75,19 @@ ROLE_ANIMS: Dict[str, Tuple[str, ...]] = {
     "mini": MINI_CAT_ANIMS,
 }
 
-VALID_PET_ZONES = frozenset({"head", "face", "body", "tail"})
+VALID_PET_ZONES = frozenset(
+    {
+        "head_l",
+        "head_m",
+        "head_r",
+        "ear",
+        "face",
+        "chin",
+        "belly",
+        "tail",
+        "body",
+    }
+)
 
 # Poses that hover off the ground and preserve their original canvas lift height
 FLOATING_ANIMS = frozenset({"dragged"})
@@ -949,8 +961,13 @@ def build_zones_preview(
     light_bg = (242, 239, 247, 255)
 
     zone_palette = {
-        "head": ((60, 190, 255, 92), (0, 220, 255, 255)),
+        "ear": ((255, 110, 220, 110), (255, 80, 210, 255)),
+        "chin": ((80, 255, 180, 110), (40, 235, 150, 255)),
         "face": ((255, 210, 60, 96), (255, 190, 0, 255)),
+        "head_l": ((60, 190, 255, 84), (0, 220, 255, 255)),
+        "head_m": ((100, 150, 255, 84), (80, 140, 255, 255)),
+        "head_r": ((150, 120, 255, 84), (150, 110, 255, 255)),
+        "belly": ((255, 140, 60, 105), (255, 120, 30, 255)),
         "tail": ((255, 70, 150, 105), (255, 40, 130, 255)),
         "body": ((120, 240, 140, 80), (60, 220, 100, 255)),
     }
@@ -965,7 +982,10 @@ def build_zones_preview(
     pad = 20
     gap = 28
     header_h = 42
-    legend_h = 36
+    legend_cols = 4
+    legend_row_h = 30
+    legend_rows = max(1, math.ceil((len(zones) + 1) / legend_cols))
+    legend_h = legend_rows * legend_row_h + 10
 
     total_w = pad * 2 + cw * 2 + gap
     total_h = pad * 2 + header_h + legend_h + ch
@@ -976,17 +996,22 @@ def build_zones_preview(
     draw.rectangle([pad, pad, total_w - pad, pad + header_h - 6], fill=header_bg)
     draw.text((pad + 12, pad + 6), title, fill=(245, 240, 255, 255), font=font)
 
-    # Legend row
-    lx = pad + 8
-    ly = pad + header_h + 2
-    for z in zones:
+    # Legend grid
+    col_w = max(260, (total_w - pad * 2 - 16) // legend_cols)
+    for i, z in enumerate(zones):
+        row = i // legend_cols
+        col = i % legend_cols
+        lx = pad + 8 + col * col_w
+        ly = pad + header_h + row * legend_row_h
         zname = z["zone"]
         fill_c, border_c = zone_palette.get(zname, ((180, 180, 255, 90), (220, 220, 255, 255)))
         draw.rectangle([lx, ly + 4, lx + 20, ly + 24], fill=fill_c, outline=border_c, width=2)
         text = f"{zname}: ({z['x']},{z['y']} {z['w']}x{z['h']})"
         draw.text((lx + 28, ly + 3), text, fill=(235, 230, 248, 255), font=small_font)
-        lx += 330
-    draw.text((lx, ly + 3), "body: default fallback", fill=(185, 178, 210, 255), font=small_font)
+    fb_idx = len(zones)
+    fb_x = pad + 8 + (fb_idx % legend_cols) * col_w
+    fb_y = pad + header_h + (fb_idx // legend_cols) * legend_row_h
+    draw.text((fb_x, fb_y + 3), "body: default fallback", fill=(185, 178, 210, 255), font=small_font)
 
     idle_frame = render_frame_on_canvas(sheet, atlas, atlas["anims"]["idle"]["frames"][0])
     scaled_idle = idle_frame.resize((cw, ch), Image.Resampling.NEAREST)
@@ -999,7 +1024,8 @@ def build_zones_preview(
 
         overlay = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
         odraw = ImageDraw.Draw(overlay, "RGBA")
-        for z in zones:
+        # Draw lower-priority zones first so higher-priority rects (e.g. ear over head_l/r) stay visible on top
+        for z in reversed(zones):
             zname = z["zone"]
             fill_c, border_c = zone_palette.get(zname, ((180, 180, 255, 90), (220, 220, 255, 255)))
             rx0 = int(z["x"]) * scale
@@ -1009,8 +1035,9 @@ def build_zones_preview(
             odraw.rectangle([rx0, ry0, rx1, ry1], fill=fill_c, outline=border_c, width=3)
             # Label pill at top-left of zone
             label_txt = f"{zname}"
-            odraw.rectangle([rx0 + 3, ry0 + 3, rx0 + 78, ry0 + 27], fill=(18, 16, 28, 200))
-            odraw.text((rx0 + 8, ry0 + 5), label_txt, fill=border_c, font=small_font)
+            pill_w = max(44, len(label_txt) * 11 + 12)
+            odraw.rectangle([rx0 + 3, ry0 + 3, rx0 + pill_w, ry0 + 25], fill=(18, 16, 28, 210))
+            odraw.text((rx0 + 8, ry0 + 4), label_txt, fill=border_c, font=small_font)
         canvas.alpha_composite(overlay, (cx, cell_top))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)

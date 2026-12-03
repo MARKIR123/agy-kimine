@@ -30,7 +30,16 @@ export const MINI_CAT_ANIMS = [
 export type BigCatAnimName = (typeof BIG_CAT_ANIMS)[number];
 export type MiniCatAnimName = (typeof MINI_CAT_ANIMS)[number];
 
-export type PetZone = 'head' | 'face' | 'body' | 'tail';
+export type PetZone =
+  | 'head_l'
+  | 'head_m'
+  | 'head_r'
+  | 'ear'
+  | 'face'
+  | 'chin'
+  | 'belly'
+  | 'tail'
+  | 'body';
 
 export interface PetZoneRect {
   zone: PetZone;

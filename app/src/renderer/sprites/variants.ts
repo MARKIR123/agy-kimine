@@ -142,6 +142,38 @@ export function hitPetZone(
 }
 
 /**
+ * Sticky variant of `hitPetZone`: stays on `current` until `(x, y)` leaves
+ * `current`'s rect(s) by at least `margin` native pixels (rect expanded by
+ * `margin - 1`). Never sticks when `current` is `null` or `'body'`.
+ */
+export function hitPetZoneSticky(
+  zones: readonly PetZoneRect[] | undefined,
+  x: number,
+  y: number,
+  current: PetZone | null,
+  margin = 2,
+): PetZone {
+  if (!zones || zones.length === 0 || !Number.isFinite(x) || !Number.isFinite(y)) {
+    return 'body';
+  }
+  if (current !== null && current !== 'body' && Number.isFinite(margin) && margin > 0) {
+    const pad = Math.max(0, margin - 1);
+    for (const rect of zones) {
+      if (rect.zone !== current) continue;
+      if (
+        x >= rect.x - pad &&
+        x < rect.x + rect.w + pad &&
+        y >= rect.y - pad &&
+        y < rect.y + rect.h + pad
+      ) {
+        return current;
+      }
+    }
+  }
+  return hitPetZone(zones, x, y);
+}
+
+/**
  * Compute total duration in milliseconds for one full playthrough of an animation.
  * For puppet animations (in `atlas.puppet.anims`), returns `durationMs`.
  * For frame-by-frame animations, sums per-frame durations.

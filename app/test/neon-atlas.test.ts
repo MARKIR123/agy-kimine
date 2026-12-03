@@ -182,7 +182,17 @@ function validateNeonAtlas(
   expect(hasTransparent).toBe(true);
 
   if (atlas.petZones) {
-    const validZones = new Set(['head', 'face', 'body', 'tail']);
+    const validZones = new Set([
+      'head_l',
+      'head_m',
+      'head_r',
+      'ear',
+      'face',
+      'chin',
+      'belly',
+      'tail',
+      'body',
+    ]);
     for (const rect of atlas.petZones) {
       expect(validZones.has(rect.zone), `invalid petZone ${rect.zone}`).toBe(true);
       expect(rect.x).toBeGreaterThanOrEqual(0);
