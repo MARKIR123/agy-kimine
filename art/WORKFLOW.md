@@ -1,18 +1,18 @@
 # 氖猫像素美术生产流程（`art/WORKFLOW.md`）
 
-本手册把「参考视频 / Gemini 图像编辑 → 干净原生像素 → 部件切分 / 编辑器精修 → 打包进 App」固化为统一命令（`art/tools/px.py`）与验收规范，供后续人类和 Agent 直接照抄执行。
+本手册把参考视频或图像编辑、原生像素还原、部件切分、编辑器精修和 App 打包串成一套命令。大氖猫的新姿势和新动作参考[角色卡](source/character-card/big/card-ref.png)及[绘制规范](STYLE-NEON.md)。
 
 ---
 
 ## 一、总原则
 
 1. **分层像素木偶架构**：主角色（大氖猫 `87×130`）以用户手修定稿的 `idle-0 / idle-1` 去耳去尾为底图（`art/source/puppet/base/`），表情、猫耳、尾巴做成独立原生像素部件（`art/source/puppet/parts/<slot>/<name>.png`），动作通过 `art/puppet/rig.json` + `art/puppet/anims.json` 整数像素拼接与时间轴驱动，**严禁旋转或非整数缩放**。
-2. **生图边界**：Gemini 图像编辑**只用于**：
+2. **生图边界**：图像编辑用于：
    - 新表情/新面部部件（只改眼/嘴/眉，其余 100% 保持原图）；
    - 原视频里**确实没有**的全新整身姿势（如托腮思考、全新互动动作）。
    - **原视频已有清晰帧的姿势（如背身 `sulk`、挥手、哭哭、惊呆）一律优先走 `from-video` 还原，不要凭空重画。**
-3. **用图改图，绝不凭空生图**：每次调用 Gemini 生图，都必须先用 `px.py prep-ref` 把 `idle-0.png` 最近邻放大 8× 铺纯白底作为输入参考图，要求严格锁定原角色、原构图、原比例。
-4. **调色板锁定 `idle-0`**：默认把所有像素锁定到 `idle-0.png` 的 39 色主调色板（`--color-thresh 42`，上限 48 色），只有口腔粉红、泪光等确实必要的专有色才允许少量新增，且须在输出摘要中核对。
+3. **生图参考**：Codex 图像编辑为主，Gemini 备用。生成大氖猫新姿势时附上 `card-ref.png`，必要时再附相应方向的 8 倍站姿图或动作细节图。
+4. **调色板锁定 `idle-0`**：大氖猫角色卡和新动作全部使用 `idle-0.png` 的 39 色，像素还原时传入 `--max-colors 39`。
 5. **最后人工精修**：程序输出到 `art/source/` 后，带 `--editor` 登记到像素编辑器（`node art/tools/editor/server.mjs`），在浏览器里用 `Q` 键开关参考层逐像素检查并精修，再运行 `pack.py` 打包。
 
 ---
@@ -47,7 +47,7 @@
 python art/tools/px.py prep-ref G:/hz/codes/agy-mascot/art/source/big/idle-0.png \
   --scale 8 --bg white --out art/source/puppet/_ref_idle0_8x.png
 
-# 2. 用 Gemini 图像编辑只修改眼部/嘴部（提示词见第四节，同时附上 turnaround-gen.png 作为三视图规范参考），保存到 gen_expr.png
+# 2. 用图像编辑只修改眼部/嘴部（附上 card-ref.png），保存到 gen_expr.png
 
 # 3. 像素化还原回 87x130 原生网格并锁定 idle-0 调色板
 python art/tools/px.py from-gen art/source/puppet/_gen_expr.png \
@@ -96,18 +96,13 @@ python art/tools/pack.py
 **路径 B2：原视频无清晰帧（生图补画）**
 
 ```bash
-# 1. 准备 8x 白底参考图
-python art/tools/px.py prep-ref G:/hz/codes/agy-mascot/art/source/big/idle-0.png \
-  --scale 8 --bg white --out art/source/a4/_ref_idle0_8x.png
-
-# 2. 生成新姿势以 Codex 图像编辑为主，Gemini 图像编辑备用。两者都传入 8x 白底原图
-#    和最相关的侧视、动作或局部设定图，逐张标明用途，要求保留同一角色、纯白底和统一的
-#    方形像素网格。将生成图复制为下方的 gen-1.png。
+# 1. 附上 art/source/character-card/big/card-ref.png 和需要的动作参考，按 STYLE-NEON.md 的提示词生图。
+# 2. 将生成图复制为下方的 gen-1.png。示例按站姿画布处理，大动作按脚底位置扩大画布。
 
 # 3. 像素化、锁色板、对齐基线并登记到编辑器
 python art/tools/px.py from-gen art/source/a4/new_pose/gen-1.png \
   --ref G:/hz/codes/agy-mascot/art/source/big/idle-0.png \
-  --canvas 87x130 --baseline 129 \
+  --canvas 87x132 --baseline 131 --max-colors 39 \
   --out art/source/a4/new_pose/px-1.png --editor --who big --anim new_pose --frame-n 0
 
 # 4. 编辑器精修并打包

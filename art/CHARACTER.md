@@ -1,6 +1,6 @@
 # 氖猫角色设定手册（`art/CHARACTER.md`）
 
-本文档定义 `agy-mascot` 像素桌宠主角**大氖猫**（`big`）的视觉不变量、标准三视图高度线、39 色调色板与生图参考规范。所有新姿势、新表情和三视图拼版均以此文档与 `art/source/model-sheet/turnaround-gen.png` 为唯一视觉基准。
+本文档记录 `agy-mascot` 像素桌宠主角**大氖猫**（`big`）的视觉不变量、原始三视图高度线和 39 色调色板。新姿势和新动作使用[大氖猫绘制规范](STYLE-NEON.md)与[大氖猫角色卡](source/character-card/big/README.md)。
 
 ---
 
@@ -12,7 +12,7 @@
 
 ---
 
-## 二、原生尺寸与三视图高度线表
+## 二、原始素材尺寸与三视图高度线表
 
 - **统一画布规格**：`87 × 130` 原生艺术像素，脚底基线 **`baseline = 129`**（底部留白 0 px，头顶预留 1 px）。
 - **基准文件**：
@@ -38,7 +38,7 @@
 
 ## 三、标准调色板（`idle-0.png` 39 色）
 
-所有正/侧/背视图及木偶部件默认锁定以下 39 色（背面 `back.png` 实测仅用其中 26 色，**0 新增色**）；若个别表情（如张嘴口腔/哭哭泪滴）确需新增，单帧总色数上限 48 且须注明理由。
+下表为正面 `idle-0.png` 的 39 色。新版角色卡和新动作全部锁定这 39 色。旧木偶部件保留历史素材的用色。
 
 | 分组 | Hex | RGB | 用途 |
 | --- | --- | --- | --- |
@@ -98,9 +98,9 @@
 
 ---
 
-## 五、生图时如何使用 `turnaround-gen.png`
+## 五、原始三视图的参考图与重建命令
 
-- **喂给 Gemini 的标准参考图**：务必传入 **`art/source/model-sheet/turnaround-gen.png`**（仅含正/侧/背三视图、8× 纯白底、**不含任何文字与辅助线**，防止模型把标尺线画进画面）；人工核对高度线和色板时再看 `turnaround-8x.png`。
+- 旧三视图流程使用 `art/source/model-sheet/turnaround-gen.png`，含正面、右侧面和背面，按 8 倍放在纯白底上。原尺寸和色板标尺存于 `turnaround-8x.png`。
 - **一键重生成三视图拼版**：修改任一视图后运行：
   ```bash
   python art/tools/px.py model-sheet \
@@ -109,7 +109,7 @@
     --back art/source/model-sheet/back.png \
     --out-dir art/source/model-sheet
   ```
-- **推荐提示词固定前缀（附上 `turnaround-gen.png` 时使用）**：
+- 旧三视图的提示词前缀如下，供维护原素材时查阅。
   ```text
   Use the attached 8x pixel-art turnaround model sheet (turnaround-gen.png: front, right-side, and back views) as the strict canonical design reference for this purple-pink anime catgirl character.
   Preserve EVERY character invariant identically: exact 87x130 native pixel proportions and landmark heights, small triangular cat ears (do NOT enlarge), single curved ahoge, two round side hair buns, cyan-gold 4-point star hairpin on her front-left bang (viewer's right in front view), heterochromia eyes (viewer's left rose-pink #f46a9e, viewer's right amber-gold #ffda60), big pastel-pink bow on her lower back, navy-gold dress with white lace ruffle, white ruffled socks, navy platform shoes with lilac soles, purple-to-pink cat tail smoothly attached beneath the back skirt, crisp 1px #1b142e outline, and ONLY the exact 39-color palette on a pure flat #FFFFFF white background.

@@ -1,0 +1,170 @@
+{
+  "canvas": [
+    87,
+    66
+  ],
+  "head_origin": [
+    0,
+    0
+  ],
+  "base": "../views/front.png",
+  "bbox_format": "[left, top, right, bottom), in native head pixels",
+  "expressions": [
+    {
+      "id": 1,
+      "name": "死鱼眼",
+      "source": "M-004",
+      "file": "01-deadpan.png",
+      "bbox": [
+        27,
+        47,
+        59,
+        63
+      ]
+    },
+    {
+      "id": 2,
+      "name": "闭眼",
+      "source": "M-060",
+      "file": "02-closed.png",
+      "bbox": [
+        27,
+        47,
+        59,
+        63
+      ]
+    },
+    {
+      "id": 3,
+      "name": "温柔闭眼笑",
+      "source": "M-025",
+      "file": "03-gentle-smile.png",
+      "bbox": [
+        27,
+        47,
+        59,
+        63
+      ]
+    },
+    {
+      "id": 4,
+      "name": "^^ 开心张嘴",
+      "source": "M-013",
+      "file": "04-happy-open.png",
+      "bbox": [
+        27,
+        47,
+        59,
+        63
+      ]
+    },
+    {
+      "id": 5,
+      "name": ">< 大笑",
+      "source": "M-008",
+      "file": "05-laughing.png",
+      "bbox": [
+        27,
+        47,
+        60,
+        63
+      ]
+    },
+    {
+      "id": 6,
+      "name": "无语",
+      "source": "M-028",
+      "file": "06-speechless.png",
+      "bbox": [
+        27,
+        47,
+        59,
+        63
+      ]
+    },
+    {
+      "id": 7,
+      "name": "生气／不满",
+      "source": "M-022",
+      "file": "07-annoyed.png",
+      "bbox": [
+        27,
+        46,
+        59,
+        63
+      ]
+    },
+    {
+      "id": 8,
+      "name": "赌气／斜睨",
+      "source": "M-065",
+      "file": "08-side-eye.png",
+      "bbox": [
+        27,
+        47,
+        59,
+        63
+      ]
+    },
+    {
+      "id": 9,
+      "name": "震惊",
+      "source": "M-032",
+      "file": "09-shocked.png",
+      "bbox": [
+        27,
+        44,
+        60,
+        63
+      ]
+    },
+    {
+      "id": 10,
+      "name": "哭",
+      "source": "M-010",
+      "file": "10-crying.png",
+      "bbox": [
+        26,
+        43,
+        60,
+        63
+      ]
+    },
+    {
+      "id": 11,
+      "name": "思考／疑惑",
+      "source": "M-046",
+      "file": "11-thinking.png",
+      "bbox": [
+        27,
+        45,
+        59,
+        63
+      ]
+    },
+    {
+      "id": 12,
+      "name": "困",
+      "source": "M-063",
+      "file": "12-sleepy.png",
+      "bbox": [
+        27,
+        47,
+        59,
+        63
+      ]
+    },
+    {
+      "id": 13,
+      "name": "眩晕",
+      "source": "M-057",
+      "file": "13-dizzy.png",
+      "bbox": [
+        27,
+        44,
+        59,
+        63
+      ]
+    }
+  ]
+}
