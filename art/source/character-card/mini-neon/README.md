@@ -2,7 +2,7 @@
 
 [白底总图](card.png) · [三视图对照](../mini-compare.png) · [表情来源对照](expressions/compare-source-8x.png) · [小猫规格和色板](../../../CHARACTER-MINI.md)
 
-`views/` 和 `expressions/` 各有原生 `48 × 64 px` 透明 PNG 和对应的 `-8x.png` 最近邻预览。脚底在 `y = 62`。表情文件沿用正面全身画布，仅改脸上的像素。
+`views/` 和 `expressions/` 提供透明 PNG 和对应的 `-8x.png` 最近邻预览。常规尺寸为 `48 × 64 px`，脚底在 `y = 62`。`shock.png` 向上扩为 `48 × 72 px`，保留 M-019 的竖呆毛和原色，脚底在 `y = 70`，卡上与其他表情对齐。
 
 | 文件 | 来源 |
 | --- | --- |

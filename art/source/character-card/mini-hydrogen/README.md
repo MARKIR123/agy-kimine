@@ -2,7 +2,7 @@
 
 [白底总图](card.png) · [定稿对照](../review-final.png) · [小猫规格和角色专用色](../../../CHARACTER-MINI.md)
 
-`views/` 和 `expressions/` 各有原生 `48 × 64 px` 透明 PNG 和对应的 `-8x.png` 最近邻预览。沿用小氖猫的站姿和 `y = 62` 脚底基线。
+`views/` 和 `expressions/` 提供透明 PNG 和对应的 `-8x.png` 最近邻预览。常规尺寸为 `48 × 64 px`，脚底在 `y = 62`。`shock.png` 向上扩为 `48 × 72 px`，用待机发色画出 M-019 的竖呆毛，脚底在 `y = 70`，卡上与其他表情对齐。
 
 | 文件 | 来源 |
 | --- | --- |
