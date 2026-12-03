@@ -12,7 +12,7 @@
 | `expressions/idle.png` | 原作还原，使用待机原图的半睁异色瞳 |
 | `expressions/happy.png` | 原作五官移植。M-016 拍手，视频第 121 帧（4.033 s） |
 | `expressions/cheer.png` | 原作五官移植。对比 M-017 和 M-018 后取 M-017，视频第 178 帧（5.933 s） |
-| `expressions/shock.png` | 原作五官移植。M-019 心虚震惊，视频第 311 帧（10.367 s） |
+| `expressions/shock.png` | M-019 心虚震惊，视频第 311 帧（10.367 s）。双手捧脸的姿势、袖子和衣襟取自 `shocked-0.png` |
 | `expressions/cry.png` | 原作大猫脸缩小。取大氖猫 `cry-0.png`（M-010），以 2:1 采样保留含泪异色瞳和原作嘴形 |
 
 开心、欢呼和震惊都从 `BV1241GzGEru` 的 1080p 原片抽帧，经 `px.py from-video` 还原后直接移植。卡片使用 `idle-0.png` 实测的 48 色。

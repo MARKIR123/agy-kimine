@@ -11,7 +11,7 @@
 | `views/back.png` | [v4 背面](../review-mini/hydrogen-v4-back.png)，后颈露出衣领 |
 | `expressions/idle.png`、`happy.png`、`cheer.png`、`shock.png`、`cry.png` | 从小氢猫的旧表情移植眼睛、嘴、腮红和泪滴，叠在 v4 正面。头发、耳朵、身体沿用 v4，眼线和睫毛画在刘海上面 |
 
-哭脸按小氖猫定稿重新对位，震惊表情的下半脸改回待机肤色。
+哭脸按小氖猫定稿重新对位。震惊表情用待机肤色和白色外套配色，双手捧脸的姿势取自 M-019 的 `shocked-0.png`。
 
 旧图保存在 `views/_old/` 和 `expressions/_old/`。卡片列出本版实际使用的 39 个共用色和 17 个角色专用色。
 
