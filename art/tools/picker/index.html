@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>氖猫帧标注</title>
+  <link rel="stylesheet" href="/picker.css">
+  <script type="module" src="/picker.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>氖猫帧标注</h1>
+    <span>空格 播放/暂停 · <kbd>,</kbd> <kbd>.</kbd> 逐帧 · <kbd>Shift</kbd> 跳 10 帧 · <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴</span>
+  </header>
+  <main>
+    <nav class="panel library" aria-labelledby="library-title">
+      <h2 id="library-title">原视频</h2>
+      <div id="video-list" class="video-list">正在读取视频…</div>
+    </nav>
+
+    <section class="workspace" aria-label="标注工作区">
+      <div class="panel source">
+        <div class="source-heading">
+          <h2 id="source-title">选择原视频</h2>
+          <button id="back-video" type="button" hidden>返回视频</button>
+        </div>
+        <div class="stage">
+          <p id="placeholder">选择左侧视频，或按 Ctrl+V 粘贴截图。</p>
+          <div id="frame" class="frame" hidden>
+            <video id="video" preload="auto" playsinline hidden></video>
+            <img id="pasted" alt="粘贴的截图" hidden>
+            <div id="roi-surface" class="roi-surface">
+              <div id="roi-box" class="roi-box" hidden></div>
+            </div>
+          </div>
+        </div>
+        <div id="transport" class="transport">
+          <button id="play" type="button" disabled>播放</button>
+          <button id="prev" type="button" aria-label="后退一帧" disabled>−1</button>
+          <button id="next" type="button" aria-label="前进一帧" disabled>+1</button>
+          <input id="timeline" type="range" min="0" max="0" value="0" aria-label="视频帧" disabled>
+          <output id="time">—</output>
+        </div>
+        <div class="roi-info">
+          <span id="roi-size">暂停后拖动鼠标框选角色</span>
+          <button id="clear-roi" class="quiet" type="button" disabled>清除框选</button>
+        </div>
+      </div>
+
+      <form id="annotation" class="panel annotation">
+        <div id="paste-fields" class="paste-fields" hidden>
+          <label>所属 BV（可选）<select id="paste-bv"><option value="">未指定</option></select></label>
+          <label>大概时间（秒）<input id="paste-time" type="number" min="0" max="999999999" step="any" placeholder="可留空"></label>
+        </div>
+        <label class="description">描述 <span>*</span>
+          <input id="description" maxlength="160" required placeholder="例如：挥手打招呼，眯眼笑">
+        </label>
+        <div class="fields">
+          <fieldset><legend>视角</legend><div id="angle" class="choices"></div></fieldset>
+          <fieldset><legend>角色</legend><div id="who" class="choices"></div></fieldset>
+          <fieldset><legend>表情</legend><div id="expr" class="choices"></div></fieldset>
+          <fieldset><legend>可用度</legend><div id="usability" class="choices"></div></fieldset>
+        </div>
+        <details>
+          <summary>其他字段（可选）</summary>
+          <div class="extra-fields">
+            <label>姿势<input name="pose" maxlength="160"></label>
+            <label>手部<input name="hands" maxlength="160"></label>
+            <label>尾巴<input name="tail" maxlength="160"></label>
+            <label>耳朵<input name="ears" maxlength="160"></label>
+            <label>遮挡<input name="occlusion" maxlength="160"></label>
+            <label>对应动作<input name="mapped_action" maxlength="160"></label>
+            <label>备注<input name="notes" maxlength="160"></label>
+          </div>
+        </details>
+        <div class="save-row">
+          <button id="save" class="primary" type="submit" disabled>保存条目 <kbd>Enter</kbd></button>
+          <p id="status" role="status" aria-live="polite"></p>
+        </div>
+      </form>
+    </section>
+
+    <aside class="panel saved" aria-labelledby="saved-title">
+      <div class="saved-heading">
+        <h2 id="saved-title">已保存 <span id="count">0</span></h2>
+        <button id="export" type="button" disabled>导出联系表</button>
+      </div>
+      <div id="entries" class="entries">正在读取条目…</div>
+    </aside>
+  </main>
+</body>
+</html>
