@@ -1,15 +1,15 @@
 # 小氢猫角色卡
 
-[白底总图](card.png) · [定稿对照](../review-final.png) · [小猫规格和角色专用色](../../../CHARACTER-MINI.md)
+[白底总图](card.png) · [刘海重画对照](../review-hydrogen-bangs.png) · [定稿对照](../review-final.png) · [小猫规格和角色专用色](../../../CHARACTER-MINI.md)
 
 `views/` 和 `expressions/` 提供透明 PNG 和对应的 `-8x.png` 最近邻预览。常规尺寸为 `48 × 64 px`，脚底在 `y = 62`。`shock.png` 向上扩为 `48 × 72 px`，用待机发色画出 M-019 的竖呆毛，脚底在 `y = 70`，卡上与其他表情对齐。
 
 | 文件 | 来源 |
 | --- | --- |
-| `views/front.png` | [v4 正面](../review-mini/hydrogen-v4-front.png)，银灰刘海和粉色短发 |
-| `views/side-right.png` | [v11 朝右正侧](../review-mini/hydrogen-v11-side-right.png)，发尾齐肩，侧面能看到星形发卡 |
-| `views/back.png` | [v4 背面](../review-mini/hydrogen-v4-back.png)，后颈露出衣领 |
-| `expressions/idle.png`、`happy.png`、`cheer.png`、`shock.png`、`cry.png` | 从小氢猫的旧表情移植眼睛、嘴、腮红和泪滴，叠在 v4 正面。头发、耳朵、身体沿用 v4，眼线和睫毛画在刘海上面 |
+| `views/front.png` | 以 [v4 正面](../review-mini/hydrogen-v4-front.png) 为底。发顶衔接银白偏淡紫的尖刘海，发束用冷紫阴影分开，发梢保留粉色 |
+| `views/side-right.png` | 以 [v11 朝右正侧](../review-mini/hydrogen-v11-side-right.png) 为底。发束沿用正面的色阶，侧面能看到星形发卡 |
+| `views/back.png` | 以 [v4 背面](../review-mini/hydrogen-v4-back.png) 为底。发顶和短发用同一套色阶，后颈露出衣领 |
+| `expressions/idle.png`、`happy.png`、`cheer.png`、`shock.png`、`cry.png` | 五张图共用重画的正面发束，眼线和睫毛叠在刘海上面 |
 
 哭脸按小氖猫定稿重新对位。震惊表情用待机肤色和白色外套配色，双手捧脸的姿势取自 M-019 的 `shocked-0.png`。
 
