@@ -12,7 +12,7 @@ import type {
   Settings,
 } from '../shared/types.js';
 import { isDrag } from '../main/window-geometry.js';
-import { SpritePlayer } from './sprites/atlas.js';
+import { SpritePlayer, type PetZone } from './sprites/atlas.js';
 import { resolveSpritePack } from './sprites/loader.js';
 import { PuppetPlayer } from './sprites/puppet.js';
 import {
@@ -21,10 +21,12 @@ import {
   type PlaybackMode,
 } from './sprites/variants.js';
 import type { DevPreviewPanel } from './ui/dev-preview.js';
-import { BigCatBrain } from './stage/bigcat.js';
+import { BigCatBrain, type ReportKind } from './stage/bigcat.js';
 import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad, layoutMinis } from './stage/layout.js';
 import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
+import { MoodEngine } from './stage/mood.js';
+import type { RubSide } from './stage/rub-anims.js';
 import {
   DEFAULT_TOAST_DURATION_MS,
   PixelToast,
@@ -135,7 +137,24 @@ async function boot(): Promise<void> {
     ? new PuppetPlayer(bigAtlas, bigImg, bigImageData)
     : null;
   let activeBigMode: PlaybackMode = 'sprite';
-  const bigCat = new BigCatBrain({ now: performance.now(), atlas: bigAtlas });
+  const bootNow = performance.now();
+  const bigCat = new BigCatBrain({ now: bootNow, atlas: bigAtlas });
+  const mood = new MoodEngine({ now: bootNow });
+  bigCat.setMood(mood.mood, bootNow);
+
+  const reportBigCat = (kind: ReportKind, now: number): void => {
+    bigCat.report(kind, now);
+    mood.apply({ kind: 'agent_event' }, now);
+    bigCat.setMood(mood.mood, now);
+  };
+
+  const setBigCatDragged = (on: boolean, now: number): void => {
+    bigCat.setDragged(on, now);
+    if (on) {
+      mood.apply({ kind: 'delta', delta: { boredom: -10 } }, now);
+      bigCat.setMood(mood.mood, now);
+    }
+  };
 
   let devPreviewPanel: DevPreviewPanel | null = null;
   let devPreviewAnim: string | null = null;
@@ -164,7 +183,26 @@ async function boot(): Promise<void> {
   let interactive = false;
   let dragState: DragState | null = null;
   let miniClickState: MiniClickState | null = null;
-  const rubSession = new RubSession(bigCat, bigAtlas.petZones);
+  const rubTarget = {
+    rubStart: (now: number, zone: PetZone, side?: RubSide): void => {
+      bigCat.rubStart(now, zone, side);
+    },
+    rubStroke: (now: number, zone: PetZone, side?: RubSide): void => {
+      bigCat.rubStroke(now, zone, side);
+      if (bigCat.dragPhase === 'float' || bigCat.dragPhase === 'fall') {
+        return;
+      }
+      const stage = bigCat.zoneStage;
+      const isEnjoy =
+        bigCat.patience > 0 && (stage === 'enjoy' || stage === 'ear_twitch');
+      mood.apply({ kind: isEnjoy ? 'pet_enjoy' : 'pet_annoyed' }, now);
+      bigCat.setMood(mood.mood, now);
+    },
+    rubEnd: (now: number): void => {
+      bigCat.rubEnd(now);
+    },
+  };
+  const rubSession = new RubSession(rubTarget, bigAtlas.petZones);
   let lastLayoutXs: number[] = [];
 
   // UI state
@@ -242,6 +280,9 @@ async function boot(): Promise<void> {
       await window.pet?.send(targetId, body);
     },
     onAskBrain: (text) => {
+      const now = performance.now();
+      mood.apply({ kind: 'talked' }, now);
+      bigCat.setMood(mood.mood, now);
       window.pet?.askBrain(text);
     },
     onOpenChange: (open) => {
@@ -1130,7 +1171,7 @@ async function boot(): Promise<void> {
           prevStatus !== 'waiting' &&
           prevStatus !== 'maybe-waiting'
         ) {
-          bigCat.report('waiting', now);
+          reportBigCat('waiting', now);
           autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
         } else if (
           (view.status === 'done' && prevStatus !== 'done') ||
@@ -1152,13 +1193,13 @@ async function boot(): Promise<void> {
           leaving: false,
         });
         if (view.status === 'waiting' || view.status === 'maybe-waiting') {
-          bigCat.report('waiting', now);
+          reportBigCat('waiting', now);
           autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
         } else if (view.status === 'done') {
-          bigCat.report('done', now);
+          reportBigCat('done', now);
           autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
         } else if (view.status === 'error') {
-          bigCat.report('error', now);
+          reportBigCat('error', now);
           autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
         }
       }
@@ -1263,7 +1304,7 @@ async function boot(): Promise<void> {
     releaseCaptureSafe(state.pointerId);
 
     if (state.dragging) {
-      bigCat.setDragged(false, now);
+      setBigCatDragged(false, now);
       window.pet?.dragEnd();
     }
 
@@ -1287,7 +1328,7 @@ async function boot(): Promise<void> {
       const totalDy = e.screenY - dragState.startScreenY;
       if (!dragState.dragging && isDrag(totalDx, totalDy)) {
         dragState.dragging = true;
-        bigCat.setDragged(true, performance.now());
+        setBigCatDragged(true, performance.now());
       }
       if (dragState.dragging) {
         const stepDx = e.screenX - dragState.lastScreenX;
@@ -1376,7 +1417,7 @@ async function boot(): Promise<void> {
       const activePointerId = rubSession.activePointerId;
       rubSession.cancel(now);
       if (activePointerId !== null) {
-        bigCat.setDragged(true, now);
+        setBigCatDragged(true, now);
         dragState = {
           pointerId: activePointerId,
           button: 1,
@@ -1621,7 +1662,24 @@ async function boot(): Promise<void> {
     positionUiElements();
   }
 
+  const isUserInteracting = (): boolean =>
+    rubSession.isActive ||
+    Boolean(dragState?.dragging) ||
+    bigCat.dragPhase !== 'none' ||
+    inputBubble.isOpen ||
+    contextMenu.isOpen;
+
+  window.setInterval(() => {
+    const now = performance.now();
+    mood.tick(now, {
+      hour: new Date().getHours(),
+      interacting: isUserInteracting(),
+    });
+    bigCat.setMood(mood.mood, now);
+  }, 1000);
+
   let lastCardSweepAt = 0;
+  let dozeStartedAt: number | null = null;
 
   const renderLoop = (now: number): void => {
     const reduced = isReducedMotion();
@@ -1642,9 +1700,9 @@ async function boot(): Promise<void> {
         autoShowUntil.set(entry.id, now + AUTO_SHOW_CARD_MS);
         syncStatusCards(now);
         if (entry.view.status === 'done') {
-          bigCat.report('done', now);
+          reportBigCat('done', now);
         } else if (entry.view.status === 'error') {
-          bigCat.report('error', now);
+          reportBigCat('error', now);
         }
       }
       entry.wasReporting = frame.reporting;
@@ -1676,6 +1734,20 @@ async function boot(): Promise<void> {
 
     // Advance big cat
     const rawBigAnim = devPreviewAnim ?? bigCat.update(now);
+    if (devPreviewAnim === null) {
+      if (rawBigAnim === 'doze') {
+        if (dozeStartedAt === null) {
+          dozeStartedAt = now;
+        }
+      } else if (dozeStartedAt !== null) {
+        const sleptMinutes = (now - dozeStartedAt) / 60_000;
+        dozeStartedAt = null;
+        if (sleptMinutes > 0) {
+          mood.apply({ kind: 'slept', minutes: sleptMinutes }, now);
+          bigCat.setMood(mood.mood, now);
+        }
+      }
+    }
     const sel = selectBigPlayback(bigAtlas, rawBigAnim);
     if (sel.mode === 'puppet' && bigPuppetPlayer) {
       activeBigMode = 'puppet';

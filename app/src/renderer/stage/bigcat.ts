@@ -3,6 +3,7 @@ import {
   getAnimDurationMs as computeAnimDurationMs,
   pickRandomVariant,
 } from '../sprites/variants.js';
+import type { Mood } from './mood.js';
 import {
   resolveRubAnim,
   rubAnimCandidates,
@@ -40,6 +41,27 @@ const DRAG_FALL_CANDIDATES: readonly string[] = ['fall_0', ''];
 const DRAG_LAND_CANDIDATES: readonly string[] = ['land_0', ''];
 const IDLE_ACTION_PREFIX = 'idle_act_';
 const DEFAULT_IDLE_ACTION_DURATION_MS = 3000;
+
+const LOW_ENERGY_IDLE_ACTIONS: ReadonlySet<string> = new Set([
+  'idle_act_yawn',
+  'idle_act_rub_eyes',
+]);
+const BORED_IDLE_ACTIONS: ReadonlySet<string> = new Set([
+  'idle_act_pace',
+  'idle_act_stretch',
+]);
+const CURIOUS_IDLE_ACTIONS: ReadonlySet<string> = new Set([
+  'idle_act_look_up',
+  'idle_act_look_back',
+  'idle_act_think',
+]);
+const EARLY_DOZE_ENERGY_THRESHOLD = 10;
+const LOW_ENERGY_ACTION_THRESHOLD = 25;
+const HIGH_BOREDOM_ACTION_THRESHOLD = 60;
+const HIGH_CURIOSITY_ACTION_THRESHOLD = 60;
+const MOOD_ACTION_WEIGHT = 3;
+const HIGH_BOREDOM_ROAM_THRESHOLD = 75;
+const DEFAULT_ROAM_BOREDOM_MS = 60_000;
 
 function collectIdleActions(atlas: AtlasJson | null): IdleActionAnim[] {
   if (!atlas) {
@@ -158,6 +180,8 @@ export interface BigCatOptions {
   idleActionCooldownMs?: number;
   /** Idle duration in ms before falling into doze (default 600_000). */
   dozeAfterMs?: number;
+  /** Sustained high-boredom duration in ms before wanting to roam (default 60_000). */
+  roamBoredomMs?: number;
   /** Optional sprite atlas used to query hiss variants and animation durations. */
   atlas?: AtlasJson;
   /** Optional custom callback to query animation playthrough duration in ms (overrides atlas duration lookup). */
@@ -202,6 +226,7 @@ export class BigCatBrain {
   private readonly idleActionCooldownMs: number;
   private readonly idleActionCandidates: readonly IdleActionAnim[];
   private readonly dozeAfterMs: number;
+  private readonly roamBoredomMs: number;
   private readonly atlas: AtlasJson | null;
   private readonly animDurationLookup: ((anim: string) => number | null) | null;
 
@@ -245,6 +270,11 @@ export class BigCatBrain {
   private activeIdleActionDurationMs = DEFAULT_IDLE_ACTION_DURATION_MS;
   private nextIdleActionCheckAt: number | null = null;
   private lastIdleAction: IdleActionAnim | null = null;
+
+  private mood: Mood | null = null;
+  private highBoredomSince: number | null = null;
+  private roaming = false;
+  private lastNow: number;
 
   constructor(opts: BigCatOptions = {}) {
     const initialNow = opts.now ?? 0;
@@ -309,6 +339,7 @@ export class BigCatBrain {
     );
     this.idleActionCooldownMs = Math.max(0, opts.idleActionCooldownMs ?? 20_000);
     this.dozeAfterMs = Math.max(0, opts.dozeAfterMs ?? 600_000);
+    this.roamBoredomMs = Math.max(0, opts.roamBoredomMs ?? DEFAULT_ROAM_BOREDOM_MS);
     this.atlas = opts.atlas ?? null;
     this.idleActionCandidates = collectIdleActions(this.atlas);
     this.animDurationLookup = opts.getAnimDurationMs ?? null;
@@ -320,6 +351,7 @@ export class BigCatBrain {
     this.activeHissDurationMs = this.hissMs;
     this.activeIdleVariantDurationMs = this.idleVariantDurationMs;
     this.lastActivityAt = initialNow;
+    this.lastNow = initialNow;
   }
 
   get patience(): number {
@@ -346,7 +378,47 @@ export class BigCatBrain {
     return this._dragPhase;
   }
 
+  get wantsRoam(): boolean {
+    if (this.roaming || this.isInteractingOrBusy() || this.isDozing(this.lastNow)) {
+      return false;
+    }
+    if (this.mood === null || this.mood.boredom < HIGH_BOREDOM_ROAM_THRESHOLD) {
+      return false;
+    }
+    if (this.highBoredomSince === null) {
+      return false;
+    }
+    return this.lastNow - this.highBoredomSince >= this.roamBoredomMs;
+  }
+
+  setMood(mood: Mood, now?: number): void {
+    if (now !== undefined) {
+      this.lastNow = Math.max(this.lastNow, now);
+    }
+    this.mood = { ...mood };
+    this.syncHighBoredom(this.lastNow);
+  }
+
+  roamStarted(now?: number): void {
+    if (now !== undefined) {
+      this.lastNow = Math.max(this.lastNow, now);
+    }
+    this.roaming = true;
+    this.highBoredomSince = null;
+    this.clearIdleState();
+  }
+
+  roamEnded(now?: number): void {
+    if (now !== undefined) {
+      this.lastNow = Math.max(this.lastNow, now);
+    }
+    this.roaming = false;
+    this.highBoredomSince = null;
+    this.markWakeEvent(now);
+  }
+
   rubStart(now: number, zone: PetZone, side?: RubSide): void {
+    this.lastNow = Math.max(this.lastNow, now);
     this.advanceDragPhase(now);
     if (this._dragPhase === 'float' || this._dragPhase === 'fall') {
       return;
@@ -376,6 +448,7 @@ export class BigCatBrain {
   }
 
   rubStroke(now: number, zone: PetZone, side?: RubSide): void {
+    this.lastNow = Math.max(this.lastNow, now);
     this.advanceDragPhase(now);
     if (this._dragPhase === 'float' || this._dragPhase === 'fall') {
       return;
@@ -459,6 +532,7 @@ export class BigCatBrain {
   }
 
   rubEnd(now: number): void {
+    this.lastNow = Math.max(this.lastNow, now);
     this.syncPatience(now);
     this.syncZoneCounters(now);
     this.advanceActiveReport(now);
@@ -478,6 +552,7 @@ export class BigCatBrain {
   }
 
   report(kind: ReportKind, now: number): void {
+    this.lastNow = Math.max(this.lastNow, now);
     this.syncPatience(now);
     this.syncZoneCounters(now);
     this.advanceActiveReport(now);
@@ -500,6 +575,9 @@ export class BigCatBrain {
   }
 
   setListening(on: boolean, now?: number): void {
+    if (now !== undefined) {
+      this.lastNow = Math.max(this.lastNow, now);
+    }
     this.listening = on;
     this.markWakeEvent(now);
   }
@@ -510,16 +588,25 @@ export class BigCatBrain {
    * sulking, active reports, thinking, or dragging.
    */
   setMenuOpen(on: boolean, now?: number): void {
+    if (now !== undefined) {
+      this.lastNow = Math.max(this.lastNow, now);
+    }
     this.menuListening = on;
     this.markWakeEvent(now);
   }
 
   setThinking(on: boolean, now?: number): void {
+    if (now !== undefined) {
+      this.lastNow = Math.max(this.lastNow, now);
+    }
     this.thinking = on;
     this.markWakeEvent(now);
   }
 
   setDragged(on: boolean, now?: number): void {
+    if (now !== undefined) {
+      this.lastNow = Math.max(this.lastNow, now);
+    }
     if (on) {
       const ts = now ?? Math.max(this.lastActivityAt, this.patienceSyncAt);
       if (this.rubbing) {
@@ -547,6 +634,8 @@ export class BigCatBrain {
   }
 
   update(now: number): BigCatAnimId {
+    this.lastNow = Math.max(this.lastNow, now);
+    this.syncHighBoredom(now);
     if (this.pendingActivityReset) {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
       this.pendingActivityReset = false;
@@ -627,7 +716,9 @@ export class BigCatBrain {
     }
 
     const idleElapsed = Math.max(0, now - this.lastActivityAt);
-    if (idleElapsed >= this.dozeAfterMs) {
+    const lowEnergyDoze =
+      this.mood !== null && this.mood.energy < EARLY_DOZE_ENERGY_THRESHOLD;
+    if (lowEnergyDoze || idleElapsed >= this.dozeAfterMs) {
       this.clearIdleState();
       return 'doze';
     }
@@ -933,11 +1024,7 @@ export class BigCatBrain {
           this.idleActionCandidates.length > 1 && this.lastIdleAction !== null
             ? this.idleActionCandidates.filter((a) => a !== this.lastIdleAction)
             : this.idleActionCandidates;
-        const raw = this.random();
-        const clamped = Number.isFinite(raw)
-          ? Math.min(0.999999999999, Math.max(0, raw))
-          : 0;
-        const chosen = pool[Math.floor(clamped * pool.length)];
+        const chosen = this.pickIdleAction(pool);
         this._idleAction = chosen;
         this.lastIdleAction = chosen;
         this.activeIdleActionDurationMs = this.resolveIdleActionDurationMs(chosen);
@@ -998,5 +1085,90 @@ export class BigCatBrain {
         this.nextIdleVariantCheckAt = now + this.idleVariantCheckIntervalMs;
       }
     }
+  }
+
+  private syncHighBoredom(now: number): void {
+    if (this.mood === null) {
+      return;
+    }
+    if (this.mood.boredom >= HIGH_BOREDOM_ROAM_THRESHOLD) {
+      if (!this.roaming && this.highBoredomSince === null) {
+        this.highBoredomSince = now;
+      }
+    } else {
+      this.highBoredomSince = null;
+    }
+  }
+
+  private isInteractingOrBusy(): boolean {
+    return (
+      this._dragPhase !== 'none' ||
+      this.activeReport !== null ||
+      this.reportQueue.length > 0 ||
+      this.thinking ||
+      this.listening ||
+      this.rubbing ||
+      this.petPhase !== 'none' ||
+      this.menuListening
+    );
+  }
+
+  private isDozing(now: number): boolean {
+    if (this.isInteractingOrBusy()) {
+      return false;
+    }
+    if (this.mood !== null && this.mood.energy < EARLY_DOZE_ENERGY_THRESHOLD) {
+      return true;
+    }
+    const idleElapsed = Math.max(0, now - this.lastActivityAt);
+    return idleElapsed >= this.dozeAfterMs;
+  }
+
+  private idleActionWeight(anim: IdleActionAnim): number {
+    const m = this.mood;
+    if (!m) {
+      return 1;
+    }
+    if (
+      m.energy < LOW_ENERGY_ACTION_THRESHOLD &&
+      LOW_ENERGY_IDLE_ACTIONS.has(anim)
+    ) {
+      return MOOD_ACTION_WEIGHT;
+    }
+    if (
+      m.boredom > HIGH_BOREDOM_ACTION_THRESHOLD &&
+      BORED_IDLE_ACTIONS.has(anim)
+    ) {
+      return MOOD_ACTION_WEIGHT;
+    }
+    if (
+      m.curiosity > HIGH_CURIOSITY_ACTION_THRESHOLD &&
+      CURIOUS_IDLE_ACTIONS.has(anim)
+    ) {
+      return MOOD_ACTION_WEIGHT;
+    }
+    return 1;
+  }
+
+  private pickIdleAction(pool: readonly IdleActionAnim[]): IdleActionAnim {
+    let totalWeight = 0;
+    const weights = new Array<number>(pool.length);
+    for (let i = 0; i < pool.length; i++) {
+      const w = this.idleActionWeight(pool[i]);
+      weights[i] = w;
+      totalWeight += w;
+    }
+    const raw = this.random();
+    const clamped = Number.isFinite(raw)
+      ? Math.min(0.999999999999, Math.max(0, raw))
+      : 0;
+    let threshold = clamped * totalWeight;
+    for (let i = 0; i < pool.length; i++) {
+      threshold -= weights[i];
+      if (threshold < 0) {
+        return pool[i];
+      }
+    }
+    return pool[pool.length - 1];
   }
 }

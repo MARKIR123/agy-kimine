@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BIG_CAT_ANIMS, type AtlasJson, type PetZone } from '../src/renderer/sprites/atlas.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
+import type { Mood } from '../src/renderer/stage/mood.js';
 
 const validBigAnims = new Set<string>(BIG_CAT_ANIMS);
 
@@ -1257,6 +1258,330 @@ describe('BigCatBrain', () => {
       expect(brain.update(15_000)).toBe('idle_act_mystery');
       expect(brain.update(17_999)).toBe('idle_act_mystery');
       expect(brain.update(18_000)).toBe('idle');
+    });
+  });
+
+  describe('mood-driven idle behavior', () => {
+    function makeMoodAtlas(idleActNames: string[]): AtlasJson {
+      const puppetAnims: NonNullable<AtlasJson['puppet']>['anims'] = {};
+      for (const name of idleActNames) {
+        puppetAnims[name] = {
+          base: 'idle',
+          loop: false,
+          durationMs: 1500,
+          keys: [{ t: 0 }],
+        };
+      }
+      return {
+        image: 'big.png',
+        nativeSize: { w: 89, h: 130 },
+        baseline: 129,
+        frames: {
+          f0: { x: 0, y: 0, w: 10, h: 10 },
+          f1: { x: 10, y: 0, w: 10, h: 10 },
+        },
+        anims: {
+          idle: { frames: ['f0', 'f1'], ms: 650, loop: true },
+          doze: { frames: ['f0', 'f1'], ms: 900, loop: true },
+          pet_enjoy: { frames: ['f0', 'f1'], ms: 320, loop: true },
+          pet_annoyed: { frames: ['f0', 'f1'], ms: 220, loop: true },
+          hiss: { frames: ['f0', 'f1'], ms: 180, loop: false, next: 'sulk' },
+          sulk: { frames: ['f0', 'f1'], ms: 500, loop: true },
+          wave_oh: { frames: ['f0', 'f1'], ms: 200, loop: true },
+          cheer: { frames: ['f0', 'f1'], ms: 220, loop: true },
+          shocked: { frames: ['f0', 'f1'], ms: 120, loop: true },
+          cry: { frames: ['f0', 'f1'], ms: 220, loop: true },
+          listen: { frames: ['f0', 'f1'], ms: 650, loop: true },
+          think: { frames: ['f0', 'f1'], ms: 500, loop: true },
+          dragged: { frames: ['f0', 'f1'], ms: 140, loop: true },
+        },
+        puppet: {
+          rig: {
+            canvas: { w: 89, h: 130 },
+            base: { idle: { frames: ['f0'], ms: 650, headOffset: [[0, 0]] } },
+            layers: ['base'],
+            headSlots: [],
+            parts: {},
+            defaults: {},
+          },
+          anims: puppetAnims,
+        },
+      };
+    }
+
+    function sampleIdleActions(
+      atlas: AtlasJson,
+      mood: Mood,
+      samples: number,
+    ): Record<string, number> {
+      const counts: Record<string, number> = {};
+      for (let i = 0; i < samples; i++) {
+        let call = 0;
+        const brain = new BigCatBrain({
+          now: 0,
+          atlas,
+          idleActionChance: 1,
+          random: () => {
+            call += 1;
+            return call === 1 ? 0 : (i + 0.5) / samples;
+          },
+        });
+        brain.setMood(mood);
+        const anim = brain.update(15_000);
+        counts[anim] = (counts[anim] ?? 0) + 1;
+      }
+      return counts;
+    }
+
+    const neutralMood: Mood = {
+      boredom: 30,
+      curiosity: 30,
+      energy: 80,
+      affection: 50,
+    };
+
+    it('low energy prefers yawn', () => {
+      const atlas = makeMoodAtlas([
+        'idle_act_yawn',
+        'idle_act_rub_eyes',
+        'idle_act_scratch',
+        'idle_act_sit',
+      ]);
+
+      // Weights with energy < 25: yawn(3), rub_eyes(3), scratch(1), sit(1) -> total 8
+      const lowEnergyCounts = sampleIdleActions(
+        atlas,
+        { ...neutralMood, energy: 20 },
+        80,
+      );
+      expect(lowEnergyCounts.idle_act_yawn).toBe(30);
+      expect(lowEnergyCounts.idle_act_rub_eyes).toBe(30);
+      expect(lowEnergyCounts.idle_act_scratch).toBe(10);
+      expect(lowEnergyCounts.idle_act_sit).toBe(10);
+
+      // Boundary: energy === 25 does not boost sleepy actions
+      const boundaryCounts = sampleIdleActions(
+        atlas,
+        { ...neutralMood, energy: 25 },
+        80,
+      );
+      expect(boundaryCounts.idle_act_yawn).toBe(20);
+      expect(boundaryCounts.idle_act_rub_eyes).toBe(20);
+      expect(boundaryCounts.idle_act_scratch).toBe(20);
+      expect(boundaryCounts.idle_act_sit).toBe(20);
+    });
+
+    it('very low energy dozes early', () => {
+      const atlas = makeMoodAtlas(['idle_act_yawn', 'idle_act_scratch']);
+      const brain = new BigCatBrain({
+        now: 0,
+        atlas,
+        dozeAfterMs: 600_000,
+        random: () => 0.99,
+      });
+
+      // Boundary: energy === 10 stays idle before dozeAfterMs
+      brain.setMood({ ...neutralMood, energy: 10 });
+      expect(brain.update(5_000)).toBe('idle');
+
+      // energy < 10 while idle immediately enters doze without waiting 10 minutes
+      brain.setMood({ ...neutralMood, energy: 9 });
+      expect(brain.update(5_100)).toBe('doze');
+
+      // Interaction wakes from low-energy doze
+      brain.setListening(true, 6_000);
+      expect(brain.update(6_000)).toBe('listen');
+
+      // Returns to doze once idle again if energy is still < 10
+      brain.setListening(false, 7_000);
+      expect(brain.update(7_000)).toBe('doze');
+
+      // Recovers to idle once energy rises back to >= 10
+      brain.setMood({ ...neutralMood, energy: 50 });
+      expect(brain.update(8_000)).toBe('idle');
+    });
+
+    it('bored prefers pace', () => {
+      const atlas = makeMoodAtlas([
+        'idle_act_pace',
+        'idle_act_stretch',
+        'idle_act_scratch',
+        'idle_act_sit',
+      ]);
+
+      // Weights with boredom > 60: pace(3), stretch(3), scratch(1), sit(1) -> total 8
+      const boredCounts = sampleIdleActions(
+        atlas,
+        { ...neutralMood, boredom: 65 },
+        80,
+      );
+      expect(boredCounts.idle_act_pace).toBe(30);
+      expect(boredCounts.idle_act_stretch).toBe(30);
+      expect(boredCounts.idle_act_scratch).toBe(10);
+      expect(boredCounts.idle_act_sit).toBe(10);
+
+      // Boundary: boredom === 60 does not boost bored actions
+      const boundaryCounts = sampleIdleActions(
+        atlas,
+        { ...neutralMood, boredom: 60 },
+        80,
+      );
+      expect(boundaryCounts.idle_act_pace).toBe(20);
+      expect(boundaryCounts.idle_act_stretch).toBe(20);
+      expect(boundaryCounts.idle_act_scratch).toBe(20);
+      expect(boundaryCounts.idle_act_sit).toBe(20);
+    });
+
+    it('curious prefers look_up', () => {
+      const atlas = makeMoodAtlas([
+        'idle_act_look_up',
+        'idle_act_look_back',
+        'idle_act_think',
+        'idle_act_scratch',
+        'idle_act_sit',
+      ]);
+
+      // Weights with curiosity > 60: look_up(3), look_back(3), think(3), scratch(1), sit(1) -> total 11
+      const curiousCounts = sampleIdleActions(
+        atlas,
+        { ...neutralMood, curiosity: 65 },
+        110,
+      );
+      expect(curiousCounts.idle_act_look_up).toBe(30);
+      expect(curiousCounts.idle_act_look_back).toBe(30);
+      expect(curiousCounts.idle_act_think).toBe(30);
+      expect(curiousCounts.idle_act_scratch).toBe(10);
+      expect(curiousCounts.idle_act_sit).toBe(10);
+
+      // Boundary: curiosity === 60 does not boost curious actions
+      const boundaryCounts = sampleIdleActions(
+        atlas,
+        { ...neutralMood, curiosity: 60 },
+        100,
+      );
+      expect(boundaryCounts.idle_act_look_up).toBe(20);
+      expect(boundaryCounts.idle_act_look_back).toBe(20);
+      expect(boundaryCounts.idle_act_think).toBe(20);
+      expect(boundaryCounts.idle_act_scratch).toBe(20);
+      expect(boundaryCounts.idle_act_sit).toBe(20);
+    });
+
+    it('falls back to uniform when no matching anims', () => {
+      const atlas = makeMoodAtlas(['idle_act_scratch', 'idle_act_sit']);
+
+      for (const mood of [
+        { ...neutralMood, energy: 15 },
+        { ...neutralMood, boredom: 85 },
+        { ...neutralMood, curiosity: 85 },
+      ]) {
+        const counts = sampleIdleActions(atlas, mood, 100);
+        expect(counts.idle_act_scratch).toBe(50);
+        expect(counts.idle_act_sit).toBe(50);
+      }
+    });
+
+    it('wantsRoam after 60s of high boredom', () => {
+      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
+      expect(brain.wantsRoam).toBe(false);
+
+      // Boredom below 75 never triggers wantsRoam
+      brain.setMood({ ...neutralMood, boredom: 74 });
+      brain.update(0);
+      brain.update(120_000);
+      expect(brain.wantsRoam).toBe(false);
+
+      // Boredom >= 75 starting at t = 120_000 needs a full 60s
+      brain.setMood({ ...neutralMood, boredom: 75 });
+      brain.update(120_000);
+      expect(brain.wantsRoam).toBe(false);
+      brain.update(179_999);
+      expect(brain.wantsRoam).toBe(false);
+      brain.update(180_000);
+      expect(brain.wantsRoam).toBe(true);
+
+      // Dropping below 75 resets the 60s timer
+      brain.setMood({ ...neutralMood, boredom: 60 });
+      brain.update(181_000);
+      expect(brain.wantsRoam).toBe(false);
+
+      brain.setMood({ ...neutralMood, boredom: 80 });
+      brain.update(181_000);
+      brain.update(240_999);
+      expect(brain.wantsRoam).toBe(false);
+      brain.update(241_000);
+      expect(brain.wantsRoam).toBe(true);
+
+      // roamStarted clears wantsRoam until roamEnded + another 60s
+      brain.roamStarted();
+      expect(brain.wantsRoam).toBe(false);
+      brain.update(310_000);
+      expect(brain.wantsRoam).toBe(false);
+      brain.roamEnded();
+      expect(brain.wantsRoam).toBe(false);
+      brain.update(310_000);
+      brain.update(369_999);
+      expect(brain.wantsRoam).toBe(false);
+      brain.update(370_000);
+      expect(brain.wantsRoam).toBe(true);
+    });
+
+    it('wantsRoam false while interacting', () => {
+      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
+      brain.setMood({ ...neutralMood, boredom: 80 });
+      brain.update(0);
+      brain.update(60_000);
+      expect(brain.wantsRoam).toBe(true);
+
+      // Listening (input open) suppresses wantsRoam
+      brain.setListening(true, 60_100);
+      expect(brain.wantsRoam).toBe(false);
+      brain.setListening(false, 60_200);
+      expect(brain.wantsRoam).toBe(true);
+
+      // Thinking suppresses wantsRoam
+      brain.setThinking(true, 60_300);
+      expect(brain.wantsRoam).toBe(false);
+      brain.setThinking(false, 60_400);
+      expect(brain.wantsRoam).toBe(true);
+
+      // Context menu suppresses wantsRoam
+      brain.setMenuOpen(true, 60_500);
+      expect(brain.wantsRoam).toBe(false);
+      brain.setMenuOpen(false, 60_600);
+      expect(brain.wantsRoam).toBe(true);
+
+      // Dragging suppresses wantsRoam
+      brain.setDragged(true, 60_700);
+      expect(brain.wantsRoam).toBe(false);
+      brain.setDragged(false, 60_800);
+      expect(brain.wantsRoam).toBe(true);
+
+      // Rubbing and post-rub reaction hold suppress wantsRoam
+      brain.rubStart(61_000, 'head_m');
+      brain.rubStroke(61_000, 'head_m');
+      expect(brain.wantsRoam).toBe(false);
+      brain.rubEnd(61_000);
+      expect(brain.wantsRoam).toBe(false);
+      brain.update(62_500); // petReactionMs (1200ms) finished
+      expect(brain.wantsRoam).toBe(true);
+
+      // Active report suppresses wantsRoam
+      brain.report('done', 63_000);
+      expect(brain.wantsRoam).toBe(false);
+      brain.update(63_000);
+      expect(brain.wantsRoam).toBe(false);
+      brain.update(65_500); // cheerMs (2500ms) finished
+      expect(brain.wantsRoam).toBe(true);
+
+      // Dozing (low energy or long idle) suppresses wantsRoam
+      brain.setMood({ ...neutralMood, boredom: 80, energy: 5 });
+      expect(brain.wantsRoam).toBe(false);
+      brain.setMood({ ...neutralMood, boredom: 80, energy: 80 });
+      expect(brain.wantsRoam).toBe(true);
+
+      // Long idle doze (10 minutes after last activity at 65_500 -> 665_500)
+      expect(brain.update(665_500)).toBe('doze');
+      expect(brain.wantsRoam).toBe(false);
     });
   });
 });
