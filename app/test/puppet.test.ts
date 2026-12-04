@@ -395,10 +395,11 @@ describe('playback selection, BigCatBrain puppet integration, and DevPreviewPane
     const brainHiss = new BigCatBrain({
       now: 0,
       atlas: atlasWithPuppet,
-      patienceMax: 2,
+      patienceMax: 1.5,
       random: () => 0.99, // picks 'hiss@2' from ['hiss', 'hiss@2']
     });
-    brainHiss.pet(0, 'tail');
+    brainHiss.rubStart(0, 'tail');
+    brainHiss.rubStroke(0, 'tail');
     expect(brainHiss.update(0)).toBe('hiss@2');
     expect(brainHiss.update(1399)).toBe('hiss@2');
     expect(brainHiss.update(1400)).toBe('sulk');

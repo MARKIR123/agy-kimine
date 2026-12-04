@@ -2,7 +2,6 @@ import type { AtlasJson, BigCatAnimName, PetZone } from '../sprites/atlas.js';
 import {
   getAnimDurationMs as computeAnimDurationMs,
   pickRandomVariant,
-  resolveAnim,
 } from '../sprites/variants.js';
 
 export type ReportKind = 'done' | 'error' | 'waiting';
@@ -13,20 +12,49 @@ export type BigCatAnimId =
   | `${BigCatAnimName}@${string}`
   | PuppetIdleVariantAnim;
 
-export const DEFAULT_ZONE_COST_MULTIPLIERS: Readonly<Record<PetZone, number>> = {
-  head_l: 0.5,
-  head_m: 0.5,
-  head_r: 0.5,
+export type RubStage =
+  | 'enjoy'
+  | 'ear_twitch'
+  | 'ear_shy'
+  | 'belly_shy'
+  | 'belly_guard'
+  | 'belly_angry'
+  | 'annoyed';
+
+export const DEFAULT_STROKE_COST: Readonly<Record<PetZone, number>> = {
+  chin: 0,
+  head_l: 0,
+  head_m: 0,
+  head_r: 0,
+  face: 0.2,
+  body: 0.5,
+  tail: 1.5,
   ear: 1,
-  face: 0.75,
-  chin: 0.5,
-  belly: 1.5,
-  body: 1,
-  tail: 2,
+  belly: 2,
 };
 
-function isHeadZone(zone: PetZone): boolean {
-  return zone === 'head_l' || zone === 'head_m' || zone === 'head_r';
+export const DEFAULT_FREE_STROKES: Readonly<Record<PetZone, number>> = {
+  chin: 0,
+  head_l: 0,
+  head_m: 0,
+  head_r: 0,
+  face: 0,
+  body: 0,
+  tail: 0,
+  ear: 2,
+  belly: 1,
+};
+
+function isFavoriteZone(zone: PetZone): boolean {
+  return zone === 'chin' || zone === 'head_l' || zone === 'head_m' || zone === 'head_r';
+}
+
+function roundPatience(value: number): number {
+  return Math.round(value * 1e6) / 1e6;
+}
+
+function stageToFallbackAnim(stage: RubStage): 'pet_enjoy' | 'pet_annoyed' {
+  return stage === 'enjoy' || stage === 'ear_twitch' ? 'pet_enjoy' : 'pet_annoyed';
 }
 
 export interface BigCatOptions {
@@ -34,17 +62,23 @@ export interface BigCatOptions {
   now?: number;
   /** Random number generator returning values in [0, 1) (default Math.random). */
   random?: () => number;
-  /** Maximum patience points before hissing (default 7). */
+  /** Maximum patience points before hissing (default 10). */
   patienceMax?: number;
-  /** Patience recovered per second after recoverDelayMs (default 1). */
-  recoverPerSec?: number;
-  /** Patience deducted per pet click (default 1). */
-  petCost?: number;
-  /** Cooldown in ms after the last pet before patience starts recovering (default 2000). */
+  /** Patience deducted per stroke in each zone (defaults in DEFAULT_STROKE_COST). */
+  strokeCost?: Partial<Record<PetZone, number>>;
+  /** Number of initial strokes per zone that do not deduct patience (defaults: ear 2, belly 1). */
+  freeStrokes?: Partial<Record<PetZone, number>>;
+  /** Patience restored per chin stroke, capped at patienceMax (default 0.2). */
+  chinRefund?: number;
+  /** Cooldown in ms after releasing rub before patience starts recovering (default 1000). */
   recoverDelayMs?: number;
-  /** Remaining patience at or below which petting becomes annoyed (default Math.floor(patienceMax / 2)). */
+  /** Patience recovered per second after recoverDelayMs (default 2). */
+  recoverPerSec?: number;
+  /** Remaining patience at or below which non-favorite zones become annoyed (default 4). */
   annoyedThreshold?: number;
-  /** Duration in ms to hold pet_enjoy / pet_annoyed after the last pet (default 1200). */
+  /** Delay in ms after releasing rub before per-zone stroke counters reset (default 2000). */
+  zoneCounterResetMs?: number;
+  /** Duration in ms to hold pet_enjoy / pet_annoyed after releasing a rub (default 1200). */
   petReactionMs?: number;
   /** Duration in ms of hiss before turning away to sulk (default 800). */
   hissMs?: number;
@@ -68,12 +102,8 @@ export interface BigCatOptions {
   idleVariantChance?: number;
   /** Idle duration in ms before falling into doze (default 600_000). */
   dozeAfterMs?: number;
-  /** Optional sprite atlas used to resolve tagged variants and query hiss animation durations. */
+  /** Optional sprite atlas used to query hiss variants and animation durations. */
   atlas?: AtlasJson;
-  /** Patience cost multipliers per pet zone (defaults: head 0.5, face 0.75, body 1, tail 2). */
-  zoneCostMultipliers?: Partial<Record<PetZone, number>>;
-  /** Consecutive head pets above annoyedThreshold needed to trigger pet_enjoy@smug (default 5). */
-  headSmugStreak?: number;
   /** Optional custom callback to query animation playthrough duration in ms (overrides atlas duration lookup). */
   getAnimDurationMs?: (anim: string) => number | null;
 }
@@ -88,10 +118,13 @@ interface ActiveReport {
 export class BigCatBrain {
   private readonly random: () => number;
   private readonly patienceMax: number;
-  private readonly recoverPerSec: number;
-  private readonly petCost: number;
+  private readonly strokeCost: Record<PetZone, number>;
+  private readonly freeStrokes: Record<PetZone, number>;
+  private readonly chinRefund: number;
   private readonly recoverDelayMs: number;
+  private readonly recoverPerSec: number;
   private readonly annoyedThreshold: number;
+  private readonly zoneCounterResetMs: number;
   private readonly petReactionMs: number;
   private readonly hissMs: number;
   private readonly sulkMs: number;
@@ -105,20 +138,20 @@ export class BigCatBrain {
   private readonly idleVariantChance: number;
   private readonly dozeAfterMs: number;
   private readonly atlas: AtlasJson | null;
-  private readonly zoneCostMultipliers: Record<PetZone, number>;
-  private readonly headSmugStreak: number;
   private readonly animDurationLookup: ((anim: string) => number | null) | null;
 
   private _patience: number;
-  private lastPetAt: number | null = null;
+  private rubbing = false;
+  private _rubZone: PetZone | null = null;
+  private _zoneStage: RubStage = 'enjoy';
+  private rubEndedAt: number | null = null;
   private patienceSyncAt: number;
+  private zoneCounts: Partial<Record<PetZone, number>> = {};
   private petPhase: PetPhase = 'none';
   private petPhaseStartedAt: number;
-  private activeEnjoyAnim: BigCatAnimId = 'pet_enjoy';
   private activeHissAnim: BigCatAnimId = 'hiss';
   private activeHissDurationMs: number;
   private lastHissVariant: string | null = null;
-  private headStreak = 0;
 
   private readonly reportQueue: ReportKind[] = [];
   private activeReport: ActiveReport | null = null;
@@ -139,12 +172,34 @@ export class BigCatBrain {
   constructor(opts: BigCatOptions = {}) {
     const initialNow = opts.now ?? 0;
     this.random = opts.random ?? Math.random;
-    this.patienceMax = Math.max(1, opts.patienceMax ?? 7);
-    this.recoverPerSec = Math.max(0, opts.recoverPerSec ?? 1);
-    this.petCost = Math.max(0, opts.petCost ?? 1);
-    this.recoverDelayMs = Math.max(0, opts.recoverDelayMs ?? 2000);
-    this.annoyedThreshold =
-      opts.annoyedThreshold ?? Math.floor(this.patienceMax / 2);
+    this.patienceMax = Math.max(1, opts.patienceMax ?? 10);
+    this.strokeCost = {
+      chin: Math.max(0, opts.strokeCost?.chin ?? DEFAULT_STROKE_COST.chin),
+      head_l: Math.max(0, opts.strokeCost?.head_l ?? DEFAULT_STROKE_COST.head_l),
+      head_m: Math.max(0, opts.strokeCost?.head_m ?? DEFAULT_STROKE_COST.head_m),
+      head_r: Math.max(0, opts.strokeCost?.head_r ?? DEFAULT_STROKE_COST.head_r),
+      face: Math.max(0, opts.strokeCost?.face ?? DEFAULT_STROKE_COST.face),
+      body: Math.max(0, opts.strokeCost?.body ?? DEFAULT_STROKE_COST.body),
+      tail: Math.max(0, opts.strokeCost?.tail ?? DEFAULT_STROKE_COST.tail),
+      ear: Math.max(0, opts.strokeCost?.ear ?? DEFAULT_STROKE_COST.ear),
+      belly: Math.max(0, opts.strokeCost?.belly ?? DEFAULT_STROKE_COST.belly),
+    };
+    this.freeStrokes = {
+      chin: Math.max(0, Math.floor(opts.freeStrokes?.chin ?? DEFAULT_FREE_STROKES.chin)),
+      head_l: Math.max(0, Math.floor(opts.freeStrokes?.head_l ?? DEFAULT_FREE_STROKES.head_l)),
+      head_m: Math.max(0, Math.floor(opts.freeStrokes?.head_m ?? DEFAULT_FREE_STROKES.head_m)),
+      head_r: Math.max(0, Math.floor(opts.freeStrokes?.head_r ?? DEFAULT_FREE_STROKES.head_r)),
+      face: Math.max(0, Math.floor(opts.freeStrokes?.face ?? DEFAULT_FREE_STROKES.face)),
+      body: Math.max(0, Math.floor(opts.freeStrokes?.body ?? DEFAULT_FREE_STROKES.body)),
+      tail: Math.max(0, Math.floor(opts.freeStrokes?.tail ?? DEFAULT_FREE_STROKES.tail)),
+      ear: Math.max(0, Math.floor(opts.freeStrokes?.ear ?? DEFAULT_FREE_STROKES.ear)),
+      belly: Math.max(0, Math.floor(opts.freeStrokes?.belly ?? DEFAULT_FREE_STROKES.belly)),
+    };
+    this.chinRefund = Math.max(0, opts.chinRefund ?? 0.2);
+    this.recoverDelayMs = Math.max(0, opts.recoverDelayMs ?? 1000);
+    this.recoverPerSec = Math.max(0, opts.recoverPerSec ?? 2);
+    this.annoyedThreshold = Math.max(0, opts.annoyedThreshold ?? 4);
+    this.zoneCounterResetMs = Math.max(0, opts.zoneCounterResetMs ?? 2000);
     this.petReactionMs = Math.max(1, opts.petReactionMs ?? 1200);
     this.hissMs = Math.max(1, opts.hissMs ?? 800);
     this.sulkMs = Math.max(1, opts.sulkMs ?? 3000);
@@ -164,18 +219,6 @@ export class BigCatBrain {
     );
     this.dozeAfterMs = Math.max(0, opts.dozeAfterMs ?? 600_000);
     this.atlas = opts.atlas ?? null;
-    this.zoneCostMultipliers = {
-      head_l: Math.max(0, opts.zoneCostMultipliers?.head_l ?? DEFAULT_ZONE_COST_MULTIPLIERS.head_l),
-      head_m: Math.max(0, opts.zoneCostMultipliers?.head_m ?? DEFAULT_ZONE_COST_MULTIPLIERS.head_m),
-      head_r: Math.max(0, opts.zoneCostMultipliers?.head_r ?? DEFAULT_ZONE_COST_MULTIPLIERS.head_r),
-      ear: Math.max(0, opts.zoneCostMultipliers?.ear ?? DEFAULT_ZONE_COST_MULTIPLIERS.ear),
-      face: Math.max(0, opts.zoneCostMultipliers?.face ?? DEFAULT_ZONE_COST_MULTIPLIERS.face),
-      chin: Math.max(0, opts.zoneCostMultipliers?.chin ?? DEFAULT_ZONE_COST_MULTIPLIERS.chin),
-      belly: Math.max(0, opts.zoneCostMultipliers?.belly ?? DEFAULT_ZONE_COST_MULTIPLIERS.belly),
-      body: Math.max(0, opts.zoneCostMultipliers?.body ?? DEFAULT_ZONE_COST_MULTIPLIERS.body),
-      tail: Math.max(0, opts.zoneCostMultipliers?.tail ?? DEFAULT_ZONE_COST_MULTIPLIERS.tail),
-    };
-    this.headSmugStreak = Math.max(1, Math.floor(opts.headSmugStreak ?? 5));
     this.animDurationLookup = opts.getAnimDurationMs ?? null;
 
     this._patience = this.patienceMax;
@@ -194,28 +237,70 @@ export class BigCatBrain {
     return this._idleVariant;
   }
 
-  pet(now: number, zone: PetZone = 'body'): void {
+  get rubZone(): PetZone | null {
+    return this._rubZone;
+  }
+
+  get zoneStage(): RubStage {
+    return this._zoneStage;
+  }
+
+  rubStart(now: number, zone: PetZone): void {
     this.syncPatience(now);
+    this.syncZoneCounters(now);
     this.advanceActiveReport(now);
     this.advancePetPhase(now);
     this.lastActivityAt = Math.max(this.lastActivityAt, now);
     this.pendingActivityReset = false;
     this.clearIdleVariant();
 
-    const mult = this.zoneCostMultipliers[zone] ?? 1;
-    this._patience = Math.max(0, this._patience - this.petCost * mult);
-    this.lastPetAt = now;
+    this.rubbing = true;
+    this._rubZone = zone;
+    this.rubEndedAt = null;
+    this.patienceSyncAt = now;
+    this._zoneStage = this.computeZoneStage(zone);
+  }
+
+  rubStroke(now: number, zone: PetZone): void {
+    this.syncPatience(now);
+    this.syncZoneCounters(now);
+    this.advanceActiveReport(now);
+    this.advancePetPhase(now);
+    this.lastActivityAt = Math.max(this.lastActivityAt, now);
+    this.pendingActivityReset = false;
+    this.clearIdleVariant();
+
+    if (this.rubbing) {
+      this._rubZone = zone;
+    } else {
+      this.rubEndedAt = now;
+    }
     this.patienceSyncAt = now;
 
+    const nextCount = (this.zoneCounts[zone] ?? 0) + 1;
+    this.zoneCounts[zone] = nextCount;
+
+    const free = this.freeStrokes[zone] ?? 0;
+    if (nextCount > free) {
+      const cost = this.strokeCost[zone] ?? 0;
+      this._patience = roundPatience(Math.max(0, this._patience - cost));
+    }
+    if (zone === 'chin' && this.chinRefund > 0) {
+      this._patience = roundPatience(
+        Math.min(this.patienceMax, this._patience + this.chinRefund),
+      );
+    }
+
+    this._zoneStage = this.computeZoneStage(zone);
+
     if (this.activeReport !== null || this.reportQueue.length > 0) {
-      if (!isHeadZone(zone)) {
-        this.headStreak = 0;
-      }
       return;
     }
 
     if (this._patience <= 0) {
-      this.headStreak = 0;
+      this.rubbing = false;
+      this._rubZone = null;
+      this.rubEndedAt = now;
       if (this.petPhase !== 'hiss') {
         const chosen = this.atlas
           ? pickRandomVariant(this.atlas, 'hiss', this.lastHissVariant, this.random)
@@ -229,32 +314,36 @@ export class BigCatBrain {
       return;
     }
 
-    if (zone === 'tail' || this._patience <= this.annoyedThreshold) {
-      this.headStreak = 0;
-      this.petPhase = 'pet_annoyed';
-      this.petPhaseStartedAt = now;
+    if (this.petPhase === 'hiss') {
       return;
     }
 
-    // Enjoy stage (patience strictly above annoyedThreshold, non-tail zone)
-    if (isHeadZone(zone)) {
-      this.headStreak += 1;
-      if (this.headStreak >= this.headSmugStreak) {
-        this.activeEnjoyAnim = this.resolveTaggedAnim('pet_enjoy', 'smug');
-        this.headStreak = 0;
-      } else {
-        this.activeEnjoyAnim = this.resolveTaggedAnim('pet_enjoy', 'head');
-      }
-    } else {
-      this.headStreak = 0;
-      this.activeEnjoyAnim = this.resolveTaggedAnim('pet_enjoy', zone);
-    }
-    this.petPhase = 'pet_enjoy';
+    this.petPhase = stageToFallbackAnim(this._zoneStage);
     this.petPhaseStartedAt = now;
+  }
+
+  rubEnd(now: number): void {
+    this.syncPatience(now);
+    this.syncZoneCounters(now);
+    this.advanceActiveReport(now);
+    this.advancePetPhase(now);
+
+    if (!this.rubbing) {
+      return;
+    }
+
+    this.rubbing = false;
+    this._rubZone = null;
+    this.rubEndedAt = now;
+    this.patienceSyncAt = now;
+    if (this.petPhase === 'pet_enjoy' || this.petPhase === 'pet_annoyed') {
+      this.petPhaseStartedAt = now;
+    }
   }
 
   report(kind: ReportKind, now: number): void {
     this.syncPatience(now);
+    this.syncZoneCounters(now);
     this.advanceActiveReport(now);
     this.lastActivityAt = Math.max(this.lastActivityAt, now);
     this.pendingActivityReset = false;
@@ -306,6 +395,7 @@ export class BigCatBrain {
     }
 
     this.syncPatience(now);
+    this.syncZoneCounters(now);
     this.advanceActiveReport(now);
     this.advancePetPhase(now);
 
@@ -340,15 +430,27 @@ export class BigCatBrain {
       return 'listen';
     }
 
+    if (this.petPhase === 'hiss') {
+      this.lastActivityAt = Math.max(this.lastActivityAt, now);
+      this.clearIdleVariant();
+      return this.activeHissAnim;
+    }
+
+    if (this.petPhase === 'sulk') {
+      this.lastActivityAt = Math.max(this.lastActivityAt, now);
+      this.clearIdleVariant();
+      return 'sulk';
+    }
+
+    if (this.rubbing) {
+      this.lastActivityAt = Math.max(this.lastActivityAt, now);
+      this.clearIdleVariant();
+      return stageToFallbackAnim(this._zoneStage);
+    }
+
     if (this.petPhase !== 'none') {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
       this.clearIdleVariant();
-      if (this.petPhase === 'pet_enjoy') {
-        return this.activeEnjoyAnim;
-      }
-      if (this.petPhase === 'hiss') {
-        return this.activeHissAnim;
-      }
       return this.petPhase;
     }
 
@@ -360,7 +462,6 @@ export class BigCatBrain {
 
     const idleElapsed = Math.max(0, now - this.lastActivityAt);
     if (idleElapsed >= this.dozeAfterMs) {
-      this.headStreak = 0;
       this.clearIdleVariant();
       return 'doze';
     }
@@ -375,11 +476,34 @@ export class BigCatBrain {
     return 'idle';
   }
 
-  private resolveTaggedAnim(base: BigCatAnimName, tag: string): BigCatAnimId {
-    if (!this.atlas) {
-      return base;
+  private computeZoneStage(zone: PetZone): RubStage {
+    if (isFavoriteZone(zone)) {
+      return 'enjoy';
     }
-    return resolveAnim(this.atlas, base, tag) as BigCatAnimId;
+    if (zone === 'tail') {
+      return 'annoyed';
+    }
+    if (zone === 'belly') {
+      const count = this.zoneCounts.belly ?? 0;
+      if (count >= 4) {
+        return 'belly_angry';
+      }
+      if (this._patience <= this.annoyedThreshold) {
+        return 'annoyed';
+      }
+      if (count >= 2) {
+        return 'belly_guard';
+      }
+      return 'belly_shy';
+    }
+    if (zone === 'ear') {
+      if (this._patience <= this.annoyedThreshold) {
+        return 'annoyed';
+      }
+      const count = this.zoneCounts.ear ?? 0;
+      return count >= 3 ? 'ear_shy' : 'ear_twitch';
+    }
+    return this._patience <= this.annoyedThreshold ? 'annoyed' : 'enjoy';
   }
 
   private resolveHissDurationMs(animName: string): number {
@@ -407,7 +531,12 @@ export class BigCatBrain {
   }
 
   private syncPatience(now: number): void {
-    if (this.lastPetAt === null) {
+    if (this.rubbing) {
+      this.patienceSyncAt = Math.max(this.patienceSyncAt, now);
+      return;
+    }
+
+    if (this.rubEndedAt === null) {
       this._patience = this.patienceMax;
       this.patienceSyncAt = Math.max(this.patienceSyncAt, now);
       return;
@@ -415,16 +544,25 @@ export class BigCatBrain {
 
     const recoverStart = Math.max(
       this.patienceSyncAt,
-      this.lastPetAt + this.recoverDelayMs,
+      this.rubEndedAt + this.recoverDelayMs,
     );
     if (now > recoverStart && this._patience < this.patienceMax) {
       const dtSec = (now - recoverStart) / 1000;
-      this._patience = Math.min(
-        this.patienceMax,
-        this._patience + dtSec * this.recoverPerSec,
+      this._patience = roundPatience(
+        Math.min(this.patienceMax, this._patience + dtSec * this.recoverPerSec),
       );
     }
     this.patienceSyncAt = Math.max(this.patienceSyncAt, now);
+  }
+
+  private syncZoneCounters(now: number): void {
+    if (
+      !this.rubbing &&
+      this.rubEndedAt !== null &&
+      now >= this.rubEndedAt + this.zoneCounterResetMs
+    ) {
+      this.zoneCounts = {};
+    }
   }
 
   private reportDuration(kind: ReportKind): number {
@@ -466,6 +604,9 @@ export class BigCatBrain {
   private advancePetPhase(now: number): void {
     while (this.petPhase !== 'none') {
       if (this.petPhase === 'pet_enjoy' || this.petPhase === 'pet_annoyed') {
+        if (this.rubbing) {
+          break;
+        }
         const endAt = this.petPhaseStartedAt + this.petReactionMs;
         if (now >= endAt) {
           this.lastActivityAt = Math.max(this.lastActivityAt, endAt);

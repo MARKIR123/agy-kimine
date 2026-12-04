@@ -347,7 +347,9 @@ describe('BigCatBrain.setMenuOpen reaction', () => {
     const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
 
     // During pet_enjoy
-    brain.pet(100);
+    brain.rubStart(100, 'head_m');
+    brain.rubStroke(100, 'head_m');
+    brain.rubEnd(100);
     expect(brain.update(100)).toBe('pet_enjoy');
     brain.setMenuOpen(true, 200);
     expect(brain.update(200)).toBe('pet_enjoy');
@@ -356,8 +358,9 @@ describe('BigCatBrain.setMenuOpen reaction', () => {
     brain.setMenuOpen(false, 1500);
 
     // During hiss & sulk
+    brain.rubStart(2000, 'tail');
     for (let i = 0; i < 7; i++) {
-      brain.pet(2000 + i * 100);
+      brain.rubStroke(2000 + i * 100, 'tail');
     }
     expect(brain.update(2600)).toBe('hiss');
     brain.setMenuOpen(true, 2700);

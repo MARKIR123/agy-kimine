@@ -1317,7 +1317,9 @@ async function boot(): Promise<void> {
       const bigNativeX = e.clientX / scale - STAGE_MARGIN_X;
       const bigNativeY = (e.clientY - stageOffsetY) / scale - STAGE_MARGIN_TOP;
       const zone = hitPetZone(bigAtlas.petZones, bigNativeX, bigNativeY);
-      bigCat.pet(now, zone);
+      bigCat.rubStart(now, zone);
+      bigCat.rubStroke(now, zone);
+      bigCat.rubEnd(now);
       canvas.dataset.lastPetZone = zone;
       console.debug('[pet]', zone, {
         x: Math.round(bigNativeX),
