@@ -1,5 +1,4 @@
 import {
-  OUTLINE_RGB,
   REGION_AHOGE,
   REGION_BODY,
   REGION_EAR_L,
@@ -9,83 +8,24 @@ import {
   REGION_HAIR_R,
   REGION_SKIRT,
   REGION_TAIL,
-  type IdleFrameSource,
-} from './regions.js';
+} from '../pixelfx/regions.js';
+import {
+  cleanIsolatedFragments,
+  repairOuterOutline,
+  VerletChains,
+  type BoneChain,
+  type PhysicsParams,
+} from '../pixelfx/chains.js';
+import type { IdleFrameSource } from './regions.js';
 
-export interface PhysicsParams {
-  enabled: boolean;
-  /** Maximum per-pixel displacement in native pixels (1..10, default 5). */
-  maxDisplacement: number;
-  /** Spring stiffness back to rest pose (0.05..0.60, default 0.26). */
-  stiffness: number;
-  /** Velocity damping factor per 60Hz tick (0.60..0.97, default 0.86). */
-  damping: number;
-  /** Gravity pull on dangling chains (0..1.0, default 0.35). */
-  gravity: number;
-  /** Enable auto 1px outline repair after deformation (default true). */
-  outlineRepair: boolean;
-}
-
-export const DEFAULT_PHYSICS_PARAMS: PhysicsParams = {
-  enabled: true,
-  maxDisplacement: 3,
-  stiffness: 0.26,
-  damping: 0.86,
-  gravity: 0.35,
-  outlineRepair: true,
-};
-
-export interface BoneNode {
-  restX: number;
-  restY: number;
-  x: number;
-  y: number;
-  prevX: number;
-  prevY: number;
-  pinned: boolean;
-}
-
-export interface BoneChain {
-  id:
-    | 'tail'
-    | 'hair_l'
-    | 'hair_r'
-    | 'ahoge'
-    | 'skirt_l'
-    | 'skirt_r'
-    | 'ear_l'
-    | 'ear_r';
-  nodes: BoneNode[];
-  lengths: number[];
-  /** Relative stiffness multiplier for this chain */
-  stiffnessScale: number;
-  /** Relative gravity multiplier (negative for buoyant ahoge/ears) */
-  gravityScale: number;
-}
-
-function createChain(
-  id: BoneChain['id'],
-  points: ReadonlyArray<readonly [number, number]>,
-  stiffnessScale: number,
-  gravityScale: number,
-): BoneChain {
-  const nodes: BoneNode[] = points.map(([x, y], idx) => ({
-    restX: x,
-    restY: y,
-    x,
-    y,
-    prevX: x,
-    prevY: y,
-    pinned: idx === 0,
-  }));
-  const lengths: number[] = [];
-  for (let i = 1; i < nodes.length; i++) {
-    const dx = nodes[i].restX - nodes[i - 1].restX;
-    const dy = nodes[i].restY - nodes[i - 1].restY;
-    lengths.push(Math.hypot(dx, dy));
-  }
-  return { id, nodes, lengths, stiffnessScale, gravityScale };
-}
+export {
+  cleanIsolatedFragments,
+  DEFAULT_PHYSICS_PARAMS,
+  repairOuterOutline,
+  type BoneChain,
+  type BoneNode,
+  type PhysicsParams,
+} from '../pixelfx/chains.js';
 
 export interface DeformOutput {
   width: number;
@@ -101,9 +41,7 @@ export interface DeformOutput {
   outlineScratch?: Uint8Array;
 }
 
-export class PixelPhysicsSim {
-  readonly chains: Record<BoneChain['id'], BoneChain>;
-
+export class PixelPhysicsSim extends VerletChains {
   /** Body position & velocity in native sandbox pixels (used for drag/drop) */
   bodyX = 0;
   bodyY = 0;
@@ -121,97 +59,6 @@ export class PixelPhysicsSim {
   private lastBodyX = 0;
   private lastBodyY = 0;
 
-  constructor() {
-    // Coordinates in 87x130 canonical idle-0 native pixel space
-    this.chains = {
-      // 5 points along fluffy tail curve from root (59,106) to pink tip (78,99)
-      tail: createChain(
-        'tail',
-        [
-          [59, 106],
-          [65, 110],
-          [71, 111],
-          [76, 106],
-          [78, 99],
-        ],
-        0.72,
-        0.55,
-      ),
-      // 4 points along left flowing hair
-      hair_l: createChain(
-        'hair_l',
-        [
-          [24, 52],
-          [19, 64],
-          [14, 77],
-          [12, 90],
-        ],
-        0.85,
-        0.8,
-      ),
-      // 4 points along right flowing hair
-      hair_r: createChain(
-        'hair_r',
-        [
-          [63, 52],
-          [68, 64],
-          [73, 77],
-          [75, 90],
-        ],
-        0.85,
-        0.8,
-      ),
-      // 2 points: crown root to curved ahoge tip
-      ahoge: createChain(
-        'ahoge',
-        [
-          [39, 15],
-          [42, 4],
-        ],
-        1.15,
-        -0.15,
-      ),
-      // 2 points each for left & right skirt hem
-      skirt_l: createChain(
-        'skirt_l',
-        [
-          [34, 83],
-          [28, 102],
-        ],
-        1.05,
-        0.45,
-      ),
-      skirt_r: createChain(
-        'skirt_r',
-        [
-          [54, 83],
-          [60, 102],
-        ],
-        1.05,
-        0.45,
-      ),
-      // 1 free tip point (+ root anchor) for each cat ear
-      ear_l: createChain(
-        'ear_l',
-        [
-          [26, 23],
-          [21, 14],
-        ],
-        1.35,
-        -0.1,
-      ),
-      ear_r: createChain(
-        'ear_r',
-        [
-          [60, 23],
-          [65, 14],
-        ],
-        1.35,
-        -0.1,
-      ),
-    };
-  }
-
   reset(bodyX = 0, bodyY = 0): void {
     this.bodyX = bodyX;
     this.bodyY = bodyY;
@@ -223,28 +70,7 @@ export class PixelPhysicsSim {
     this.grounded = true;
     this.squashRows = 0;
     this.squashVel = 0;
-    for (const chain of Object.values(this.chains)) {
-      for (const n of chain.nodes) {
-        n.x = n.restX;
-        n.y = n.restY;
-        n.prevX = n.restX;
-        n.prevY = n.restY;
-      }
-    }
-  }
-
-  /**
-   * Inject an instantaneous impulse into all free bone nodes (e.g., landing impact or test shake).
-   */
-  applyImpulse(ix: number, iy: number): void {
-    for (const chain of Object.values(this.chains)) {
-      const last = Math.max(1, chain.nodes.length - 1);
-      for (let i = 1; i < chain.nodes.length; i++) {
-        const w = i / last;
-        chain.nodes[i].prevX -= ix * w;
-        chain.nodes[i].prevY -= iy * w;
-      }
-    }
+    super.reset();
   }
 
   /** Trigger a test jump/toss upward so user can see stretch + gravity fall + landing squash. */
@@ -297,14 +123,7 @@ export class PixelPhysicsSim {
     if (!params.enabled) {
       this.squashRows = 0;
       this.squashVel = 0;
-      for (const chain of Object.values(this.chains)) {
-        for (const n of chain.nodes) {
-          n.x = n.restX;
-          n.y = n.restY;
-          n.prevX = n.restX;
-          n.prevY = n.restY;
-        }
-      }
+      super.reset();
       return;
     }
 
@@ -390,66 +209,7 @@ export class PixelPhysicsSim {
     }
 
     // 3. Verlet bone chains in character-local coordinates
-    // Inertia opposite to body motion makes hair/tail/skirt/ahoge lag behind!
-    const inertiaX = Math.max(-7, Math.min(7, -moveDx * 0.58));
-    const inertiaY = Math.max(-7, Math.min(7, -moveDy * 0.52));
-    const damp = Math.pow(Math.max(0.5, Math.min(0.99, params.damping)), dt);
-    const maxD = Math.max(1, params.maxDisplacement);
-
-    for (const chain of Object.values(this.chains)) {
-      const kSpring = Math.min(0.85, params.stiffness * chain.stiffnessScale) * dt;
-      const gPull = params.gravity * chain.gravityScale * dt;
-
-      for (let i = 1; i < chain.nodes.length; i++) {
-        const node = chain.nodes[i];
-        const vx = (node.x - node.prevX) * damp;
-        const vy = (node.y - node.prevY) * damp;
-        node.prevX = node.x;
-        node.prevY = node.y;
-
-        // Rest-pose spring + inertial drag lag + gravity
-        const springX = (node.restX - node.x) * kSpring;
-        const springY = (node.restY - node.y) * kSpring;
-
-        node.x += vx + springX + inertiaX * 0.45;
-        node.y += vy + springY + inertiaY * 0.45 + gPull;
-      }
-
-      // Distance constraints (3 relaxation iterations)
-      for (let iter = 0; iter < 3; iter++) {
-        for (let i = 1; i < chain.nodes.length; i++) {
-          const a = chain.nodes[i - 1];
-          const b = chain.nodes[i];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist < 1e-4) continue;
-          const diff = (dist - chain.lengths[i - 1]) / dist;
-          if (a.pinned) {
-            b.x -= dx * diff;
-            b.y -= dy * diff;
-          } else {
-            a.x += dx * diff * 0.35;
-            a.y += dy * diff * 0.35;
-            b.x -= dx * diff * 0.65;
-            b.y -= dy * diff * 0.65;
-          }
-        }
-      }
-
-      // Clamp every node's displacement from rest pose to maxDisplacement
-      for (let i = 1; i < chain.nodes.length; i++) {
-        const node = chain.nodes[i];
-        const ddx = node.x - node.restX;
-        const ddy = node.y - node.restY;
-        const mag = Math.hypot(ddx, ddy);
-        if (mag > maxD) {
-          const s = maxD / mag;
-          node.x = node.restX + ddx * s;
-          node.y = node.restY + ddy * s;
-        }
-      }
-    }
+    this.advanceChains(dt, params, moveDx, moveDy);
   }
 
   private tmpDx = 0;
@@ -1004,139 +764,6 @@ export class PixelPhysicsSim {
       cleanIsolatedFragments(out);
       if (params.outlineRepair) {
         repairOuterOutline(out);
-      }
-    }
-  }
-}
-
-/**
- * Remove isolated 1px fragments (opaque pixels with 0 opaque 4-neighbors) in
- * deformable regions before outline repair so hair wisps never shatter into dots.
- */
-export function cleanIsolatedFragments(out: DeformOutput): void {
-  const { width: w, height: h, rgba, regions, emissive, depth } = out;
-  for (let y = 1; y < h - 1; y++) {
-    const rowOff = y * w;
-    for (let x = 1; x < w - 1; x++) {
-      const i = rowOff + x;
-      const o = i << 2;
-      if (rgba[o + 3] < 128) continue;
-      if (regions[i] === REGION_BODY) continue;
-      if (
-        rgba[((i - w) << 2) + 3] < 128 &&
-        rgba[((i + w) << 2) + 3] < 128 &&
-        rgba[((i - 1) << 2) + 3] < 128 &&
-        rgba[((i + 1) << 2) + 3] < 128
-      ) {
-        rgba[o] = 0;
-        rgba[o + 1] = 0;
-        rgba[o + 2] = 0;
-        rgba[o + 3] = 0;
-        regions[i] = REGION_EMPTY;
-        emissive[i] = 0;
-        if (depth) depth[i] = 0;
-      }
-    }
-  }
-}
-
-/**
- * Any transparent pixel 4-adjacent to a non-outline opaque fill pixel gets filled
- * with the exact idle outline color (#1b142e), ensuring outer hair, tail, skirt,
- * and ahoge edges never lose their crisp 1px contour during deformation.
- */
-export function repairOuterOutline(out: DeformOutput): void {
-  const { width: w, height: h, rgba, regions, depth } = out;
-  const or = OUTLINE_RGB[0];
-  const og = OUTLINE_RGB[1];
-  const ob = OUTLINE_RGB[2];
-
-  let addMask = out.outlineScratch;
-  if (!addMask || addMask.length !== w * h) {
-    addMask = new Uint8Array(w * h);
-    out.outlineScratch = addMask;
-  } else {
-    addMask.fill(0);
-  }
-
-  let anyAdded = false;
-  for (let y = 1; y < h - 1; y++) {
-    const rowOff = y * w;
-    for (let x = 1; x < w - 1; x++) {
-      const i = rowOff + x;
-      if (rgba[(i << 2) + 3] >= 128) continue;
-
-      let reg = 0;
-      let neighborZ = 0;
-      const n0 = i - w;
-      const o0 = n0 << 2;
-      if (rgba[o0 + 3] >= 128 && (rgba[o0] !== or || rgba[o0 + 1] !== og || rgba[o0 + 2] !== ob)) {
-        reg = regions[n0] || REGION_BODY;
-        if (depth) neighborZ = depth[n0];
-      } else {
-        const n1 = i + w;
-        const o1 = n1 << 2;
-        if (rgba[o1 + 3] >= 128 && (rgba[o1] !== or || rgba[o1 + 1] !== og || rgba[o1 + 2] !== ob)) {
-          reg = regions[n1] || REGION_BODY;
-          if (depth) neighborZ = depth[n1];
-        } else {
-          const n2 = i - 1;
-          const o2 = n2 << 2;
-          if (rgba[o2 + 3] >= 128 && (rgba[o2] !== or || rgba[o2 + 1] !== og || rgba[o2 + 2] !== ob)) {
-            reg = regions[n2] || REGION_BODY;
-            if (depth) neighborZ = depth[n2];
-          } else {
-            const n3 = i + 1;
-            const o3 = n3 << 2;
-            if (rgba[o3 + 3] >= 128 && (rgba[o3] !== or || rgba[o3 + 1] !== og || rgba[o3 + 2] !== ob)) {
-              reg = regions[n3] || REGION_BODY;
-              if (depth) neighborZ = depth[n3];
-            }
-          }
-        }
-      }
-
-      if (reg !== 0) {
-        addMask[i] = reg;
-        if (depth) depth[i] = neighborZ;
-        anyAdded = true;
-      }
-    }
-  }
-
-  if (anyAdded) {
-    for (let i = 0; i < w * h; i++) {
-      const reg = addMask[i];
-      if (reg === 0) continue;
-      const o = i << 2;
-      rgba[o] = or;
-      rgba[o + 1] = og;
-      rgba[o + 2] = ob;
-      rgba[o + 3] = 255;
-      regions[i] = reg;
-    }
-  }
-
-  // Final sweep: drop any isolated 0-neighbor stray outline dot
-  for (let y = 1; y < h - 1; y++) {
-    const rowOff = y * w;
-    for (let x = 1; x < w - 1; x++) {
-      const i = rowOff + x;
-      const o = i << 2;
-      if (rgba[o + 3] < 128) continue;
-      if (rgba[o] !== or || rgba[o + 1] !== og || rgba[o + 2] !== ob) continue;
-      if (
-        rgba[((i - w) << 2) + 3] < 128 &&
-        rgba[((i + w) << 2) + 3] < 128 &&
-        rgba[((i - 1) << 2) + 3] < 128 &&
-        rgba[((i + 1) << 2) + 3] < 128
-      ) {
-        rgba[o] = 0;
-        rgba[o + 1] = 0;
-        rgba[o + 2] = 0;
-        rgba[o + 3] = 0;
-        regions[i] = REGION_EMPTY;
-        if (depth) depth[i] = 0;
       }
     }
   }

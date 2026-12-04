@@ -6,13 +6,9 @@ import {
   type LightingParams,
   type LightMode,
   type TimePreset,
-} from './lighting.js';
-import {
-  DEFAULT_PHYSICS_PARAMS,
-  PixelPhysicsSim,
-  type DeformOutput,
-  type PhysicsParams,
-} from './physics.js';
+} from '../pixelfx/lighting.js';
+import { DEFAULT_PHYSICS_PARAMS, type PhysicsParams } from '../pixelfx/chains.js';
+import { PixelPhysicsSim, type DeformOutput } from './physics.js';
 import {
   buildIdleSourcesFromAtlas,
   decodeDepthFromRgba,
