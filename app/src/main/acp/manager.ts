@@ -6,6 +6,10 @@ import { MASCOT_DATA_DIR } from '../../shared/config.js';
 import type { SessionRegistry } from '../registry.js';
 import { JsonRpcPeer } from './rpc.js';
 
+export type PromptBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mimeType: 'image/png'; data: string };
+
 export class NotCommandableError extends Error {
   readonly sessionId: string;
 
@@ -522,7 +526,7 @@ export class AcpManager {
 
   private async runPrompt(
     sessionId: string,
-    text: string,
+    blocks: PromptBlock[],
     onChunk?: (s: string) => void,
   ): Promise<void> {
     const peer = await this.ensurePeer();
@@ -536,7 +540,7 @@ export class AcpManager {
     try {
       await peer.request('session/prompt', {
         sessionId,
-        prompt: [{ type: 'text', text }],
+        prompt: blocks,
       });
       this.lastReplies.set(sessionId, state.chunks.join(''));
     } catch (err) {
@@ -697,7 +701,7 @@ export class AcpManager {
     this.loadedSessions.add(sessionId);
     this.registry.registerHosted(sessionId, 'hosted');
 
-    await this.runPrompt(sessionId, text, opts?.onChunk);
+    await this.runPrompt(sessionId, [{ type: 'text', text }], opts?.onChunk);
     return sessionId;
   }
 
@@ -717,15 +721,22 @@ export class AcpManager {
     }
 
     await this.ensureSessionLoaded(id);
-    await this.runPrompt(id, text, opts?.onChunk);
+    await this.runPrompt(id, [{ type: 'text', text }], opts?.onChunk);
   }
 
   async askBrain(text: string, onChunk: (s: string) => void): Promise<void> {
+    await this.askBrainBlocks([{ type: 'text', text }], onChunk);
+  }
+
+  async askBrainBlocks(
+    blocks: PromptBlock[],
+    onChunk: (s: string) => void,
+  ): Promise<void> {
     if (!this.brainId) {
       throw new Error('Brain session is not initialized. Call ensureBrain() first.');
     }
     await this.ensureSessionLoaded(this.brainId);
-    await this.runPrompt(this.brainId, text, onChunk);
+    await this.runPrompt(this.brainId, blocks, onChunk);
   }
 
   answerPermission(id: string, optionId: string | null): void {

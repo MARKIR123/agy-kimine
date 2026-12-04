@@ -103,6 +103,20 @@ export interface ForegroundInfo {
   fullscreen: boolean;
 }
 
+export type MoodKey = 'boredom' | 'curiosity' | 'energy' | 'affection';
+
+export type Mood = Record<MoodKey, number>;
+
+export type HeartbeatReason = 'heartbeat' | 'summon';
+
+export interface HeartbeatPayload {
+  mood: Mood;
+  moodSummary: string;
+  events: string[];
+  interacting: boolean;
+  reason: HeartbeatReason;
+}
+
 export interface Settings {
   scale: 1 | 2 | 3 | 4;
   brainModel: string;
@@ -140,9 +154,11 @@ export interface PetApi {
   onSessions(cb: (v: SessionsPayload) => void): void;
   onProposals(cb: (p: Proposal[]) => void): void;
   onBrainChunk(cb: (s: string, done: boolean) => void): void;
+  onSpeech(cb: (chunk: string, done: boolean) => void): void;
   onSettings(cb: (s: Settings) => void): void;
   getSessions(): Promise<SessionsPayload>;
   askBrain(text: string): void;
+  heartbeat(payload: HeartbeatPayload): void;
   send(id: string, text: string): Promise<void>;
   acceptProposal(id: string): void;
   rejectProposal(id: string): void;

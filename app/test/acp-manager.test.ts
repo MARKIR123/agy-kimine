@@ -332,4 +332,32 @@ describe('AcpManager', () => {
       Object.keys(snap?.env ?? {}).some((k) => /^(ORCA_|CLAUDE_CODE_)/i.test(k)),
     ).toBe(false);
   });
+
+  it('runPrompt sends image blocks verbatim', async () => {
+    const registry = new SessionRegistry();
+    const homeDir = makeTempDir('agy-acp-home-');
+    const logFile = path.join(homeDir, 'agent-blocks.log');
+    const manager = createManager({ registry, homeDir, logFile });
+
+    await manager.ensureBrain('你是大氖猫总管。');
+
+    const blocks = [
+      { type: 'text' as const, text: '看看当前屏幕' },
+      {
+        type: 'image' as const,
+        mimeType: 'image/png' as const,
+        data: Buffer.from('png-test-payload').toString('base64'),
+      },
+    ];
+    const chunks: string[] = [];
+    await manager.askBrainBlocks(blocks, (c) => chunks.push(c));
+
+    expect(chunks.join('')).toBe('part1:part2(看看当前屏幕)');
+
+    const logs = readAgentLog(logFile);
+    const promptReq = logs.find(
+      (e) => e.kind === 'request' && e.method === 'session/prompt',
+    );
+    expect(promptReq?.params?.prompt).toEqual(blocks);
+  });
 });

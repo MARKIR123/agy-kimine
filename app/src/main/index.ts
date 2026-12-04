@@ -9,11 +9,18 @@ import {
   MINI_RETIRE_MS,
   STALE_MS,
 } from '../shared/config.js';
-import type { MenuAction, SessionsPayload, Settings } from '../shared/types.js';
+import type {
+  HeartbeatPayload,
+  MenuAction,
+  SessionsPayload,
+  Settings,
+} from '../shared/types.js';
 import { AcpManager } from './acp/manager.js';
+import { createBrainRunner } from './brain/heartbeat.js';
 import { PERSONA } from './brain/persona.js';
 import { createBrainHandlers, type BrainAcpClient } from './brain/tools.js';
 import { SessionRegistry } from './registry.js';
+import { ScreenContext } from './screen-context.js';
 import { startStateServer, type StateServerHandle } from './state-server.js';
 import {
   createPetWindow,
@@ -201,8 +208,27 @@ if (!gotSingleInstanceLock) {
         petWindow?.send('pet:settings', petWindow.getSettings());
       });
 
-      // Serialize brain turns so ensureBrain / askBrain never race.
-      let brainTurnChain: Promise<void> = Promise.resolve();
+      // Serialize brain turns so ensureBrain / askBrain / heartbeat never race.
+      const screenContext = new ScreenContext();
+      const brainRunner = createBrainRunner({
+        getAcp: getAcpManager,
+        screen: screenContext,
+        getSettings: () => petWindow?.getSettings(),
+        getPersona: () => PERSONA,
+        onBrainChunk: (chunk, done) => {
+          petWindow?.send('pet:brain-chunk', chunk, done);
+        },
+        onSpeech: (chunk, done) => {
+          petWindow?.send('pet:speech', chunk, done);
+        },
+        onError: (kind, err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error(
+            kind === 'ask' ? '[brain] askBrain failed:' : '[brain] heartbeat failed:',
+            msg,
+          );
+        },
+      });
 
       ipcMain.handle('pet:get-sessions', () => buildSessionsPayload());
 
@@ -213,22 +239,12 @@ if (!gotSingleInstanceLock) {
       });
 
       ipcMain.on('pet:ask-brain', (_event, text: string) => {
-        if (typeof text !== 'string' || !text.trim()) return;
-        brainTurnChain = brainTurnChain.then(async () => {
-          const acp = getAcpManager();
-          const model = petWindow?.getSettings().brainModel;
-          try {
-            await acp.ensureBrain(PERSONA, model);
-            await acp.askBrain(text, (chunk) => {
-              petWindow?.send('pet:brain-chunk', chunk, false);
-            });
-            petWindow?.send('pet:brain-chunk', '', true);
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            console.error('[brain] askBrain failed:', msg);
-            petWindow?.send('pet:brain-chunk', `（出错了：${msg}）`, true);
-          }
-        });
+        void brainRunner.ask(text);
+      });
+
+      ipcMain.on('pet:heartbeat', (_event, payload: HeartbeatPayload) => {
+        if (!payload || typeof payload !== 'object') return;
+        void brainRunner.heartbeat(payload);
       });
 
       ipcMain.handle('pet:send', async (_event, id: string, text: string) => {

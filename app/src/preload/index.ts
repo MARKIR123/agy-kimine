@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  HeartbeatPayload,
   MenuAction,
   MenuState,
   PetApi,
@@ -25,6 +26,11 @@ const petApi: PetApi = {
       cb(chunk, done);
     });
   },
+  onSpeech(cb: (chunk: string, done: boolean) => void): void {
+    ipcRenderer.on('pet:speech', (_event, chunk: string, done: boolean) => {
+      cb(chunk, done);
+    });
+  },
   onSettings(cb: (s: Settings) => void): void {
     ipcRenderer.on('pet:settings', (_event, settings: Settings) => {
       cb(settings);
@@ -35,6 +41,9 @@ const petApi: PetApi = {
   },
   askBrain(text: string): void {
     ipcRenderer.send('pet:ask-brain', text);
+  },
+  heartbeat(payload: HeartbeatPayload): void {
+    ipcRenderer.send('pet:heartbeat', payload);
   },
   send(id: string, text: string): Promise<void> {
     return ipcRenderer.invoke('pet:send', id, text) as Promise<void>;
