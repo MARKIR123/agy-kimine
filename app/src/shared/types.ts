@@ -75,6 +75,8 @@ export interface BrainHttpHandlers {
   readProgress(id: string): Promise<ProgressView>;
   proposeSend(id: string, text: string): Proposal;
   proposeNewSession(cwd: string, text: string): Proposal;
+  perform(action: PerformAction): PerformResult | Promise<PerformResult>;
+  getPerformCatalog(): PerformCatalog;
 }
 
 export interface Rect {
@@ -106,6 +108,27 @@ export interface ForegroundInfo {
 export type MoodKey = 'boredom' | 'curiosity' | 'energy' | 'affection';
 
 export type Mood = Record<MoodKey, number>;
+
+export type PerformAction =
+  | { kind: 'emote'; face: string }
+  | { kind: 'pose'; name: string; ms?: number }
+  | { kind: 'move'; to: 'home' | 'left' | 'right' | 'toward_cursor' }
+  | { kind: 'set_mood'; delta: Partial<Mood> };
+
+export type PerformResult = { ok: true } | { ok: false; error: string };
+
+export interface PerformCatalog {
+  faces: string[];
+  poses: string[];
+}
+
+export interface PerformRequest {
+  id: number;
+  action: PerformAction;
+  cursorX: number;
+  dnd: boolean;
+  waitForSpeech: boolean;
+}
 
 export type HeartbeatReason = 'heartbeat' | 'summon';
 
@@ -200,4 +223,7 @@ export interface PetApi {
   getWalkState?(): Promise<WalkState>;
   onWalkState?(cb: (state: WalkState) => void): void;
   onDndState?(cb: (state: DndState) => void): void;
+  onPerform(cb: (request: PerformRequest) => PerformResult): void;
+  onPerformRelease(cb: () => void): void;
+  setPerformCatalog(catalog: PerformCatalog): void;
 }

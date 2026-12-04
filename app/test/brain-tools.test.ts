@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createBrainHandlers, ProposalQueue } from '../src/main/brain/tools.js';
+import { createBrainHandlers, formatPerformAppendix, ProposalQueue } from '../src/main/brain/tools.js';
 import { SessionRegistry } from '../src/main/registry.js';
 import type { Proposal } from '../src/shared/types.js';
 
@@ -31,6 +31,12 @@ afterEach(() => {
 });
 
 describe('createBrainHandlers & ProposalQueue', () => {
+  it('includes the current performance catalog in the persona appendix', () => {
+    const appendix = formatPerformAppendix({ faces: ['smug', 'sleepy'], poses: ['stretch'] });
+    expect(appendix).toContain('emote：smug、sleepy');
+    expect(appendix).toContain('pose：stretch');
+  });
+
   it('listSessions excludes brain sessions and returns active non-brain sessions', () => {
     const registry = new SessionRegistry();
     registry.registerHosted('brain-1', 'brain', '大氖猫');

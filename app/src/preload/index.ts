@@ -4,6 +4,9 @@ import type {
   HeartbeatPayload,
   MenuAction,
   MenuState,
+  PerformCatalog,
+  PerformRequest,
+  PerformResult,
   PetApi,
   ProgressView,
   Proposal,
@@ -125,6 +128,18 @@ const petApi: PetApi = {
     ipcRenderer.on('pet:dnd-state', (_event, state: DndState) => {
       cb(state);
     });
+  },
+  onPerform(cb: (request: PerformRequest) => PerformResult): void {
+    ipcRenderer.on('pet:perform', (_event, request: PerformRequest) => {
+      const result = cb(request);
+      ipcRenderer.send('pet:perform-result', request.id, result);
+    });
+  },
+  onPerformRelease(cb: () => void): void {
+    ipcRenderer.on('pet:perform-release', () => cb());
+  },
+  setPerformCatalog(catalog: PerformCatalog): void {
+    ipcRenderer.send('pet:perform-catalog', catalog);
   },
 };
 

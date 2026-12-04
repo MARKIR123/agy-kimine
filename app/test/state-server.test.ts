@@ -89,6 +89,8 @@ function makeBrainStub(overrides: Partial<BrainHttpHandlers> = {}): BrainHttpHan
     listSessions: overrides.listSessions ?? (() => [sampleSession]),
     readProgress: overrides.readProgress ?? (async () => sampleProgress),
     proposeSend: overrides.proposeSend ?? (() => sampleProposal),
+    perform: overrides.perform ?? (() => ({ ok: true })),
+    getPerformCatalog: overrides.getPerformCatalog ?? (() => ({ faces: [], poses: [] })),
     proposeNewSession:
       overrides.proposeNewSession ??
       ((cwd, text) => ({
@@ -113,6 +115,34 @@ afterEach(async () => {
 });
 
 describe('state-server', () => {
+  it('POST /brain/perform requires token and forwards action', async () => {
+    const result = { ok: false, error: '没有这个姿势：跳跃' } as const;
+    const perform = vi.fn(async () => result);
+    const srv = await startStateServer({
+      port: await getUnusedPort(),
+      onHook: () => {},
+      brain: makeBrainStub({ perform }),
+      homeDir: makeTempHome(),
+    });
+    cleanups.push(() => srv.close());
+
+    const url = `http://127.0.0.1:${srv.port}/brain/perform`;
+    const action = { kind: 'pose', name: '跳跃', ms: 500 };
+    const send = (body: unknown, token?: string) => fetch(url, {
+      method: 'POST',
+      headers: token ? { [SERVER_TOKEN_HEADER]: token } : {},
+      body: JSON.stringify(body),
+    });
+    expect((await send(action)).status).toBe(401);
+    expect((await send({ kind: 'move', to: 'up' }, srv.token)).status).toBe(400);
+    expect(perform).not.toHaveBeenCalled();
+
+    const response = await send(action, srv.token);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(result);
+    expect(perform).toHaveBeenCalledExactlyOnceWith(action);
+  });
+
   it('returns 401 and does not call onHook when token is missing or wrong', async () => {
     const homeDir = makeTempHome();
     const port = await getUnusedPort();

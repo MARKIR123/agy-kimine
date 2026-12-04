@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, ipcMain } from 'electron';
+import { app, ipcMain, screen } from 'electron';
 import {
   APPROVAL_TOOLS,
   MAX_MINIS,
@@ -13,13 +13,17 @@ import type {
   ForegroundInfo,
   HeartbeatPayload,
   MenuAction,
+  PerformAction,
+  PerformCatalog,
+  PerformRequest,
+  PerformResult,
   SessionsPayload,
   Settings,
 } from '../shared/types.js';
 import { AcpManager } from './acp/manager.js';
 import { createBrainRunner } from './brain/heartbeat.js';
 import { PERSONA } from './brain/persona.js';
-import { createBrainHandlers, type BrainAcpClient } from './brain/tools.js';
+import { createBrainHandlers, formatPerformAppendix, type BrainAcpClient } from './brain/tools.js';
 import { SessionRegistry } from './registry.js';
 import { ScreenContext } from './screen-context.js';
 import { startStateServer, type StateServerHandle } from './state-server.js';
@@ -140,10 +144,49 @@ if (!gotSingleInstanceLock) {
         newHosted: (cwd, text) => getAcpManager().newHosted(cwd, text),
       };
 
+      const screenContext = new ScreenContext();
+      let lastFg: ForegroundInfo | null = null;
+      let performCatalog: PerformCatalog = { faces: [], poses: [] };
+      let waitingForSpeech = false;
+      let nextPerformId = 0;
+      const pendingPerform = new Map<number, (result: PerformResult) => void>();
+
+      const perform = (action: PerformAction): Promise<PerformResult> => {
+        const pet = petWindow;
+        if (!pet || pet.window.isDestroyed()) return Promise.resolve({ ok: true });
+        const request: PerformRequest = {
+          id: ++nextPerformId,
+          action,
+          cursorX: action.kind === 'move' && action.to === 'toward_cursor'
+            ? screen.getCursorScreenPoint().x
+            : 0,
+          dnd: action.kind === 'move' && screenContext.doNotDisturb(lastFg, pet.getSettings(), false),
+          waitForSpeech: waitingForSpeech,
+        };
+        return new Promise((resolve) => {
+          const settle = (result: PerformResult) => {
+            clearTimeout(timer);
+            pendingPerform.delete(request.id);
+            resolve(result);
+          };
+          const timer = setTimeout(() => settle({ ok: true }), 1_000);
+          pendingPerform.set(request.id, settle);
+          pet.send('pet:perform', request);
+        });
+      };
+
+      const releasePerformances = (): void => {
+        if (!waitingForSpeech) return;
+        waitingForSpeech = false;
+        petWindow?.send('pet:perform-release');
+      };
+
       // 3. Brain tool handlers + proposal queue
       const brain = createBrainHandlers({
         registry,
         acp: lazyAcpClient,
+        perform,
+        getPerformCatalog: () => performCatalog,
       });
 
       // 4. Local state server (guard onHook with try/catch so HTTP never crashes)
@@ -158,8 +201,6 @@ if (!gotSingleInstanceLock) {
         brain,
       });
 
-      const screenContext = new ScreenContext();
-      let lastFg: ForegroundInfo | null = null;
       let lastFgProbeAt = 0;
       let fgProbeInFlight = false;
       const FG_PROBE_INTERVAL_MS = 5_000;
@@ -242,14 +283,20 @@ if (!gotSingleInstanceLock) {
         getAcp: getAcpManager,
         screen: screenContext,
         getSettings: () => petWindow?.getSettings(),
-        getPersona: () => PERSONA,
+        getPersona: () => {
+          waitingForSpeech = true;
+          return `${PERSONA}\n\n${formatPerformAppendix(performCatalog)}`;
+        },
         onBrainChunk: (chunk, done) => {
           petWindow?.send('pet:brain-chunk', chunk, done);
+          if (chunk || done) releasePerformances();
         },
         onSpeech: (chunk, done) => {
           petWindow?.send('pet:speech', chunk, done);
+          if (chunk || done) releasePerformances();
         },
         onError: (kind, err) => {
+          releasePerformances();
           const msg = err instanceof Error ? err.message : String(err);
           console.error(
             kind === 'ask' ? '[brain] askBrain failed:' : '[brain] heartbeat failed:',
@@ -259,6 +306,14 @@ if (!gotSingleInstanceLock) {
       });
 
       ipcMain.handle('pet:get-sessions', () => buildSessionsPayload());
+
+      ipcMain.on('pet:perform-catalog', (event, catalog: PerformCatalog) => {
+        if (event.sender === petWindow?.window.webContents) performCatalog = catalog;
+      });
+
+      ipcMain.on('pet:perform-result', (event, id: number, result: PerformResult) => {
+        if (event.sender === petWindow?.window.webContents) pendingPerform.get(id)?.(result);
+      });
 
       ipcMain.handle('pet:get-settings', () => petWindow?.getSettings());
 

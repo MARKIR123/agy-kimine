@@ -72,7 +72,7 @@ async function startFakeBrainServer(
 }
 
 describe('mcp/pet-tools.mjs', () => {
-  it('exposes exactly the 4 brain tools and forwards calls with auth token to local HTTP server', async () => {
+  it('forwards session tool calls with auth token to local HTTP server', async () => {
     const expectedToken = 'test-pet-tools-token-123';
     const fakeServer = await startFakeBrainServer((req) => {
       if (req.url === '/brain/list_sessions') {
@@ -155,14 +155,6 @@ describe('mcp/pet-tools.mjs', () => {
       await client.close();
     });
 
-    const listed = await client.listTools();
-    expect(listed.tools.map((t) => t.name).sort()).toEqual([
-      'list_sessions',
-      'propose_new_session',
-      'propose_send',
-      'read_progress',
-    ]);
-
     const listResult = await client.callTool({
       name: 'list_sessions',
       arguments: {},
@@ -229,6 +221,57 @@ describe('mcp/pet-tools.mjs', () => {
       '/brain/propose_send',
       '/brain/propose_new_session',
     ]);
+  });
+
+  it('lists emote, pose, move, set_mood', async () => {
+    const fakeServer = await startFakeBrainServer((req) => {
+      if (req.url === '/brain/perform_catalog') {
+        return { status: 200, body: { faces: ['happy', 'smug'], poses: ['idle'] } };
+      }
+      if (req.url === '/brain/perform') {
+        return { status: 200, body: { ok: false, error: '没有这个姿势：跳跃' } };
+      }
+      return { status: 404, body: {} };
+    });
+    cleanups.push(fakeServer.close);
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [PET_TOOLS_SCRIPT],
+      cwd: APP_ROOT,
+      env: {
+        ...process.env,
+        AGY_MASCOT_PORT: String(fakeServer.port),
+        AGY_MASCOT_TOKEN: 'tok',
+      } as Record<string, string>,
+    });
+    const client = new Client({ name: 'performance-test-client', version: '0.1.0' });
+    await client.connect(transport);
+    cleanups.push(() => client.close());
+
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name).sort()).toEqual([
+      'emote', 'list_sessions', 'move', 'pose', 'propose_new_session',
+      'propose_send', 'read_progress', 'set_mood',
+    ]);
+    expect(tools.find((tool) => tool.name === 'emote')).toMatchObject({
+      description: expect.stringContaining('happy、smug'),
+      inputSchema: { properties: { face: { enum: ['happy', 'smug'] } } },
+    });
+    expect(tools.find((tool) => tool.name === 'pose')).toMatchObject({
+      description: expect.stringContaining('idle'),
+      inputSchema: { properties: { name: { enum: ['idle'] } } },
+    });
+    const result = await client.callTool({ name: 'pose', arguments: { name: '跳跃' } });
+    expect(result).toMatchObject({
+      isError: true,
+      content: [{ type: 'text', text: '没有这个姿势：跳跃' }],
+    });
+    expect(fakeServer.requests.at(-1)).toMatchObject({
+      method: 'POST',
+      token: 'tok',
+      url: '/brain/perform',
+      body: { kind: 'pose', name: '跳跃' },
+    });
   });
 
   it('returns isError=true with server error text when state server returns HTTP error', async () => {

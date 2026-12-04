@@ -28,6 +28,7 @@ import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad, layoutMinis } from './stage/layout.js';
 import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
 import { MoodEngine } from './stage/mood.js';
+import { buildPerformCatalog, executePerform } from './stage/perform.js';
 import { RoamController } from './stage/roam.js';
 import type { RubSide } from './stage/rub-anims.js';
 import {
@@ -366,6 +367,7 @@ async function boot(): Promise<void> {
     },
     onLayoutChange: () => scheduleLayoutSync(),
   });
+  inputBubble.element.addEventListener('input', () => bigCat.cancelPerformances());
 
   const proposalBubble = new ProposalBubble({
     onAccept: (id) => {
@@ -1692,6 +1694,13 @@ async function boot(): Promise<void> {
   // Subscribe to IPC updates from main process
   syncCssGlobals();
 
+  const isUserInteracting = (includeWaitingInput = true): boolean =>
+    rubSession.isActive ||
+    Boolean(dragState?.dragging) ||
+    bigCat.dragPhase !== 'none' ||
+    (inputBubble.isOpen && (includeWaitingInput || !inputBubble.isThinking)) ||
+    contextMenu.isOpen;
+
   if (window.pet) {
     window.pet.onSettings(applySettings);
     window.pet.onSessions(applySessions);
@@ -1707,6 +1716,22 @@ async function boot(): Promise<void> {
     window.pet.onDndState?.((state: DndState) => {
       dndActive = Boolean(state?.dnd);
     });
+    window.pet.onPerform(({ action, cursorX, dnd, waitForSpeech }) =>
+      executePerform(action, {
+        atlas: bigAtlas,
+        brain: bigCat,
+        mood,
+        roam,
+        now: performance.now(),
+        cursorX,
+        dnd: dnd || dndActive,
+        interacting: isUserInteracting(action.kind === 'move') || devPreviewAnim !== null,
+        waitForSpeech,
+        canMove: () => !dndActive && !isUserInteracting() && devPreviewAnim === null,
+      }),
+    );
+    window.pet.onPerformRelease(() => bigCat.releasePerformances(performance.now()));
+    window.pet.setPerformCatalog(buildPerformCatalog(bigAtlas));
 
     const [initialSettings, initialSessions, initialWalkState] = await Promise.all([
       window.pet.getSettings(),
@@ -1727,13 +1752,6 @@ async function boot(): Promise<void> {
     positionUiElements();
   }
 
-  const isUserInteracting = (): boolean =>
-    rubSession.isActive ||
-    Boolean(dragState?.dragging) ||
-    bigCat.dragPhase !== 'none' ||
-    inputBubble.isOpen ||
-    contextMenu.isOpen;
-
   window.setInterval(() => {
     const now = performance.now();
     mood.tick(now, {
@@ -1745,6 +1763,7 @@ async function boot(): Promise<void> {
 
   let lastCardSweepAt = 0;
   let dozeStartedAt: number | null = null;
+  let lastPerformanceSequence = bigCat.performanceSequence;
 
   const renderLoop = (now: number): void => {
     const reduced = isReducedMotion();
@@ -1822,15 +1841,17 @@ async function boot(): Promise<void> {
       }
     }
     const sel = selectBigPlayback(bigAtlas, rawBigAnim);
+    const restart = lastPerformanceSequence !== bigCat.performanceSequence;
+    lastPerformanceSequence = bigCat.performanceSequence;
     if (sel.mode === 'puppet' && bigPuppetPlayer) {
       activeBigMode = 'puppet';
-      bigPuppetPlayer.play(sel.anim, { forceLoop: devPreviewAnim !== null });
+      bigPuppetPlayer.play(sel.anim, { restart, forceLoop: devPreviewAnim !== null });
       if (!reduced) {
         bigPuppetPlayer.update(now);
       }
     } else {
       activeBigMode = 'sprite';
-      bigPlayer.play(sel.anim);
+      bigPlayer.play(sel.anim, { restart });
       if (!reduced) {
         bigPlayer.update(now);
       }

@@ -8,7 +8,7 @@ import {
 const REQUEST_TIMEOUT_MS = 10000;
 const TOKEN_HEADER = 'x-agy-mascot-token';
 
-const TOOLS = [
+const SESSION_TOOLS = [
   {
     name: 'list_sessions',
     description:
@@ -77,7 +77,64 @@ const TOOLS = [
   },
 ];
 
-const ALLOWED_TOOL_NAMES = new Set(TOOLS.map((t) => t.name));
+const MOOD_DELTAS = {
+  boredom: '无聊',
+  curiosity: '好奇',
+  energy: '精力',
+  affection: '亲近',
+};
+const PERFORMANCE_TOOLS = new Set(['emote', 'pose', 'move', 'set_mood']);
+const ALLOWED_TOOL_NAMES = new Set([...SESSION_TOOLS.map((t) => t.name), ...PERFORMANCE_TOOLS]);
+
+function performanceTools({ faces, poses }) {
+  const nameSchema = (names) => names.length ? { type: 'string', enum: names } : { type: 'string' };
+  return [
+    {
+      name: 'emote',
+      description: `做出一种表情。可用表情：${faces.join('、') || '暂无'}。`,
+      inputSchema: {
+        type: 'object',
+        properties: { face: nameSchema(faces) },
+        required: ['face'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'pose',
+      description: `短暂摆出一种姿势。可用姿势：${poses.join('、') || '暂无'}。`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: nameSchema(poses),
+          ms: { type: 'number', exclusiveMinimum: 0, description: '持续时间（毫秒，可省略）' },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'move',
+      description: '沿当前屏幕底边走向指定位置，勿扰时静默跳过。',
+      inputSchema: {
+        type: 'object',
+        properties: { to: { type: 'string', enum: ['home', 'left', 'right', 'toward_cursor'] } },
+        required: ['to'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'set_mood',
+      description: '调整情绪。每项可省略，增量在 -30 到 30 之间。',
+      inputSchema: {
+        type: 'object',
+        properties: Object.fromEntries(Object.entries(MOOD_DELTAS).map(([key, description]) => [
+          key, { type: 'number', minimum: -30, maximum: 30, description },
+        ])),
+        additionalProperties: false,
+      },
+    },
+  ];
+}
 
 function getConnectionConfig() {
   const rawPort = process.env.AGY_MASCOT_PORT ?? '';
@@ -92,9 +149,9 @@ function getConnectionConfig() {
   return { port, token };
 }
 
-async function callBrainEndpoint(name, args) {
+function requestBrainEndpoint(name, args) {
   const { port, token } = getConnectionConfig();
-  const res = await fetch(`http://127.0.0.1:${port}/brain/${name}`, {
+  return fetch(`http://127.0.0.1:${port}/brain/${name}`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -103,7 +160,10 @@ async function callBrainEndpoint(name, args) {
     body: JSON.stringify(args && typeof args === 'object' ? args : {}),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
+}
 
+async function callBrainEndpoint(name, args) {
+  const res = await requestBrainEndpoint(name, args);
   const rawText = await res.text();
   if (!res.ok) {
     let message = `HTTP ${res.status}`;
@@ -125,9 +185,25 @@ async function callBrainEndpoint(name, args) {
     };
   }
 
+  if (name === 'perform') {
+    const result = JSON.parse(rawText);
+    if (result.ok === false) {
+      return { isError: true, content: [{ type: 'text', text: result.error }] };
+    }
+  }
   return {
     content: [{ type: 'text', text: rawText || '{}' }],
   };
+}
+
+async function getPerformCatalog() {
+  try {
+    const response = await requestBrainEndpoint('perform_catalog', {});
+    if (response.ok) return await response.json();
+  } catch {
+    // Session tools are still discoverable when the app is starting.
+  }
+  return { faces: [], poses: [] };
 }
 
 const server = new Server(
@@ -143,7 +219,8 @@ const server = new Server(
 );
 
 server.setRequestHandler(ListToolsRequestSchema, async () => {
-  return { tools: TOOLS };
+  const catalog = await getPerformCatalog();
+  return { tools: [...SESSION_TOOLS, ...performanceTools(catalog)] };
 });
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -156,6 +233,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 
   try {
+    if (PERFORMANCE_TOOLS.has(name)) {
+      const action = name === 'set_mood'
+        ? { kind: name, delta: args ?? {} }
+        : { ...args, kind: name };
+      return await callBrainEndpoint('perform', action);
+    }
     return await callBrainEndpoint(name, args ?? {});
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

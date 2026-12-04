@@ -21,6 +21,7 @@ export type IdleActionAnim = `idle_act_${string}`;
 export type WalkAnim = 'walk_l' | 'walk_r';
 export type BigCatAnimId =
   | BigCatAnimName
+  | 'clap'
   | `${BigCatAnimName}@${string}`
   | PuppetIdleVariantAnim
   | IdleActionAnim
@@ -38,6 +39,11 @@ export type RubStage =
   | 'annoyed';
 
 export type DragPhase = 'none' | 'float' | 'fall' | 'land';
+
+type PerformanceCue = { waitForSpeech: boolean } & (
+  | { anim: BigCatAnimId; ms: number }
+  | { move: (now: number) => void }
+);
 
 const DRAG_FLOAT_CANDIDATES: readonly string[] = ['float_0', 'dragged'];
 const DRAG_FALL_CANDIDATES: readonly string[] = ['fall_0', ''];
@@ -262,6 +268,9 @@ export class BigCatBrain {
 
   private lastActivityAt: number;
   private pendingActivityReset = false;
+  private readonly performanceQueue: PerformanceCue[] = [];
+  private activePerformance: { anim: BigCatAnimId; until: number } | null = null;
+  private _performanceSequence = 0;
 
   private _idleVariant: IdleVariant = 'none';
   private idleVariantStartedAt = 0;
@@ -383,7 +392,10 @@ export class BigCatBrain {
   }
 
   get wantsRoam(): boolean {
-    if (this.roaming || this.isInteractingOrBusy() || this.isDozing(this.lastNow)) {
+    if (
+      this.roaming || this.activePerformance || this.performanceQueue.length > 0 ||
+      this.isInteractingOrBusy() || this.isDozing(this.lastNow)
+    ) {
       return false;
     }
     if (this.mood === null || this.mood.boredom < HIGH_BOREDOM_ROAM_THRESHOLD) {
@@ -427,7 +439,58 @@ export class BigCatBrain {
       this.lastNow = Math.max(this.lastNow, now);
     }
     this.walkingDir = dir;
+    if (dir !== null) this.activePerformance = null;
     this.markWakeEvent(now);
+  }
+
+  get performanceSequence(): number {
+    return this._performanceSequence;
+  }
+
+  playPerformance(anim: string, ms: number, now: number, waitForSpeech = false): void {
+    if (!this.atlas || !hasAnyAnim(this.atlas, anim) || !Number.isFinite(ms) || ms <= 0) return;
+    if (
+      this.isPerformanceInterrupted() ||
+      (this.listening && !this.thinking && !this.activePerformance)
+    ) return;
+
+    this.performanceQueue.push({ anim: anim as BigCatAnimId, ms, waitForSpeech });
+    this.startNextPerformance(now);
+  }
+
+  queuePerformanceMove(move: (now: number) => void, now: number, waitForSpeech = false): void {
+    if (!waitForSpeech && !this.activePerformance && this.performanceQueue.length === 0) {
+      move(now);
+      return;
+    }
+    this.performanceQueue.push({ move, waitForSpeech });
+    this.startNextPerformance(now);
+  }
+
+  releasePerformances(now: number): void {
+    for (const cue of this.performanceQueue) cue.waitForSpeech = false;
+    this.startNextPerformance(now);
+  }
+
+  cancelPerformances(): void {
+    this.performanceQueue.length = 0;
+    this.activePerformance = null;
+  }
+
+  private startNextPerformance(now: number): void {
+    if (
+      this.activePerformance || this.performanceQueue[0]?.waitForSpeech ||
+      this.isPerformanceBlocked()
+    ) return;
+    const next = this.performanceQueue.shift();
+    if (!next) return;
+    if ('move' in next) {
+      next.move(now);
+      return;
+    }
+    this.markWakeEvent(now);
+    this.activePerformance = { anim: next.anim, until: now + next.ms };
+    this._performanceSequence++;
   }
 
   triggerIdleAction(
@@ -475,6 +538,7 @@ export class BigCatBrain {
     this.clearIdleState();
 
     this.rubbing = true;
+    this.cancelPerformances();
     this._rubZone = zone;
     this.rubPose = 0;
     this.rubSide = side ?? 'l';
@@ -617,6 +681,7 @@ export class BigCatBrain {
       this.lastNow = Math.max(this.lastNow, now);
     }
     this.listening = on;
+    if (on) this.cancelPerformances();
     this.markWakeEvent(now);
   }
 
@@ -630,6 +695,7 @@ export class BigCatBrain {
       this.lastNow = Math.max(this.lastNow, now);
     }
     this.menuListening = on;
+    if (on) this.cancelPerformances();
     this.markWakeEvent(now);
   }
 
@@ -638,6 +704,7 @@ export class BigCatBrain {
       this.lastNow = Math.max(this.lastNow, now);
     }
     this.thinking = on;
+    if (on) this.cancelPerformances();
     this.markWakeEvent(now);
   }
 
@@ -646,6 +713,7 @@ export class BigCatBrain {
       this.lastNow = Math.max(this.lastNow, now);
     }
     if (on) {
+      this.cancelPerformances();
       const ts = now ?? Math.max(this.lastActivityAt, this.patienceSyncAt);
       if (this.rubbing) {
         this.rubEnd(ts);
@@ -705,6 +773,14 @@ export class BigCatBrain {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
       this.clearIdleState();
       return this.activeReportAnim(this.activeReport, now);
+    }
+
+    if (this.activePerformance && now >= this.activePerformance.until) {
+      this.activePerformance = null;
+    }
+    if (!this.isPerformanceBlocked()) {
+      this.startNextPerformance(now);
+      if (this.activePerformance) return this.activePerformance.anim;
     }
 
     if (this.thinking) {
@@ -1149,16 +1225,24 @@ export class BigCatBrain {
   }
 
   private isInteractingOrBusy(): boolean {
+    return this.isPerformanceBlocked() || this.thinking || this.listening;
+  }
+
+  private isPerformanceBlocked(): boolean {
     return (
-      this._dragPhase !== 'none' ||
+      this.isPerformanceInterrupted() ||
       this.activeReport !== null ||
       this.reportQueue.length > 0 ||
-      this.thinking ||
-      this.listening ||
+      this.walkingDir !== null
+    );
+  }
+
+  private isPerformanceInterrupted(): boolean {
+    return (
+      this._dragPhase !== 'none' ||
       this.rubbing ||
       this.petPhase !== 'none' ||
-      this.menuListening ||
-      this.walkingDir !== null
+      this.menuListening
     );
   }
 

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type {
   BrainHttpHandlers,
+  PerformCatalog,
   ProgressView,
   Proposal,
   SessionView,
@@ -18,6 +19,18 @@ export interface BrainToolsDeps {
   registry: Pick<SessionRegistry, 'visible' | 'get' | 'getTranscriptPath'>;
   acp: BrainAcpClient;
   readTranscript?: typeof readTranscriptTail;
+  perform?: BrainHttpHandlers['perform'];
+  getPerformCatalog?: BrainHttpHandlers['getPerformCatalog'];
+}
+
+export function formatPerformAppendix(catalog: PerformCatalog): string {
+  return [
+    '【表演工具】',
+    `emote：${catalog.faces.join('、') || '暂无可用表情'}`,
+    `pose：${catalog.poses.join('、') || '暂无可用姿势'}`,
+    'move：home、left、right、toward_cursor',
+    'set_mood：调整无聊、好奇、精力和亲近，每项增量为 -30 到 30。',
+  ].join('\n');
 }
 
 interface ProposalQueueEvents {
@@ -155,6 +168,8 @@ export function createBrainHandlers(
     readProgress,
     proposeSend,
     proposeNewSession,
+    perform: deps.perform ?? (() => ({ ok: false, error: '桌宠表演尚未就绪' })),
+    getPerformCatalog: deps.getPerformCatalog ?? (() => ({ faces: [], poses: [] })),
     proposals,
   };
 }

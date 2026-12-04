@@ -1,4 +1,4 @@
-import type { Rect, WalkResult } from '../../shared/types.js';
+import type { PerformAction, Rect, WalkResult } from '../../shared/types.js';
 import { clampRoamTarget } from '../../main/window-geometry.js';
 
 export type { WalkResult };
@@ -83,6 +83,26 @@ export class RoamController {
     return this._phase !== 'home';
   }
 
+  move(to: Extract<PerformAction, { kind: 'move' }>['to'], now: number, cursorX: number): void {
+    if (this.dragSuspended) return;
+    this.lastNow = Math.max(this.lastNow, now);
+    const geo = this.deps.getGeometry();
+    if (geo.workArea.width <= 0 || geo.winWidth >= geo.workArea.width) return;
+    if (to === 'home') {
+      if (geo.currentX !== geo.homeX || this.isRoaming) this.startWalkingHome();
+      return;
+    }
+
+    const step = MIN_ROAM_STEP_PX * geo.scale;
+    const requestedX = to === 'toward_cursor'
+      ? cursorX - geo.winWidth / 2
+      : geo.currentX + (to === 'left' ? -step : step);
+    const targetX = clampRoamTarget(geo.homeX, requestedX, geo.workArea, geo.winWidth);
+    if (Number.isFinite(targetX) && targetX !== geo.currentX) {
+      this.startWalkingOut(now, geo, targetX);
+    }
+  }
+
   update(now: number, s: RoamUpdateState): void {
     this.lastNow = Math.max(this.lastNow, now);
 
@@ -104,18 +124,18 @@ export class RoamController {
 
     if (this._phase === 'walking_out') {
       if (s.dnd || s.interacting) {
-        this.startWalkingHome(now);
+        this.startWalkingHome();
       }
       return;
     }
 
     if (this._phase === 'lingering') {
       if (s.dnd || s.interacting) {
-        this.startWalkingHome(now);
+        this.startWalkingHome();
         return;
       }
       if (now - this.lingerStartedAt >= this.lingerDurationMs) {
-        this.startWalkingHome(now);
+        this.startWalkingHome();
       }
     }
   }
@@ -189,9 +209,11 @@ export class RoamController {
     return this.baseSpeedPxPerSec * safeScale;
   }
 
-  private startWalkingOut(now: number): void {
-    const geo = this.deps.getGeometry();
-    const targetX = this.pickOutboundTarget(geo);
+  private startWalkingOut(
+    now: number,
+    geo = this.deps.getGeometry(),
+    targetX = this.pickOutboundTarget(geo),
+  ): void {
     if (targetX === null) {
       return;
     }
@@ -199,10 +221,11 @@ export class RoamController {
     const dir: WalkDirection = targetX < geo.currentX ? 'l' : 'r';
     const speed = this.walkSpeed(geo.scale);
     const token = ++this.walkSeq;
+    const wasRoaming = this.isRoaming;
 
     this._phase = 'walking_out';
     this.lastOutDir = dir;
-    this.deps.onRoamStarted?.(now);
+    if (!wasRoaming) this.deps.onRoamStarted?.(now);
     this.deps.setWalking(dir);
 
     void this.deps.walkTo(targetX, speed).then((result) => {
@@ -227,7 +250,8 @@ export class RoamController {
     this.deps.onLinger?.(now);
   }
 
-  private startWalkingHome(_now: number): void {
+  private startWalkingHome(): void {
+    if (this._phase === 'walking_home') return;
     const wasWalkingOut = this._phase === 'walking_out';
     const token = ++this.walkSeq;
     if (wasWalkingOut) {

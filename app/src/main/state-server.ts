@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { DEFAULT_PORT, SERVER_TOKEN_HEADER } from '../shared/config.js';
-import type { BrainHttpHandlers, BridgeEvent } from '../shared/types.js';
+import type { BrainHttpHandlers, BridgeEvent, Mood, PerformAction } from '../shared/types.js';
 import {
   removeServerInfoIfPidMatches,
   writeServerInfo,
@@ -149,6 +149,19 @@ async function handleBrainRoute(
   res: http.ServerResponse,
 ): Promise<void> {
   switch (name) {
+    case 'perform': {
+      const action = parsePerformAction(body);
+      if (!action) {
+        sendJson(res, 400, { error: '表演参数无效' });
+        return;
+      }
+      sendJson(res, 200, await brain.perform(action));
+      return;
+    }
+    case 'perform_catalog': {
+      sendJson(res, 200, brain.getPerformCatalog());
+      return;
+    }
     case 'list_sessions': {
       sendJson(res, 200, brain.listSessions());
       return;
@@ -183,6 +196,42 @@ async function handleBrainRoute(
     default: {
       sendJson(res, 404, { error: 'Not found' });
     }
+  }
+}
+
+function parsePerformAction(body: Record<string, unknown>): PerformAction | null {
+  switch (body.kind) {
+    case 'emote':
+      return typeof body.face === 'string' ? { kind: 'emote', face: body.face } : null;
+    case 'pose': {
+      const { name, ms } = body;
+      if (typeof name !== 'string') return null;
+      if (ms === undefined) return { kind: 'pose', name };
+      return typeof ms === 'number' && Number.isFinite(ms) && ms > 0
+        ? { kind: 'pose', name, ms }
+        : null;
+    }
+    case 'move': {
+      const { to } = body;
+      return to === 'home' || to === 'left' || to === 'right' || to === 'toward_cursor'
+        ? { kind: 'move', to }
+        : null;
+    }
+    case 'set_mood': {
+      const { delta } = body;
+      if (!delta || typeof delta !== 'object' || Array.isArray(delta)) return null;
+      const values = delta as Record<string, unknown>;
+      const changes: Partial<Mood> = {};
+      for (const key of ['boredom', 'curiosity', 'energy', 'affection'] as const) {
+        const value = values[key];
+        if (value === undefined) continue;
+        if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+        changes[key] = value;
+      }
+      return { kind: 'set_mood', delta: changes };
+    }
+    default:
+      return null;
   }
 }
 
