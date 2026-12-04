@@ -16,13 +16,13 @@ import { SpritePlayer } from './sprites/atlas.js';
 import { resolveSpritePack } from './sprites/loader.js';
 import { PuppetPlayer } from './sprites/puppet.js';
 import {
-  hitPetZone,
   listAllAtlasAnims,
   selectBigPlayback,
   type PlaybackMode,
 } from './sprites/variants.js';
 import type { DevPreviewPanel } from './ui/dev-preview.js';
 import { BigCatBrain } from './stage/bigcat.js';
+import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad, layoutMinis } from './stage/layout.js';
 import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
 import {
@@ -70,12 +70,21 @@ interface MiniEntry {
 
 interface DragState {
   pointerId: number;
+  button: number;
   hit: 'big' | string;
   startScreenX: number;
   startScreenY: number;
   lastScreenX: number;
   lastScreenY: number;
   dragging: boolean;
+}
+
+interface MiniClickState {
+  pointerId: number;
+  hit: string;
+  startScreenX: number;
+  startScreenY: number;
+  moved: boolean;
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -151,6 +160,8 @@ async function boot(): Promise<void> {
   let stageOffsetY = 0;
   let interactive = false;
   let dragState: DragState | null = null;
+  let miniClickState: MiniClickState | null = null;
+  const rubSession = new RubSession(bigCat, bigAtlas.petZones);
   let lastLayoutXs: number[] = [];
 
   // UI state
@@ -1226,6 +1237,46 @@ async function boot(): Promise<void> {
     }
   };
 
+  const toBigNative = (clientX: number, clientY: number): { x: number; y: number } => {
+    const scale = settings.scale;
+    return {
+      x: clientX / scale - stagePad.x,
+      y: (clientY - stageOffsetY) / scale - stagePad.top,
+    };
+  };
+
+  const releaseCaptureSafe = (pointerId: number): void => {
+    try {
+      canvas.releasePointerCapture(pointerId);
+    } catch {
+      // Ignore release errors
+    }
+  };
+
+  const finishDrag = (now: number, clientX: number, clientY: number): void => {
+    if (!dragState) return;
+    const state = dragState;
+    dragState = null;
+    releaseCaptureSafe(state.pointerId);
+
+    if (state.dragging) {
+      bigCat.setDragged(false, now);
+      window.pet?.dragEnd();
+    }
+
+    const hit = hitTest(clientX, clientY);
+    setInteractive(hit !== null);
+  };
+
+  const cancelActiveRub = (now: number): void => {
+    if (!rubSession.isActive) return;
+    const pointerId = rubSession.activePointerId;
+    rubSession.cancel(now);
+    if (pointerId !== null) {
+      releaseCaptureSafe(pointerId);
+    }
+  };
+
   // Global pointermove so both canvas sprites AND #ui-root controls coordinate click-through cleanly.
   window.addEventListener('pointermove', (e: PointerEvent) => {
     if (dragState && dragState.pointerId === e.pointerId) {
@@ -1243,6 +1294,47 @@ async function boot(): Promise<void> {
         if (stepDx !== 0 || stepDy !== 0) {
           window.pet?.moveBy(stepDx, stepDy);
         }
+      }
+      return;
+    }
+
+    if (rubSession.isActive && rubSession.activePointerId === e.pointerId) {
+      const now = performance.now();
+      if (
+        window.innerWidth > 0 &&
+        window.innerHeight > 0 &&
+        (e.clientX < 0 ||
+          e.clientY < 0 ||
+          e.clientX > window.innerWidth ||
+          e.clientY > window.innerHeight)
+      ) {
+        cancelActiveRub(now);
+        setInteractive(false);
+        return;
+      }
+
+      const { x, y } = toBigNative(e.clientX, e.clientY);
+      const res = rubSession.move(e.pointerId, now, x, y, e.screenX, e.screenY);
+      if (res?.stroked) {
+        canvas.dataset.lastPetZone = res.zone;
+        console.debug('[pet]', res.zone, {
+          x: Math.round(x),
+          y: Math.round(y),
+          patience: Number(bigCat.patience.toFixed(2)),
+        });
+      }
+      return;
+    }
+
+    if (miniClickState && miniClickState.pointerId === e.pointerId) {
+      if (
+        !miniClickState.moved &&
+        isDrag(
+          e.screenX - miniClickState.startScreenX,
+          e.screenY - miniClickState.startScreenY,
+        )
+      ) {
+        miniClickState.moved = true;
       }
       return;
     }
@@ -1272,10 +1364,55 @@ async function boot(): Promise<void> {
     }
   });
 
+  // Prevent Windows middle-click auto-scroll and allow middle-button drag to interrupt an active rub.
+  canvas.addEventListener('mousedown', (e: MouseEvent) => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    if (rubSession.isActive) {
+      const now = performance.now();
+      const activePointerId = rubSession.activePointerId;
+      rubSession.cancel(now);
+      if (activePointerId !== null) {
+        bigCat.setDragged(true, now);
+        dragState = {
+          pointerId: activePointerId,
+          button: 1,
+          hit: 'big',
+          startScreenX: e.screenX,
+          startScreenY: e.screenY,
+          lastScreenX: e.screenX,
+          lastScreenY: e.screenY,
+          dragging: true,
+        };
+      }
+    }
+  });
+
+  canvas.addEventListener('auxclick', (e: MouseEvent) => {
+    if (e.button === 1) {
+      e.preventDefault();
+    }
+  });
+
+  window.addEventListener('mouseup', (e: MouseEvent) => {
+    if (e.button === 1 && dragState && dragState.button === 1) {
+      finishDrag(performance.now(), e.clientX, e.clientY);
+    }
+  });
+
   canvas.addEventListener('pointerdown', (e: PointerEvent) => {
-    if (e.button !== 0) return;
     const hit = hitTest(e.clientX, e.clientY);
-    if (!hit) return;
+    const action = classifyPointerDown(e.button, e.altKey, hit);
+    if (!action || !hit) return;
+
+    if (e.button === 1) {
+      e.preventDefault();
+    }
+
+    const now = performance.now();
+    if (action === 'drag') {
+      cancelActiveRub(now);
+    }
 
     setInteractive(true);
     try {
@@ -1284,62 +1421,90 @@ async function boot(): Promise<void> {
       // Ignore pointer capture errors
     }
 
-    dragState = {
+    if (action === 'drag') {
+      miniClickState = null;
+      dragState = {
+        pointerId: e.pointerId,
+        button: e.button,
+        hit,
+        startScreenX: e.screenX,
+        startScreenY: e.screenY,
+        lastScreenX: e.screenX,
+        lastScreenY: e.screenY,
+        dragging: false,
+      };
+      return;
+    }
+
+    if (action === 'rub') {
+      miniClickState = null;
+      const { x, y } = toBigNative(e.clientX, e.clientY);
+      const zone = rubSession.start(e.pointerId, now, x, y, e.screenX, e.screenY);
+      canvas.dataset.lastPetZone = zone;
+      return;
+    }
+
+    miniClickState = {
       pointerId: e.pointerId,
       hit,
       startScreenX: e.screenX,
       startScreenY: e.screenY,
-      lastScreenX: e.screenX,
-      lastScreenY: e.screenY,
-      dragging: false,
+      moved: false,
     };
   });
 
   const finishPointer = (e: PointerEvent, allowClick: boolean): void => {
-    if (!dragState || dragState.pointerId !== e.pointerId) return;
-    const state = dragState;
-    dragState = null;
-
-    try {
-      canvas.releasePointerCapture(e.pointerId);
-    } catch {
-      // Ignore release errors
-    }
-
     const now = performance.now();
-    if (state.dragging) {
-      bigCat.setDragged(false, now);
-      window.pet?.dragEnd();
-    } else if (allowClick && state.hit === 'big') {
-      const scale = settings.scale;
-      const bigNativeX = e.clientX / scale - stagePad.x;
-      const bigNativeY = (e.clientY - stageOffsetY) / scale - stagePad.top;
-      const zone = hitPetZone(bigAtlas.petZones, bigNativeX, bigNativeY);
-      bigCat.rubStart(now, zone);
-      bigCat.rubStroke(now, zone);
-      bigCat.rubEnd(now);
-      canvas.dataset.lastPetZone = zone;
-      console.debug('[pet]', zone, {
-        x: Math.round(bigNativeX),
-        y: Math.round(bigNativeY),
-        patience: Number(bigCat.patience.toFixed(2)),
-      });
-    } else if (allowClick && state.hit !== 'big') {
-      // Clicking a mini cat closes competing floating panels and toggles its status card.
-      if (contextMenu.isVisible) {
-        contextMenuOpenSeq++;
-        contextMenu.close({ immediate: true });
-      }
-      if (inputBubble.isOpen) inputBubble.close();
-      if (sessionTray.isOpen) sessionTray.close();
-      pinnedCardId = pinnedCardId === state.hit ? null : state.hit;
-      window.pet?.markRead(state.hit);
-      syncStatusCards(now);
-      scheduleLayoutSync();
+
+    if (dragState && dragState.pointerId === e.pointerId) {
+      finishDrag(now, e.clientX, e.clientY);
+      return;
     }
 
-    const hit = hitTest(e.clientX, e.clientY);
-    setInteractive(hit !== null);
+    if (rubSession.isActive && rubSession.activePointerId === e.pointerId) {
+      releaseCaptureSafe(e.pointerId);
+      if (allowClick) {
+        const { x, y } = toBigNative(e.clientX, e.clientY);
+        const zone = rubSession.end(e.pointerId, now, x, y, e.screenX, e.screenY);
+        if (zone !== null) {
+          canvas.dataset.lastPetZone = zone;
+          console.debug('[pet]', zone, {
+            x: Math.round(x),
+            y: Math.round(y),
+            patience: Number(bigCat.patience.toFixed(2)),
+          });
+        }
+      } else {
+        rubSession.cancel(now, e.pointerId);
+      }
+
+      const hit = hitTest(e.clientX, e.clientY);
+      setInteractive(hit !== null);
+      return;
+    }
+
+    if (miniClickState && miniClickState.pointerId === e.pointerId) {
+      const state = miniClickState;
+      miniClickState = null;
+      releaseCaptureSafe(e.pointerId);
+
+      if (allowClick && !state.moved) {
+        // Clicking a mini cat closes competing floating panels and toggles its status card.
+        if (contextMenu.isVisible) {
+          contextMenuOpenSeq++;
+          contextMenu.close({ immediate: true });
+        }
+        if (inputBubble.isOpen) inputBubble.close();
+        if (sessionTray.isOpen) sessionTray.close();
+        pinnedCardId = pinnedCardId === state.hit ? null : state.hit;
+        window.pet?.markRead(state.hit);
+        syncStatusCards(now);
+        scheduleLayoutSync();
+      }
+
+      const hit = hitTest(e.clientX, e.clientY);
+      setInteractive(hit !== null);
+    }
   };
 
   canvas.addEventListener('pointerup', (e: PointerEvent) => {
@@ -1351,7 +1516,8 @@ async function boot(): Promise<void> {
   });
 
   document.addEventListener('pointerleave', () => {
-    if (!dragState) {
+    cancelActiveRub(performance.now());
+    if (!dragState && !miniClickState) {
       hoverOverBigFeet = false;
       hoverOverBar = false;
       updateHoverBarVisibility();
@@ -1377,6 +1543,7 @@ async function boot(): Promise<void> {
   );
 
   window.addEventListener('blur', () => {
+    cancelActiveRub(performance.now());
     if (contextMenu.isOpen) {
       contextMenuOpenSeq++;
       contextMenu.close({ immediate: true });
