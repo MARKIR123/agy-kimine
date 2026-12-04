@@ -1075,5 +1075,113 @@
         "dy": 0
       }
     ]
+  },
+  "gaze_l": {
+    "base": "gaze_l",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "gaze_ul": {
+    "base": "gaze_ul",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "gaze_u": {
+    "base": "gaze_u",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "gaze_ur": {
+    "base": "gaze_ur",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "gaze_r": {
+    "base": "gaze_r",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "gaze_d": {
+    "base": "gaze_d",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
   }
 }

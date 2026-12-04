@@ -717,6 +717,78 @@
           0
         ]
       ]
+    },
+    "gaze_l": {
+      "frames": [
+        "gaze_l"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "gaze_ul": {
+      "frames": [
+        "gaze_ul"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "gaze_u": {
+      "frames": [
+        "gaze_u"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "gaze_ur": {
+      "frames": [
+        "gaze_ur"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "gaze_r": {
+      "frames": [
+        "gaze_r"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "gaze_d": {
+      "frames": [
+        "gaze_d"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
     }
   },
   "layers": [
