@@ -521,4 +521,23 @@ describe('AcpManager', () => {
     );
     expect(promptReq?.params?.prompt).toEqual(blocks);
   });
+
+  it('getBrainSessionEpoch increments on new brain session and after restart/reload', async () => {
+    const homeDir = makeTempDir('agy-acp-home-');
+    const manager = createManager({ registry: new SessionRegistry(), homeDir });
+
+    expect(manager.getBrainSessionEpoch()).toBe(0);
+
+    await manager.ensureBrain('喵');
+    expect(manager.getBrainSessionEpoch()).toBe(1);
+
+    // Reusing the already-loaded brain session does not bump the epoch
+    await manager.ensureBrain('喵');
+    expect(manager.getBrainSessionEpoch()).toBe(1);
+
+    // Restarting and reloading bumps the epoch
+    await manager.restart();
+    await manager.ensureBrain('喵');
+    expect(manager.getBrainSessionEpoch()).toBe(2);
+  });
 });

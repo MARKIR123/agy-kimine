@@ -114,7 +114,7 @@ const BRAIN_CWD_DIR = 'brain-cwd';
 const DEBUG_PUSH_INTERVAL_MS = 500;
 const ACCOUNT_EMAIL = /[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/i;
 const PET_TOOL_REGEX =
-  /(?:^|[^a-zA-Z0-9]|_)(list_sessions|read_progress|propose_send|propose_new_session)(?:$|[^a-zA-Z0-9])/;
+  /(?:^|[^a-zA-Z0-9]|_)(list_sessions|read_progress|propose_send|propose_new_session|remember|recall|forget|update_memory)(?:$|[^a-zA-Z0-9])/;
 
 function toWireMcpServer(cfg: AcpMcpServerConfig): AcpWireMcpServer {
   return {
@@ -246,6 +246,7 @@ export class AcpManager {
 
   private brainId: string | null = null;
   private brainModel: string | null = null;
+  private brainSessionEpoch = 0;
   private readonly sessions = new Map<string, ManagedSessionMeta>();
   private readonly loadedSessions = new Set<string>();
   private readonly activePrompts = new Map<string, ActivePrompt>();
@@ -272,6 +273,10 @@ export class AcpManager {
       accountHint: '未知（agy 未报告）',
       lastError: null,
     };
+  }
+
+  getBrainSessionEpoch(): number {
+    return this.brainSessionEpoch;
   }
 
   getDebugInfo(): BrainDebugInfo {
@@ -641,6 +646,9 @@ export class AcpManager {
 
     await peer.request('session/load', loadParams);
     this.loadedSessions.add(sessionId);
+    if (sessionId === this.brainId) {
+      this.brainSessionEpoch += 1;
+    }
     return peer;
   }
 
@@ -750,6 +758,7 @@ export class AcpManager {
           persona,
         });
         this.loadedSessions.add(savedId);
+        this.brainSessionEpoch += 1;
         this.registry.registerHosted(savedId, 'brain');
         await this.applyBrainModel(
           peer,
@@ -785,6 +794,7 @@ export class AcpManager {
       persona,
     });
     this.loadedSessions.add(sessionId);
+    this.brainSessionEpoch += 1;
     this.registry.registerHosted(sessionId, 'brain');
     await this.applyBrainModel(
       peer,

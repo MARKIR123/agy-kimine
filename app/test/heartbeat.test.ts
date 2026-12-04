@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   ChatEntry,
   ForegroundInfo,
@@ -12,6 +15,9 @@ import {
   createBrainRunner,
   type HeartbeatBrainClient,
 } from '../src/main/brain/heartbeat.js';
+import { createBrainHandlers } from '../src/main/brain/tools.js';
+import { MemoryStore } from '../src/main/memory-store.js';
+import { SessionRegistry } from '../src/main/registry.js';
 import {
   DEFAULT_MEETING_APPS,
   DEFAULT_SCREEN_BLACKLIST,
@@ -608,5 +614,284 @@ describe('BrainRunner heartbeat', () => {
     const serialized = JSON.stringify(recorded);
     expect(serialized).not.toContain('【心跳】');
     expect(serialized).not.toContain(pngBuf.toString('base64'));
+  });
+});
+
+describe('BrainRunner memory summary injection', () => {
+  const tempDirs: string[] = [];
+
+  function makeMemoryStore(getNow: () => Date): MemoryStore {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mascot-hb-mem-'));
+    tempDirs.push(dir);
+    return new MemoryStore({ dir, now: getNow, git: null });
+  }
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function makeFakeAcp() {
+    let epoch = 0;
+    let sessionAlive = false;
+    const askPrompts: string[] = [];
+    const blockPrompts: PromptBlock[][] = [];
+    const client: HeartbeatBrainClient & {
+      resetSession: () => void;
+      askPrompts: string[];
+      blockPrompts: PromptBlock[][];
+    } = {
+      askPrompts,
+      blockPrompts,
+      resetSession() {
+        sessionAlive = false;
+      },
+      getBrainSessionEpoch() {
+        return epoch;
+      },
+      async ensureBrain() {
+        if (!sessionAlive) {
+          sessionAlive = true;
+          epoch += 1;
+        }
+        return 'brain-1';
+      },
+      async askBrain(text, onChunk) {
+        askPrompts.push(text);
+        onChunk('收到喵');
+      },
+      async askBrainBlocks(blocks, onChunk) {
+        blockPrompts.push(blocks);
+        onChunk('主动搭话喵');
+      },
+    };
+    return client;
+  }
+
+  it('injects memory summary on the first prompt after a new brain session', async () => {
+    const now = new Date(2026, 11, 4, 10, 0, 0);
+    const store = makeMemoryStore(() => now);
+    await store.remember('about_you', '喜欢在深夜写代码');
+
+    const acp = makeFakeAcp();
+    const recorded: ChatEntry[] = [];
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen: new ScreenContext(makeScreenDeps()),
+      getSettings: () => makeSettings(),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech: vi.fn(),
+      onChatEntry: (entry) => {
+        recorded.push(entry);
+      },
+      memory: store,
+      now: () => now,
+    });
+
+    await runner.ask('你好');
+    expect(acp.askPrompts).toHaveLength(1);
+    expect(acp.askPrompts[0]).toContain('【记忆】');
+    expect(acp.askPrompts[0]).toContain('喜欢在深夜写代码');
+    expect(acp.askPrompts[0]).toMatch(/喜欢在深夜写代码\n\n你好$/);
+    // Chat history records only the user's raw text, never the injected summary
+    expect(recorded[0]).toMatchObject({ role: 'user', text: '你好' });
+
+    // Second prompt in the same session does NOT re-inject
+    await runner.ask('第二句话');
+    expect(acp.askPrompts[1]).toBe('第二句话');
+
+    // After brain session restarts / reloads (epoch bumps), injects again
+    acp.resetSession();
+    await runner.ask('重启后第一句');
+    expect(acp.askPrompts[2]).toContain('【记忆】');
+    expect(acp.askPrompts[2]).toMatch(/\n\n重启后第一句$/);
+  });
+
+  it('injects again after a panel edit (revision bump)', async () => {
+    const now = new Date(2026, 11, 4, 10, 0, 0);
+    const store = makeMemoryStore(() => now);
+    const first = await store.remember('about_you', '喜欢喝美式');
+    if ('rejected' in first) throw new Error('unexpected reject');
+
+    const acp = makeFakeAcp();
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen: new ScreenContext(makeScreenDeps()),
+      getSettings: () => makeSettings(),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech: vi.fn(),
+      memory: store,
+      now: () => now,
+    });
+
+    await runner.ask('第一句');
+    expect(acp.askPrompts[0]).toContain('喜欢喝美式');
+
+    await runner.ask('第二句');
+    expect(acp.askPrompts[1]).toBe('第二句');
+
+    // Panel edits the store directly -> bumps store.revision without calling syncMemoryRevision
+    await store.update(first.id, '改喝热拿铁了');
+
+    await runner.ask('第三句');
+    expect(acp.askPrompts[2]).toContain('【记忆】');
+    expect(acp.askPrompts[2]).toContain('改喝热拿铁了');
+    expect(acp.askPrompts[2]).toMatch(/\n\n第三句$/);
+
+    await runner.ask('第四句');
+    expect(acp.askPrompts[3]).toBe('第四句');
+  });
+
+  it("does not re-inject after the brain's own remember", async () => {
+    const now = new Date(2026, 11, 4, 10, 0, 0);
+    const store = makeMemoryStore(() => now);
+    await store.remember('about_you', '已有记忆');
+
+    const acp = makeFakeAcp();
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen: new ScreenContext(makeScreenDeps()),
+      getSettings: () => makeSettings(),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech: vi.fn(),
+      memory: store,
+      now: () => now,
+    });
+
+    const handlers = createBrainHandlers({
+      registry: new SessionRegistry(),
+      acp: {
+        send: async () => {},
+        newHosted: async () => 'h1',
+      },
+      memory: store,
+      onMemoryWrite: (rev) => runner.syncMemoryRevision(rev),
+    });
+
+    await runner.ask('第一句');
+    expect(acp.askPrompts[0]).toContain('已有记忆');
+
+    // Brain itself writes via remember tool -> syncs revision -> should NOT re-inject
+    const written = await handlers.remember('self', '我喜欢晒太阳');
+    expect(written.ok).toBe(true);
+
+    await runner.ask('第二句');
+    expect(acp.askPrompts[1]).toBe('第二句');
+  });
+
+  it('injects once per new local day', async () => {
+    let now = new Date(2026, 11, 4, 23, 55, 0);
+    const store = makeMemoryStore(() => now);
+    await store.remember('about_you', '在开发桌宠');
+
+    const acp = makeFakeAcp();
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen: new ScreenContext(makeScreenDeps()),
+      getSettings: () => makeSettings(),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech: vi.fn(),
+      memory: store,
+      now: () => now,
+    });
+
+    await runner.ask('今天第一句');
+    expect(acp.askPrompts[0]).toContain('【记忆】');
+
+    now = new Date(2026, 11, 4, 23, 59, 0);
+    await runner.ask('今天第二句');
+    expect(acp.askPrompts[1]).toBe('今天第二句');
+
+    // Roll over to next local day
+    now = new Date(2026, 11, 5, 0, 5, 0);
+    await runner.ask('明天第一句');
+    expect(acp.askPrompts[2]).toContain('【记忆】');
+    expect(acp.askPrompts[2]).toMatch(/\n\n明天第一句$/);
+
+    now = new Date(2026, 11, 5, 9, 0, 0);
+    await runner.ask('明天第二句');
+    expect(acp.askPrompts[3]).toBe('明天第二句');
+  });
+
+  it('no injection when the summary is empty', async () => {
+    const now = new Date(2026, 11, 4, 10, 0, 0);
+    const store = makeMemoryStore(() => now);
+
+    const acp = makeFakeAcp();
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen: new ScreenContext(makeScreenDeps()),
+      getSettings: () => makeSettings({ screenWatch: 'peek' }),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech: vi.fn(),
+      memory: store,
+      now: () => now,
+    });
+
+    await runner.ask('你好');
+    expect(acp.askPrompts[0]).toBe('你好');
+
+    acp.resetSession();
+    await runner.heartbeat(makePayload());
+    const firstBlock = acp.blockPrompts[0]?.[0];
+    expect(firstBlock?.type).toBe('text');
+    if (firstBlock?.type === 'text') {
+      expect(firstBlock.text.startsWith('【心跳】')).toBe(true);
+      expect(firstBlock.text).not.toContain('【记忆】');
+    }
+  });
+
+  it('heartbeat and ask share the injection state', async () => {
+    const now = new Date(2026, 11, 4, 14, 0, 0);
+    const store = makeMemoryStore(() => now);
+    await store.remember('about_you', '喜欢猫咪');
+
+    const acp = makeFakeAcp();
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen: new ScreenContext(makeScreenDeps()),
+      getSettings: () => makeSettings({ screenWatch: 'peek' }),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech: vi.fn(),
+      memory: store,
+      now: () => now,
+    });
+
+    // First turn is heartbeat -> gets memory injection
+    await expect(runner.heartbeat(makePayload())).resolves.toBe('sent');
+    const hbFirst = acp.blockPrompts[0]?.[0];
+    expect(hbFirst?.type).toBe('text');
+    if (hbFirst?.type === 'text') {
+      expect(hbFirst.text).toContain('【记忆】');
+      expect(hbFirst.text).toContain('喜欢猫咪');
+      expect(hbFirst.text).toContain('\n\n【心跳】');
+    }
+
+    // Immediate ask in same session/day/revision -> does NOT re-inject
+    await runner.ask('在干嘛');
+    expect(acp.askPrompts[0]).toBe('在干嘛');
+
+    // Panel edit -> next heartbeat injects again
+    await store.remember('diary', '一起修了 bug');
+    await expect(runner.heartbeat(makePayload())).resolves.toBe('sent');
+    const hbSecond = acp.blockPrompts[1]?.[0];
+    expect(hbSecond?.type).toBe('text');
+    if (hbSecond?.type === 'text') {
+      expect(hbSecond.text).toContain('【记忆】');
+      expect(hbSecond.text).toContain('一起修了 bug');
+      expect(hbSecond.text).toContain('\n\n【心跳】');
+    }
+
+    // Subsequent ask -> does NOT re-inject
+    await runner.ask('辛苦了');
+    expect(acp.askPrompts[1]).toBe('辛苦了');
   });
 });

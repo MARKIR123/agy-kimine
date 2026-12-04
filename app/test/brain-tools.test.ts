@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBrainHandlers, formatPerformAppendix, ProposalQueue } from '../src/main/brain/tools.js';
+import { MemoryStore } from '../src/main/memory-store.js';
 import { SessionRegistry } from '../src/main/registry.js';
 import type { Proposal } from '../src/shared/types.js';
 
@@ -219,5 +220,87 @@ describe('createBrainHandlers & ProposalQueue', () => {
     expect(acp.newHosted).toHaveBeenCalledTimes(1);
     expect(acp.newHosted).toHaveBeenCalledWith('C:\\repo\\demo', '帮我初始化项目');
     expect(handlers.proposals.list()).toEqual([]);
+  });
+
+  it('remember tool writes through the store and returns the id', async () => {
+    const dir = makeTempDir();
+    const store = new MemoryStore({
+      dir,
+      now: () => new Date(2026, 11, 4, 10, 0, 0),
+      git: null,
+    });
+    const onMemoryWrite = vi.fn();
+    const handlers = createBrainHandlers({
+      registry: new SessionRegistry(),
+      acp: makeAcpStub(),
+      memory: store,
+      onMemoryWrite,
+    });
+
+    const res = await handlers.remember('about_you', '用户喜欢喝冰美式');
+    expect(res).toEqual({ ok: true, id: expect.any(String) });
+    if (!res.ok) throw new Error('expected ok');
+    expect(res.id.length).toBeGreaterThan(0);
+
+    const items = await store.list('about_you');
+    expect(items).toEqual([
+      {
+        id: res.id,
+        kind: 'about_you',
+        date: '2026-12-04',
+        text: '用户喜欢喝冰美式',
+      },
+    ]);
+    expect(onMemoryWrite).toHaveBeenCalledExactlyOnceWith(store.revision);
+
+    const updated = await handlers.updateMemory(res.id, '用户喜欢喝热拿铁');
+    expect(updated).toEqual({ ok: true, id: res.id });
+    expect((await store.list('about_you'))[0]?.text).toBe('用户喜欢喝热拿铁');
+
+    const forgotten = await handlers.forget(res.id);
+    expect(forgotten).toEqual({ ok: true, id: res.id });
+    expect(await store.list('about_you')).toEqual([]);
+  });
+
+  it('sensitive remember returns a refusal', async () => {
+    const dir = makeTempDir();
+    const store = new MemoryStore({
+      dir,
+      now: () => new Date(2026, 11, 4, 10, 0, 0),
+      git: null,
+    });
+    const onMemoryWrite = vi.fn();
+    const handlers = createBrainHandlers({
+      registry: new SessionRegistry(),
+      acp: makeAcpStub(),
+      memory: store,
+      onMemoryWrite,
+    });
+
+    const res = await handlers.remember('about_you', '我的密码是 superSecret123');
+    expect(res).toEqual({ ok: false, error: '这个不能记' });
+    expect(await store.list()).toEqual([]);
+    expect(onMemoryWrite).not.toHaveBeenCalled();
+  });
+
+  it('recall returns at most 20 items', async () => {
+    const dir = makeTempDir();
+    const store = new MemoryStore({
+      dir,
+      now: () => new Date(2026, 11, 4, 10, 0, 0),
+      git: null,
+    });
+    for (let i = 1; i <= 25; i++) {
+      await store.remember('diary', `第 ${i} 条项目进展记录`);
+    }
+
+    const handlers = createBrainHandlers({
+      registry: new SessionRegistry(),
+      acp: makeAcpStub(),
+      memory: store,
+    });
+
+    const items = await handlers.recall({ query: '项目进展' });
+    expect(items).toHaveLength(20);
   });
 });

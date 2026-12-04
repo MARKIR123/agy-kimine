@@ -2,11 +2,20 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type {
   BrainHttpHandlers,
+  MemoryItem,
+  MemoryKind,
+  MemoryRecallQuery,
+  MemoryWriteResult,
   PerformCatalog,
   ProgressView,
   Proposal,
   SessionView,
 } from '../../shared/types.js';
+import type {
+  MemoryStore,
+  RememberRejectReason,
+  UpdateRejectReason,
+} from '../memory-store.js';
 import type { SessionRegistry } from '../registry.js';
 import { readTranscriptTail } from '../transcript.js';
 
@@ -21,6 +30,25 @@ export interface BrainToolsDeps {
   readTranscript?: typeof readTranscriptTail;
   perform?: BrainHttpHandlers['perform'];
   getPerformCatalog?: BrainHttpHandlers['getPerformCatalog'];
+  memory?: MemoryStore;
+  onMemoryWrite?: (revision: number) => void;
+}
+
+const MEMORY_RECALL_LIMIT = 20;
+
+function formatMemoryRejectReason(
+  reason: RememberRejectReason | UpdateRejectReason,
+): string {
+  switch (reason) {
+    case 'sensitive':
+      return '这个不能记';
+    case 'empty':
+      return '内容不能为空';
+    case 'duplicate':
+      return '已经记过这条了';
+    case 'not_found':
+      return '找不到这条记忆';
+  }
 }
 
 export function formatPerformAppendix(catalog: PerformCatalog): string {
@@ -98,7 +126,7 @@ export class ProposalQueue extends EventEmitter<ProposalQueueEvents> {
 export function createBrainHandlers(
   deps: BrainToolsDeps,
 ): BrainHttpHandlers & { proposals: ProposalQueue } {
-  const { registry, acp } = deps;
+  const { registry, acp, memory } = deps;
   const readTranscript = deps.readTranscript ?? readTranscriptTail;
   const proposals = new ProposalQueue(acp);
 
@@ -163,6 +191,54 @@ export function createBrainHandlers(
     });
   }
 
+  async function remember(kind: MemoryKind, text: string): Promise<MemoryWriteResult> {
+    if (!memory) {
+      return { ok: false, error: '长期记忆尚未就绪' };
+    }
+    const result = await memory.remember(kind, text);
+    if ('rejected' in result) {
+      return { ok: false, error: formatMemoryRejectReason(result.rejected) };
+    }
+    deps.onMemoryWrite?.(memory.revision);
+    return { ok: true, id: result.id };
+  }
+
+  async function recall(opts?: MemoryRecallQuery): Promise<MemoryItem[]> {
+    if (!memory) {
+      return [];
+    }
+    return memory.recall({
+      query: opts?.query,
+      from: opts?.from,
+      to: opts?.to,
+      limit: MEMORY_RECALL_LIMIT,
+    });
+  }
+
+  async function forget(id: string): Promise<MemoryWriteResult> {
+    if (!memory) {
+      return { ok: false, error: '长期记忆尚未就绪' };
+    }
+    const deleted = await memory.forget(id);
+    if (!deleted) {
+      return { ok: false, error: '找不到这条记忆' };
+    }
+    deps.onMemoryWrite?.(memory.revision);
+    return { ok: true, id };
+  }
+
+  async function updateMemory(id: string, text: string): Promise<MemoryWriteResult> {
+    if (!memory) {
+      return { ok: false, error: '长期记忆尚未就绪' };
+    }
+    const result = await memory.update(id, text);
+    if ('rejected' in result) {
+      return { ok: false, error: formatMemoryRejectReason(result.rejected) };
+    }
+    deps.onMemoryWrite?.(memory.revision);
+    return { ok: true, id: result.id };
+  }
+
   return {
     listSessions,
     readProgress,
@@ -170,6 +246,10 @@ export function createBrainHandlers(
     proposeNewSession,
     perform: deps.perform ?? (() => ({ ok: false, error: '桌宠表演尚未就绪' })),
     getPerformCatalog: deps.getPerformCatalog ?? (() => ({ faces: [], poses: [] })),
+    remember,
+    recall,
+    forget,
+    updateMemory,
     proposals,
   };
 }

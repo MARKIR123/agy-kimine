@@ -27,6 +27,12 @@ export interface HeartbeatBrainClient {
   ensureBrain(persona: string, modelId?: string): Promise<string>;
   askBrain(text: string, onChunk: (s: string) => void): Promise<void>;
   askBrainBlocks(blocks: PromptBlock[], onChunk: (s: string) => void): Promise<void>;
+  getBrainSessionEpoch?: () => number;
+}
+
+export interface MemorySummarySource {
+  readonly revision: number;
+  summary(): Promise<string>;
 }
 
 export interface BrainRunnerDeps {
@@ -41,6 +47,7 @@ export interface BrainRunnerDeps {
   onSpeech: (chunk: string, done: boolean) => void;
   onBrainIssue?: (context: BrainIssueContext, message: string) => void;
   onChatEntry?: (entry: ChatEntry) => void | Promise<void>;
+  memory?: MemorySummarySource;
   now?: () => Date;
   onError?: (kind: 'ask' | 'heartbeat', err: unknown) => void;
 }
@@ -49,6 +56,7 @@ export interface BrainRunner {
   ask(text: string): Promise<void>;
   heartbeat(payload: HeartbeatPayload): Promise<'sent' | 'dropped' | 'error'>;
   reportStderrIssue(message: string): void;
+  syncMemoryRevision(revision: number): void;
 }
 
 interface ActiveBrainTurn {
@@ -134,47 +142,116 @@ export class BrainTurnQueue {
   }
 }
 
+function formatLocalDay(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
   const brainTurnChain = new BrainTurnQueue();
   let activeTurn: ActiveBrainTurn | undefined;
+  let lastInjectedRevision: number | null = null;
+  let lastInjectedDay: string | null = null;
+  let lastInjectedEpoch: number | null = null;
+
   const reportIssue = (message: string): void => {
     if (activeTurn?.issue === message) return;
     if (activeTurn) activeTurn.issue = message;
     deps.onBrainIssue?.(activeTurn?.kind ?? 'stderr', message);
   };
-  const nowMs = (): number => (deps.now ? deps.now().getTime() : Date.now());
+  const nowDate = (): Date => (deps.now ? deps.now() : new Date());
+  const nowMs = (): number => nowDate().getTime();
   const recordChat = async (
     role: ChatEntry['role'],
     kind: ChatEntry['kind'],
     rawText: string,
+    ts: number = nowMs(),
   ): Promise<void> => {
     if (!deps.onChatEntry) return;
     const text = rawText.trim();
     if (!text) return;
     try {
-      await deps.onChatEntry({ ts: nowMs(), role, kind, text });
+      await deps.onChatEntry({ ts, role, kind, text });
     } catch {
       // Never break brain replies when history persistence fails.
     }
   };
 
+  const prepareMemoryPrompt = async (
+    text: string,
+    acp: HeartbeatBrainClient,
+    now: Date,
+  ): Promise<{ prompt: string; rollback?: () => void }> => {
+    const memory = deps.memory;
+    if (!memory) return { prompt: text };
+
+    const epoch = acp.getBrainSessionEpoch ? acp.getBrainSessionEpoch() : 0;
+    const today = formatLocalDay(now);
+    const rev = memory.revision;
+
+    const epochChanged = lastInjectedEpoch === null || epoch !== lastInjectedEpoch;
+    const revisionBumped = lastInjectedRevision !== null && rev > lastInjectedRevision;
+    const dayChanged = lastInjectedDay === null || today !== lastInjectedDay;
+
+    if (!epochChanged && !revisionBumped && !dayChanged) {
+      return { prompt: text };
+    }
+
+    const prev = {
+      epoch: lastInjectedEpoch,
+      revision: lastInjectedRevision,
+      day: lastInjectedDay,
+    };
+
+    const summary = (await memory.summary()).trim();
+    const afterRev = memory.revision;
+    lastInjectedEpoch = epoch;
+    lastInjectedRevision = afterRev;
+    lastInjectedDay = today;
+
+    const rollback = (): void => {
+      if (lastInjectedRevision === afterRev) {
+        lastInjectedEpoch = prev.epoch;
+        lastInjectedRevision = prev.revision;
+        lastInjectedDay = prev.day;
+      }
+    };
+
+    if (!summary) {
+      return { prompt: text, rollback };
+    }
+    return { prompt: `${summary}\n\n${text}`, rollback };
+  };
+
   return {
     reportStderrIssue: reportIssue,
+
+    syncMemoryRevision(revision: number): void {
+      if (lastInjectedRevision === null || revision > lastInjectedRevision) {
+        lastInjectedRevision = revision;
+      }
+    },
 
     ask(text: string): Promise<void> {
       if (typeof text !== 'string' || !text.trim()) {
         return Promise.resolve();
       }
       return brainTurnChain.enqueue(async () => {
-        await recordChat('user', 'chat', text);
+        const askNow = nowDate();
+        await recordChat('user', 'chat', text, askNow.getTime());
         const acp = deps.getAcp();
         const model = deps.getSettings()?.brainModel;
         const turn: ActiveBrainTurn = { kind: 'ask' };
         activeTurn = turn;
         let reply = '';
+        let rollbackMemory: (() => void) | undefined;
         try {
           await acp.ensureBrain(deps.getPersona(), model);
-          await acp.askBrain(text, (chunk) => {
+          const prepared = await prepareMemoryPrompt(text, acp, askNow);
+          rollbackMemory = prepared.rollback;
+          await acp.askBrain(prepared.prompt, (chunk) => {
             if (turn.issue) return;
             reply += chunk;
             deps.onBrainChunk(chunk, false);
@@ -183,6 +260,7 @@ export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
           deps.onBrainChunk('', true);
           await recordChat('cat', 'chat', reply);
         } catch (err) {
+          rollbackMemory?.();
           const msg = err instanceof Error ? err.message : String(err);
           deps.onError?.('ask', err);
           const issue = explainBrainIssue(msg) ?? turn.issue;
@@ -232,7 +310,7 @@ export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
             ? null
             : fg;
 
-        const now = deps.now ? deps.now() : new Date();
+        const now = nowDate();
         const promptText = buildHeartbeatPrompt({
           moodSummary: payload.moodSummary,
           mood: payload.mood,
@@ -243,15 +321,6 @@ export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
           hasImage,
         });
 
-        const blocks: PromptBlock[] = [{ type: 'text', text: promptText }];
-        if (hasImage && captureBuf) {
-          blocks.push({
-            type: 'image',
-            mimeType: 'image/png',
-            data: captureBuf.toString('base64'),
-          });
-        }
-
         const acp = deps.getAcp();
         const entryKind: ChatEntry['kind'] =
           payload.reason === 'summon' ? 'summon' : 'heartbeat';
@@ -259,8 +328,19 @@ export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
         activeTurn = turn;
         let emitted = false;
         let reply = '';
+        let rollbackMemory: (() => void) | undefined;
         try {
           await acp.ensureBrain(deps.getPersona(), settings.brainModel);
+          const prepared = await prepareMemoryPrompt(promptText, acp, now);
+          rollbackMemory = prepared.rollback;
+          const blocks: PromptBlock[] = [{ type: 'text', text: prepared.prompt }];
+          if (hasImage && captureBuf) {
+            blocks.push({
+              type: 'image',
+              mimeType: 'image/png',
+              data: captureBuf.toString('base64'),
+            });
+          }
           await acp.askBrainBlocks(blocks, (chunk) => {
             if (turn.issue) return;
             emitted = true;
@@ -272,6 +352,7 @@ export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
           await recordChat('cat', entryKind, reply);
           return 'sent';
         } catch (err) {
+          rollbackMemory?.();
           deps.onError?.('heartbeat', err);
           const issue = explainBrainIssue(err instanceof Error ? err.message : String(err)) ?? turn.issue;
           if (issue) {

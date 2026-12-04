@@ -91,6 +91,10 @@ function makeBrainStub(overrides: Partial<BrainHttpHandlers> = {}): BrainHttpHan
     proposeSend: overrides.proposeSend ?? (() => sampleProposal),
     perform: overrides.perform ?? (() => ({ ok: true })),
     getPerformCatalog: overrides.getPerformCatalog ?? (() => ({ faces: [], poses: [] })),
+    remember: overrides.remember ?? (async () => ({ ok: true, id: 'm1' })),
+    recall: overrides.recall ?? (async () => []),
+    forget: overrides.forget ?? (async (id) => ({ ok: true, id })),
+    updateMemory: overrides.updateMemory ?? (async (id) => ({ ok: true, id })),
     proposeNewSession:
       overrides.proposeNewSession ??
       ((cwd, text) => ({
@@ -350,6 +354,83 @@ describe('state-server', () => {
       state: 'pending',
     });
     expect(proposeNewSession).toHaveBeenCalledWith('C:\\repo', 'fix bug');
+  });
+
+  it('routes memory endpoints (/brain/remember, recall, forget, update_memory) with validation', async () => {
+    const homeDir = makeTempHome();
+    const port = await getUnusedPort();
+    const remember = vi.fn(async (kind: 'about_you' | 'diary' | 'self', text: string) =>
+      text.includes('密码')
+        ? ({ ok: false, error: '这个不能记' } as const)
+        : ({ ok: true, id: `${kind}-1` } as const),
+    );
+    const recall = vi.fn(async () => [
+      { id: 'm1', kind: 'about_you' as const, date: '2026-12-04', text: '喜欢猫' },
+    ]);
+    const forget = vi.fn(async (id: string) => ({ ok: true, id } as const));
+    const updateMemory = vi.fn(async (id: string) => ({ ok: true, id } as const));
+
+    const srv = await startStateServer({
+      port,
+      onHook: () => {},
+      brain: makeBrainStub({ remember, recall, forget, updateMemory }),
+      homeDir,
+    });
+    cleanups.push(() => srv.close());
+
+    const headers = {
+      'content-type': 'application/json',
+      [SERVER_TOKEN_HEADER]: srv.token,
+    };
+
+    const badKind = await fetch(`http://127.0.0.1:${srv.port}/brain/remember`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ kind: 'invalid', text: 'hi' }),
+    });
+    expect(badKind.status).toBe(400);
+
+    const remRes = await fetch(`http://127.0.0.1:${srv.port}/brain/remember`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ kind: 'about_you', text: '喜欢猫' }),
+    });
+    expect(remRes.status).toBe(200);
+    expect(await remRes.json()).toEqual({ ok: true, id: 'about_you-1' });
+    expect(remember).toHaveBeenCalledWith('about_you', '喜欢猫');
+
+    const recallRes = await fetch(`http://127.0.0.1:${srv.port}/brain/recall`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ query: '猫', from: '2026-12-01', to: '2026-12-04' }),
+    });
+    expect(recallRes.status).toBe(200);
+    expect(await recallRes.json()).toEqual([
+      { id: 'm1', kind: 'about_you', date: '2026-12-04', text: '喜欢猫' },
+    ]);
+    expect(recall).toHaveBeenCalledWith({
+      query: '猫',
+      from: '2026-12-01',
+      to: '2026-12-04',
+    });
+
+    const updRes = await fetch(`http://127.0.0.1:${srv.port}/brain/update_memory`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ id: 'm1', text: '非常喜欢猫' }),
+    });
+    expect(updRes.status).toBe(200);
+    expect(await updRes.json()).toEqual({ ok: true, id: 'm1' });
+    expect(updateMemory).toHaveBeenCalledWith('m1', '非常喜欢猫');
+
+    const forgetRes = await fetch(`http://127.0.0.1:${srv.port}/brain/forget`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ id: 'm1' }),
+    });
+    expect(forgetRes.status).toBe(200);
+    expect(await forgetRes.json()).toEqual({ ok: true, id: 'm1' });
+    expect(forget).toHaveBeenCalledWith('m1');
   });
 
   it('returns 413 when request body exceeds 64 KB', async () => {

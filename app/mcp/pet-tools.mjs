@@ -77,6 +77,89 @@ const SESSION_TOOLS = [
   },
 ];
 
+const MEMORY_TOOLS = [
+  {
+    name: 'remember',
+    description:
+      '记下一条长期记忆。kind 可选 about_you（关于用户）、diary（你们之间发生的事）、self（你自己的偏好或事）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: {
+          type: 'string',
+          enum: ['about_you', 'diary', 'self'],
+          description: '记忆分类：about_you / diary / self',
+        },
+        text: {
+          type: 'string',
+          description: '要记住的一句话内容',
+        },
+      },
+      required: ['kind', 'text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'recall',
+    description:
+      '按关键词或日期范围回忆更早的长期记忆，最多返回 20 条。参数均可省略。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: '关键词（不区分大小写，可省略）',
+        },
+        from: {
+          type: 'string',
+          description: '起始日期 YYYY-MM-DD（含，可省略）',
+        },
+        to: {
+          type: 'string',
+          description: '结束日期 YYYY-MM-DD（含，可省略）',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'forget',
+    description: '按条目 id 删除一条长期记忆。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: '要删除的记忆条目 id',
+        },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_memory',
+    description: '按条目 id 修改一条长期记忆的文字内容。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: '要修改的记忆条目 id',
+        },
+        text: {
+          type: 'string',
+          description: '修改后的内容',
+        },
+      },
+      required: ['id', 'text'],
+      additionalProperties: false,
+    },
+  },
+];
+
+const MEMORY_WRITE_TOOLS = new Set(['remember', 'forget', 'update_memory']);
+
 const MOOD_DELTAS = {
   boredom: '无聊',
   curiosity: '好奇',
@@ -84,7 +167,11 @@ const MOOD_DELTAS = {
   affection: '亲近',
 };
 const PERFORMANCE_TOOLS = new Set(['emote', 'pose', 'move', 'set_mood']);
-const ALLOWED_TOOL_NAMES = new Set([...SESSION_TOOLS.map((t) => t.name), ...PERFORMANCE_TOOLS]);
+const ALLOWED_TOOL_NAMES = new Set([
+  ...SESSION_TOOLS.map((t) => t.name),
+  ...MEMORY_TOOLS.map((t) => t.name),
+  ...PERFORMANCE_TOOLS,
+]);
 
 function performanceTools({ faces, poses }) {
   const nameSchema = (names) => names.length ? { type: 'string', enum: names } : { type: 'string' };
@@ -185,7 +272,7 @@ async function callBrainEndpoint(name, args) {
     };
   }
 
-  if (name === 'perform') {
+  if (name === 'perform' || MEMORY_WRITE_TOOLS.has(name)) {
     const result = JSON.parse(rawText);
     if (result.ok === false) {
       return { isError: true, content: [{ type: 'text', text: result.error }] };
@@ -220,7 +307,7 @@ const server = new Server(
 
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   const catalog = await getPerformCatalog();
-  return { tools: [...SESSION_TOOLS, ...performanceTools(catalog)] };
+  return { tools: [...SESSION_TOOLS, ...MEMORY_TOOLS, ...performanceTools(catalog)] };
 });
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {

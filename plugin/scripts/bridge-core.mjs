@@ -7,6 +7,10 @@ const BRAIN_ALLOWED_TOOLS = new Set([
   'mcp_pet-tools_read_progress',
   'mcp_pet-tools_propose_send',
   'mcp_pet-tools_propose_new_session',
+  'mcp_pet-tools_remember',
+  'mcp_pet-tools_recall',
+  'mcp_pet-tools_forget',
+  'mcp_pet-tools_update_memory',
 ]);
 
 /**

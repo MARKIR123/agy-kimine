@@ -261,6 +261,10 @@ describe('isBrainToolAllowed', () => {
     expect(isBrainToolAllowed({ name: 'mcp_pet-tools_read_progress', args: { id: 's1' } })).toBe(true);
     expect(isBrainToolAllowed({ name: 'mcp_pet-tools_propose_send', args: { id: 's1', text: 'hi' } })).toBe(true);
     expect(isBrainToolAllowed({ name: 'mcp_pet-tools_propose_new_session', args: { cwd: 'C:\\a', text: 'hi' } })).toBe(true);
+    expect(isBrainToolAllowed({ name: 'mcp_pet-tools_remember', args: { kind: 'about_you', text: 'hi' } })).toBe(true);
+    expect(isBrainToolAllowed({ name: 'mcp_pet-tools_recall', args: {} })).toBe(true);
+    expect(isBrainToolAllowed({ name: 'mcp_pet-tools_forget', args: { id: 'm1' } })).toBe(true);
+    expect(isBrainToolAllowed({ name: 'mcp_pet-tools_update_memory', args: { id: 'm1', text: 'hi' } })).toBe(true);
 
     // Reject non-pet tools, bare names, other MCP servers, and substring lookalikes
     expect(isBrainToolAllowed({ name: 'run_command', args: { CommandLine: 'echo mcp_pet-tools_list_sessions' } })).toBe(false);

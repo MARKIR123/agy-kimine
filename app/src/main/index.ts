@@ -192,12 +192,16 @@ if (!gotSingleInstanceLock) {
         petWindow?.send('pet:perform-release');
       };
 
+      const memoryStore = getMemoryStore();
+
       // 3. Brain tool handlers + proposal queue
       const brain = createBrainHandlers({
         registry,
         acp: lazyAcpClient,
         perform,
         getPerformCatalog: () => performCatalog,
+        memory: memoryStore,
+        onMemoryWrite: (revision) => brainRunner.syncMemoryRevision(revision),
       });
 
       // 4. Local state server (guard onHook with try/catch so HTTP never crashes)
@@ -304,6 +308,7 @@ if (!gotSingleInstanceLock) {
           waitingForSpeech = true;
           return `${PERSONA}\n\n${formatPerformAppendix(performCatalog)}`;
         },
+        memory: memoryStore,
         onBrainChunk: (chunk, done) => {
           petWindow?.send('pet:brain-chunk', chunk, done);
           if (chunk || done) releasePerformances();

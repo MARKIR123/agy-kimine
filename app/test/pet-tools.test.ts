@@ -250,8 +250,8 @@ describe('mcp/pet-tools.mjs', () => {
 
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
-      'emote', 'list_sessions', 'move', 'pose', 'propose_new_session',
-      'propose_send', 'read_progress', 'set_mood',
+      'emote', 'forget', 'list_sessions', 'move', 'pose', 'propose_new_session',
+      'propose_send', 'read_progress', 'recall', 'remember', 'set_mood', 'update_memory',
     ]);
     expect(tools.find((tool) => tool.name === 'emote')).toMatchObject({
       description: expect.stringContaining('happy、smug'),
@@ -309,5 +309,102 @@ describe('mcp/pet-tools.mjs', () => {
     expect(res.isError).toBe(true);
     const errText = (res.content as Array<{ type: string; text: string }>)[0]?.text;
     expect(errText).toContain('这个对话只能去看看');
+  });
+
+  it('lists remember, recall, forget, update_memory', async () => {
+    const fakeServer = await startFakeBrainServer((req) => {
+      if (req.url === '/brain/perform_catalog') {
+        return { status: 200, body: { faces: [], poses: [] } };
+      }
+      if (req.url === '/brain/remember') {
+        const b = req.body as { kind?: string; text?: string };
+        if (b.text?.includes('sk-secret')) {
+          return { status: 200, body: { ok: false, error: '这个不能记' } };
+        }
+        return { status: 200, body: { ok: true, id: 'mem00001' } };
+      }
+      if (req.url === '/brain/recall') {
+        return {
+          status: 200,
+          body: [{ id: 'mem00001', kind: 'about_you', date: '2026-12-04', text: '喜欢美式咖啡' }],
+        };
+      }
+      if (req.url === '/brain/forget') {
+        return { status: 200, body: { ok: true, id: (req.body as { id?: string }).id } };
+      }
+      if (req.url === '/brain/update_memory') {
+        return { status: 200, body: { ok: true, id: (req.body as { id?: string }).id } };
+      }
+      return { status: 404, body: { error: 'Not found' } };
+    });
+    cleanups.push(fakeServer.close);
+
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [PET_TOOLS_SCRIPT],
+      cwd: APP_ROOT,
+      env: {
+        ...process.env,
+        AGY_MASCOT_PORT: String(fakeServer.port),
+        AGY_MASCOT_TOKEN: 'mem-tok',
+      } as Record<string, string>,
+    });
+
+    const client = new Client({ name: 'memory-tools-test-client', version: '0.1.0' });
+    await client.connect(transport);
+    cleanups.push(() => client.close());
+
+    const { tools } = await client.listTools();
+    const names = tools.map((t) => t.name);
+    expect(names).toEqual(
+      expect.arrayContaining(['remember', 'recall', 'forget', 'update_memory']),
+    );
+    expect(tools.find((t) => t.name === 'remember')).toMatchObject({
+      inputSchema: {
+        properties: {
+          kind: { enum: ['about_you', 'diary', 'self'] },
+          text: { type: 'string' },
+        },
+        required: ['kind', 'text'],
+      },
+    });
+
+    const okRes = await client.callTool({
+      name: 'remember',
+      arguments: { kind: 'about_you', text: '喜欢美式咖啡' },
+    });
+    expect(okRes.isError).toBeFalsy();
+    expect(JSON.parse((okRes.content as Array<{ text: string }>)[0].text)).toEqual({
+      ok: true,
+      id: 'mem00001',
+    });
+
+    const refRes = await client.callTool({
+      name: 'remember',
+      arguments: { kind: 'about_you', text: 'key sk-secret1234567890' },
+    });
+    expect(refRes).toMatchObject({
+      isError: true,
+      content: [{ type: 'text', text: '这个不能记' }],
+    });
+
+    const recallRes = await client.callTool({
+      name: 'recall',
+      arguments: { query: '咖啡' },
+    });
+    expect(recallRes.isError).toBeFalsy();
+    expect(JSON.parse((recallRes.content as Array<{ text: string }>)[0].text)).toHaveLength(1);
+
+    const updRes = await client.callTool({
+      name: 'update_memory',
+      arguments: { id: 'mem00001', text: '喜欢冰美式' },
+    });
+    expect(updRes.isError).toBeFalsy();
+
+    const forgetRes = await client.callTool({
+      name: 'forget',
+      arguments: { id: 'mem00001' },
+    });
+    expect(forgetRes.isError).toBeFalsy();
   });
 });

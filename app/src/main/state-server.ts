@@ -193,6 +193,51 @@ async function handleBrainRoute(
       sendJson(res, 200, proposal);
       return;
     }
+    case 'remember': {
+      const kind = body.kind;
+      if (
+        (kind !== 'about_you' && kind !== 'diary' && kind !== 'self') ||
+        typeof body.text !== 'string'
+      ) {
+        sendJson(res, 400, { error: 'Invalid kind or text' });
+        return;
+      }
+      sendJson(res, 200, await brain.remember(kind, body.text));
+      return;
+    }
+    case 'recall': {
+      const { query, from, to } = body;
+      if (
+        (query !== undefined && typeof query !== 'string') ||
+        (from !== undefined && typeof from !== 'string') ||
+        (to !== undefined && typeof to !== 'string')
+      ) {
+        sendJson(res, 400, { error: 'Invalid recall parameters' });
+        return;
+      }
+      sendJson(res, 200, await brain.recall({ query, from, to }));
+      return;
+    }
+    case 'forget': {
+      if (typeof body.id !== 'string' || body.id.length === 0) {
+        sendJson(res, 400, { error: 'Missing id' });
+        return;
+      }
+      sendJson(res, 200, await brain.forget(body.id));
+      return;
+    }
+    case 'update_memory': {
+      if (
+        typeof body.id !== 'string' ||
+        body.id.length === 0 ||
+        typeof body.text !== 'string'
+      ) {
+        sendJson(res, 400, { error: 'Missing id or text' });
+        return;
+      }
+      sendJson(res, 200, await brain.updateMemory(body.id, body.text));
+      return;
+    }
     default: {
       sendJson(res, 404, { error: 'Not found' });
     }
