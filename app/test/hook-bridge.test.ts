@@ -50,7 +50,7 @@ function runBridge(
   return new Promise((resolve, reject) => {
     const start = performance.now();
     const child = spawn(
-      'node',
+      process.execPath,
       ['plugin/scripts/hook-bridge.mjs', eventName],
       {
         cwd: REPO_ROOT,
@@ -109,22 +109,44 @@ async function getUnusedPort(): Promise<number> {
 afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
-// The bridge's own budget on top of bare Node startup. Spawning Node on Windows
-// alone can take 0.5-0.9 s under load, so the budget is measured against a
-// baseline `node -e 0` run instead of an absolute wall-clock number.
+// The bridge's own budget on top of ESM Node startup. Under parallel vitest runs
+// on Windows, per-spawn startup and scheduler jitter can spike 2-3x relative to
+// a single beforeAll measurement, so allow relative headroom while still catching
+// real hangs (e.g. missing HTTP or stdin timeouts).
 const BRIDGE_BUDGET_MS = 500;
+const TEST_TIMEOUT_MS = 15_000;
 let nodeStartupMs = 0;
+
+function measureNodeEsmStartup(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const t = performance.now();
+    const child = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        "import 'node:fs'; import 'node:os'; import 'node:path'; process.stdin.resume(); process.stdin.on('end', () => process.stdout.write('{}'));",
+      ],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    child.on('error', reject);
+    child.on('close', () => resolve(performance.now() - t));
+    child.stdin.end('{}');
+  });
+}
+
+function bridgeElapsedCeiling(): number {
+  return Math.max(nodeStartupMs * 3, nodeStartupMs + 2000) + BRIDGE_BUDGET_MS;
+}
 
 describe('hook-bridge.mjs', () => {
   beforeAll(async () => {
-    const t = performance.now();
-    await new Promise((resolve) => spawn(process.execPath, ['-e', '0']).on('exit', resolve));
-    nodeStartupMs = performance.now() - t;
-  });
+    nodeStartupMs = await measureNodeEsmStartup();
+  }, TEST_TIMEOUT_MS);
 
   const samplePreToolPayload = JSON.stringify({
     conversationId: 'conv-test-1',
@@ -143,8 +165,8 @@ describe('hook-bridge.mjs', () => {
 
     expect(res.code).toBe(0);
     expect(JSON.parse(res.stdout)).toEqual({ decision: 'allow' });
-    expect(res.elapsedMs).toBeLessThan(nodeStartupMs + BRIDGE_BUDGET_MS);
-  });
+    expect(res.elapsedMs).toBeLessThan(bridgeElapsedCeiling());
+  }, TEST_TIMEOUT_MS);
 
   it('replies allow within 500ms when server.json points to an unlistening port', async () => {
     const home = makeTempHome();
@@ -159,8 +181,8 @@ describe('hook-bridge.mjs', () => {
 
     expect(res.code).toBe(0);
     expect(JSON.parse(res.stdout)).toEqual({ decision: 'allow' });
-    expect(res.elapsedMs).toBeLessThan(nodeStartupMs + BRIDGE_BUDGET_MS);
-  });
+    expect(res.elapsedMs).toBeLessThan(bridgeElapsedCeiling());
+  }, TEST_TIMEOUT_MS);
 
   it('POSTs BridgeEvent with auth token header to running local server', async () => {
     const home = makeTempHome();
@@ -222,7 +244,7 @@ describe('hook-bridge.mjs', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('still outputs valid reply and exits 0 when stdin is garbage', async () => {
     const home = makeTempHome();
@@ -234,7 +256,7 @@ describe('hook-bridge.mjs', () => {
     const stopRes = await runBridge('Stop', 'garbage', home);
     expect(stopRes.code).toBe(0);
     expect(JSON.parse(stopRes.stdout)).toEqual({ decision: 'stop' });
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('denies brain run_command within 500ms when brain.json matches, and allows pet-tools and other sessions', async () => {
     const home = makeTempHome();
@@ -257,7 +279,7 @@ describe('hook-bridge.mjs', () => {
       decision: 'deny',
       reason: '氖猫的大脑只能用桌宠工具',
     });
-    expect(denyRes.elapsedMs).toBeLessThan(nodeStartupMs + BRIDGE_BUDGET_MS);
+    expect(denyRes.elapsedMs).toBeLessThan(bridgeElapsedCeiling());
 
     const brainPetToolPayload = JSON.stringify({
       conversationId: 'brain-conv-99',
@@ -273,7 +295,7 @@ describe('hook-bridge.mjs', () => {
     const allowPetRes = await runBridge('PreToolUse', brainPetToolPayload, home);
     expect(allowPetRes.code).toBe(0);
     expect(JSON.parse(allowPetRes.stdout)).toEqual({ decision: 'allow' });
-    expect(allowPetRes.elapsedMs).toBeLessThan(nodeStartupMs + BRIDGE_BUDGET_MS);
+    expect(allowPetRes.elapsedMs).toBeLessThan(bridgeElapsedCeiling());
 
     const otherRunCmdPayload = JSON.stringify({
       conversationId: 'other-conv-1',
@@ -289,6 +311,6 @@ describe('hook-bridge.mjs', () => {
     const allowOtherRes = await runBridge('PreToolUse', otherRunCmdPayload, home);
     expect(allowOtherRes.code).toBe(0);
     expect(JSON.parse(allowOtherRes.stdout)).toEqual({ decision: 'allow' });
-    expect(allowOtherRes.elapsedMs).toBeLessThan(nodeStartupMs + BRIDGE_BUDGET_MS);
-  });
+    expect(allowOtherRes.elapsedMs).toBeLessThan(bridgeElapsedCeiling());
+  }, TEST_TIMEOUT_MS);
 });

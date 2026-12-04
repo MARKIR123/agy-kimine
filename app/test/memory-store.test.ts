@@ -30,11 +30,46 @@ function makeFakeGit(): { git: GitRunner; commits: string[] } {
   };
 }
 
+function makeInMemoryFs(): MemoryStoreFs {
+  const files = new Map<string, string>();
+  const norm = (p: string) => path.resolve(p);
+  const enoent = (p: string) =>
+    Object.assign(new Error(`ENOENT: ${p}`), { code: 'ENOENT' });
+
+  return {
+    mkdir: async () => undefined,
+    readFile: async (file) => {
+      const val = files.get(norm(file));
+      if (val === undefined) throw enoent(file);
+      return val;
+    },
+    writeFile: async (file, data) => {
+      files.set(norm(file), data);
+    },
+    readdir: async (dir) => {
+      const targetDir = norm(dir);
+      const names: string[] = [];
+      for (const filePath of files.keys()) {
+        if (path.dirname(filePath) === targetDir) {
+          names.push(path.basename(filePath));
+        }
+      }
+      if (names.length === 0) throw enoent(dir);
+      // Reverse insertion order so MemoryStore's own date sorting is genuinely exercised.
+      return names.reverse();
+    },
+    unlink: async (file) => {
+      const key = norm(file);
+      if (!files.delete(key)) throw enoent(file);
+    },
+  };
+}
+
 afterEach(async () => {
   vi.restoreAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -334,12 +369,12 @@ describe('MemoryStore', () => {
   });
 
   it('recall filters by query and date, newest first, max 20', async () => {
-    const dir = await makeTempDir();
     const { git } = makeFakeGit();
     let currentDate = new Date(2026, 10, 1, 12, 0, 0);
     const store = new MemoryStore({
-      dir,
+      dir: 'virtual-recall-memory',
       now: () => currentDate,
+      fs: makeInMemoryFs(),
       git,
     });
 

@@ -11,6 +11,7 @@ const APP_ROOT = path.resolve(__dirname, '..');
 const PET_TOOLS_SCRIPT = path.resolve(APP_ROOT, 'mcp', 'pet-tools.mjs');
 
 const cleanups: Array<() => Promise<void>> = [];
+const TEST_TIMEOUT_MS = 15_000;
 
 afterEach(async () => {
   while (cleanups.length > 0) {
@@ -150,10 +151,10 @@ describe('mcp/pet-tools.mjs', () => {
       version: '0.1.0',
     });
 
-    await client.connect(transport);
     cleanups.push(async () => {
-      await client.close();
+      await client.close().catch(() => {});
     });
+    await client.connect(transport);
 
     const listResult = await client.callTool({
       name: 'list_sessions',
@@ -221,7 +222,7 @@ describe('mcp/pet-tools.mjs', () => {
       '/brain/propose_send',
       '/brain/propose_new_session',
     ]);
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('lists emote, pose, move, set_mood', async () => {
     const fakeServer = await startFakeBrainServer((req) => {
@@ -245,8 +246,8 @@ describe('mcp/pet-tools.mjs', () => {
       } as Record<string, string>,
     });
     const client = new Client({ name: 'performance-test-client', version: '0.1.0' });
+    cleanups.push(() => client.close().catch(() => {}));
     await client.connect(transport);
-    cleanups.push(() => client.close());
 
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
@@ -272,7 +273,7 @@ describe('mcp/pet-tools.mjs', () => {
       url: '/brain/perform',
       body: { kind: 'pose', name: '跳跃' },
     });
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('returns isError=true with server error text when state server returns HTTP error', async () => {
     const fakeServer = await startFakeBrainServer(() => ({
@@ -297,10 +298,10 @@ describe('mcp/pet-tools.mjs', () => {
       version: '0.1.0',
     });
 
-    await client.connect(transport);
     cleanups.push(async () => {
-      await client.close();
+      await client.close().catch(() => {});
     });
+    await client.connect(transport);
 
     const res = await client.callTool({
       name: 'propose_send',
@@ -309,7 +310,7 @@ describe('mcp/pet-tools.mjs', () => {
     expect(res.isError).toBe(true);
     const errText = (res.content as Array<{ type: string; text: string }>)[0]?.text;
     expect(errText).toContain('这个对话只能去看看');
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('lists remember, recall, forget, update_memory', async () => {
     const fakeServer = await startFakeBrainServer((req) => {
@@ -351,8 +352,8 @@ describe('mcp/pet-tools.mjs', () => {
     });
 
     const client = new Client({ name: 'memory-tools-test-client', version: '0.1.0' });
+    cleanups.push(() => client.close().catch(() => {}));
     await client.connect(transport);
-    cleanups.push(() => client.close());
 
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name);
@@ -406,5 +407,5 @@ describe('mcp/pet-tools.mjs', () => {
       arguments: { id: 'mem00001' },
     });
     expect(forgetRes.isError).toBeFalsy();
-  });
+  }, TEST_TIMEOUT_MS);
 });

@@ -39,6 +39,8 @@ export interface AcpManagerOptions {
   env?: NodeJS.ProcessEnv;
   onDebugUpdate?: (update: BrainDebugInfo) => void;
   onStderrIssue?: (message: string) => void;
+  restartGraceMs?: number;
+  restartTimeoutMs?: number;
 }
 
 export interface AcpSessionSummary {
@@ -113,6 +115,8 @@ interface PendingPermission {
 const BRAIN_INFO_FILE = 'brain.json';
 const BRAIN_CWD_DIR = 'brain-cwd';
 const DEBUG_PUSH_INTERVAL_MS = 500;
+const DEFAULT_RESTART_GRACE_MS = 2_000;
+const DEFAULT_RESTART_TIMEOUT_MS = 6_000;
 const ACCOUNT_EMAIL = /[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/i;
 const PET_TOOL_REGEX =
   /(?:^|[^a-zA-Z0-9]|_)(list_sessions|read_progress|propose_send|propose_new_session|remember|recall|forget|update_memory)(?:$|[^a-zA-Z0-9])/;
@@ -231,6 +235,8 @@ export class AcpManager {
   private readonly baseEnv?: NodeJS.ProcessEnv;
   private readonly onDebugUpdate?: AcpManagerOptions['onDebugUpdate'];
   private readonly onStderrIssue?: AcpManagerOptions['onStderrIssue'];
+  private readonly restartGraceMs: number;
+  private readonly restartTimeoutMs: number;
 
   private child: ChildProcess | null = null;
   private peer: JsonRpcPeer | null = null;
@@ -264,6 +270,8 @@ export class AcpManager {
     this.baseEnv = opts.env;
     this.onDebugUpdate = opts.onDebugUpdate;
     this.onStderrIssue = opts.onStderrIssue;
+    this.restartGraceMs = opts.restartGraceMs ?? DEFAULT_RESTART_GRACE_MS;
+    this.restartTimeoutMs = opts.restartTimeoutMs ?? DEFAULT_RESTART_TIMEOUT_MS;
     this.fileLogger = new AcpFileLogger({
       dir: path.join(this.homeDir, MASCOT_DATA_DIR, 'logs'),
       onFileNameChange: (logFile) => {
@@ -989,14 +997,16 @@ export class AcpManager {
       };
       const grace = setTimeout(() => {
         if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-      }, 750);
+      }, this.restartGraceMs);
+      grace.unref?.();
       const deadline = setTimeout(() => {
         child.off('close', onClose);
         const error = new Error('等待大脑进程退出超时');
         this.debug.lastError = error.message;
         this.debugChanged();
         reject(error);
-      }, 3_000);
+      }, this.restartTimeoutMs);
+      deadline.unref?.();
       child.once('close', onClose);
     });
     this.restartPromise = stopped.finally(() => {

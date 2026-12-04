@@ -347,11 +347,13 @@ export async function startStateServer(
   let boundPort: number | null = null;
   let lastError: unknown;
 
-  for (let offset = 0; offset < PORT_ATTEMPTS; offset++) {
-    const candidate = basePort + offset;
+  const maxAttempts = basePort === 0 ? 1 : PORT_ATTEMPTS;
+  for (let offset = 0; offset < maxAttempts; offset++) {
+    const candidate = basePort === 0 ? 0 : basePort + offset;
     try {
       await listenOnPort(server, candidate);
-      boundPort = candidate;
+      const addr = server.address();
+      boundPort = addr && typeof addr !== 'string' ? addr.port : candidate;
       break;
     } catch (err) {
       lastError = err;

@@ -26,23 +26,29 @@ function makeTempHome(): string {
   return dir;
 }
 
-function getUnusedPort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = http.createServer();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address();
-      if (!addr || typeof addr === 'string') {
-        srv.close(() => reject(new Error('Failed to get ephemeral port')));
-        return;
+/**
+ * Reserve a blocked basePort whose next port (basePort + 1) is verified free
+ * and lies outside both Linux (32768-60999) and Windows (49152-65535) ephemeral
+ * ranges, preventing parallel `listen(0)` workers from grabbing basePort + 1.
+ */
+async function bindAdjacentTestPort(): Promise<{ basePort: number; blocker: http.Server }> {
+  const minPort = 20_000;
+  const span = 11_000;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const candidate = minPort + Math.floor(Math.random() * span);
+    let blocker: http.Server | null = null;
+    try {
+      blocker = await bindPort(candidate, '127.0.0.1');
+      const probeNext = await bindPort(candidate + 1, '127.0.0.1');
+      await closeHttpServer(probeNext);
+      return { basePort: candidate, blocker };
+    } catch {
+      if (blocker) {
+        await closeHttpServer(blocker);
       }
-      const { port } = addr;
-      srv.close((err) => {
-        if (err) reject(err);
-        else resolve(port);
-      });
-    });
-  });
+    }
+  }
+  throw new Error('Failed to find an adjacent free port pair for fallback test');
 }
 
 function bindPort(port: number, host = '127.0.0.1'): Promise<http.Server> {
@@ -114,7 +120,7 @@ afterEach(async () => {
   }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -123,7 +129,7 @@ describe('state-server', () => {
     const result = { ok: false, error: '没有这个姿势：跳跃' } as const;
     const perform = vi.fn(async () => result);
     const srv = await startStateServer({
-      port: await getUnusedPort(),
+      port: 0,
       onHook: () => {},
       brain: makeBrainStub({ perform }),
       homeDir: makeTempHome(),
@@ -149,11 +155,10 @@ describe('state-server', () => {
 
   it('returns 401 and does not call onHook when token is missing or wrong', async () => {
     const homeDir = makeTempHome();
-    const port = await getUnusedPort();
     const onHook = vi.fn();
 
     const srv = await startStateServer({
-      port,
+      port: 0,
       onHook,
       brain: makeBrainStub(),
       homeDir,
@@ -188,11 +193,10 @@ describe('state-server', () => {
 
   it('returns 204 and passes BridgeEvent to onHook when token matches', async () => {
     const homeDir = makeTempHome();
-    const port = await getUnusedPort();
     const onHook = vi.fn();
 
     const srv = await startStateServer({
-      port,
+      port: 0,
       onHook,
       brain: makeBrainStub(),
       homeDir,
@@ -223,10 +227,9 @@ describe('state-server', () => {
 
   it('listens only on 127.0.0.1 and writes server.json', async () => {
     const homeDir = makeTempHome();
-    const port = await getUnusedPort();
 
     const srv = await startStateServer({
-      port,
+      port: 0,
       onHook: () => {},
       brain: makeBrainStub(),
       homeDir,
@@ -249,8 +252,7 @@ describe('state-server', () => {
 
   it('falls back to the next port when the requested port is in use', async () => {
     const homeDir = makeTempHome();
-    const basePort = await getUnusedPort();
-    const blocker = await bindPort(basePort, '127.0.0.1');
+    const { basePort, blocker } = await bindAdjacentTestPort();
     cleanups.push(() => closeHttpServer(blocker));
 
     const srv = await startStateServer({
@@ -266,7 +268,6 @@ describe('state-server', () => {
 
   it('routes POST /brain/* handlers with JSON in and JSON out', async () => {
     const homeDir = makeTempHome();
-    const port = await getUnusedPort();
     const readProgress = vi.fn(async (id: string) => ({
       id,
       title: 'Session ' + id,
@@ -290,7 +291,7 @@ describe('state-server', () => {
 
     const brain = makeBrainStub({ readProgress, proposeSend, proposeNewSession });
     const srv = await startStateServer({
-      port,
+      port: 0,
       onHook: () => {},
       brain,
       homeDir,
@@ -358,7 +359,6 @@ describe('state-server', () => {
 
   it('routes memory endpoints (/brain/remember, recall, forget, update_memory) with validation', async () => {
     const homeDir = makeTempHome();
-    const port = await getUnusedPort();
     const remember = vi.fn(async (kind: 'about_you' | 'diary' | 'self', text: string) =>
       text.includes('密码')
         ? ({ ok: false, error: '这个不能记' } as const)
@@ -371,7 +371,7 @@ describe('state-server', () => {
     const updateMemory = vi.fn(async (id: string) => ({ ok: true, id } as const));
 
     const srv = await startStateServer({
-      port,
+      port: 0,
       onHook: () => {},
       brain: makeBrainStub({ remember, recall, forget, updateMemory }),
       homeDir,
@@ -435,11 +435,10 @@ describe('state-server', () => {
 
   it('returns 413 when request body exceeds 64 KB', async () => {
     const homeDir = makeTempHome();
-    const port = await getUnusedPort();
     const onHook = vi.fn();
 
     const srv = await startStateServer({
-      port,
+      port: 0,
       onHook,
       brain: makeBrainStub(),
       homeDir,
@@ -469,10 +468,9 @@ describe('state-server', () => {
 
   it('removes server.json on close() only when pid matches', async () => {
     const homeDir = makeTempHome();
-    const port = await getUnusedPort();
 
     const srv = await startStateServer({
-      port,
+      port: 0,
       onHook: () => {},
       brain: makeBrainStub(),
       homeDir,
@@ -485,9 +483,8 @@ describe('state-server', () => {
     expect(fs.existsSync(infoPath)).toBe(false);
 
     // Now start another server, overwrite server.json with a different pid, and close()
-    const port2 = await getUnusedPort();
     const srv2 = await startStateServer({
-      port: port2,
+      port: 0,
       onHook: () => {},
       brain: makeBrainStub(),
       homeDir,

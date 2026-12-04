@@ -13,6 +13,7 @@ const FAKE_AGENT_PATH = path.resolve(__dirname, 'fixtures/fake-agent.mjs');
 
 const tempDirs: string[] = [];
 const managers: AcpManager[] = [];
+const TEST_TIMEOUT_MS = 15_000;
 
 function makeTempDir(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -53,11 +54,11 @@ function createManager(opts: {
     delete process.env.FAKE_AGENT_LOG;
   }
   const manager = new AcpManager({
-    command: 'node',
+    command: process.execPath,
     args: [FAKE_AGENT_PATH],
     registry: opts.registry,
     mcpServer: {
-      command: 'node',
+      command: process.execPath,
       args: ['mcp/pet-tools.mjs'],
       env: { AGY_MASCOT_PORT: '47900', AGY_MASCOT_TOKEN: 'secret' },
     },
@@ -65,6 +66,8 @@ function createManager(opts: {
     env: opts.env ? { ...process.env, ...opts.env } : undefined,
     onDebugUpdate: opts.onDebugUpdate,
     onStderrIssue: opts.onStderrIssue,
+    restartGraceMs: 4_000,
+    restartTimeoutMs: 10_000,
   });
   managers.push(manager);
   return manager;
@@ -87,7 +90,7 @@ afterEach(() => {
   delete process.env.FAKE_AGENT_LOG;
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -153,7 +156,7 @@ describe('AcpManager', () => {
       method: 'session/load',
       params: expect.objectContaining({ sessionId: id }),
     }));
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('debug info exposes pid, start time and initialize response', async () => {
     const manager = createManager({
@@ -359,7 +362,7 @@ describe('AcpManager', () => {
     const logs = readAgentLog(logFile);
     expect(logs.some((e) => e.kind === 'request' && e.method === 'session/new')).toBe(true);
     expect(logs.some((e) => e.kind === 'request' && e.method === 'session/load')).toBe(true);
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('throws NotCommandableError for non-hosted/non-brain session without calling fake agent', async () => {
     const registry = new SessionRegistry();
@@ -421,7 +424,7 @@ describe('AcpManager', () => {
     expect(loadReq).toBeDefined();
     const pids = new Set(logs.map((e) => e.pid));
     expect(pids.size).toBe(2);
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('ensureBrain falls back to session/new if saved brain.json session is missing', async () => {
     const registry = new SessionRegistry();
@@ -463,7 +466,7 @@ describe('AcpManager', () => {
     process.env.FAKE_AGENT_LOG = logFile;
 
     const manager = new AcpManager({
-      command: 'node',
+      command: process.execPath,
       args: [FAKE_AGENT_PATH],
       registry,
       homeDir,
@@ -539,7 +542,7 @@ describe('AcpManager', () => {
     await manager.restart();
     await manager.ensureBrain('喵');
     expect(manager.getBrainSessionEpoch()).toBe(2);
-  });
+  }, TEST_TIMEOUT_MS);
 
   function formatLocalDate(d: Date): string {
     const y = d.getFullYear();
@@ -643,7 +646,7 @@ describe('AcpManager', () => {
     await waitFor(() => (fs.existsSync(rotated2) ? true : undefined));
     expect(fs.readFileSync(rotated2, 'utf8')).toContain('[rpc:');
     expect(manager2.getDebugInfo().logFile).toBe(`agy-${todayStr}-2.log`);
-  });
+  }, TEST_TIMEOUT_MS);
 
   it('permission request and answer are logged with session id', async () => {
     const registry = new SessionRegistry();

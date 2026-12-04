@@ -405,8 +405,14 @@ export class MemoryStore {
         return { rejected: 'duplicate' };
       }
 
+      const otherKinds: MemoryKind[] = (
+        ['about_you', 'self', 'diary'] as const
+      ).filter((k) => k !== kind);
+      const otherItems = (
+        await Promise.all(otherKinds.map((k) => this.listKindUnsafe(k)))
+      ).flat();
       const existingIds = new Set<string>(
-        (await this.listAllUnsafe()).map((item) => item.id),
+        [...existingOfKind, ...otherItems].map((item) => item.id),
       );
       const nowDate = this.now();
       const dateStr = formatDate(nowDate);
@@ -541,8 +547,9 @@ export class MemoryStore {
         });
 
       indexed.sort((a, b) => {
-        const dateCmp = b.item.date.localeCompare(a.item.date);
-        if (dateCmp !== 0) return dateCmp;
+        if (a.item.date !== b.item.date) {
+          return b.item.date < a.item.date ? -1 : 1;
+        }
         return b.order - a.order;
       });
 
@@ -669,7 +676,7 @@ export class MemoryStore {
         });
       }
     }
-    result.sort((a, b) => a.date.localeCompare(b.date));
+    result.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     return result;
   }
 
@@ -681,11 +688,14 @@ export class MemoryStore {
     }
 
     const diaryFiles = await this.listDiaryFilesUnsafe();
+    const raws = await Promise.all(
+      diaryFiles.map((file) => this.readOptionalFileUnsafe(file.filePath)),
+    );
     const items: MemoryItem[] = [];
-    for (const file of diaryFiles) {
-      const raw = await this.readOptionalFileUnsafe(file.filePath);
+    for (let i = 0; i < diaryFiles.length; i++) {
+      const raw = raws[i];
       if (raw === null) continue;
-      for (const entry of parseMarkdownFile(raw, 'diary', file.date).entries) {
+      for (const entry of parseMarkdownFile(raw, 'diary', diaryFiles[i].date).entries) {
         items.push(entry.item);
       }
     }
