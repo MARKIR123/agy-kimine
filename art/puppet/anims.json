@@ -225,45 +225,20 @@
     ]
   },
   "pet_annoyed": {
-    "base": "idle",
+    "base": "pet_annoyed",
     "loop": true,
-    "durationMs": 1100,
+    "durationMs": 700,
     "keys": [
       {
         "t": 0,
-        "eyes": "stare",
-        "mouth": "flat",
+        "eyes": null,
+        "mouth": null,
         "blush": null,
-        "ears": "back",
-        "tail": "flick",
+        "ears": null,
+        "tail": null,
+        "fx": null,
         "dx": 0,
         "dy": 0
-      },
-      {
-        "t": 450,
-        "eyes": "stare",
-        "mouth": "flat",
-        "blush": null,
-        "ears": "back",
-        "tail": "puff",
-        "dx": 0,
-        "dy": 0,
-        "shake": {
-          "axis": "x",
-          "amp": 1,
-          "periodMs": 140
-        }
-      },
-      {
-        "t": 750,
-        "eyes": "stare",
-        "mouth": "pout",
-        "blush": null,
-        "ears": "back",
-        "tail": "sway_l",
-        "dx": 0,
-        "dy": 0,
-        "shake": null
       }
     ]
   },

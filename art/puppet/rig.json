@@ -128,6 +128,23 @@
           0
         ]
       ]
+    },
+    "pet_annoyed": {
+      "frames": [
+        "pet_annoyed_0",
+        "pet_annoyed_1"
+      ],
+      "ms": 350,
+      "headOffset": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     }
   },
   "layers": [
