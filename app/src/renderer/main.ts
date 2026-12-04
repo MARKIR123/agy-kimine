@@ -943,10 +943,8 @@ async function boot(): Promise<void> {
         lastLayoutXs.length > 0
           ? lastLayoutXs[lastLayoutXs.length - 1] + miniAtlas.nativeSize.w + stagePad.x * 2
           : bigAtlas.nativeSize.w + stagePad.x * 2;
-      const menuTargetW =
-        contextMenuAnchorNativeX <= bigAtlas.nativeSize.w + stagePad.x * 2
-          ? Math.max(minBothW, desiredRightW)
-          : Math.max(minBothW, catsSpanNativeW);
+      // The menu opens beside the clicked cat, so always leave room to its right.
+      const menuTargetW = Math.max(minBothW, desiredRightW, catsSpanNativeW);
       minTotalWidthNative = Math.max(minTotalWidthNative, menuTargetW);
 
       const neededMenuH = Math.max(mainNativeH, subNativeH) + marginNative * 2;
@@ -1739,9 +1737,24 @@ async function boot(): Promise<void> {
     }
 
     const scale = settings.scale;
-    contextMenuAnchorNativeX = e.clientX / scale;
+    // Open the menu beside the cat that was clicked, not on top of her.
+    const MENU_GAP_NATIVE = 3;
+    let catRightNative = e.clientX / scale;
+    if (hit === 'big') {
+      catRightNative = stagePad.x + bigAtlas.nativeSize.w;
+    } else {
+      const miniIdx = minis.findIndex((m) => m.id === hit);
+      if (miniIdx >= 0) {
+        const baseX = lastLayoutXs[miniIdx] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
+        catRightNative = stagePad.x + baseX + miniAtlas.nativeSize.w;
+      }
+    }
+    contextMenuAnchorNativeX = catRightNative + MENU_GAP_NATIVE;
     contextMenuAnchorContentY = (e.clientY - stageOffsetY) / scale;
-    const pointer = { x: Math.round(e.clientX), y: Math.round(e.clientY) };
+    const pointer = {
+      x: Math.round(contextMenuAnchorNativeX * scale),
+      y: Math.round(e.clientY),
+    };
     const seq = ++contextMenuOpenSeq;
 
     const fallbackState: MenuState = {
