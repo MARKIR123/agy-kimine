@@ -35,7 +35,8 @@ export interface RoamUpdateState {
   dragging?: boolean;
 }
 
-const DEFAULT_BASE_SPEED_PX_PER_SEC = 40;
+// Matches the walk cycle: 3 native px per 180 ms frame, so feet don't slide.
+const DEFAULT_BASE_SPEED_PX_PER_SEC = 17;
 const DEFAULT_LINGER_MIN_MS = 4_000;
 const DEFAULT_LINGER_MAX_MS = 10_000;
 const MIN_ROAM_SPAN_PX = 20;

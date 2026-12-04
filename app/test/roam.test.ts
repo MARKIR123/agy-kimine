@@ -142,8 +142,8 @@ describe('RoamController', () => {
     expect(walkCalls).toHaveLength(1);
 
     const call = walkCalls[0];
-    // Speed is 40 px/s * scale (2) = 80 px/s
-    expect(call.speed).toBe(80);
+    // Speed is 17 px/s * scale (2) = 34 px/s
+    expect(call.speed).toBe(34);
     // Target stays inside workArea and within half workArea width of home
     expect(call.targetX).toBeGreaterThanOrEqual(geometry.workArea.x);
     expect(call.targetX + geometry.winWidth).toBeLessThanOrEqual(
@@ -173,7 +173,7 @@ describe('RoamController', () => {
 
     controller.update(1_000, { wantsRoam: true, dnd: false, interacting: false });
     expect(controller.phase).toBe('walking_out');
-    expect(walkCalls[0].speed).toBe(40);
+    expect(walkCalls[0].speed).toBe(17);
 
     // Arrive at outbound target
     geometry.currentX = walkCalls[0].targetX;
@@ -195,7 +195,7 @@ describe('RoamController', () => {
     expect(controller.phase).toBe('walking_home');
     expect(walkCalls).toHaveLength(2);
     expect(walkCalls[1].targetX).toBe(1500);
-    expect(walkCalls[1].speed).toBe(40);
+    expect(walkCalls[1].speed).toBe(17);
     expect(walkDirs[walkDirs.length - 1]).toBe('r');
 
     // Arrive back home
