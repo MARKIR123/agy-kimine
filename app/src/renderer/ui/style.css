@@ -965,6 +965,7 @@
 .px-tray-list::-webkit-scrollbar,
 .px-card-progress::-webkit-scrollbar,
 .px-mention-list::-webkit-scrollbar,
+.px-history-list::-webkit-scrollbar,
 .px-dev-preview-list::-webkit-scrollbar {
   width: calc(4 * var(--px));
 }
@@ -973,6 +974,7 @@
 .px-tray-list::-webkit-scrollbar-track,
 .px-card-progress::-webkit-scrollbar-track,
 .px-mention-list::-webkit-scrollbar-track,
+.px-history-list::-webkit-scrollbar-track,
 .px-dev-preview-list::-webkit-scrollbar-track {
   background: var(--px-surface-inset);
 }
@@ -981,6 +983,7 @@
 .px-tray-list::-webkit-scrollbar-thumb,
 .px-card-progress::-webkit-scrollbar-thumb,
 .px-mention-list::-webkit-scrollbar-thumb,
+.px-history-list::-webkit-scrollbar-thumb,
 .px-dev-preview-list::-webkit-scrollbar-thumb {
   background: #8e7cd6;
   border-left: var(--px) solid var(--px-outline);
@@ -1325,4 +1328,98 @@
   text-align: right;
   flex-shrink: 0;
   color: var(--px-outline);
+}
+
+/* ==========================================================================
+   Chat History Panel (anchored right of Big Cat)
+   ========================================================================== */
+
+.px-history-panel {
+  width: calc(168 * var(--px));
+  margin: 0;
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+}
+
+.px-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3 * var(--px));
+  max-height: calc(108 * var(--px));
+  overflow-y: auto;
+  padding: calc(4 * var(--px));
+  background: var(--px-surface);
+}
+
+.px-history-empty {
+  padding: calc(8 * var(--px)) calc(4 * var(--px));
+  color: var(--px-text-muted);
+  text-align: center;
+}
+
+.px-history-item {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1 * var(--px));
+  padding: calc(3 * var(--px)) calc(4 * var(--px));
+  background: var(--px-surface-alt);
+  border-left: calc(2 * var(--px)) solid #b8a6e8;
+}
+
+.px-history-item--user {
+  background: #eef4ff;
+  border-left-color: #5ea2ff;
+}
+
+.px-history-item--cat {
+  background: var(--px-surface-alt);
+  border-left-color: #8c7dff;
+}
+
+.px-history-item[data-kind='heartbeat'] {
+  border-left-color: #e879c8;
+}
+
+.px-history-item[data-kind='summon'] {
+  border-left-color: var(--px-waiting);
+}
+
+.px-history-meta {
+  display: flex;
+  align-items: baseline;
+  gap: calc(2 * var(--px));
+  line-height: 1.1;
+}
+
+.px-history-speaker {
+  color: var(--px-outline);
+  flex-shrink: 0;
+}
+
+.px-history-tag {
+  color: var(--px-working-dark);
+  flex-shrink: 0;
+}
+
+.px-history-time {
+  margin-left: auto;
+  color: var(--px-text-muted);
+  flex-shrink: 0;
+}
+
+.px-history-text {
+  color: var(--px-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.px-history-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: calc(3 * var(--px)) calc(4 * var(--px));
+  border-top: var(--px) solid #cfc2ed;
+  background: var(--px-surface-alt);
 }

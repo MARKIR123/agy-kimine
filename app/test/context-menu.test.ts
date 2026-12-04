@@ -54,6 +54,7 @@ describe('buildContextMenuModel', () => {
       'brainModel',
       'screenWatch',
       'screenWatchOff',
+      'chatHistory',
       'sep-quit',
       'quit',
     ]);
@@ -90,8 +91,15 @@ describe('buildContextMenuModel', () => {
       action: 'setScreenWatch:off',
     });
 
-    expect(model[5]).toMatchObject({ kind: 'separator' });
-    expect(model[6]).toMatchObject({
+    expect(model[5]).toMatchObject({
+      kind: 'action',
+      label: '聊天记录',
+      icon: 'chat',
+      action: 'chatHistory',
+    });
+
+    expect(model[6]).toMatchObject({ kind: 'separator' });
+    expect(model[7]).toMatchObject({
       kind: 'action',
       label: '退出',
       icon: 'door',
@@ -242,19 +250,19 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
     let nav = createInitialNavState(entries);
     expect(nav.activeIndex).toBe(0); // hide
 
-    // ArrowUp from 0 wraps to quit (index 6), skipping separator (index 5)
+    // ArrowUp from 0 wraps to quit (index 7), skipping separator (index 6)
     nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
-    expect(nav.activeIndex).toBe(6);
+    expect(nav.activeIndex).toBe(7);
 
-    // ArrowUp from quit (6) skips separator (5) and lands on screenWatchOff (4)
+    // ArrowUp from quit (7) skips separator (6) and lands on chatHistory (5)
     nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
-    expect(nav.activeIndex).toBe(4);
+    expect(nav.activeIndex).toBe(5);
 
-    // ArrowDown from screenWatchOff (4) skips separator (5) and lands on quit (6)
+    // ArrowDown from chatHistory (5) skips separator (6) and lands on quit (7)
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
-    expect(nav.activeIndex).toBe(6);
+    expect(nav.activeIndex).toBe(7);
 
-    // ArrowDown from quit (6) wraps back to hide (0)
+    // ArrowDown from quit (7) wraps back to hide (0)
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
     expect(nav.activeIndex).toBe(0);
   });
@@ -462,7 +470,7 @@ describe('PixelContextMenu DOM interactions', () => {
 
     expect(menu.isOpen).toBe(true);
     expect(openChanges).toEqual([true]);
-    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(6);
+    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(7);
     expect(menu.menuEl.querySelectorAll('.px-menu-sep').length).toBe(1);
 
     // Keyboard: ArrowDown -> scale -> ArrowRight -> ArrowDown -> Enter (setScale:3)

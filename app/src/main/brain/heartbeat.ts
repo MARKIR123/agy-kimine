@@ -1,4 +1,5 @@
 import type {
+  ChatEntry,
   ForegroundInfo,
   HeartbeatPayload,
   Mood,
@@ -36,6 +37,7 @@ export interface BrainRunnerDeps {
   getPersona: () => string;
   onBrainChunk: (chunk: string, done: boolean) => void;
   onSpeech: (chunk: string, done: boolean) => void;
+  onChatEntry?: (entry: ChatEntry) => void | Promise<void>;
   now?: () => Date;
   onError?: (kind: 'ask' | 'heartbeat', err: unknown) => void;
 }
@@ -125,6 +127,21 @@ export class BrainTurnQueue {
 
 export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
   const brainTurnChain = new BrainTurnQueue();
+  const nowMs = (): number => (deps.now ? deps.now().getTime() : Date.now());
+  const recordChat = async (
+    role: ChatEntry['role'],
+    kind: ChatEntry['kind'],
+    rawText: string,
+  ): Promise<void> => {
+    if (!deps.onChatEntry) return;
+    const text = rawText.trim();
+    if (!text) return;
+    try {
+      await deps.onChatEntry({ ts: nowMs(), role, kind, text });
+    } catch {
+      // Never break brain replies when history persistence fails.
+    }
+  };
 
   return {
     ask(text: string): Promise<void> {
@@ -132,18 +149,28 @@ export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
         return Promise.resolve();
       }
       return brainTurnChain.enqueue(async () => {
+        await recordChat('user', 'chat', text);
         const acp = deps.getAcp();
         const model = deps.getSettings()?.brainModel;
+        let reply = '';
         try {
           await acp.ensureBrain(deps.getPersona(), model);
           await acp.askBrain(text, (chunk) => {
+            reply += chunk;
             deps.onBrainChunk(chunk, false);
           });
           deps.onBrainChunk('', true);
+          await recordChat('cat', 'chat', reply);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
+          const errorText = `（出错了：${msg}）`;
           deps.onError?.('ask', err);
-          deps.onBrainChunk(`（出错了：${msg}）`, true);
+          deps.onBrainChunk(errorText, true);
+          await recordChat(
+            'cat',
+            'chat',
+            reply.trim() ? `${reply}${errorText}` : errorText,
+          );
         }
       });
     },
@@ -198,14 +225,19 @@ export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
         }
 
         const acp = deps.getAcp();
+        const entryKind: ChatEntry['kind'] =
+          payload.reason === 'summon' ? 'summon' : 'heartbeat';
         let emitted = false;
+        let reply = '';
         try {
           await acp.ensureBrain(deps.getPersona(), settings.brainModel);
           await acp.askBrainBlocks(blocks, (chunk) => {
             emitted = true;
+            reply += chunk;
             deps.onSpeech(chunk, false);
           });
           deps.onSpeech('', true);
+          await recordChat('cat', entryKind, reply);
           return 'sent';
         } catch (err) {
           deps.onError?.('heartbeat', err);

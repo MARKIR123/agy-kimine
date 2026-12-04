@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type {
+  ChatEntry,
   ForegroundInfo,
   HeartbeatPayload,
   Mood,
@@ -339,5 +340,199 @@ describe('BrainRunner heartbeat', () => {
       ['主动搭话', false],
       ['', true],
     ]);
+  });
+
+  it('ask records user text and full reply', async () => {
+    const recorded: ChatEntry[] = [];
+    let tick = 1_700_000_000_000;
+    const acp: HeartbeatBrainClient = {
+      ensureBrain: vi.fn(async () => 'brain-1'),
+      askBrain: vi.fn(async (_text, onChunk) => {
+        onChunk('你好，');
+        onChunk('今天辛苦啦~');
+      }),
+      askBrainBlocks: vi.fn(async () => {}),
+    };
+
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen: new ScreenContext(makeScreenDeps()),
+      getSettings: () => makeSettings(),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech: vi.fn(),
+      now: () => new Date((tick += 1000)),
+      onChatEntry: (entry) => {
+        recorded.push(entry);
+      },
+    });
+
+    await runner.ask('氖猫在干嘛');
+
+    expect(recorded).toEqual([
+      { ts: 1_700_000_001_000, role: 'user', kind: 'chat', text: '氖猫在干嘛' },
+      { ts: 1_700_000_002_000, role: 'cat', kind: 'chat', text: '你好，今天辛苦啦~' },
+    ]);
+  });
+
+  it('heartbeat reply recorded with kind heartbeat', async () => {
+    const recorded: ChatEntry[] = [];
+    const acp: HeartbeatBrainClient = {
+      ensureBrain: vi.fn(async () => 'brain-1'),
+      askBrain: vi.fn(async () => {}),
+      askBrainBlocks: vi.fn(async (_blocks, onChunk) => {
+        onChunk('写代码别忘喝水');
+        onChunk('喵');
+      }),
+    };
+
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen: new ScreenContext(makeScreenDeps()),
+      getSettings: () => makeSettings({ screenWatch: 'peek' }),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech: vi.fn(),
+      now: () => new Date(2026, 11, 4, 15, 30, 0),
+      onChatEntry: (entry) => {
+        recorded.push(entry);
+      },
+    });
+
+    await expect(runner.heartbeat(makePayload({ reason: 'heartbeat' }))).resolves.toBe('sent');
+    expect(recorded).toEqual([
+      {
+        ts: new Date(2026, 11, 4, 15, 30, 0).getTime(),
+        role: 'cat',
+        kind: 'heartbeat',
+        text: '写代码别忘喝水喵',
+      },
+    ]);
+  });
+
+  it('summon reply recorded with kind summon', async () => {
+    const recorded: ChatEntry[] = [];
+    const acp: HeartbeatBrainClient = {
+      ensureBrain: vi.fn(async () => 'brain-1'),
+      askBrain: vi.fn(async () => {}),
+      askBrainBlocks: vi.fn(async (_blocks, onChunk) => {
+        onChunk('我看到你在改测试啦');
+      }),
+    };
+
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen: new ScreenContext(makeScreenDeps()),
+      getSettings: () => makeSettings({ screenWatch: 'summon' }),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech: vi.fn(),
+      now: () => new Date(2026, 11, 4, 16, 0, 0),
+      onChatEntry: (entry) => {
+        recorded.push(entry);
+      },
+    });
+
+    await expect(
+      runner.heartbeat(makePayload({ reason: 'summon', interacting: true })),
+    ).resolves.toBe('sent');
+    expect(recorded).toEqual([
+      {
+        ts: new Date(2026, 11, 4, 16, 0, 0).getTime(),
+        role: 'cat',
+        kind: 'summon',
+        text: '我看到你在改测试啦',
+      },
+    ]);
+  });
+
+  it('dropped heartbeat is not recorded', async () => {
+    const recorded: ChatEntry[] = [];
+    const acp: HeartbeatBrainClient = {
+      ensureBrain: vi.fn(async () => 'brain-1'),
+      askBrain: vi.fn(async () => {}),
+      askBrainBlocks: vi.fn(async (_blocks, onChunk) => {
+        onChunk('不应该被记下来');
+      }),
+    };
+
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen: new ScreenContext(makeScreenDeps({ idleSeconds: vi.fn(() => 0) })),
+      getSettings: () => makeSettings({ screenWatch: 'watch' }),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech: vi.fn(),
+      onChatEntry: (entry) => {
+        recorded.push(entry);
+      },
+    });
+
+    await expect(runner.heartbeat(makePayload({ reason: 'heartbeat' }))).resolves.toBe('dropped');
+    expect(recorded).toEqual([]);
+  });
+
+  it('empty reply is not recorded', async () => {
+    const recorded: ChatEntry[] = [];
+    const acp: HeartbeatBrainClient = {
+      ensureBrain: vi.fn(async () => 'brain-1'),
+      askBrain: vi.fn(async (_text, onChunk) => {
+        onChunk('   \n\t  ');
+      }),
+      askBrainBlocks: vi.fn(async (_blocks, onChunk) => {
+        onChunk('   ');
+      }),
+    };
+
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen: new ScreenContext(makeScreenDeps()),
+      getSettings: () => makeSettings({ screenWatch: 'peek' }),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech: vi.fn(),
+      onChatEntry: (entry) => {
+        recorded.push(entry);
+      },
+    });
+
+    await runner.ask('在吗');
+    await runner.heartbeat(makePayload({ reason: 'heartbeat' }));
+
+    // Only the user prompt from ask() is recorded; whitespace-only replies are ignored
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({ role: 'user', kind: 'chat', text: '在吗' });
+  });
+
+  it('heartbeat prompt text is never recorded', async () => {
+    const recorded: ChatEntry[] = [];
+    const pngBuf = Buffer.from('fake-secret-screenshot-bytes');
+    const acp: HeartbeatBrainClient = {
+      ensureBrain: vi.fn(async () => 'brain-1'),
+      askBrain: vi.fn(async () => {}),
+      askBrainBlocks: vi.fn(async (_blocks, onChunk) => {
+        onChunk('喵呜~');
+      }),
+    };
+
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen: new ScreenContext(makeScreenDeps({ capture: vi.fn(async () => pngBuf) })),
+      getSettings: () => makeSettings({ screenWatch: 'watch' }),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech: vi.fn(),
+      onChatEntry: (entry) => {
+        recorded.push(entry);
+      },
+    });
+
+    await expect(runner.heartbeat(makePayload({ reason: 'heartbeat' }))).resolves.toBe('sent');
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].role).toBe('cat');
+    expect(recorded[0].text).toBe('喵呜~');
+    const serialized = JSON.stringify(recorded);
+    expect(serialized).not.toContain('【心跳】');
+    expect(serialized).not.toContain(pngBuf.toString('base64'));
   });
 });

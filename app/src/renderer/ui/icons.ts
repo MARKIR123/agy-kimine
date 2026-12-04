@@ -25,6 +25,7 @@ export type PixelIconName =
   | 'eyeClosed'
   | 'magnifier'
   | 'brain'
+  | 'chat'
   | 'door';
 
 const ICON_SVG: Record<PixelIconName, string> = {
@@ -177,6 +178,13 @@ const ICON_SVG: Record<PixelIconName, string> = {
     <path fill="#f094d8" d="M6 2h2v1h1v2H8v1H7v1H6V6H5V3h1z"/>
     <path fill="#ffd4f2" d="M7 3h1v1H7z"/>
     <path fill="#2a2238" d="M2 1h2v1H2zm4 0h2v1H6zM1 2h1v1H1zm3 0h2v1H4zm4 0h1v1H8zM0 3h1v3H0zm9 0h1v3H9zM2 4h1v1H2zm5 0h1v1H7zM1 6h1v1H1zm3 0h2v2H4zm4 0h1v1H8zM2 7h1v1H2zm5 0h1v1H7zM3 8h4v1H3z"/>
+  </svg>`,
+
+  // 10x10 pixel chat bubble (context menu: chat history)
+  chat: `<svg viewBox="0 0 10 10" shape-rendering="crispEdges" aria-hidden="true">
+    <path fill="#2a2238" d="M1 1h8v1h1v5H9v1H5v1H4v1H3V8H1V7H0V2h1z"/>
+    <path fill="#faf7ff" d="M1 2h8v5H4v1H3V7H1z"/>
+    <path fill="#b28dff" d="M2 3h6v1H2zm0 2h4v1H2z"/>
   </svg>`,
 
   // 10x10 pixel exit door with arrow (context menu: quit)

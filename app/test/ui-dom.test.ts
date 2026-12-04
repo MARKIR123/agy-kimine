@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import type { Proposal, SessionView } from '../src/shared/types.js';
+import type { ChatEntry, Proposal, SessionView } from '../src/shared/types.js';
 import { PixelToast, ProposalBubble } from '../src/renderer/ui/bubble.js';
 import { StatusCardView } from '../src/renderer/ui/card.js';
 import { buildContextMenuModel } from '../src/renderer/ui/context-menu.js';
+import { ChatHistoryPanel } from '../src/renderer/ui/history.js';
 import { HoverBar, OverflowBadge } from '../src/renderer/ui/hoverbar.js';
 import { InputBubble } from '../src/renderer/ui/input.js';
 import { SpeechBubble } from '../src/renderer/ui/speech.js';
@@ -344,5 +345,122 @@ describe('ProposalBubble, SessionTray, HoverBar, OverflowBadge, PixelToast', () 
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('ChatHistoryPanel DOM & context menu entry', () => {
+  it('history panel lists entries oldest first and scrolls to newest', () => {
+    const now = new Date(2026, 11, 4, 15, 0, 0);
+    const panel = new ChatHistoryPanel({
+      onClear: vi.fn(),
+      onLayoutChange: vi.fn(),
+      now: () => now,
+    });
+
+    // Simulate scrollable list height in happy-dom
+    Object.defineProperty(panel.listEl, 'scrollHeight', {
+      configurable: true,
+      get: () => 480,
+    });
+
+    const entries: ChatEntry[] = [
+      { ts: new Date(2026, 11, 4, 14, 5, 0).getTime(), role: 'cat', kind: 'heartbeat', text: '主动搭话内容' },
+      { ts: new Date(2026, 11, 3, 21, 9, 0).getTime(), role: 'user', kind: 'chat', text: '昨天的提问' },
+      { ts: new Date(2026, 11, 4, 14, 30, 0).getTime(), role: 'cat', kind: 'summon', text: '帮你看了屏幕' },
+    ];
+
+    panel.open(entries);
+
+    expect(panel.isOpen).toBe(true);
+    expect(panel.element.hidden).toBe(false);
+
+    const rows = Array.from(panel.element.querySelectorAll('.px-history-item'));
+    expect(rows).toHaveLength(3);
+
+    // Oldest first: 12/3 21:09 -> 14:05 -> 14:30
+    expect(rows[0].textContent).toContain('12/3 21:09');
+    expect(rows[0].textContent).toContain('你');
+    expect(rows[0].textContent).toContain('昨天的提问');
+
+    expect(rows[1].textContent).toContain('14:05');
+    expect(rows[1].textContent).toContain('氖猫');
+    expect(rows[1].textContent).toContain('（搭话）');
+    expect(rows[1].textContent).toContain('主动搭话内容');
+
+    expect(rows[2].textContent).toContain('14:30');
+    expect(rows[2].textContent).toContain('氖猫');
+    expect(rows[2].textContent).toContain('（帮你看）');
+    expect(rows[2].textContent).toContain('帮你看了屏幕');
+
+    expect(panel.listEl.scrollTop).toBe(480);
+
+    // Real-time append while open adds entry at bottom and keeps scrolled to newest
+    panel.appendEntry({
+      ts: new Date(2026, 11, 4, 14, 59, 0).getTime(),
+      role: 'cat',
+      kind: 'chat',
+      text: '新来的回复',
+    });
+    const updatedRows = Array.from(panel.element.querySelectorAll('.px-history-item'));
+    expect(updatedRows).toHaveLength(4);
+    expect(updatedRows[3].textContent).toContain('14:59');
+    expect(updatedRows[3].textContent).toContain('新来的回复');
+    expect(panel.listEl.scrollTop).toBe(480);
+  });
+
+  it('clear needs a second click within 3 seconds', () => {
+    const onClear = vi.fn();
+    const panel = new ChatHistoryPanel({
+      onClear,
+      onLayoutChange: vi.fn(),
+    });
+    panel.open([
+      { ts: 1000, role: 'user', kind: 'chat', text: '测试一条' },
+    ]);
+
+    const clearBtn = panel.element.querySelector('.px-history-clear-btn') as HTMLButtonElement;
+    expect(clearBtn).not.toBeNull();
+    expect(clearBtn.textContent).toBe('清空记录');
+
+    vi.useFakeTimers();
+    try {
+      // First click arms confirmation but does not clear yet
+      clearBtn.click();
+      expect(clearBtn.textContent).toBe('确定清空？');
+      expect(onClear).not.toHaveBeenCalled();
+
+      // Waiting 3 seconds resets back to default without clearing
+      vi.advanceTimersByTime(3000);
+      expect(clearBtn.textContent).toBe('清空记录');
+      expect(onClear).not.toHaveBeenCalled();
+
+      // Click once, then again within 3 seconds -> clears
+      clearBtn.click();
+      expect(clearBtn.textContent).toBe('确定清空？');
+      vi.advanceTimersByTime(2999);
+      clearBtn.click();
+
+      expect(onClear).toHaveBeenCalledTimes(1);
+      expect(clearBtn.textContent).toBe('清空记录');
+      expect(panel.element.querySelectorAll('.px-history-item')).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('context menu offers 聊天记录', () => {
+    const model = buildContextMenuModel({
+      visible: true,
+      scale: 2,
+      brainModel: '',
+      screenWatch: 'peek',
+    });
+    expect(model).toContainEqual(
+      expect.objectContaining({
+        kind: 'action',
+        label: '聊天记录',
+        action: 'chatHistory',
+      }),
+    );
   });
 });

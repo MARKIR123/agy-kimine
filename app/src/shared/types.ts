@@ -157,12 +157,25 @@ export interface MenuState {
   screenWatch: ScreenWatch;
 }
 
+export type ChatEntryRole = 'user' | 'cat';
+
+export type ChatEntryKind = 'chat' | 'heartbeat' | 'summon';
+
+export type ChatEntry = {
+  ts: number;
+  role: ChatEntryRole;
+  kind: ChatEntryKind;
+  text: string;
+};
+
 export type MenuAction =
   | 'hide'
   | `setScale:${1 | 2 | 3 | 4}`
   | `setBrainModel:${string}`
   | `setScreenWatch:${ScreenWatch}`
   | 'quit'
+  /** Renderer-only: toggles the chat history panel, never sent to main. */
+  | 'chatHistory'
   /** Dev-only: handled in the renderer, never sent to main. */
   | 'devPreview';
 
@@ -226,4 +239,7 @@ export interface PetApi {
   onPerform(cb: (request: PerformRequest) => PerformResult): void;
   onPerformRelease(cb: () => void): void;
   setPerformCatalog(catalog: PerformCatalog): void;
+  getChatHistory(): Promise<ChatEntry[]>;
+  clearChatHistory(): Promise<void>;
+  onChatAppended(cb: (entry: ChatEntry) => void): void;
 }

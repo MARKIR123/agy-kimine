@@ -4,6 +4,7 @@ import {
   STAGE_MINI_GAP,
 } from '../shared/config.js';
 import type {
+  ChatEntry,
   DndState,
   HeartbeatReason,
   MenuState,
@@ -40,6 +41,7 @@ import {
 } from './ui/bubble.js';
 import { StatusCardView } from './ui/card.js';
 import { PixelContextMenu } from './ui/context-menu.js';
+import { ChatHistoryPanel } from './ui/history.js';
 import { HoverBar, OverflowBadge } from './ui/hoverbar.js';
 import { InputBubble } from './ui/input.js';
 import {
@@ -258,6 +260,7 @@ async function boot(): Promise<void> {
   let contextMenuAnchorNativeX = 0;
   let contextMenuAnchorContentY = 0;
   let contextMenuOpenSeq = 0;
+  let historyOpenSeq = 0;
 
   const minis: MiniEntry[] = [];
   let allSessions: SessionView[] = [];
@@ -470,6 +473,52 @@ async function boot(): Promise<void> {
     },
   });
 
+  const historyPanel = new ChatHistoryPanel({
+    onClear: () => {
+      void window.pet?.clearChatHistory?.();
+    },
+    onOpenChange: (open) => {
+      if (open) {
+        if (contextMenu.isVisible) {
+          contextMenuOpenSeq++;
+          contextMenu.close({ immediate: true });
+        }
+        if (sessionTray.isOpen) {
+          sessionTray.close();
+        }
+        if (devPreviewPanel?.isOpen) {
+          devPreviewPanel.close();
+        }
+        closeAllStatusCards();
+      } else {
+        historyOpenSeq++;
+      }
+      syncStatusCards(performance.now());
+      refreshHoverBarState();
+      syncStageDimensions();
+      positionUiElements();
+    },
+    onLayoutChange: () => scheduleLayoutSync(),
+  });
+
+  const openChatHistory = (): void => {
+    const seq = ++historyOpenSeq;
+    if (window.pet?.getChatHistory) {
+      void window.pet
+        .getChatHistory()
+        .then((entries) => {
+          if (seq !== historyOpenSeq) return;
+          historyPanel.open(entries);
+        })
+        .catch(() => {
+          if (seq !== historyOpenSeq) return;
+          historyPanel.open([]);
+        });
+    } else {
+      historyPanel.open([]);
+    }
+  };
+
   const hoverBar = new HoverBar({
     onChatClick: () => {
       if (inputBubble.isOpen) {
@@ -507,6 +556,8 @@ async function boot(): Promise<void> {
       }
       inputBubble.close();
       sessionTray.close();
+      historyOpenSeq++;
+      historyPanel.close();
       if (devPreviewPanel?.isOpen) {
         devPreviewPanel.close();
       }
@@ -544,6 +595,14 @@ async function boot(): Promise<void> {
         devPreviewPanel?.toggle();
         return;
       }
+      if (action === 'chatHistory') {
+        if (historyPanel.isOpen) {
+          historyPanel.close();
+        } else {
+          openChatHistory();
+        }
+        return;
+      }
       window.pet?.menuAction(action);
     },
     onSummonScreen: () => {
@@ -560,6 +619,10 @@ async function boot(): Promise<void> {
         }
         if (sessionTray.isOpen) {
           sessionTray.close();
+        }
+        if (historyPanel.isOpen) {
+          historyOpenSeq++;
+          historyPanel.close();
         }
         if (devPreviewPanel?.isOpen) {
           devPreviewPanel.close();
@@ -590,6 +653,7 @@ async function boot(): Promise<void> {
     inputBubble.element,
     speechBubble.element,
     proposalBubble.element,
+    historyPanel.element,
     toast.element,
     contextMenu.element,
   );
@@ -961,6 +1025,39 @@ async function boot(): Promise<void> {
       }
     }
 
+    // Chat History Panel anchored beside Big Cat's right edge (+3 native px)
+    if (historyPanel.isOpen) {
+      const HISTORY_GAP_NATIVE = 3;
+      const marginNative = 4;
+      const historyNativeW =
+        historyPanel.element.offsetWidth > 0
+          ? Math.ceil(historyPanel.element.offsetWidth / scale)
+          : 168;
+      const historyNativeH =
+        historyPanel.element.offsetHeight > 0
+          ? Math.ceil(historyPanel.element.offsetHeight / scale)
+          : 136;
+      const historyAnchorNativeX =
+        stagePad.x + bigAtlas.nativeSize.w + HISTORY_GAP_NATIVE;
+      minTotalWidthNative = Math.max(
+        minTotalWidthNative,
+        historyAnchorNativeX + historyNativeW + marginNative,
+      );
+
+      const neededHistoryH = historyNativeH + marginNative * 2;
+      const baseStageH =
+        Math.max(
+          bigAtlas.nativeSize.h,
+          bigAtlas.baseline - miniAtlas.baseline + miniAtlas.nativeSize.h,
+        ) +
+        stagePad.top +
+        stagePad.bottom +
+        HOVER_BAR_SPACE;
+      if (neededHistoryH > baseStageH) {
+        topPadNative = Math.max(topPadNative, neededHistoryH - baseStageH);
+      }
+    }
+
     // Status Cards above Mini Cats (only visible when input/tray/proposal are closed)
     const miniHeadOffsetFromBigTop = bigAtlas.baseline - miniAtlas.baseline;
     for (const [id, card] of cardViews.entries()) {
@@ -1246,6 +1343,22 @@ async function boot(): Promise<void> {
         margin: 4 * scale,
       };
       contextMenu.updateLayout(pointer, menuBounds, scale);
+    }
+
+    // 8. Chat History Panel anchored beside Big Cat's right edge (+3 native px)
+    if (historyPanel.isOpen) {
+      const HISTORY_GAP_NATIVE = 3;
+      const historyW = historyPanel.element.offsetWidth || 168 * scale;
+      const historyH = historyPanel.element.offsetHeight || 136 * scale;
+      const desiredLeft = Math.round(
+        (stagePad.x + bigAtlas.nativeSize.w + HISTORY_GAP_NATIVE) * scale,
+      );
+      const desiredTop = Math.round(bigY + (bigH - historyH) / 2);
+      const maxTop = Math.max(margin, lastStageH - historyH - margin);
+      const top = Math.round(Math.min(maxTop, Math.max(margin, desiredTop)));
+      historyPanel.element.style.left = `${clampLeft(desiredLeft, historyW, margin)}px`;
+      historyPanel.element.style.top = `${top}px`;
+      historyPanel.element.dataset.placement = 'right';
     }
   };
 
@@ -1802,6 +1915,9 @@ async function boot(): Promise<void> {
     });
     window.pet.onBrainChunk((chunk: string, done: boolean) => {
       inputBubble.appendBrainChunk(chunk, done);
+    });
+    window.pet.onChatAppended?.((entry: ChatEntry) => {
+      historyPanel.appendEntry(entry);
     });
     window.pet.onSpeech((chunk, done) => {
       const wasVisible = speechBubble.isVisible;

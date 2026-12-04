@@ -1,9 +1,11 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, ipcMain, screen } from 'electron';
 import {
   APPROVAL_TOOLS,
+  MASCOT_DATA_DIR,
   MAX_MINIS,
   MAYBE_WAITING_MS,
   MINI_RETIRE_MS,
@@ -24,6 +26,7 @@ import { AcpManager } from './acp/manager.js';
 import { createBrainRunner } from './brain/heartbeat.js';
 import { PERSONA } from './brain/persona.js';
 import { createBrainHandlers, formatPerformAppendix, type BrainAcpClient } from './brain/tools.js';
+import { ChatHistory } from './chat-history.js';
 import { SessionRegistry } from './registry.js';
 import { disposeForegroundProbe, ScreenContext } from './screen-context.js';
 import { startStateServer, type StateServerHandle } from './state-server.js';
@@ -280,6 +283,10 @@ if (!gotSingleInstanceLock) {
         petWindow?.send('pet:walk-state', petWindow.getWalkState());
       });
 
+      const chatHistory = new ChatHistory({
+        file: path.join(os.homedir(), MASCOT_DATA_DIR, 'chat-history.jsonl'),
+      });
+
       // Serialize brain turns so ensureBrain / askBrain / heartbeat never race.
       const brainRunner = createBrainRunner({
         getAcp: getAcpManager,
@@ -297,6 +304,14 @@ if (!gotSingleInstanceLock) {
           petWindow?.send('pet:speech', chunk, done);
           if (chunk || done) releasePerformances();
         },
+        onChatEntry: async (entry) => {
+          try {
+            await chatHistory.append(entry);
+            petWindow?.send('pet:chat-appended', entry);
+          } catch (err) {
+            console.error('[chat-history] append failed:', err);
+          }
+        },
         onError: (kind, err) => {
           releasePerformances();
           const msg = err instanceof Error ? err.message : String(err);
@@ -306,6 +321,9 @@ if (!gotSingleInstanceLock) {
           );
         },
       });
+
+      ipcMain.handle('pet:get-chat-history', () => chatHistory.list());
+      ipcMain.handle('pet:clear-chat-history', () => chatHistory.clear());
 
       ipcMain.handle('pet:get-sessions', () => buildSessionsPayload());
 

@@ -175,6 +175,13 @@ export function buildContextMenuModel(
       checked: state.screenWatch === 'off',
     },
     {
+      kind: 'action',
+      id: 'chatHistory',
+      label: '聊天记录',
+      icon: 'chat',
+      action: 'chatHistory',
+    },
+    {
       kind: 'separator',
       id: 'sep-quit',
     },

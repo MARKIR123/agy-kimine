@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  ChatEntry,
   DndState,
   HeartbeatPayload,
   MenuAction,
@@ -140,6 +141,17 @@ const petApi: PetApi = {
   },
   setPerformCatalog(catalog: PerformCatalog): void {
     ipcRenderer.send('pet:perform-catalog', catalog);
+  },
+  getChatHistory(): Promise<ChatEntry[]> {
+    return ipcRenderer.invoke('pet:get-chat-history') as Promise<ChatEntry[]>;
+  },
+  clearChatHistory(): Promise<void> {
+    return ipcRenderer.invoke('pet:clear-chat-history') as Promise<void>;
+  },
+  onChatAppended(cb: (entry: ChatEntry) => void): void {
+    ipcRenderer.on('pet:chat-appended', (_event, entry: ChatEntry) => {
+      cb(entry);
+    });
   },
 };
 
