@@ -42,10 +42,11 @@ export function rubAnimCandidates(
     return ['rub_ear_twitch_0', 'idle_ear_twitch', 'pet_enjoy'];
   }
   if (stage === 'ear_shy') {
-    return ['rub_ear_shy_0', 'pet_annoyed'];
+    // Shy is not angry: until the shy pose exists, fall back to an ear flick, not the annoyed pose.
+    return ['rub_ear_shy_0', 'idle_ear_twitch', 'pet_enjoy'];
   }
   if (stage === 'belly_shy') {
-    return ['rub_belly_shy_0', 'pet_annoyed'];
+    return ['rub_belly_shy_0', 'pet_enjoy'];
   }
   if (stage === 'belly_guard') {
     return ['rub_belly_guard_0', 'pet_annoyed'];
@@ -88,7 +89,7 @@ export function rubAnimCandidates(
     case 'ear':
       return ['rub_ear_twitch_0', 'idle_ear_twitch', 'pet_enjoy'];
     case 'belly':
-      return ['rub_belly_shy_0', 'pet_annoyed'];
+      return ['rub_belly_shy_0', 'pet_enjoy'];
     case 'body':
       return ['pet_enjoy@body', 'pet_enjoy'];
     case 'tail':

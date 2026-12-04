@@ -127,7 +127,8 @@ describe('BigCatBrain', () => {
       brain.rubStroke(300, 'ear');
       expect(brain.zoneStage).toBe('ear_shy');
       expect(brain.patience).toBe(9);
-      expect(brain.update(300)).toBe('pet_annoyed');
+      // Shy is not angry: without the shy pose it falls back to a happy face, never pet_annoyed.
+      expect(brain.update(300)).toBe('pet_enjoy');
 
       // Continuing until patience <= 4 turns ear to annoyed
       for (let i = 4; i <= 7; i++) {
@@ -753,13 +754,13 @@ describe('BigCatBrain', () => {
       brain.rubStroke(400, 'body');
       expect(brain.update(400)).toBe('pet_enjoy@body');
 
-      // Ear twitch falls back to idle_ear_twitch, then ear_shy falls back to pet_annoyed
+      // Ear twitch falls back to idle_ear_twitch, and so does ear_shy (shy is not angry)
       brain.rubStroke(600, 'ear');
       expect(brain.update(600)).toBe('idle_ear_twitch');
       brain.rubStroke(800, 'ear');
       expect(brain.update(800)).toBe('idle_ear_twitch');
       brain.rubStroke(1000, 'ear');
-      expect(brain.update(1000)).toBe('pet_annoyed');
+      expect(brain.update(1000)).toBe('idle_ear_twitch');
       brain.rubEnd(1000);
     });
   });

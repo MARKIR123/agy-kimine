@@ -130,8 +130,8 @@ describe('rub-anims', () => {
     expect(resolveRubAnim(currentPuppetAtlas, rubAnimCandidates('face', 'enjoy', 0, 'l'))).toBe('pet_enjoy@head');
     expect(resolveRubAnim(currentPuppetAtlas, rubAnimCandidates('chin', 'enjoy', 0, 'l'))).toBe('pet_enjoy@face');
     expect(resolveRubAnim(currentPuppetAtlas, rubAnimCandidates('ear', 'ear_twitch', 0, 'l'))).toBe('idle_ear_twitch');
-    expect(resolveRubAnim(currentPuppetAtlas, rubAnimCandidates('ear', 'ear_shy', 0, 'l'))).toBe('pet_annoyed');
-    expect(resolveRubAnim(currentPuppetAtlas, rubAnimCandidates('belly', 'belly_shy', 0, 'l'))).toBe('pet_annoyed');
+    expect(resolveRubAnim(currentPuppetAtlas, rubAnimCandidates('ear', 'ear_shy', 0, 'l'))).toBe('idle_ear_twitch');
+    expect(resolveRubAnim(currentPuppetAtlas, rubAnimCandidates('belly', 'belly_shy', 0, 'l'))).toBe('pet_enjoy');
     expect(resolveRubAnim(currentPuppetAtlas, rubAnimCandidates('belly', 'belly_guard', 0, 'l'))).toBe('pet_annoyed');
     expect(resolveRubAnim(currentPuppetAtlas, rubAnimCandidates('belly', 'belly_angry', 0, 'l'))).toBe('pet_annoyed');
     expect(resolveRubAnim(currentPuppetAtlas, rubAnimCandidates('body', 'enjoy', 0, 'l'))).toBe('pet_enjoy@body');
