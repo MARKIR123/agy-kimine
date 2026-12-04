@@ -9,6 +9,7 @@ import type {
   DndState,
   HeartbeatReason,
   MenuState,
+  PetWorkArea,
   ProgressView,
   Proposal,
   SessionsPayload,
@@ -28,6 +29,12 @@ import {
 } from './sprites/variants.js';
 import type { DevPreviewPanel } from './ui/dev-preview.js';
 import { BigCatBrain, type ReportKind } from './stage/bigcat.js';
+import {
+  BodyPhysics,
+  DRAG_RELEASE_MS,
+  dragReleaseVelocity,
+  type DragSample,
+} from './stage/body-physics.js';
 import { GazeController, hasGazeAnims } from './stage/gaze.js';
 import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad, layoutMinis } from './stage/layout.js';
@@ -109,6 +116,16 @@ interface DragState {
   lastScreenX: number;
   lastScreenY: number;
   dragging: boolean;
+  samples: DragSample[];
+}
+
+interface BodyRun {
+  physics: BodyPhysics;
+  movesWindow: boolean;
+  saveHome: boolean;
+  lastAt: number;
+  x: number;
+  y: number;
 }
 
 interface MiniClickState {
@@ -200,6 +217,12 @@ async function boot(): Promise<void> {
   };
 
   let walkState: WalkState | null = null;
+  let workArea: PetWorkArea | null = null;
+  let bodyRun: BodyRun | null = null;
+  let pendingDrop: DragState | null = null;
+  let squashRows = 0;
+  // The window moves with her in the air, so the ground shadow is only drawn while grounded.
+  let bodyAirborne = false;
   let dndActive = false;
   let userBusy = false;
 
@@ -251,9 +274,12 @@ async function boot(): Promise<void> {
   });
 
   const setBigCatDragged = (on: boolean, now: number): void => {
-    bigCat.setDragged(on, now);
+    bigCat.setDragged(on, now, true);
     noteUserInteraction(now);
     if (on) {
+      bodyRun = null;
+      pendingDrop = null;
+      squashRows = 0;
       roam.onDragStarted();
       mood.apply({ kind: 'delta', delta: { boredom: -10 } }, now);
       bigCat.setMood(mood.mood, now);
@@ -288,8 +314,11 @@ async function boot(): Promise<void> {
   let lastStageH = 0;
   let lastStageScale = settings.scale;
   let stageOffsetY = 0;
+  const footOffsetY = (): number =>
+    stageOffsetY + (stagePad.top + bigAtlas.baseline + 1) * settings.scale;
   let interactive = false;
   let dragState: DragState | null = null;
+  let rubPress: { pointerId: number; screenX: number; screenY: number; x: number; y: number } | null = null;
   let miniClickState: MiniClickState | null = null;
   const rubTarget = {
     rubStart: (now: number, zone: PetZone, side?: RubSide): void => {
@@ -1167,6 +1196,56 @@ async function boot(): Promise<void> {
     return { topPadNative, minTotalWidthNative, rightPadNative };
   };
 
+  const nativeBodyCanvas = document.createElement('canvas');
+  nativeBodyCanvas.width = bigAtlas.nativeSize.w + stagePad.x * 2;
+  nativeBodyCanvas.height = bigAtlas.nativeSize.h + stagePad.top + stagePad.bottom;
+  const nativeBodyCtx = nativeBodyCanvas.getContext('2d');
+  const deformedBodyCanvas = document.createElement('canvas');
+  deformedBodyCanvas.width = nativeBodyCanvas.width + 1;
+  deformedBodyCanvas.height = nativeBodyCanvas.height;
+  const deformedBodyCtx = deformedBodyCanvas.getContext('2d');
+
+  const drawBigCat = (x: number, y: number, scale: number): void => {
+    const player = activeBigMode === 'puppet' && bigPuppetPlayer ? bigPuppetPlayer : bigPlayer;
+    if (squashRows === 0 || !nativeBodyCtx || !deformedBodyCtx || isReducedMotion()) {
+      player.draw(ctx, x, y, scale);
+      return;
+    }
+
+    // Keep the feet fixed and delete/duplicate whole rows around the torso.
+    const width = nativeBodyCanvas.width;
+    const height = nativeBodyCanvas.height;
+    const seam = stagePad.top + Math.round(bigAtlas.baseline * 0.62);
+    nativeBodyCtx.clearRect(0, 0, width, height);
+    player.draw(nativeBodyCtx, stagePad.x, stagePad.top, 1);
+    deformedBodyCtx.clearRect(0, 0, width + 1, height);
+    deformedBodyCtx.imageSmoothingEnabled = false;
+    if (squashRows < 0) {
+      const removed = -squashRows;
+      deformedBodyCtx.drawImage(nativeBodyCanvas, 0, 0, width, seam - removed,
+        0, removed, width, seam - removed);
+    } else {
+      deformedBodyCtx.drawImage(nativeBodyCanvas, 0, squashRows, width, seam - squashRows,
+        0, 0, width, seam - squashRows);
+      deformedBodyCtx.drawImage(nativeBodyCanvas, 0, seam, width, 1,
+        0, seam - squashRows, width, squashRows);
+    }
+    deformedBodyCtx.drawImage(nativeBodyCanvas, 0, seam, width, height - seam,
+      0, seam, width, height - seam);
+
+    const left = x - stagePad.x * scale;
+    const top = y - stagePad.top * scale;
+    if (squashRows < 0) {
+      const middle = Math.floor(width / 2);
+      ctx.drawImage(deformedBodyCanvas, 0, 0, middle + 1, height,
+        left, top, (middle + 1) * scale, height * scale);
+      ctx.drawImage(deformedBodyCanvas, middle, 0, width - middle, height,
+        left + (middle + 1) * scale, top, (width - middle) * scale, height * scale);
+    } else {
+      ctx.drawImage(deformedBodyCanvas, left, top, (width + 1) * scale, height * scale);
+    }
+  };
+
   const drawStage = (heightAboveGround = 0): void => {
     const scale = settings.scale;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -1175,18 +1254,14 @@ async function boot(): Promise<void> {
     const bigDrawX = Math.round(stagePad.x * scale);
     const bigDrawY = Math.round(stageOffsetY + stagePad.top * scale);
     const groundY = stagePad.top + bigAtlas.baseline;
-    drawShadow(
+    if (heightAboveGround >= 0) drawShadow(
       ctx,
       bigDrawX + (bigAtlas.nativeSize.w * scale) / 2,
       Math.round(stageOffsetY + groundY * scale),
       scale,
       shadowRect(bigAtlas.nativeSize.w, heightAboveGround),
     );
-    if (activeBigMode === 'puppet' && bigPuppetPlayer) {
-      bigPuppetPlayer.draw(ctx, bigDrawX, bigDrawY, scale);
-    } else {
-      bigPlayer.draw(ctx, bigDrawX, bigDrawY, scale);
-    }
+    drawBigCat(bigDrawX, bigDrawY, scale);
 
     const miniDrawY = Math.round(stageOffsetY + (groundY - miniAtlas.baseline) * scale);
     for (let i = 0; i < minis.length; i++) {
@@ -1224,7 +1299,7 @@ async function boot(): Promise<void> {
 
     const scale = settings.scale;
     const nextOffsetY = Math.round(topPadNative * scale);
-    const geometryChanged = gaze !== null && (nextOffsetY !== stageOffsetY || scale !== lastStageScale);
+    const geometryChanged = nextOffsetY !== stageOffsetY || scale !== lastStageScale;
     stageOffsetY = nextOffsetY;
     lastStageScale = scale;
 
@@ -1244,16 +1319,88 @@ async function boot(): Promise<void> {
       drawStage();
     }
     if (sizeChanged || geometryChanged) {
-      window.pet?.setStageSize(pixelW, pixelH, gaze === null ? undefined : {
+      window.pet?.setStageSize(pixelW, pixelH, {
         scale,
         pad: { x: stagePad.x, top: stagePad.top + stageOffsetY / scale },
+        centerOffsetX: (stagePad.x + bigAtlas.nativeSize.w / 2) * scale,
+        footOffsetY: footOffsetY(),
       });
+    }
+  };
+
+  const startBody = (state: PetWorkArea, now: number, movesWindow: boolean, saveHome = false): BodyRun => {
+    const y = movesWindow
+      ? state.y
+      : Math.max(state.workArea.y, state.workArea.y + state.workArea.height - state.footOffsetY);
+    const physics = new BodyPhysics({ ...state, y, dnd: () => dndActive });
+    bodyRun = { physics, movesWindow, saveHome, lastAt: now, x: state.x, y: state.y };
+    return bodyRun;
+  };
+
+  const applyWorkArea = (state: PetWorkArea): void => {
+    if (state.width !== lastStageW || state.footOffsetY !== footOffsetY()) return;
+    workArea = state;
+    if (dragState?.dragging || pendingDrop || walkState?.walking) return;
+    if (bodyRun?.movesWindow) {
+      bodyRun.physics.setStageGeometry(state.width, state.footOffsetY);
+      bodyRun.physics.setWorkArea(state.workArea, state.taskbarSide);
+      bodyRun.x = state.x;
+      bodyRun.y = state.y;
+    } else if (state.y + state.footOffsetY < state.workArea.y + state.workArea.height) {
+      startBody(state, performance.now(), true);
+    }
+    positionHoverBar();
+  };
+
+  const advanceBody = (now: number): void => {
+    const run = bodyRun;
+    if (!run) return;
+    const frame = run.physics.step(now - run.lastAt);
+    run.lastAt = now;
+    squashRows = frame.deform.squashRows;
+    bodyAirborne = frame.airborne;
+    if (run.movesWindow) {
+      bigCat.setBodyMotion(frame.airborne, frame.landedSpeed !== undefined, now);
+      const x = Math.round(frame.x);
+      const y = Math.round(frame.y);
+      if (x !== run.x || y !== run.y) {
+        window.pet?.moveWindowTo(x, y);
+        run.x = x;
+        run.y = y;
+        if (workArea) workArea = { ...workArea, x, y };
+        if (walkState) walkState = { ...walkState, x, y };
+        positionHoverBar();
+      }
+    }
+    if (run.physics.settled) {
+      bodyRun = null;
+      bodyAirborne = false;
+      if (run.saveHome) {
+        window.pet?.dragEnd();
+        roam.onDragDropped();
+      }
     }
   };
 
   const clampLeft = (desiredLeft: number, width: number, margin: number): number => {
     const maxLeft = Math.max(margin, lastStageW - width - margin);
     return Math.round(Math.min(maxLeft, Math.max(margin, desiredLeft)));
+  };
+
+  const positionHoverBar = (): void => {
+    if (!hoverBar.visible) return;
+    const scale = settings.scale;
+    const barW = hoverBar.element.offsetWidth || 56 * scale;
+    const barH = hoverBar.element.offsetHeight || 14 * scale;
+    const centerX = (stagePad.x + bigAtlas.nativeSize.w / 2) * scale;
+    const footY = footOffsetY();
+    const availableBottom = workArea
+      ? workArea.workArea.y + workArea.workArea.height - workArea.y
+      : lastStageH;
+    const belowFeet = footY + scale;
+    const y = belowFeet + barH <= availableBottom ? belowFeet : footY - barH - scale;
+    hoverBar.element.style.left = `${clampLeft(centerX - barW / 2, barW, 3 * scale)}px`;
+    hoverBar.element.style.top = `${Math.round(y)}px`;
   };
 
   const applyPlacedRect = (el: HTMLElement, rect: PlacedRect): void => {
@@ -1292,7 +1439,6 @@ async function boot(): Promise<void> {
     const bigW = bigAtlas.nativeSize.w * scale;
     const bigH = bigAtlas.nativeSize.h * scale;
     const bigCenterX = bigX + bigW / 2;
-    const bigFeetY = stageOffsetY + (stagePad.top + bigAtlas.baseline) * scale;
     const bigAnchor: AnchorRect = {
       x: bigX,
       y: bigY,
@@ -1300,12 +1446,7 @@ async function boot(): Promise<void> {
       height: bigH,
     };
 
-    // 1. Hover bar directly under Big Cat's feet
-    if (hoverBar.visible) {
-      const barW = hoverBar.element.offsetWidth || 56 * scale;
-      hoverBar.element.style.left = `${clampLeft(bigCenterX - barW / 2, barW, margin)}px`;
-      hoverBar.element.style.top = `${Math.round(bigFeetY + 1 * scale)}px`;
-    }
+    positionHoverBar();
 
     // 2. "+N" overflow badge beside last Mini Cat
     if (overflowCount > 0 && minis.length > 0) {
@@ -1619,7 +1760,7 @@ async function boot(): Promise<void> {
     }
   };
 
-  const finishDrag = (now: number, clientX: number, clientY: number): void => {
+  const finishDrag = (now: number, event: MouseEvent, allowThrow: boolean): void => {
     if (!dragState) return;
     const state = dragState;
     dragState = null;
@@ -1627,31 +1768,56 @@ async function boot(): Promise<void> {
 
     if (state.dragging) {
       setBigCatDragged(false, now);
-      window.pet?.dragEnd();
-      roam.onDragDropped();
+      const pet = window.pet;
+      if (pet) {
+        pendingDrop = state;
+        const { vx, vy } = dragReleaseVelocity([
+          ...state.samples,
+          { x: event.screenX, y: event.screenY, at: now },
+        ]);
+        const canThrow = allowThrow && !dndActive;
+        void pet.getWorkArea().then((area) => {
+          if (pendingDrop !== state) return;
+          pendingDrop = null;
+          workArea = area;
+          const body = startBody(area, performance.now(), true, true);
+          body.physics.release(canThrow ? vx : 0, canThrow ? vy : 0, now);
+        }).catch((error: unknown) => {
+          if (pendingDrop !== state) return;
+          pendingDrop = null;
+          console.error('[physics] Failed to read drag release position:', error);
+          pet.dragEnd();
+          roam.onDragDropped();
+        });
+      } else {
+        roam.onDragDropped();
+      }
     }
 
-    const hit = hitTest(clientX, clientY);
+    const hit = hitTest(event.clientX, event.clientY);
     setInteractive(hit !== null);
   };
 
   const cancelActiveRub = (now: number): void => {
-    if (!rubSession.isActive) return;
-    const pointerId = rubSession.activePointerId;
+    const pointerId = rubSession.activePointerId ?? rubPress?.pointerId;
+    rubPress = null;
     rubSession.cancel(now);
-    if (pointerId !== null) {
-      releaseCaptureSafe(pointerId);
-    }
+    if (pointerId !== undefined) releaseCaptureSafe(pointerId);
   };
 
   // Global pointermove so both canvas sprites AND #ui-root controls coordinate click-through cleanly.
   window.addEventListener('pointermove', (e: PointerEvent) => {
     if (dragState && dragState.pointerId === e.pointerId) {
+      const now = performance.now();
+      dragState.samples.push({ x: e.screenX, y: e.screenY, at: now });
+      while (dragState.samples.length > 2 && dragState.samples[1].at <= now - DRAG_RELEASE_MS) {
+        dragState.samples.shift();
+      }
       const totalDx = e.screenX - dragState.startScreenX;
       const totalDy = e.screenY - dragState.startScreenY;
       if (!dragState.dragging && isDrag(totalDx, totalDy)) {
         dragState.dragging = true;
-        setBigCatDragged(true, performance.now());
+        setBigCatDragged(true, now);
       }
       if (dragState.dragging) {
         const stepDx = e.screenX - dragState.lastScreenX;
@@ -1660,9 +1826,20 @@ async function boot(): Promise<void> {
         dragState.lastScreenY = e.screenY;
         if (stepDx !== 0 || stepDy !== 0) {
           window.pet?.moveBy(stepDx, stepDy);
+          if (workArea) {
+            workArea = { ...workArea, x: workArea.x + stepDx, y: workArea.y + stepDy };
+          }
         }
       }
       return;
+    }
+
+    if (rubPress?.pointerId === e.pointerId) {
+      if (!isDrag(e.screenX - rubPress.screenX, e.screenY - rubPress.screenY)) return;
+      const start = rubPress;
+      rubPress = null;
+      const zone = rubSession.start(e.pointerId, performance.now(), start.x, start.y, start.screenX, start.screenY);
+      canvas.dataset.lastPetZone = zone;
     }
 
     if (rubSession.isActive && rubSession.activePointerId === e.pointerId) {
@@ -1735,11 +1912,12 @@ async function boot(): Promise<void> {
   canvas.addEventListener('mousedown', (e: MouseEvent) => {
     if (e.button !== 1) return;
     e.preventDefault();
-    if (rubSession.isActive) {
+    if (rubSession.isActive || rubPress) {
       const now = performance.now();
-      const activePointerId = rubSession.activePointerId;
+      const activePointerId = rubSession.activePointerId ?? rubPress?.pointerId;
+      rubPress = null;
       rubSession.cancel(now);
-      if (activePointerId !== null) {
+      if (activePointerId !== undefined) {
         setBigCatDragged(true, now);
         dragState = {
           pointerId: activePointerId,
@@ -1750,6 +1928,7 @@ async function boot(): Promise<void> {
           lastScreenX: e.screenX,
           lastScreenY: e.screenY,
           dragging: true,
+          samples: [{ x: e.screenX, y: e.screenY, at: now }],
         };
       }
     }
@@ -1763,7 +1942,7 @@ async function boot(): Promise<void> {
 
   window.addEventListener('mouseup', (e: MouseEvent) => {
     if (e.button === 1 && dragState && dragState.button === 1) {
-      finishDrag(performance.now(), e.clientX, e.clientY);
+      finishDrag(performance.now(), e, true);
     }
   });
 
@@ -1799,6 +1978,7 @@ async function boot(): Promise<void> {
         lastScreenX: e.screenX,
         lastScreenY: e.screenY,
         dragging: false,
+        samples: [{ x: e.screenX, y: e.screenY, at: now }],
       };
       return;
     }
@@ -1806,8 +1986,7 @@ async function boot(): Promise<void> {
     if (action === 'rub') {
       miniClickState = null;
       const { x, y } = toBigNative(e.clientX, e.clientY);
-      const zone = rubSession.start(e.pointerId, now, x, y, e.screenX, e.screenY);
-      canvas.dataset.lastPetZone = zone;
+      rubPress = { pointerId: e.pointerId, screenX: e.screenX, screenY: e.screenY, x, y };
       return;
     }
 
@@ -1824,7 +2003,24 @@ async function boot(): Promise<void> {
     const now = performance.now();
 
     if (dragState && dragState.pointerId === e.pointerId) {
-      finishDrag(now, e.clientX, e.clientY);
+      finishDrag(now, e, allowClick);
+      return;
+    }
+
+    if (rubPress?.pointerId === e.pointerId) {
+      const press = rubPress;
+      rubPress = null;
+      releaseCaptureSafe(e.pointerId);
+      const hit = hitTest(e.clientX, e.clientY);
+      if (
+        allowClick && hit === 'big' && workArea &&
+        !isDrag(e.screenX - press.screenX, e.screenY - press.screenY)
+      ) {
+        const body = bodyRun ?? startBody(workArea, now, false);
+        body.physics.click(now);
+        noteUserInteraction(now);
+      }
+      setInteractive(hit !== null);
       return;
     }
 
@@ -1977,7 +2173,10 @@ async function boot(): Promise<void> {
 
   const isUserInteracting = (includeWaitingInput = true): boolean =>
     rubSession.isActive ||
+    rubPress !== null ||
     Boolean(dragState?.dragging) ||
+    pendingDrop !== null ||
+    Boolean(bodyRun?.movesWindow) ||
     bigCat.dragPhase !== 'none' ||
     (inputBubble.isOpen && (includeWaitingInput || !inputBubble.isThinking)) ||
     contextMenu.isOpen;
@@ -2029,7 +2228,12 @@ async function boot(): Promise<void> {
     });
     window.pet.onWalkState?.((state: WalkState) => {
       walkState = state;
+      if (workArea && !dragState?.dragging && !pendingDrop) {
+        workArea = { ...workArea, x: state.x, y: state.y };
+        positionHoverBar();
+      }
     });
+    window.pet.onWorkArea(applyWorkArea);
     window.pet.onDndState?.((state: DndState) => {
       dndActive = Boolean(state?.dnd);
       userBusy = Boolean(state?.busy);
@@ -2097,6 +2301,7 @@ async function boot(): Promise<void> {
 
   const renderLoop = (now: number): void => {
     const reduced = isReducedMotion();
+    advanceBody(now);
 
     // Advance mini cats and trigger big cat reports on rising edge of reporting
     let removedAny = false;
@@ -2203,7 +2408,7 @@ async function boot(): Promise<void> {
     canvas.dataset.bigMode = activeBigMode;
 
     // Draw stage
-    drawStage();
+    drawStage(bodyAirborne || bigCat.dragPhase !== 'none' ? -1 : 0);
 
     requestAnimationFrame(renderLoop);
   };

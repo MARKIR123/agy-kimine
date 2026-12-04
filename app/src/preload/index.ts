@@ -13,6 +13,7 @@ import type {
   PerformRequest,
   PerformResult,
   PetApi,
+  PetWorkArea,
   ProgressView,
   Proposal,
   SessionsPayload,
@@ -118,8 +119,17 @@ const petApi: PetApi = {
   moveBy(dx: number, dy: number): void {
     ipcRenderer.send('pet:move-by', dx, dy);
   },
+  moveWindowTo(x: number, y: number): void {
+    ipcRenderer.send('pet:move-window-to', x, y);
+  },
   dragEnd(): void {
     ipcRenderer.send('pet:drag-end');
+  },
+  getWorkArea(): Promise<PetWorkArea> {
+    return ipcRenderer.invoke('pet:work-area') as Promise<PetWorkArea>;
+  },
+  onWorkArea(cb: (state: PetWorkArea) => void): void {
+    ipcRenderer.on('pet:work-area', (_event, state: PetWorkArea) => cb(state));
   },
   getSettings(): Promise<Settings> {
     return ipcRenderer.invoke('pet:get-settings') as Promise<Settings>;

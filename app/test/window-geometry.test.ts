@@ -1,10 +1,36 @@
 import { describe, expect, it } from 'vitest';
+import { clampPhysicsPosition, getTaskbarSide } from '../src/main/window.js';
 import {
   clampRoamTarget,
   clampToDisplays,
   cursorToBigNative,
   isDrag,
 } from '../src/main/window-geometry.js';
+
+describe('pet window physics geometry', () => {
+  it('detects the taskbar edge on a negative-coordinate display', () => {
+    const bounds = { x: -1920, y: -100, width: 1920, height: 1080 };
+    expect(getTaskbarSide(bounds, { ...bounds, height: 1040 })).toBe('bottom');
+    expect(getTaskbarSide(bounds, { ...bounds, y: -60, height: 1040 })).toBe('top');
+    expect(getTaskbarSide(bounds, { ...bounds, x: -1880, width: 1880 })).toBe('left');
+    expect(getTaskbarSide(bounds, { ...bounds, width: 1880 })).toBe('right');
+    expect(getTaskbarSide(bounds, bounds)).toBe('bottom');
+  });
+
+  it('clamps moves against the current display using the foot anchor', () => {
+    const display = {
+      id: 2,
+      workArea: { x: -1880, y: -100, width: 1880, height: 1080 },
+    };
+    const stage = { width: 260, height: 324 };
+    expect(clampPhysicsPosition({ x: 1920, y: 999 }, stage, 280, display))
+      .toEqual({ x: -260, y: 700 });
+    expect(clampPhysicsPosition({ x: -2000, y: -200 }, stage, 280, display))
+      .toEqual({ x: -1880, y: -100 });
+    expect(clampPhysicsPosition({ x: -500, y: 680 }, stage, 280, display))
+      .toEqual({ x: -500, y: 680 });
+  });
+});
 
 it('cursorToBigNative maps screen point into big-cat native space', () => {
   const bounds = { x: -900, y: 200, width: 240, height: 400 };

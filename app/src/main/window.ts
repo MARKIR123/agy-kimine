@@ -32,10 +32,12 @@ import type {
   DisplayWorkArea,
   MenuAction,
   MenuState,
+  PetWorkArea,
   Rect,
   ScreenWatch,
   SessionSource,
   Settings,
+  TaskbarSide,
   WalkResult,
   WalkState,
   WindowPosition,
@@ -54,6 +56,28 @@ import {
 import { clampRoamTarget, clampToDisplays, cursorToBigNative, isDrag } from './window-geometry.js';
 
 export { clampRoamTarget, clampToDisplays, isDrag };
+
+export function getTaskbarSide(bounds: Rect, area: Rect): TaskbarSide {
+  const insets = {
+    bottom: bounds.y + bounds.height - area.y - area.height,
+    top: area.y - bounds.y,
+    left: area.x - bounds.x,
+    right: bounds.x + bounds.width - area.x - area.width,
+  };
+  return (Object.keys(insets) as TaskbarSide[]).reduce(
+    (side, edge) => insets[edge] > insets[side] ? edge : side,
+    'bottom',
+  );
+}
+
+export function clampPhysicsPosition(
+  pos: { x: number; y: number },
+  stage: { width: number; height: number },
+  footOffsetY: number,
+  display: DisplayWorkArea,
+): { x: number; y: number } {
+  return clampToDisplays(pos, { width: stage.width, height: footOffsetY }, [display]);
+}
 
 const windowModuleDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -378,7 +402,9 @@ export interface PetWindowController {
   setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void;
   updateMiniCount(count: number): void;
   moveBy(dx: number, dy: number): void;
+  moveWindowTo(x: number, y: number): void;
   dragEnd(): void;
+  getWorkArea(): PetWorkArea;
   walkTo(x: number, speedPxPerSec: number): Promise<WalkResult>;
   cancelWalk(): void;
   getHome(): WindowPosition;
@@ -555,17 +581,44 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   let activeWalk: ActiveWalk | null = null;
 
-  const getCurrentDisplayInfo = (): { displayId: number; workArea: Rect } => {
+  const getCurrentDisplay = (): Display => {
     if (!win.isDestroyed()) {
-      const display = screen.getDisplayMatching(win.getBounds());
-      return { displayId: display.id, workArea: display.workArea };
+      const bounds = win.getBounds();
+      if (bigCatGeometry) {
+        const catTop = bigCatGeometry.scale * bigCatGeometry.pad.top;
+        return screen.getDisplayNearestPoint({
+          x: Math.round(bounds.x + bigCatGeometry.centerOffsetX),
+          y: Math.round(bounds.y + (catTop + bigCatGeometry.footOffsetY) / 2),
+        });
+      }
+      return screen.getDisplayMatching(bounds);
     }
-    const primary = screen.getPrimaryDisplay();
-    return { displayId: primary.id, workArea: primary.workArea };
+    return screen.getPrimaryDisplay();
+  };
+
+  const getFootOffset = (): number => bigCatGeometry?.footOffsetY ?? stageSize.height;
+  const getGroundY = (workArea: Rect): number =>
+    Math.max(workArea.y, workArea.y + workArea.height - getFootOffset());
+
+  const getWorkArea = (): PetWorkArea => {
+    const display = getCurrentDisplay();
+    return {
+      displayId: display.id,
+      workArea: { ...display.workArea },
+      taskbarSide: getTaskbarSide(display.bounds, display.workArea),
+      x: Math.round(posX),
+      y: Math.round(posY),
+      width: stageSize.width,
+      footOffsetY: getFootOffset(),
+    };
+  };
+
+  const emitWorkArea = (): void => {
+    send('pet:work-area', getWorkArea());
   };
 
   const getWalkState = (): WalkState => {
-    const { workArea } = getCurrentDisplayInfo();
+    const { workArea } = getCurrentDisplay();
     return {
       x: Math.round(posX),
       y: Math.round(posY),
@@ -602,11 +655,9 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       return Promise.resolve('cancelled');
     }
 
-    const { workArea } = getCurrentDisplayInfo();
+    const { workArea } = getCurrentDisplay();
     const targetX = clampRoamTarget(homePos.x, x, workArea, stageSize.width);
-    const walkY = Math.round(
-      Math.max(workArea.y, workArea.y + workArea.height - stageSize.height),
-    );
+    const walkY = Math.round(getGroundY(workArea));
 
     if (Math.abs(targetX - posX) < 0.5) {
       if (Math.round(posX) !== targetX || Math.round(posY) !== walkY) {
@@ -676,13 +727,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   const persistCurrentPosition = (): void => {
     if (win.isDestroyed()) return;
     const bounds = win.getBounds();
-    const display = screen.getDisplayMatching(bounds);
-    const ordered = getOrderedDisplays();
-    const clamped = clampToDisplays(
-      { x: bounds.x, y: bounds.y, displayId: display.id },
-      stageSize,
-      ordered,
-    );
+    const display = getCurrentDisplay();
+    const clamped = clampPhysicsPosition(bounds, stageSize, getFootOffset(), display);
     if (clamped.x !== bounds.x || clamped.y !== bounds.y) {
       applyBounds(clamped.x, clamped.y, stageSize.width, stageSize.height);
     } else {
@@ -732,67 +778,57 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   const reclampToVisibleDisplays = (): void => {
     if (win.isDestroyed()) return;
     const ordered = getOrderedDisplays();
-    const bounds = win.getBounds();
-    const displayId = homePos.displayId ?? screen.getDisplayMatching(bounds).id;
-    const clampedHome = clampToDisplays(homePos, stageSize, ordered);
+    const display = getCurrentDisplay();
     const homeDisplay = ordered.find((d) => d.id === homePos.displayId) ?? ordered[0];
+    const clampedHome = clampPhysicsPosition(homePos, stageSize, getFootOffset(), homeDisplay);
     homePos = {
       x: Math.round(clampedHome.x),
       y: Math.round(clampedHome.y),
       displayId: homeDisplay?.id ?? homePos.displayId,
     };
-    const clamped = clampToDisplays(
-      { x: posX, y: posY, displayId },
-      stageSize,
-      ordered,
-    );
+    const clamped = clampPhysicsPosition({ x: posX, y: posY }, stageSize, getFootOffset(), display);
     applyBounds(clamped.x, clamped.y, stageSize.width, stageSize.height);
     if (activeWalk) {
-      const { workArea } = getCurrentDisplayInfo();
+      const { workArea } = getCurrentDisplay();
       activeWalk.targetX = clampRoamTarget(
         homePos.x,
         activeWalk.requestedTargetX,
         workArea,
         stageSize.width,
       );
-      activeWalk.walkY = Math.round(
-        Math.max(workArea.y, workArea.y + workArea.height - stageSize.height),
-      );
+      activeWalk.walkY = Math.round(getGroundY(workArea));
     }
     emitWalkState();
+    emitWorkArea();
   };
 
-  const setStageSize = (width: number, height: number): void => {
+  const setStageSize = (
+    width: number,
+    height: number,
+    oldFoot = getFootOffset(),
+    display = getCurrentDisplay(),
+  ): void => {
     const nextW = Math.max(1, Math.ceil(width));
     const nextH = Math.max(1, Math.ceil(height));
-    if (nextW === stageSize.width && nextH === stageSize.height) return;
+    const nextFoot = bigCatGeometry?.footOffsetY ?? nextH;
+    if (nextW === stageSize.width && nextH === stageSize.height && oldFoot === nextFoot) return;
 
-    // Anchor bottom-left so big cat's feet stay planted on the same ground line.
-    const oldBottom = posY + stageSize.height;
-    const nextY = oldBottom - nextH;
-    const nextX = posX;
-
-    const ordered = getOrderedDisplays();
-    const currentDisplay = !win.isDestroyed()
-      ? screen.getDisplayMatching(win.getBounds())
-      : undefined;
-    const clamped = clampToDisplays(
-      { x: nextX, y: nextY, displayId: currentDisplay?.id },
+    const clamped = clampPhysicsPosition(
+      { x: posX, y: posY + oldFoot - nextFoot },
       { width: nextW, height: nextH },
-      ordered,
+      nextFoot,
+      display,
     );
     applyBounds(clamped.x, clamped.y, nextW, nextH);
     if (activeWalk) {
-      const { workArea } = getCurrentDisplayInfo();
+      const { workArea } = getCurrentDisplay();
       activeWalk.targetX = clampRoamTarget(
         homePos.x,
         activeWalk.requestedTargetX,
         workArea,
         stageSize.width,
       );
-      activeWalk.walkY = Math.round(
-        Math.max(workArea.y, workArea.y + workArea.height - stageSize.height),
-      );
+      activeWalk.walkY = Math.round(getGroundY(workArea));
     }
     emitWalkState();
   };
@@ -1027,6 +1063,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   const onDisplayChanged = (): void => {
     reclampToVisibleDisplays();
   };
+  screen.on('display-added', onDisplayChanged);
   screen.on('display-removed', onDisplayChanged);
   screen.on('display-metrics-changed', onDisplayChanged);
 
@@ -1059,15 +1096,28 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       }
     },
     setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void {
+      const oldFoot = getFootOffset();
+      const display = getCurrentDisplay();
       bigCatGeometry = bigCat;
       rendererControlledSize = true;
-      setStageSize(width, height);
+      setStageSize(width, height, oldFoot, display);
+      emitWorkArea();
     },
     updateMiniCount,
     moveBy(dx: number, dy: number): void {
       if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
       cancelWalk();
+      const displayId = getCurrentDisplay().id;
       applyBounds(posX + dx, posY + dy, stageSize.width, stageSize.height);
+      if (displayId !== getCurrentDisplay().id) emitWorkArea();
+    },
+    moveWindowTo(x: number, y: number): void {
+      if (win.isDestroyed() || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      cancelWalk();
+      const next = clampPhysicsPosition({ x, y }, stageSize, getFootOffset(), getCurrentDisplay());
+      if (next.x !== Math.round(posX) || next.y !== Math.round(posY)) {
+        applyBounds(next.x, next.y, stageSize.width, stageSize.height);
+      }
     },
     dragEnd(): void {
       cancelWalk();
@@ -1078,6 +1128,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     getHome,
     setHome,
     getWalkState,
+    getWorkArea,
     openContextMenu(): void {
       if (win.isDestroyed()) return;
       const menu = buildPetMenu();
@@ -1094,6 +1145,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     dispose(): void {
       clearInterval(cursorTimer);
       cancelWalk();
+      screen.removeListener('display-added', onDisplayChanged);
       screen.removeListener('display-removed', onDisplayChanged);
       screen.removeListener('display-metrics-changed', onDisplayChanged);
       nativeTheme.removeListener('updated', onNativeThemeUpdated);

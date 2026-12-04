@@ -267,6 +267,7 @@ export class BigCatBrain {
   private thinking = false;
   private _dragPhase: DragPhase = 'none';
   private dragPhaseStartedAt: number | null = null;
+  private physicalFall = false;
 
   private lastActivityAt: number;
   private pendingActivityReset = false;
@@ -732,11 +733,12 @@ export class BigCatBrain {
     this.markWakeEvent(now);
   }
 
-  setDragged(on: boolean, now?: number): void {
+  setDragged(on: boolean, now?: number, useBodyPhysics = false): void {
     if (now !== undefined) {
       this.lastNow = Math.max(this.lastNow, now);
     }
     if (on) {
+      this.physicalFall = false;
       this.cancelPerformances();
       const ts = now ?? Math.max(this.lastActivityAt, this.patienceSyncAt);
       if (this.rubbing) {
@@ -752,7 +754,7 @@ export class BigCatBrain {
     }
 
     if (this._dragPhase === 'float') {
-      if (this.resolveDragAnim('fall') !== null) {
+      if (!useBodyPhysics && this.resolveDragAnim('fall') !== null) {
         this._dragPhase = 'fall';
         this.dragPhaseStartedAt = now ?? null;
       } else {
@@ -761,6 +763,28 @@ export class BigCatBrain {
       }
     }
     this.markWakeEvent(now);
+  }
+
+  setBodyMotion(airborne: boolean, landed: boolean, now: number): void {
+    if (airborne) {
+      if (this.physicalFall) return;
+      this.physicalFall = true;
+      if (this.resolveDragAnim('fall') !== null) {
+        this._dragPhase = 'fall';
+        this.dragPhaseStartedAt = now;
+      }
+      this.markWakeEvent(now);
+      return;
+    }
+
+    if (landed && this.resolveDragAnim('land') !== null) {
+      this._dragPhase = 'land';
+      this.dragPhaseStartedAt = now;
+    } else if (this.physicalFall && this._dragPhase === 'fall') {
+      this._dragPhase = 'none';
+      this.dragPhaseStartedAt = null;
+    }
+    this.physicalFall = false;
   }
 
   update(now: number): BigCatAnimId {
@@ -1051,6 +1075,7 @@ export class BigCatBrain {
       }
 
       if (this._dragPhase === 'fall') {
+        if (this.physicalFall) return;
         const endAt = this.dragPhaseStartedAt + this.fallMs;
         if (now >= endAt) {
           if (this.resolveDragAnim('land') !== null) {

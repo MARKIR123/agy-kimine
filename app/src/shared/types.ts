@@ -238,6 +238,18 @@ export interface DndState {
   busy: boolean;
 }
 
+export type TaskbarSide = 'bottom' | 'top' | 'left' | 'right';
+
+export interface PetWorkArea {
+  displayId: number;
+  workArea: Rect;
+  taskbarSide: TaskbarSide;
+  x: number;
+  y: number;
+  width: number;
+  footOffsetY: number;
+}
+
 export interface CursorPosition {
   x: number;
   y: number;
@@ -247,6 +259,9 @@ export interface BigCatStageGeometry {
   scale: Settings['scale'];
   /** Canvas offset from the window origin in native pixels, including space for UI above the cat. */
   pad: { x: number; top: number };
+  /** Big cat center X and bottom edge of the foot row, relative to the window in DIPs. */
+  centerOffsetX: number;
+  footOffsetY: number;
 }
 
 export interface PetApi {
@@ -278,7 +293,10 @@ export interface PetApi {
   getMenuState(): Promise<MenuState>;
   menuAction(action: MenuAction): void;
   moveBy(dx: number, dy: number): void;
+  moveWindowTo(x: number, y: number): void;
   dragEnd(): void;
+  getWorkArea(): Promise<PetWorkArea>;
+  onWorkArea(cb: (state: PetWorkArea) => void): void;
   getSettings(): Promise<Settings>;
   setSettings(s: Partial<Settings>): void;
   onDevPreviewToggle?(cb: () => void): void;

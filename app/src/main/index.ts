@@ -285,6 +285,7 @@ if (!gotSingleInstanceLock) {
         petWindow?.send('pet:proposals', brain.proposals.list());
         petWindow?.send('pet:settings', petWindow.getSettings());
         petWindow?.send('pet:walk-state', petWindow.getWalkState());
+        petWindow?.send('pet:work-area', petWindow.getWorkArea());
       });
 
       const chatHistory = new ChatHistory({
@@ -429,6 +430,12 @@ if (!gotSingleInstanceLock) {
       ipcMain.on('pet:move-by', (_event, dx: number, dy: number) => {
         petWindow?.moveBy(dx, dy);
       });
+
+      ipcMain.on('pet:move-window-to', (_event, x: number, y: number) => {
+        petWindow?.moveWindowTo(x, y);
+      });
+
+      ipcMain.handle('pet:work-area', () => petWindow?.getWorkArea());
 
       ipcMain.on('pet:drag-end', () => {
         petWindow?.dragEnd();
