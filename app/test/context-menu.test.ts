@@ -6,10 +6,13 @@ import {
 } from '../src/shared/config.js';
 import type { MenuAction, MenuState, Settings } from '../src/shared/types.js';
 import {
+  CONFIRM_QUIT_CHANNEL,
   dispatchMenuAction,
+  handleTrayQuit,
   parseMenuAction,
   type MenuActionHandlers,
 } from '../src/main/menu-actions.js';
+import type { AtlasJson } from '../src/renderer/sprites/atlas.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 import {
   buildContextMenuModel,
@@ -20,6 +23,10 @@ import {
   reduceContextMenuKey,
   type ContextMenuSubmenuItem,
 } from '../src/renderer/ui/context-menu.js';
+import {
+  QUIT_PLEA_LINES,
+  QuitPleaBubble,
+} from '../src/renderer/ui/quit-plea.js';
 import {
   fitsInBounds,
   resolveFloatingPanels,
@@ -594,5 +601,137 @@ describe('PixelContextMenu DOM interactions', () => {
     menu.dispose();
     menu.element.remove();
     delete document.documentElement.dataset.reducedMotion;
+  });
+
+  function makeQuitAtlas(animNames: string[]): AtlasJson {
+    const anims: AtlasJson['anims'] = {};
+    for (const name of animNames) {
+      anims[name] = { frames: ['f0'], ms: 100, loop: true };
+    }
+    return {
+      image: 'big.png',
+      nativeSize: { w: 77, h: 122 },
+      baseline: 110,
+      frames: { f0: { x: 0, y: 0, w: 10, h: 10 } },
+      anims,
+    };
+  }
+
+  it('quit opens the plea instead of quitting', () => {
+    const atlas = makeQuitAtlas(['idle', 'cry', 'sulk', 'pet_enjoy']);
+    const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+    const onQuit = vi.fn();
+    let now = 100;
+
+    const plea = new QuitPleaBubble({
+      onQuit,
+      onLayoutChange: vi.fn(),
+      bigCat: brain,
+      atlas,
+      now: () => now,
+      random: () => 0,
+    });
+    const menu = new PixelContextMenu({
+      onAction: (action) => {
+        if (action === 'quit') plea.requestQuit();
+      },
+      onOpenChange: (open) => brain.setMenuOpen(open, now),
+      onLayoutChange: vi.fn(),
+    });
+    document.body.append(menu.element, plea.element);
+
+    menu.open(
+      { visible: true, scale: 2, brainModel: BRAIN_MODEL_HYDROGEN, screenWatch: 'peek', lighting: 'time' },
+      { x: 60, y: 40 },
+    );
+    const quitBtn = menu.menuEl.querySelector('[data-menu-id="quit"]') as HTMLButtonElement;
+    expect(quitBtn).not.toBeNull();
+    quitBtn.click();
+
+    expect(menu.isOpen).toBe(false);
+    expect(onQuit).not.toHaveBeenCalled();
+    expect(plea.isVisible).toBe(true);
+    expect(plea.isPleading).toBe(true);
+    expect(QUIT_PLEA_LINES).toContain(plea.textEl.textContent);
+    const buttons = Array.from(plea.element.querySelectorAll('button')).map((b) => b.textContent);
+    expect(buttons).toEqual(['真的要走', '再陪陪你']);
+    expect(brain.update(now)).toBe('cry');
+
+    plea.dispose();
+    menu.dispose();
+    plea.element.remove();
+    menu.element.remove();
+  });
+
+  it('second quit click while pleading quits immediately', () => {
+    const atlas = makeQuitAtlas(['idle', 'cry']);
+    const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+    const onQuit = vi.fn();
+    const plea = new QuitPleaBubble({
+      onQuit,
+      onLayoutChange: vi.fn(),
+      bigCat: brain,
+      atlas,
+      now: () => 100,
+    });
+    const menu = new PixelContextMenu({
+      onAction: (action) => {
+        if (action === 'quit') plea.requestQuit();
+      },
+      onOpenChange: (open) => brain.setMenuOpen(open, 100),
+      onLayoutChange: vi.fn(),
+    });
+    document.body.append(menu.element, plea.element);
+
+    const state: MenuState = {
+      visible: true, scale: 2, brainModel: BRAIN_MODEL_HYDROGEN, screenWatch: 'peek', lighting: 'time',
+    };
+    menu.open(state, { x: 60, y: 40 });
+    (menu.menuEl.querySelector('[data-menu-id="quit"]') as HTMLButtonElement).click();
+    expect(plea.isPleading).toBe(true);
+    expect(onQuit).not.toHaveBeenCalled();
+
+    // Open menu again while pleading and click quit a second time -> exits immediately
+    menu.open(state, { x: 60, y: 40 });
+    (menu.menuEl.querySelector('[data-menu-id="quit"]') as HTMLButtonElement).click();
+    expect(onQuit).toHaveBeenCalledTimes(1);
+    expect(plea.isVisible).toBe(false);
+
+    plea.dispose();
+    menu.dispose();
+    plea.element.remove();
+    menu.element.remove();
+  });
+});
+
+describe('tray quit confirmation', () => {
+  it('tray quit asks the renderer when the pet is visible', () => {
+    const send = vi.fn();
+    const quit = vi.fn();
+
+    handleTrayQuit({
+      isVisible: () => true,
+      send,
+      quit,
+    });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(CONFIRM_QUIT_CHANNEL);
+    expect(CONFIRM_QUIT_CHANNEL).toBe('pet:confirm-quit');
+    expect(quit).not.toHaveBeenCalled();
+  });
+
+  it('tray quit exits directly when the pet is hidden', () => {
+    const send = vi.fn();
+    const quit = vi.fn();
+
+    handleTrayQuit({
+      isVisible: () => false,
+      send,
+      quit,
+    });
+
+    expect(quit).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
   });
 });

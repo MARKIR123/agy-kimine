@@ -28,6 +28,7 @@ import { createBrainRunner } from './brain/heartbeat.js';
 import { PERSONA } from './brain/persona.js';
 import { createBrainHandlers, formatPerformAppendix, type BrainAcpClient } from './brain/tools.js';
 import { ChatHistory } from './chat-history.js';
+import { QUIT_CONFIRMED_CHANNEL } from './menu-actions.js';
 import { SessionRegistry } from './registry.js';
 import { disposeForegroundProbe, ScreenContext } from './screen-context.js';
 import { startStateServer, type StateServerHandle } from './state-server.js';
@@ -425,6 +426,10 @@ if (!gotSingleInstanceLock) {
         if (typeof action === 'string') {
           petWindow?.menuAction(action);
         }
+      });
+
+      ipcMain.on(QUIT_CONFIRMED_CHANNEL, () => {
+        app.quit();
       });
 
       ipcMain.on('pet:move-by', (_event, dx: number, dy: number) => {

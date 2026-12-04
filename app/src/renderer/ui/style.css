@@ -1475,3 +1475,30 @@
   width: fit-content;
   margin-top: calc(2 * var(--px));
 }
+
+/* ==========================================================================
+   Quit Plea Bubble ("真的要走吗……？" + 真的要走 / 再陪陪你)
+   ========================================================================== */
+
+.px-quit-plea {
+  max-width: calc(144 * var(--px));
+  padding: calc(4 * var(--px)) calc(5 * var(--px));
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--px));
+  z-index: 40;
+}
+
+.px-quit-plea-text {
+  color: var(--px-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.px-quit-plea-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(3 * var(--px));
+  justify-content: flex-end;
+}

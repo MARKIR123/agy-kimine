@@ -13,6 +13,23 @@ export function isLightingMode(value: unknown): value is LightingMode {
   return value === 'time' || value === 'mouse' || value === 'off';
 }
 
+export const CONFIRM_QUIT_CHANNEL = 'pet:confirm-quit';
+export const QUIT_CONFIRMED_CHANNEL = 'pet:quit-confirmed';
+
+export interface TrayQuitTarget {
+  isVisible(): boolean;
+  send(channel: string, ...args: unknown[]): void;
+  quit(): void;
+}
+
+export function handleTrayQuit(target: TrayQuitTarget): void {
+  if (target.isVisible()) {
+    target.send(CONFIRM_QUIT_CHANNEL);
+  } else {
+    target.quit();
+  }
+}
+
 export interface MenuActionHandlers {
   hide(): void;
   toggleVisible(): void;

@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import type { BrainDebugInfo, ChatEntry, Proposal, SessionView } from '../src/shared/types.js';
+import type { AtlasJson } from '../src/renderer/sprites/atlas.js';
+import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
+import { MoodEngine } from '../src/renderer/stage/mood.js';
 import { BrainDebugPanel } from '../src/renderer/ui/brain-debug.js';
 import { PixelToast, ProposalBubble } from '../src/renderer/ui/bubble.js';
 import { StatusCardView } from '../src/renderer/ui/card.js';
@@ -8,6 +11,12 @@ import { buildContextMenuModel } from '../src/renderer/ui/context-menu.js';
 import { ChatHistoryPanel } from '../src/renderer/ui/history.js';
 import { HoverBar, OverflowBadge } from '../src/renderer/ui/hoverbar.js';
 import { InputBubble } from '../src/renderer/ui/input.js';
+import {
+  QUIT_FAREWELL_LINE,
+  QUIT_HAPPY_LINE,
+  QUIT_PLEA_LINES,
+  QuitPleaBubble,
+} from '../src/renderer/ui/quit-plea.js';
 import { SpeechBubble } from '../src/renderer/ui/speech.js';
 import { SessionTray } from '../src/renderer/ui/tray.js';
 
@@ -558,5 +567,241 @@ describe('ChatHistoryPanel DOM & context menu entry', () => {
         action: 'chatHistory',
       }),
     );
+  });
+});
+
+describe('QuitPleaBubble DOM & state flow', () => {
+  function makeAtlas(animNames: string[]): AtlasJson {
+    const anims: AtlasJson['anims'] = {};
+    for (const name of animNames) {
+      anims[name] = { frames: ['f0'], ms: 100, loop: true };
+    }
+    return {
+      image: 'big.png',
+      nativeSize: { w: 77, h: 122 },
+      baseline: 110,
+      frames: { f0: { x: 0, y: 0, w: 10, h: 10 } },
+      anims,
+    };
+  }
+
+  it('confirm quits after the farewell line', () => {
+    vi.useFakeTimers();
+    try {
+      const onQuit = vi.fn();
+      const plea = new QuitPleaBubble({
+        onQuit,
+        onLayoutChange: vi.fn(),
+        random: () => 0,
+      });
+
+      plea.requestQuit();
+      expect(plea.isVisible).toBe(true);
+      expect(plea.confirmBtn.textContent).toBe('真的要走');
+
+      plea.confirmBtn.click();
+      expect(plea.textEl.textContent).toBe(QUIT_FAREWELL_LINE);
+      expect(plea.actionsEl.hidden).toBe(true);
+      expect(onQuit).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(799);
+      expect(onQuit).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(onQuit).toHaveBeenCalledTimes(1);
+      expect(plea.isVisible).toBe(false);
+
+      plea.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stay cancels and shows a happy line', () => {
+    vi.useFakeTimers();
+    try {
+      let now = 100;
+      const atlas = makeAtlas(['idle', 'cry', 'pet_enjoy']);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+      const mood = new MoodEngine({ now: 0 });
+      const startAffection = mood.mood.affection;
+      const onQuit = vi.fn();
+
+      const plea = new QuitPleaBubble({
+        onQuit,
+        onLayoutChange: vi.fn(),
+        bigCat: brain,
+        atlas,
+        mood,
+        now: () => now,
+        random: () => 0,
+      });
+
+      plea.requestQuit();
+      expect(brain.update(now)).toBe('cry');
+      expect(plea.stayBtn.textContent).toBe('再陪陪你');
+
+      now = 500;
+      plea.stayBtn.click();
+      expect(onQuit).not.toHaveBeenCalled();
+      expect(plea.actionsEl.hidden).toBe(true);
+      expect(plea.textEl.textContent).toBe(QUIT_HAPPY_LINE);
+      expect(mood.mood.affection).toBe(startAffection + 5);
+      expect(brain.update(now)).toBe('pet_enjoy');
+      expect(brain.update(now + 1499)).toBe('pet_enjoy');
+      expect(brain.update(now + 1500)).toBe('idle');
+
+      vi.advanceTimersByTime(1999);
+      expect(plea.isVisible).toBe(true);
+
+      vi.advanceTimersByTime(1);
+      expect(plea.isVisible).toBe(false);
+      expect(onQuit).not.toHaveBeenCalled();
+
+      plea.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('no answer in 10s cancels without affection', () => {
+    vi.useFakeTimers();
+    try {
+      const atlas = makeAtlas(['idle', 'cry']);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+      const mood = new MoodEngine({ now: 0 });
+      const startAffection = mood.mood.affection;
+      const onQuit = vi.fn();
+
+      const plea = new QuitPleaBubble({
+        onQuit,
+        onLayoutChange: vi.fn(),
+        bigCat: brain,
+        atlas,
+        mood,
+        now: () => 100,
+      });
+
+      plea.requestQuit();
+      expect(plea.isVisible).toBe(true);
+      expect(brain.update(100)).toBe('cry');
+
+      vi.advanceTimersByTime(9999);
+      expect(plea.isVisible).toBe(true);
+
+      vi.advanceTimersByTime(1);
+      expect(plea.isVisible).toBe(false);
+      expect(plea.isPleading).toBe(false);
+      expect(onQuit).not.toHaveBeenCalled();
+      expect(mood.mood.affection).toBe(startAffection);
+      expect(brain.update(10_200)).toBe('idle');
+
+      plea.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('esc cancels the plea', () => {
+    const atlas = makeAtlas(['idle', 'cry']);
+    const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+    const mood = new MoodEngine({ now: 0 });
+    const startAffection = mood.mood.affection;
+    const onQuit = vi.fn();
+
+    const plea = new QuitPleaBubble({
+      onQuit,
+      onLayoutChange: vi.fn(),
+      bigCat: brain,
+      atlas,
+      mood,
+      now: () => 100,
+    });
+
+    plea.requestQuit();
+    expect(plea.isPleading).toBe(true);
+    expect(brain.update(100)).toBe('cry');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    expect(plea.isVisible).toBe(false);
+    expect(plea.isPleading).toBe(false);
+    expect(onQuit).not.toHaveBeenCalled();
+    expect(mood.mood.affection).toBe(startAffection);
+    expect(brain.update(200)).toBe('idle');
+
+    plea.dispose();
+  });
+
+  it('plea lines do not repeat back to back', () => {
+    const plea = new QuitPleaBubble({
+      onQuit: vi.fn(),
+      onLayoutChange: vi.fn(),
+      random: () => 0,
+    });
+
+    const seen: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      plea.requestQuit();
+      const line = plea.textEl.textContent ?? '';
+      expect(QUIT_PLEA_LINES).toContain(line);
+      seen.push(line);
+      plea.cancel();
+    }
+
+    for (let i = 1; i < seen.length; i++) {
+      expect(seen[i]).not.toBe(seen[i - 1]);
+    }
+
+    plea.dispose();
+  });
+
+  it('falls back cry -> sulk -> idle, pet_enjoy -> idle, and skips animations in reduced motion', () => {
+    const sulkOnlyAtlas = makeAtlas(['idle', 'sulk']);
+    const sulkBrain = new BigCatBrain({ now: 0, atlas: sulkOnlyAtlas, random: () => 0.99 });
+    const sulkPlea = new QuitPleaBubble({
+      onQuit: vi.fn(),
+      onLayoutChange: vi.fn(),
+      bigCat: sulkBrain,
+      atlas: sulkOnlyAtlas,
+      now: () => 100,
+    });
+    sulkPlea.requestQuit();
+    expect(sulkBrain.update(100)).toBe('sulk');
+    sulkPlea.stayBtn.click();
+    expect(sulkBrain.update(200)).toBe('idle');
+    sulkPlea.dispose();
+
+    const idleOnlyAtlas = makeAtlas(['idle']);
+    const idleBrain = new BigCatBrain({ now: 0, atlas: idleOnlyAtlas, random: () => 0.99 });
+    const idlePlea = new QuitPleaBubble({
+      onQuit: vi.fn(),
+      onLayoutChange: vi.fn(),
+      bigCat: idleBrain,
+      atlas: idleOnlyAtlas,
+      now: () => 100,
+    });
+    idlePlea.requestQuit();
+    expect(idleBrain.update(100)).toBe('idle');
+    idlePlea.dispose();
+
+    const fullAtlas = makeAtlas(['idle', 'cry', 'pet_enjoy']);
+    const rmBrain = new BigCatBrain({ now: 0, atlas: fullAtlas, random: () => 0.99 });
+    const rmPlea = new QuitPleaBubble({
+      onQuit: vi.fn(),
+      onLayoutChange: vi.fn(),
+      bigCat: rmBrain,
+      atlas: fullAtlas,
+      isReducedMotion: () => true,
+      now: () => 100,
+    });
+    rmPlea.requestQuit();
+    expect(rmPlea.isVisible).toBe(true);
+    expect(rmPlea.actionsEl.hidden).toBe(false);
+    expect(rmBrain.update(100)).toBe('idle');
+    rmPlea.stayBtn.click();
+    expect(rmPlea.textEl.textContent).toBe(QUIT_HAPPY_LINE);
+    expect(rmBrain.update(200)).toBe('idle');
+    rmPlea.dispose();
   });
 });

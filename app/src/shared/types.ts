@@ -317,4 +317,6 @@ export interface PetApi {
   getChatHistory(): Promise<ChatEntry[]>;
   clearChatHistory(): Promise<void>;
   onChatAppended(cb: (entry: ChatEntry) => void): void;
+  onConfirmQuit(cb: () => void): void;
+  quitConfirmed(): void;
 }

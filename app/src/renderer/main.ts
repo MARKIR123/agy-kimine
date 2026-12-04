@@ -74,6 +74,7 @@ import {
   type PlacedRect,
   type StageBounds,
 } from './ui/layout.js';
+import { QuitPleaBubble } from './ui/quit-plea.js';
 import { SpeechBubble } from './ui/speech.js';
 import { SessionTray } from './ui/tray.js';
 
@@ -517,6 +518,7 @@ async function boot(): Promise<void> {
     onOpenChange: (open) => {
       const now = performance.now();
       if (open) {
+        quitPlea.cancel();
         speechBubble.hide();
         if (contextMenu.isVisible) {
           contextMenuOpenSeq++;
@@ -532,7 +534,9 @@ async function boot(): Promise<void> {
         window.pet?.setFocusable(true);
       } else {
         noteUserInteraction(now);
-        if (!contextMenu.isOpen && !brainDebugPanel.isOpen) window.pet?.setFocusable(false);
+        if (!contextMenu.isOpen && !brainDebugPanel.isOpen && !quitPlea.isPleading) {
+          window.pet?.setFocusable(false);
+        }
       }
       bigCat.setListening(open, now);
       syncStatusCards(now);
@@ -603,6 +607,7 @@ async function boot(): Promise<void> {
     },
     onOpenChange: (open) => {
       if (open) {
+        quitPlea.cancel();
         if (contextMenu.isVisible) {
           contextMenuOpenSeq++;
           contextMenu.close({ immediate: true });
@@ -649,6 +654,7 @@ async function boot(): Promise<void> {
     copy: (text) => window.pet?.copyBrainLogs(text),
     onOpenChange: (open) => {
       if (open) {
+        quitPlea.cancel();
         speechBubble.hide();
         if (contextMenu.isVisible) {
           contextMenuOpenSeq++;
@@ -660,7 +666,7 @@ async function boot(): Promise<void> {
         devPreviewPanel?.close();
         closeAllStatusCards();
         window.pet?.setFocusable(true);
-      } else if (!inputBubble.isOpen && !contextMenu.isOpen) {
+      } else if (!inputBubble.isOpen && !contextMenu.isOpen && !quitPlea.isPleading) {
         window.pet?.setFocusable(false);
       }
       syncStatusCards(performance.now());
@@ -694,6 +700,7 @@ async function boot(): Promise<void> {
       if (sessionTray.isOpen) {
         sessionTray.close();
       } else {
+        quitPlea.cancel();
         if (contextMenu.isVisible) {
           contextMenuOpenSeq++;
           contextMenu.close({ immediate: true });
@@ -712,6 +719,7 @@ async function boot(): Promise<void> {
     },
     onHideClick: () => {
       hoverBar.setVisible(false);
+      quitPlea.cancel();
       speechBubble.hide();
       if (contextMenu.isVisible) {
         contextMenuOpenSeq++;
@@ -735,6 +743,7 @@ async function boot(): Promise<void> {
   });
 
   const overflowBadge = new OverflowBadge(() => {
+    quitPlea.cancel();
     if (contextMenu.isVisible) {
       contextMenuOpenSeq++;
       contextMenu.close({ immediate: true });
@@ -784,6 +793,13 @@ async function boot(): Promise<void> {
         openBrainDebug(action === 'restartBrain');
         return;
       }
+      if (action === 'quit') {
+        quitPlea.requestQuit();
+        return;
+      }
+      if (action === 'hide') {
+        quitPlea.cancel();
+      }
       window.pet?.menuAction(action);
     },
     onSummonScreen: () => {
@@ -815,7 +831,7 @@ async function boot(): Promise<void> {
         hoverOverBigFeet = false;
         hoverOverBar = false;
         window.pet?.setFocusable(true);
-      } else if (!inputBubble.isOpen && !brainDebugPanel.isOpen) {
+      } else if (!inputBubble.isOpen && !brainDebugPanel.isOpen && !quitPlea.isPleading) {
         window.pet?.setFocusable(false);
       }
       syncStatusCards(now);
@@ -829,12 +845,61 @@ async function boot(): Promise<void> {
     e.preventDefault();
   });
 
+  const quitPlea = new QuitPleaBubble({
+    onQuit: () => {
+      window.pet?.quitConfirmed();
+    },
+    onPleaChange: (pleading) => {
+      const now = performance.now();
+      if (pleading) {
+        resetBodyDeform(now, true);
+        speechBubble.hide();
+        if (contextMenu.isVisible) {
+          contextMenuOpenSeq++;
+          contextMenu.close({ immediate: true });
+        }
+        if (inputBubble.isOpen) {
+          inputBubble.close();
+        }
+        if (sessionTray.isOpen) {
+          sessionTray.close();
+        }
+        if (historyPanel.isOpen) {
+          historyOpenSeq++;
+          historyPanel.close();
+        }
+        brainDebugPanel.close();
+        if (devPreviewPanel?.isOpen) {
+          devPreviewPanel.close();
+        }
+        closeAllStatusCards();
+        hoverBar.setVisible(false);
+        hoverOverBigFeet = false;
+        hoverOverBar = false;
+        window.pet?.setFocusable(true);
+      } else if (!inputBubble.isOpen && !contextMenu.isOpen && !brainDebugPanel.isOpen) {
+        window.pet?.setFocusable(false);
+      }
+      syncStatusCards(now);
+      refreshHoverBarState();
+      syncStageDimensions();
+      positionUiElements();
+    },
+    onLayoutChange: () => scheduleLayoutSync(),
+    bigCat,
+    atlas: bigAtlas,
+    mood,
+    isReducedMotion,
+    canHandleEscape: () => !contextMenu.isOpen,
+  });
+
   uiRoot.append(
     hoverBar.element,
     overflowBadge.element,
     sessionTray.element,
     inputBubble.element,
     speechBubble.element,
+    quitPlea.element,
     proposalBubble.element,
     historyPanel.element,
     brainDebugPanel.element,
@@ -861,6 +926,7 @@ async function boot(): Promise<void> {
         },
         onToggle: (open) => {
           if (open) {
+            quitPlea.cancel();
             speechBubble.hide();
             if (contextMenu.isVisible) {
               contextMenuOpenSeq++;
@@ -1019,7 +1085,7 @@ async function boot(): Promise<void> {
       trayOpen: sessionTray.isOpen,
       hasProposals: proposalBubble.hasProposals,
       candidateCardId,
-      contextMenuOpen: contextMenu.isOpen || brainDebugPanel.isOpen,
+      contextMenuOpen: contextMenu.isOpen || brainDebugPanel.isOpen || quitPlea.isVisible,
     });
 
     proposalBubble.setDisplayAllowed(visibility.showProposal);
@@ -1145,9 +1211,11 @@ async function boot(): Promise<void> {
       return Math.max(minNativeH, measuredH) + 10;
     };
 
-    // Big Cat's chat, speech and proposal bubbles share the space above her head.
+    // Big Cat's quit plea, chat, speech and proposal bubbles share the space above her head.
     let bigStackTop = 0;
-    if (inputBubble.isOpen) {
+    if (quitPlea.isVisible) {
+      bigStackTop += measureTopFromBig(quitPlea.element, 42, 136);
+    } else if (inputBubble.isOpen) {
       bigStackTop += measureTopFromBig(inputBubble.element, 66, 174);
     } else if (speechBubble.isVisible) {
       bigStackTop += measureTopFromBig(speechBubble.element, 22, 128);
@@ -1614,12 +1682,13 @@ async function boot(): Promise<void> {
       overflowBadge.element.style.top = `${Math.round(badgeY)}px`;
     }
 
-    // 3. Chat or speech above Big Cat, paired with a pending proposal when present.
-    const primaryBubble = inputBubble.isOpen ? inputBubble.element
+    // 3. Quit plea, chat or speech above Big Cat, paired with a pending proposal when present.
+    const primaryBubble = quitPlea.isVisible ? quitPlea.element
+      : inputBubble.isOpen ? inputBubble.element
       : speechBubble.isVisible ? speechBubble.element : null;
     const primarySize = primaryBubble ? {
-      width: primaryBubble.offsetWidth || (inputBubble.isOpen ? 168 : 128) * scale,
-      height: primaryBubble.offsetHeight || (inputBubble.isOpen ? 66 : 22) * scale,
+      width: primaryBubble.offsetWidth || (quitPlea.isVisible ? 136 : inputBubble.isOpen ? 168 : 128) * scale,
+      height: primaryBubble.offsetHeight || (quitPlea.isVisible ? 42 : inputBubble.isOpen ? 66 : 22) * scale,
     } : null;
     const proposalSize = {
       width: proposalBubble.element.offsetWidth || 164 * scale,
@@ -2369,7 +2438,8 @@ async function boot(): Promise<void> {
     Boolean(bodyRun?.movesWindow) ||
     bigCat.dragPhase !== 'none' ||
     (inputBubble.isOpen && (includeWaitingInput || !inputBubble.isThinking)) ||
-    contextMenu.isOpen;
+    contextMenu.isOpen ||
+    quitPlea.isVisible;
 
   const speechIsObstructed = (): boolean =>
     document.hidden || isUserInteracting() || inputBubble.isThinking ||
@@ -2380,6 +2450,7 @@ async function boot(): Promise<void> {
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      quitPlea.cancel();
       gazeCursor = null;
       gaze?.update(performance.now(), null, { busyWithOtherAnim: true, overCat: false });
     }
@@ -2404,6 +2475,9 @@ async function boot(): Promise<void> {
     });
     window.pet.onChatAppended?.((entry: ChatEntry) => {
       historyPanel.appendEntry(entry);
+    });
+    window.pet.onConfirmQuit(() => {
+      quitPlea.requestQuit();
     });
     window.pet.onSpeech((chunk, done) => {
       const wasVisible = speechBubble.isVisible;

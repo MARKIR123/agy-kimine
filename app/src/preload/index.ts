@@ -189,6 +189,14 @@ const petApi: PetApi = {
       cb(entry);
     });
   },
+  onConfirmQuit(cb: () => void): void {
+    ipcRenderer.on('pet:confirm-quit', () => {
+      cb();
+    });
+  },
+  quitConfirmed(): void {
+    ipcRenderer.send('pet:quit-confirmed');
+  },
 };
 
 contextBridge.exposeInMainWorld('pet', petApi);

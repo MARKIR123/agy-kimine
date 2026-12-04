@@ -46,6 +46,7 @@ import type {
 import { layoutMinis } from '../renderer/stage/layout.js';
 import {
   dispatchMenuAction,
+  handleTrayQuit,
   isLightingMode,
   isScreenWatch,
   type MenuActionHandlers,
@@ -937,7 +938,16 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     hide,
     toggleVisible,
     updateSettings,
-    quit: () => opts.onQuit(),
+    quit: () =>
+      handleTrayQuit({
+        isVisible: () =>
+          visible &&
+          !win.isDestroyed() &&
+          win.isVisible() &&
+          !win.webContents.isDestroyed(),
+        send,
+        quit: () => opts.onQuit(),
+      }),
   };
 
   const getMenuState = (): MenuState => {
