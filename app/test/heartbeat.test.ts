@@ -251,7 +251,13 @@ describe('BrainRunner heartbeat', () => {
   });
 
   it('heartbeat dropped under do-not-disturb', async () => {
-    const deps = makeScreenDeps({ idleSeconds: vi.fn(() => 1) });
+    const deps = makeScreenDeps({
+      probe: vi.fn(async () => ({
+        app: 'zoom',
+        title: 'Zoom Workplace',
+        fullscreen: false,
+      })),
+    });
     const screen = new ScreenContext(deps);
     const acp: HeartbeatBrainClient = {
       ensureBrain: vi.fn(async () => 'brain-1'),
@@ -274,6 +280,33 @@ describe('BrainRunner heartbeat', () => {
     expect(acp.ensureBrain).not.toHaveBeenCalled();
     expect(acp.askBrainBlocks).not.toHaveBeenCalled();
     expect(onSpeech).not.toHaveBeenCalled();
+  });
+
+  it('heartbeat not dropped just because the user is typing', async () => {
+    const deps = makeScreenDeps({ idleSeconds: vi.fn(() => 0) });
+    const screen = new ScreenContext(deps);
+    const acp: HeartbeatBrainClient = {
+      ensureBrain: vi.fn(async () => 'brain-1'),
+      askBrain: vi.fn(async () => {}),
+      askBrainBlocks: vi.fn(async (_blocks, onChunk) => {
+        onChunk('在敲代码呀');
+      }),
+    };
+    const onSpeech = vi.fn();
+
+    const runner = createBrainRunner({
+      getAcp: () => acp,
+      screen,
+      getSettings: () => makeSettings({ screenWatch: 'peek' }),
+      getPersona: () => 'persona',
+      onBrainChunk: vi.fn(),
+      onSpeech,
+    });
+
+    await expect(runner.heartbeat(makePayload())).resolves.toBe('sent');
+    expect(acp.askBrainBlocks).toHaveBeenCalledTimes(1);
+    expect(onSpeech).toHaveBeenCalledWith('在敲代码呀', false);
+    expect(onSpeech).toHaveBeenCalledWith('', true);
   });
 
   it('heartbeat queues behind user turn', async () => {
@@ -458,7 +491,15 @@ describe('BrainRunner heartbeat', () => {
 
     const runner = createBrainRunner({
       getAcp: () => acp,
-      screen: new ScreenContext(makeScreenDeps({ idleSeconds: vi.fn(() => 0) })),
+      screen: new ScreenContext(
+        makeScreenDeps({
+          probe: vi.fn(async () => ({
+            app: 'vlc',
+            title: 'Movie',
+            fullscreen: true,
+          })),
+        }),
+      ),
       getSettings: () => makeSettings({ screenWatch: 'watch' }),
       getPersona: () => 'persona',
       onBrainChunk: vi.fn(),

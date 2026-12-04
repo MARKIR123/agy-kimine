@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BIG_CAT_ANIMS, type AtlasJson, type PetZone } from '../src/renderer/sprites/atlas.js';
+import { MoodEngine } from '../src/renderer/stage/mood.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 import type { Mood } from '../src/renderer/stage/mood.js';
 
@@ -1480,7 +1481,7 @@ describe('BigCatBrain', () => {
       }
     });
 
-    it('wantsRoam after 60s of high boredom', () => {
+    it('wantsRoam after 20s of high boredom', () => {
       const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
       expect(brain.wantsRoam).toBe(false);
 
@@ -1490,38 +1491,69 @@ describe('BigCatBrain', () => {
       brain.update(120_000);
       expect(brain.wantsRoam).toBe(false);
 
-      // Boredom >= 75 starting at t = 120_000 needs a full 60s
+      // Boredom >= 75 starting at t = 120_000 needs a full 20s
       brain.setMood({ ...neutralMood, boredom: 75 });
       brain.update(120_000);
       expect(brain.wantsRoam).toBe(false);
-      brain.update(179_999);
+      brain.update(139_999);
       expect(brain.wantsRoam).toBe(false);
-      brain.update(180_000);
+      brain.update(140_000);
       expect(brain.wantsRoam).toBe(true);
 
-      // Dropping below 75 resets the 60s timer
+      // Dropping below 75 resets the 20s timer
       brain.setMood({ ...neutralMood, boredom: 60 });
-      brain.update(181_000);
+      brain.update(141_000);
       expect(brain.wantsRoam).toBe(false);
 
       brain.setMood({ ...neutralMood, boredom: 80 });
-      brain.update(181_000);
-      brain.update(240_999);
+      brain.update(141_000);
+      brain.update(160_999);
       expect(brain.wantsRoam).toBe(false);
-      brain.update(241_000);
+      brain.update(161_000);
       expect(brain.wantsRoam).toBe(true);
 
-      // roamStarted clears wantsRoam until roamEnded + another 60s
+      // roamStarted clears wantsRoam until roamEnded + another 20s
       brain.roamStarted();
       expect(brain.wantsRoam).toBe(false);
-      brain.update(310_000);
+      brain.update(230_000);
       expect(brain.wantsRoam).toBe(false);
       brain.roamEnded();
       expect(brain.wantsRoam).toBe(false);
-      brain.update(310_000);
-      brain.update(369_999);
+      brain.update(230_000);
+      brain.update(249_999);
       expect(brain.wantsRoam).toBe(false);
-      brain.update(370_000);
+      brain.update(250_000);
+      expect(brain.wantsRoam).toBe(true);
+    });
+
+    it('boredom reaches roam threshold within about 4 minutes', () => {
+      const mood = new MoodEngine({ now: 0 });
+      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
+      brain.setMood(mood.mood, 0);
+
+      // Advance in 5s increments; boredom hits 75 at 225s and wantsRoam turns true at 245s (~4 min)
+      let firstRoamAt: number | null = null;
+      for (let t = 5_000; t <= 300_000; t += 5_000) {
+        mood.tick(t, { hour: 14, interacting: false });
+        brain.setMood(mood.mood, t);
+        brain.update(t);
+        if (brain.wantsRoam && firstRoamAt === null) {
+          firstRoamAt = t;
+          break;
+        }
+      }
+
+      expect(firstRoamAt).not.toBeNull();
+      expect(firstRoamAt!).toBeGreaterThanOrEqual(210_000);
+      expect(firstRoamAt!).toBeLessThanOrEqual(255_000);
+    });
+
+    it('forceRoamSoon makes wantsRoam true immediately', () => {
+      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
+      brain.setMood({ ...neutralMood, boredom: 30 }, 0);
+      expect(brain.wantsRoam).toBe(false);
+
+      brain.forceRoamSoon(5_000);
       expect(brain.wantsRoam).toBe(true);
     });
 

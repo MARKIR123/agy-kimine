@@ -209,17 +209,60 @@ describe('RoamController', () => {
     expect(deps.onRoamEnded).toHaveBeenLastCalledWith(12_000, true);
   });
 
-  it('input during roam returns home', async () => {
-    // Case 1: user starts typing (dnd: true) during walking_out -> immediately walks home
+  it('busy user does not send her home', async () => {
+    const h = makeHarness({
+      geometry: { homeX: 1400, currentX: 1400, scale: 2 },
+      randomValues: [0.0, 0.5], // 7s linger
+    });
+
+    // Can start walking out even when user is busy (non-dnd)
+    h.controller.update(1_000, {
+      wantsRoam: true,
+      dnd: false,
+      busy: true,
+      interacting: false,
+    });
+    expect(h.controller.phase).toBe('walking_out');
+
+    // Staying busy during walking_out does not send her home
+    h.geometry.currentX = 1100;
+    h.controller.update(2_000, {
+      wantsRoam: false,
+      dnd: false,
+      busy: true,
+      interacting: false,
+    });
+    expect(h.deps.cancelWalk).not.toHaveBeenCalled();
+    expect(h.controller.phase).toBe('walking_out');
+    expect(h.walkCalls).toHaveLength(1);
+
+    // Staying busy during lingering does not send her home early
+    h.geometry.currentX = h.walkCalls[0].targetX;
+    h.walkCalls[0].deferred.resolve('arrived');
+    await flushMicrotasks();
+    expect(h.controller.phase).toBe('lingering');
+
+    h.controller.update(3_000, {
+      wantsRoam: false,
+      dnd: false,
+      busy: true,
+      interacting: false,
+    });
+    expect(h.controller.phase).toBe('lingering');
+    expect(h.walkCalls).toHaveLength(1);
+  });
+
+  it('dnd still sends her home', async () => {
+    // Case 1: dnd becomes true during walking_out -> immediately walks home
     const h1 = makeHarness({
       geometry: { homeX: 1400, currentX: 1400, scale: 2 },
       randomValues: [0.0],
     });
-    h1.controller.update(1_000, { wantsRoam: true, dnd: false, interacting: false });
+    h1.controller.update(1_000, { wantsRoam: true, dnd: false, busy: false, interacting: false });
     expect(h1.controller.phase).toBe('walking_out');
 
     h1.geometry.currentX = 1100;
-    h1.controller.update(2_000, { wantsRoam: false, dnd: true, interacting: false });
+    h1.controller.update(2_000, { wantsRoam: false, dnd: true, busy: false, interacting: false });
     expect(h1.deps.cancelWalk).toHaveBeenCalled();
     expect(h1.controller.phase).toBe('walking_home');
     expect(h1.walkCalls).toHaveLength(2);
@@ -232,21 +275,37 @@ describe('RoamController', () => {
     expect(h1.controller.phase).toBe('home');
     expect(h1.deps.onRoamEnded).toHaveBeenCalledTimes(1);
 
-    // Case 2: interacting becomes true during lingering -> immediately walks home
+    // Case 2: dnd becomes true during lingering -> immediately walks home
     const h2 = makeHarness({
       geometry: { homeX: 1400, currentX: 1400, scale: 2 },
       randomValues: [0.0, 1.0], // 10s linger
     });
-    h2.controller.update(1_000, { wantsRoam: true, dnd: false, interacting: false });
+    h2.controller.update(1_000, { wantsRoam: true, dnd: false, busy: false, interacting: false });
     h2.geometry.currentX = h2.walkCalls[0].targetX;
     h2.walkCalls[0].deferred.resolve('arrived');
     await flushMicrotasks();
     expect(h2.controller.phase).toBe('lingering');
 
-    h2.controller.update(2_000, { wantsRoam: false, dnd: false, interacting: true });
+    h2.controller.update(2_000, { wantsRoam: false, dnd: true, busy: false, interacting: false });
     expect(h2.controller.phase).toBe('walking_home');
     expect(h2.walkCalls).toHaveLength(2);
     expect(h2.walkCalls[1].targetX).toBe(1400);
+
+    // Case 3: interacting becomes true during lingering -> immediately walks home
+    const h3 = makeHarness({
+      geometry: { homeX: 1400, currentX: 1400, scale: 2 },
+      randomValues: [0.0, 1.0], // 10s linger
+    });
+    h3.controller.update(1_000, { wantsRoam: true, dnd: false, busy: false, interacting: false });
+    h3.geometry.currentX = h3.walkCalls[0].targetX;
+    h3.walkCalls[0].deferred.resolve('arrived');
+    await flushMicrotasks();
+    expect(h3.controller.phase).toBe('lingering');
+
+    h3.controller.update(2_000, { wantsRoam: false, dnd: false, busy: false, interacting: true });
+    expect(h3.controller.phase).toBe('walking_home');
+    expect(h3.walkCalls).toHaveLength(2);
+    expect(h3.walkCalls[1].targetX).toBe(1400);
   });
 
   it('drag during roam sets new home', async () => {

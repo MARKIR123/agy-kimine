@@ -143,22 +143,78 @@ describe('ScreenContext', () => {
     expect(ctx.doNotDisturb(normalFg, s, false)).toBe(false);
   });
 
-  it('idle under 3s triggers do-not-disturb', () => {
-    let idle = 2;
+  it('typing alone is not do-not-disturb', () => {
+    let idle = 0;
     const ctx = new ScreenContext(makeDeps({ idleSeconds: () => idle }));
     const s = makeSettings();
     const fg: ForegroundInfo = { app: 'Code', title: 'main.ts', fullscreen: false };
 
-    expect(ctx.doNotDisturb(fg, s, false)).toBe(true);
+    expect(ctx.doNotDisturb(fg, s, false)).toBe(false);
+
+    idle = 2;
+    expect(ctx.doNotDisturb(fg, s, false)).toBe(false);
 
     idle = 2.9;
-    expect(ctx.doNotDisturb(fg, s, false)).toBe(true);
+    expect(ctx.doNotDisturb(fg, s, false)).toBe(false);
 
     idle = 3;
     expect(ctx.doNotDisturb(fg, s, false)).toBe(false);
 
-    // Interacting also triggers DND regardless of idle time
+    // Interacting with the pet still triggers DND regardless of idle time
     expect(ctx.doNotDisturb(fg, s, true)).toBe(true);
+  });
+
+  it('userBusy reflects idle under 3s', () => {
+    let idle = 0;
+    const ctx = new ScreenContext(makeDeps({ idleSeconds: () => idle }));
+
+    expect(ctx.userBusy()).toBe(true);
+
+    idle = 2;
+    expect(ctx.userBusy()).toBe(true);
+
+    idle = 2.9;
+    expect(ctx.userBusy()).toBe(true);
+
+    idle = 3;
+    expect(ctx.userBusy()).toBe(false);
+
+    idle = 15;
+    expect(ctx.userBusy()).toBe(false);
+  });
+
+  it('fullscreen and meeting still do-not-disturb', () => {
+    const ctx = new ScreenContext(makeDeps({ idleSeconds: () => 20 }));
+    const s = makeSettings();
+
+    expect(
+      ctx.doNotDisturb(
+        { app: 'vlc', title: 'Movie', fullscreen: true },
+        s,
+        false,
+      ),
+    ).toBe(true);
+    expect(
+      ctx.doNotDisturb(
+        { app: 'zoom', title: 'Zoom Workplace', fullscreen: false },
+        s,
+        false,
+      ),
+    ).toBe(true);
+    expect(
+      ctx.doNotDisturb(
+        { app: 'Code', title: 'index.ts', fullscreen: false },
+        s,
+        false,
+      ),
+    ).toBe(false);
+    expect(
+      ctx.doNotDisturb(
+        { app: 'Code', title: 'index.ts', fullscreen: false },
+        s,
+        true,
+      ),
+    ).toBe(true);
   });
 
   it('fullscreen triggers do-not-disturb', () => {

@@ -103,6 +103,20 @@ export function buildContextMenuModel(
           icon: 'magnifier',
           action: 'devPreview',
         },
+        {
+          kind: 'action',
+          id: 'debugRoam',
+          label: '调试：立刻出门',
+          icon: 'star',
+          action: 'debugRoam',
+        },
+        {
+          kind: 'action',
+          id: 'debugTalk',
+          label: '调试：立刻说句话',
+          icon: 'chat',
+          action: 'debugTalk',
+        },
       ]
     : [];
   const summonEntry: ContextMenuLeafItem[] = state.screenWatch === 'summon'

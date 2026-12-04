@@ -12,25 +12,30 @@ interface TalkState {
   mood: Mood;
   dnd: boolean;
   interacting: boolean;
+  busy?: boolean;
 }
 
 const HOUR_MS = 3_600_000;
 const TALK_MOOD_THRESHOLD = 50;
+const BUSY_INTERVAL_FACTOR = 1.5;
 
 export class TalkScheduler {
-  private nextAt: number | null = null;
+  private scheduledAt: number | null = null;
   private intervalMs = 0;
   private ignored = 0;
   private readonly spokeAt: number[] = [];
 
   constructor(private readonly opts: TalkSchedulerOptions) {}
 
-  due(now: number, { mood, dnd, interacting }: TalkState): boolean {
-    if (this.nextAt === null) {
+  due(now: number, { mood, dnd, interacting, busy = false }: TalkState): boolean {
+    if (this.scheduledAt === null) {
       this.schedule(now);
       return false;
     }
-    if (now < this.nextAt) return false;
+    const ignoreFactor = this.ignored >= this.opts.ignoreLimit ? 2 : 1;
+    const busyFactor = busy ? BUSY_INTERVAL_FACTOR : 1;
+    const dueAt = this.scheduledAt + this.intervalMs * ignoreFactor * busyFactor;
+    if (now < dueAt) return false;
 
     while (this.spokeAt.length > 0 && now - this.spokeAt[0] >= HOUR_MS) {
       this.spokeAt.shift();
@@ -51,8 +56,7 @@ export class TalkScheduler {
   }
 
   onSpeechShown(now: number): void {
-    const interval = this.intervalMs * (this.ignored >= this.opts.ignoreLimit ? 2 : 1);
-    this.nextAt = Math.max(this.nextAt ?? now, now + interval);
+    this.scheduledAt = Math.max(this.scheduledAt ?? now, now);
   }
 
   onUserInteraction(now: number): void {
@@ -62,9 +66,6 @@ export class TalkScheduler {
 
   onBubbleIgnored(): void {
     this.ignored += 1;
-    if (this.ignored === this.opts.ignoreLimit && this.nextAt !== null) {
-      this.nextAt += this.intervalMs;
-    }
   }
 
   onBubbleClicked(now: number): void {
@@ -72,8 +73,8 @@ export class TalkScheduler {
   }
 
   private schedule(now: number): void {
-    const { random, minMs, maxMs, ignoreLimit } = this.opts;
+    const { random, minMs, maxMs } = this.opts;
     this.intervalMs = minMs + random() * (maxMs - minMs);
-    this.nextAt = now + this.intervalMs * (this.ignored >= ignoreLimit ? 2 : 1);
+    this.scheduledAt = now;
   }
 }

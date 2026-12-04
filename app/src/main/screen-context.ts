@@ -30,7 +30,7 @@ export const DEFAULT_MEETING_APPS: readonly string[] = [
   '飞书会议',
 ];
 
-const DND_IDLE_THRESHOLD_SEC = 3;
+const USER_BUSY_IDLE_THRESHOLD_SEC = 3;
 const CAPTURE_MAX_SIDE_PX = 1024;
 const CAPTURE_COOLDOWN_MS = 180_000;
 
@@ -186,13 +186,16 @@ export class ScreenContext {
     return matchesAnyKeyword(fg, s.meetingApps);
   }
 
+  userBusy(): boolean {
+    return this.deps.idleSeconds() < USER_BUSY_IDLE_THRESHOLD_SEC;
+  }
+
   doNotDisturb(
     fg: ForegroundInfo | null,
     s: Settings,
     interacting: boolean,
   ): boolean {
     if (interacting) return true;
-    if (this.deps.idleSeconds() < DND_IDLE_THRESHOLD_SEC) return true;
     if (fg?.fullscreen) return true;
     if (this.isMeeting(fg, s)) return true;
     return false;

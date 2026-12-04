@@ -35,7 +35,7 @@ const INITIAL_MOOD: Mood = {
   affection: 50,
 };
 
-const DEFAULT_BOREDOM_PER_MIN = 4;
+const DEFAULT_BOREDOM_PER_MIN = 12;
 const DEFAULT_ENERGY_PER_HOUR = 20;
 const DEFAULT_NIGHT_ENERGY_FACTOR = 2;
 const DEFAULT_CURIOSITY_DECAY_PER_MIN = 6;
@@ -76,6 +76,11 @@ export class MoodEngine {
 
   get mood(): Mood {
     return { ...this.state };
+  }
+
+  setBoredom(value: number): void {
+    if (!Number.isFinite(value)) return;
+    this.state.boredom = clamp(value, 0, 100);
   }
 
   tick(now: number, ctx: MoodTickContext): void {

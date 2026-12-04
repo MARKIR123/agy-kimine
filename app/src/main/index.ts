@@ -236,7 +236,8 @@ if (!gotSingleInstanceLock) {
             petWindow.getSettings(),
             false,
           );
-          petWindow.send('pet:dnd-state', { dnd });
+          const busy = screenContext.userBusy();
+          petWindow.send('pet:dnd-state', { dnd, busy });
         }
       }, 1000);
 

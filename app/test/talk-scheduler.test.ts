@@ -81,4 +81,33 @@ describe('TalkScheduler', () => {
     expect(scheduler.due(6 * MINUTE - 1, curious)).toBe(false);
     expect(scheduler.due(6 * MINUTE, curious)).toBe(true);
   });
+
+  it('busy user stretches the interval by 1.5x', () => {
+    const scheduler = makeScheduler(() => 0);
+    // Base interval is 3 minutes; when busy, stretched to 4.5 minutes.
+    expect(scheduler.due(0, { ...ready, busy: true })).toBe(false);
+    expect(scheduler.due(3 * MINUTE, { ...ready, busy: true })).toBe(false);
+    expect(scheduler.due(4.5 * MINUTE - 1, { ...ready, busy: true })).toBe(false);
+    expect(scheduler.due(4.5 * MINUTE, { ...ready, busy: true })).toBe(true);
+
+    // Also stretches when user becomes busy mid-interval
+    const scheduler2 = makeScheduler(() => 0.5); // base 4 min -> 6 min when busy
+    expect(scheduler2.due(0, { ...ready, busy: false })).toBe(false);
+    expect(scheduler2.due(4 * MINUTE, { ...ready, busy: true })).toBe(false);
+    expect(scheduler2.due(6 * MINUTE - 1, { ...ready, busy: true })).toBe(false);
+    expect(scheduler2.due(6 * MINUTE, { ...ready, busy: true })).toBe(true);
+  });
+
+  it('talks while busy but not under dnd', () => {
+    const scheduler = makeScheduler(() => 0);
+    scheduler.due(0, { ...ready, busy: true, dnd: false });
+
+    // Under dnd (even if busy), blocked and rescheduled
+    expect(scheduler.due(4.5 * MINUTE, { ...ready, busy: true, dnd: true })).toBe(false);
+    // Immediately after dnd clears, still deferred by the reschedule
+    expect(scheduler.due(4.5 * MINUTE + 1, { ...ready, busy: true, dnd: false })).toBe(false);
+    // Next stretched interval (4.5 + 4.5 = 9 min) allows talking while busy
+    expect(scheduler.due(9 * MINUTE - 1, { ...ready, busy: true, dnd: false })).toBe(false);
+    expect(scheduler.due(9 * MINUTE, { ...ready, busy: true, dnd: false })).toBe(true);
+  });
 });

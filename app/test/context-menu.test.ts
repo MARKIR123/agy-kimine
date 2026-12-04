@@ -39,6 +39,40 @@ describe('buildContextMenuModel', () => {
     expect(dev[0]).toMatchObject({ kind: 'action', id: 'devPreview', action: 'devPreview' });
   });
 
+  it('debug roam and talk items only in dev', () => {
+    const state: MenuState = {
+      visible: true,
+      scale: 2,
+      brainModel: BRAIN_MODEL_NEON,
+      screenWatch: 'peek',
+    };
+
+    const prod = buildContextMenuModel(state);
+    expect(prod.some((e) => e.id === 'debugRoam')).toBe(false);
+    expect(prod.some((e) => e.id === 'debugTalk')).toBe(false);
+    expect(
+      prod.some((e) => e.kind === 'action' && (e.label === '调试：立刻出门' || e.label === '调试：立刻说句话')),
+    ).toBe(false);
+
+    const dev = buildContextMenuModel(state, { devPreview: true });
+    expect(dev).toContainEqual(
+      expect.objectContaining({
+        kind: 'action',
+        id: 'debugRoam',
+        label: '调试：立刻出门',
+        action: 'debugRoam',
+      }),
+    );
+    expect(dev).toContainEqual(
+      expect.objectContaining({
+        kind: 'action',
+        id: 'debugTalk',
+        label: '调试：立刻说句话',
+        action: 'debugTalk',
+      }),
+    );
+  });
+
   it('builds menu items matching the native tray menu with active checkmarks for scale and brainModel', () => {
     const state: MenuState = {
       visible: true,

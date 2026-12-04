@@ -31,6 +31,7 @@ export interface RoamDeps {
 export interface RoamUpdateState {
   wantsRoam: boolean;
   dnd: boolean;
+  busy?: boolean;
   interacting: boolean;
   dragging?: boolean;
 }

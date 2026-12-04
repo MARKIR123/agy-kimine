@@ -19,13 +19,23 @@ describe('MoodEngine', () => {
     expect(engine.mood.boredom).toBe(30);
   });
 
-  it('boredom rises 4 per minute when alone', () => {
+  it('boredom rises 12 per minute when alone', () => {
     const engine = new MoodEngine({ now: 0 });
     engine.tick(MIN, { hour: 14, interacting: false });
-    expect(engine.mood.boredom).toBeCloseTo(34, 6);
+    expect(engine.mood.boredom).toBeCloseTo(42, 6);
 
-    engine.tick(6 * MIN, { hour: 14, interacting: false });
-    expect(engine.mood.boredom).toBeCloseTo(54, 6);
+    engine.tick(3 * MIN, { hour: 14, interacting: false });
+    expect(engine.mood.boredom).toBeCloseTo(66, 6);
+  });
+
+  it('boredom reaches roam threshold within about 4 minutes', () => {
+    const engine = new MoodEngine({ now: 0 });
+    // From initial 30 at +12/min, reaches 75 at 3.75 min (225s)
+    engine.tick(3.5 * MIN, { hour: 14, interacting: false });
+    expect(engine.mood.boredom).toBeLessThan(75);
+
+    engine.tick(4 * MIN, { hour: 14, interacting: false });
+    expect(engine.mood.boredom).toBeGreaterThanOrEqual(75);
   });
 
   it('interacting pauses boredom growth', () => {

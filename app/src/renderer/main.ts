@@ -195,6 +195,7 @@ async function boot(): Promise<void> {
 
   let walkState: WalkState | null = null;
   let dndActive = false;
+  let userBusy = false;
 
   const roam = new RoamController({
     getGeometry: () => {
@@ -593,6 +594,19 @@ async function boot(): Promise<void> {
     onAction: (action) => {
       if (action === 'devPreview') {
         devPreviewPanel?.toggle();
+        return;
+      }
+      if (action === 'debugRoam') {
+        const now = performance.now();
+        mood.setBoredom(90);
+        bigCat.setMood(mood.mood, now);
+        bigCat.forceRoamSoon(now);
+        return;
+      }
+      if (action === 'debugTalk') {
+        if (!dndActive) {
+          requestSpeech('heartbeat', isUserInteracting());
+        }
         return;
       }
       if (action === 'chatHistory') {
@@ -1933,6 +1947,7 @@ async function boot(): Promise<void> {
     });
     window.pet.onDndState?.((state: DndState) => {
       dndActive = Boolean(state?.dnd);
+      userBusy = Boolean(state?.busy);
     });
     window.pet.onPerform(({ action, cursorX, dnd, waitForSpeech }) =>
       executePerform(action, {
@@ -1981,6 +1996,7 @@ async function boot(): Promise<void> {
       mood: mood.mood,
       dnd: dndActive,
       interacting: speechIsObstructed(),
+      busy: userBusy,
     })) {
       // A quiet or discarded heartbeat still occupies this opportunity.
       talkScheduler.onSpoke(now);
@@ -2047,6 +2063,7 @@ async function boot(): Promise<void> {
     roam.update(now, {
       wantsRoam: bigCat.wantsRoam,
       dnd: dndActive,
+      busy: userBusy,
       interacting: isUserInteracting() || devPreviewAnim !== null,
       dragging: Boolean(dragState?.dragging),
     });

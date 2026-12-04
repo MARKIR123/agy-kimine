@@ -177,7 +177,9 @@ export type MenuAction =
   /** Renderer-only: toggles the chat history panel, never sent to main. */
   | 'chatHistory'
   /** Dev-only: handled in the renderer, never sent to main. */
-  | 'devPreview';
+  | 'devPreview'
+  | 'debugRoam'
+  | 'debugTalk';
 
 export interface SessionsPayload {
   shown: SessionView[];
@@ -201,6 +203,7 @@ export interface WalkState {
 
 export interface DndState {
   dnd: boolean;
+  busy: boolean;
 }
 
 export interface PetApi {

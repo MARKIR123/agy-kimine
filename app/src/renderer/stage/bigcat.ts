@@ -70,7 +70,7 @@ const HIGH_BOREDOM_ACTION_THRESHOLD = 60;
 const HIGH_CURIOSITY_ACTION_THRESHOLD = 60;
 const MOOD_ACTION_WEIGHT = 3;
 const HIGH_BOREDOM_ROAM_THRESHOLD = 75;
-const DEFAULT_ROAM_BOREDOM_MS = 60_000;
+const DEFAULT_ROAM_BOREDOM_MS = 20_000;
 
 function collectIdleActions(atlas: AtlasJson | null): IdleActionAnim[] {
   if (!atlas) {
@@ -189,7 +189,7 @@ export interface BigCatOptions {
   idleActionCooldownMs?: number;
   /** Idle duration in ms before falling into doze (default 600_000). */
   dozeAfterMs?: number;
-  /** Sustained high-boredom duration in ms before wanting to roam (default 60_000). */
+  /** Sustained high-boredom duration in ms before wanting to roam (default 20_000). */
   roamBoredomMs?: number;
   /** Optional sprite atlas used to query hiss variants and animation durations. */
   atlas?: AtlasJson;
@@ -413,6 +413,19 @@ export class BigCatBrain {
     }
     this.mood = { ...mood };
     this.syncHighBoredom(this.lastNow);
+  }
+
+  forceRoamSoon(now?: number): void {
+    if (now !== undefined) {
+      this.lastNow = Math.max(this.lastNow, now);
+    }
+    this.markWakeEvent(now);
+    if (this.mood === null) {
+      this.mood = { boredom: 90, curiosity: 30, energy: 80, affection: 50 };
+    } else {
+      this.mood = { ...this.mood, boredom: 90 };
+    }
+    this.highBoredomSince = this.lastNow - this.roamBoredomMs;
   }
 
   roamStarted(now?: number): void {
