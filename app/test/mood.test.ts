@@ -187,4 +187,18 @@ describe('MoodEngine', () => {
     expect(cold.mood.affection).toBe(5);
     expect(cold.summary()).toContain('冷淡');
   });
+
+  it('dizzy lowers affection and boredom', () => {
+    const engine = new MoodEngine({ now: 0 });
+    engine.apply({ kind: 'dizzy' }, 1000);
+    expect(engine.mood.affection).toBe(42);
+    expect(engine.mood.boredom).toBe(10);
+    expect(engine.mood.curiosity).toBe(30);
+    expect(engine.mood.energy).toBe(80);
+
+    // Clamps cleanly at 0 on repeated dizzy falls
+    engine.apply({ kind: 'dizzy' }, 2000);
+    expect(engine.mood.affection).toBe(34);
+    expect(engine.mood.boredom).toBe(0);
+  });
 });

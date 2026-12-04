@@ -3,7 +3,10 @@ import type { AtlasJson } from '../src/renderer/sprites/atlas.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 import {
   BodyPhysics,
+  DEFAULT_GRAVITY,
+  DIZZY_LANDING_SPEED,
   dragReleaseVelocity,
+  isDizzyLanding,
   rowShearOffset,
   type DragSample,
 } from '../src/renderer/stage/body-physics.js';
@@ -225,6 +228,31 @@ describe('BodyPhysics', () => {
     body.reset();
     expect(body.settled).toBe(true);
     expect(body.step(0).deform).toEqual({ squashRows: 0, shearPerRow: 0, pivotRow: 0 });
+  });
+
+  it('landing speed threshold matches about 200px fall', () => {
+    // Continuous free fall from 200px under gravity=1800: sqrt(2 * 1800 * 200) ≈ 848.5 px/s
+    const expectedFrom200 = Math.sqrt(2 * DEFAULT_GRAVITY * 200);
+    expect(Math.abs(DIZZY_LANDING_SPEED - expectedFrom200)).toBeLessThan(20);
+
+    // ground = workArea.y + workArea.height - footOffsetY = 550
+    const lowFall = untilLanding(makeBody({ y: 550 - 150 }));
+    expect(lowFall.landedSpeed).toBeLessThan(DIZZY_LANDING_SPEED);
+    expect(isDizzyLanding(lowFall.landedSpeed)).toBe(false);
+
+    const belowFall = untilLanding(makeBody({ y: 550 - 180 }));
+    expect(belowFall.landedSpeed).toBeLessThan(DIZZY_LANDING_SPEED);
+    expect(isDizzyLanding(belowFall.landedSpeed)).toBe(false);
+
+    const highFall = untilLanding(makeBody({ y: 550 - 220 }));
+    expect(highFall.landedSpeed).toBeGreaterThanOrEqual(DIZZY_LANDING_SPEED);
+    expect(isDizzyLanding(highFall.landedSpeed)).toBe(true);
+
+    // Thrown sideways into a wall from >200px still triggers based on landing speed
+    const wallThrow = makeBody({ x: 750, y: 550 - 230 });
+    wallThrow.release(1200, 0, 0);
+    const wallLanded = untilLanding(wallThrow);
+    expect(isDizzyLanding(wallLanded.landedSpeed)).toBe(true);
   });
 });
 

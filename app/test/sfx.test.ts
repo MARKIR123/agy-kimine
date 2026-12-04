@@ -396,6 +396,42 @@ describe('Sfx', () => {
     sfx.blip();
     expect(ctx.oscillators).toHaveLength(1);
   });
+
+  it('dizzy sound plays two descending notes', () => {
+    const ctx = new FakeAudioContext('running');
+    ctx.currentTime = 2.0;
+    const sfx = new Sfx({
+      createContext: () => ctx,
+      volume: 0.5,
+    });
+
+    expect(sfx.dizzy()).toBe(true);
+    expect(ctx.oscillators).toHaveLength(2);
+
+    const [first, second] = ctx.oscillators;
+    expect(first.type).toBe('square');
+    expect(second.type).toBe('square');
+
+    const freq1 = first.frequency.events[0]?.value ?? first.frequency.value;
+    const freq2 = second.frequency.events[0]?.value ?? second.frequency.value;
+    expect(freq1).toBeGreaterThan(freq2);
+
+    expect(first.startedAt).toBeCloseTo(2.0, 5);
+    expect(second.startedAt).not.toBeNull();
+    expect(second.startedAt!).toBeGreaterThan(first.startedAt!);
+    expect(first.stoppedAt).not.toBeNull();
+    expect(second.stoppedAt).not.toBeNull();
+    expect(second.stoppedAt!).toBeGreaterThan(first.stoppedAt!);
+
+    // Silenced when muted or in DND
+    sfx.setMuted(true);
+    expect(sfx.dizzy()).toBe(false);
+    expect(ctx.oscillators).toHaveLength(2);
+    sfx.setMuted(false);
+    sfx.setDnd(true);
+    expect(sfx.dizzy()).toBe(false);
+    expect(ctx.oscillators).toHaveLength(2);
+  });
 });
 
 describe('sfx wiring helpers', () => {

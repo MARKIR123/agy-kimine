@@ -14,6 +14,25 @@ const SWING_DAMPING = 2 * SWING_ZETA * SWING_OMEGA;
 const SWING_REST_ANGLE = 0.003;
 const SWING_REST_VELOCITY = 0.03;
 export const DRAG_RELEASE_MS = 100;
+export const DEFAULT_GRAVITY = 1800;
+/**
+ * Landing speed threshold (px/s) for a dizzy hard landing.
+ * Under DEFAULT_GRAVITY (1800 px/s^2), continuous free fall from 200 screen pixels
+ * reaches sqrt(2 * 1800 * 200) ≈ 848.5 px/s; 60 Hz discrete ticks reach 840 px/s
+ * at 200 px and 870 px/s at 204 px.
+ */
+export const DIZZY_LANDING_SPEED = 850;
+
+export function isDizzyLanding(
+  landedSpeed: number | undefined,
+  threshold = DIZZY_LANDING_SPEED,
+): boolean {
+  return (
+    typeof landedSpeed === 'number' &&
+    Number.isFinite(landedSpeed) &&
+    landedSpeed >= threshold
+  );
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -99,7 +118,7 @@ export class BodyPhysics {
     this.width = opts.width;
     this.footOffsetY = opts.footOffsetY;
     this.workArea = { ...opts.workArea };
-    this.gravity = opts.gravity ?? 1800;
+    this.gravity = opts.gravity ?? DEFAULT_GRAVITY;
     this.dnd = opts.dnd ?? (() => false);
     this.clampPosition();
   }

@@ -106,6 +106,12 @@ const THUD_NOISE_SEC = 0.045;
 const THUD_NOISE_CUTOFF_HZ = 800;
 const THUD_NOISE_GAIN = 0.14;
 
+const DIZZY_NOTE_FREQS_HZ = [520, 370] as const;
+const DIZZY_NOTE_DURATION_SEC = 0.075;
+const DIZZY_NOTE_GAP_SEC = 0.015;
+const DIZZY_ATTACK_SEC = 0.005;
+const DIZZY_PEAK_GAIN = 0.16;
+
 const MIN_GAIN = 0.0001;
 
 interface ActivePurr {
@@ -440,6 +446,39 @@ export class Sfx {
     };
     noise.start(t0);
     noise.stop(t0 + THUD_NOISE_SEC + 0.005);
+    return true;
+  }
+
+  dizzy(): boolean {
+    if (this.isSilenced()) return false;
+    const ready = this.acquirePlayableContext();
+    if (!ready) return false;
+    const { ctx, master } = ready;
+
+    const t0 = ctx.currentTime;
+    const stepSec = DIZZY_NOTE_DURATION_SEC + DIZZY_NOTE_GAP_SEC;
+    for (let i = 0; i < DIZZY_NOTE_FREQS_HZ.length; i++) {
+      const startAt = t0 + i * stepSec;
+      const endAt = startAt + DIZZY_NOTE_DURATION_SEC;
+
+      const osc = ctx.createOscillator();
+      const env = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(DIZZY_NOTE_FREQS_HZ[i], startAt);
+
+      env.gain.setValueAtTime(MIN_GAIN, startAt);
+      env.gain.linearRampToValueAtTime(DIZZY_PEAK_GAIN, startAt + DIZZY_ATTACK_SEC);
+      env.gain.linearRampToValueAtTime(MIN_GAIN, endAt);
+
+      osc.connect(env);
+      env.connect(master);
+      osc.onended = () => {
+        osc.disconnect();
+        env.disconnect();
+      };
+      osc.start(startAt);
+      osc.stop(endAt + 0.005);
+    }
     return true;
   }
 

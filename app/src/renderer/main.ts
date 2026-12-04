@@ -426,7 +426,7 @@ async function boot(): Promise<void> {
     rubStroke: (now: number, zone: PetZone, side?: RubSide): void => {
       bigCat.rubStroke(now, zone, side);
       syncPurr();
-      if (bigCat.dragPhase === 'float' || bigCat.dragPhase === 'fall') {
+      if (bigCat.dragPhase !== 'none') {
         return;
       }
       const stage = bigCat.zoneStage;
@@ -1694,7 +1694,12 @@ async function boot(): Promise<void> {
         pendingChainImpulseY += Math.min(10, frame.landedSpeed / (120 * settings.scale));
         sfx.thud(normalizeLandingStrength(frame.landedSpeed));
       }
-      bigCat.setBodyMotion(frame.airborne, frame.landedSpeed !== undefined, now);
+      bigCat.setBodyMotion(
+        frame.airborne,
+        frame.landedSpeed !== undefined,
+        now,
+        frame.landedSpeed,
+      );
       const x = Math.round(frame.x);
       const y = Math.round(frame.y);
       if (x !== run.x || y !== run.y) {
@@ -2705,6 +2710,8 @@ async function boot(): Promise<void> {
   let wasLooking = false;
   let lastGazeRewardAt = -Infinity;
   let lastWalkSample: WalkAnimSample | null = null;
+  let wasDizzy = false;
+  let wasInDizzySequence = false;
 
   const renderLoop = (now: number): void => {
     const reduced = isReducedMotion();
@@ -2789,6 +2796,20 @@ async function boot(): Promise<void> {
     }) ?? null;
     bigCat.setGaze(gazeAnim);
     const rawBigAnim = devPreviewAnim ?? bigCat.update(now);
+    const dragPhase = bigCat.dragPhase;
+    if (devPreviewAnim === null) {
+      if (dragPhase === 'dizzy' && !wasDizzy) {
+        sfx.dizzy();
+      }
+      const inDizzySequence = dragPhase === 'dizzy' || dragPhase === 'dizzy_annoyed';
+      if (inDizzySequence && !wasInDizzySequence) {
+        mood.apply({ kind: 'dizzy' }, now);
+        bigCat.setMood(mood.mood, now);
+        rememberEvent('刚被摔晕了');
+      }
+      wasDizzy = dragPhase === 'dizzy';
+      wasInDizzySequence = inDizzySequence;
+    }
     const looking = gazeAnim !== null && rawBigAnim === gazeAnim;
     if (looking && !wasLooking && now - lastGazeRewardAt >= 60_000) {
       lastGazeRewardAt = now;
@@ -2839,7 +2860,12 @@ async function boot(): Promise<void> {
     canvas.dataset.bigMode = activeBigMode;
 
     // Draw stage
-    drawStage(bodyAirborne || bigCat.dragPhase !== 'none' ? -1 : 0);
+    const hideShadow =
+      bodyAirborne ||
+      dragPhase === 'float' ||
+      dragPhase === 'fall' ||
+      dragPhase === 'land';
+    drawStage(hideShadow ? -1 : 0);
 
     requestAnimationFrame(renderLoop);
   };

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { BIG_CAT_ANIMS, type AtlasJson, type PetZone } from '../src/renderer/sprites/atlas.js';
 import { MoodEngine } from '../src/renderer/stage/mood.js';
-import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
+import { BigCatBrain, DIZZY_LANDING_SPEED } from '../src/renderer/stage/bigcat.js';
 import type { Mood } from '../src/renderer/stage/mood.js';
+import { TalkScheduler } from '../src/renderer/stage/talk-scheduler.js';
 
 const validBigAnims = new Set<string>(BIG_CAT_ANIMS);
 
@@ -1672,6 +1673,263 @@ describe('BigCatBrain', () => {
       // Long idle doze (10 minutes after last activity at 65_500 -> 665_500)
       expect(brain.update(665_500)).toBe('doze');
       expect(brain.wantsRoam).toBe(false);
+    });
+  });
+
+  describe('hard landing dizzy sequence', () => {
+    function makeDizzyAtlas(opts: {
+      includeDizzy?: boolean;
+      includeAnnoyed?: boolean;
+      includeLand?: boolean;
+      includeIdleAct?: boolean;
+    } = {}): AtlasJson {
+      const includeDizzy = opts.includeDizzy ?? true;
+      const includeAnnoyed = opts.includeAnnoyed ?? true;
+      const includeLand = opts.includeLand ?? true;
+      const includeIdleAct = opts.includeIdleAct ?? false;
+
+      const puppetAnims: NonNullable<AtlasJson['puppet']>['anims'] = {
+        float_0: { base: 'idle', loop: true, durationMs: 400, keys: [{ t: 0 }] },
+        fall_0: { base: 'idle', loop: true, durationMs: 400, keys: [{ t: 0 }] },
+      };
+      if (includeLand) {
+        puppetAnims.land_0 = { base: 'idle', loop: false, durationMs: 870, keys: [{ t: 0 }] };
+      }
+      if (includeDizzy) {
+        puppetAnims.dizzy = { base: 'idle', loop: true, durationMs: 330, keys: [{ t: 0 }] };
+      }
+      if (includeIdleAct) {
+        puppetAnims.idle_act_look_up = { base: 'idle', loop: false, durationMs: 1500, keys: [{ t: 0 }] };
+      }
+
+      const anims: AtlasJson['anims'] = {
+        idle: { frames: ['f0', 'f1'], ms: 650, loop: true },
+        doze: { frames: ['f0', 'f1'], ms: 900, loop: true },
+        pet_enjoy: { frames: ['f0', 'f1'], ms: 320, loop: true },
+        hiss: { frames: ['f0', 'f1'], ms: 180, loop: false, next: 'sulk' },
+        sulk: { frames: ['f0', 'f1'], ms: 500, loop: true },
+        wave_oh: { frames: ['f0', 'f1'], ms: 200, loop: true },
+        cheer: { frames: ['f0', 'f1'], ms: 220, loop: true },
+        shocked: { frames: ['f0', 'f1'], ms: 120, loop: true },
+        cry: { frames: ['f0', 'f1'], ms: 220, loop: true },
+        listen: { frames: ['f0', 'f1'], ms: 650, loop: true },
+        think: { frames: ['f0', 'f1'], ms: 500, loop: true },
+        dragged: { frames: ['f0', 'f1'], ms: 140, loop: true },
+      };
+      if (includeAnnoyed) {
+        anims.pet_annoyed = { frames: ['f0', 'f1'], ms: 220, loop: true };
+      }
+
+      return {
+        image: 'big.png',
+        nativeSize: { w: 89, h: 130 },
+        baseline: 129,
+        frames: {
+          f0: { x: 0, y: 0, w: 10, h: 10 },
+          f1: { x: 10, y: 0, w: 10, h: 10 },
+        },
+        anims,
+        puppet: {
+          rig: {
+            canvas: { w: 89, h: 130 },
+            base: { idle: { frames: ['f0'], ms: 650, headOffset: [[0, 0]] } },
+            layers: ['base'],
+            headSlots: [],
+            parts: {},
+            defaults: {},
+          },
+          anims: puppetAnims,
+        },
+      };
+    }
+
+    it('hard landing plays dizzy then annoyed then idle', () => {
+      const atlas = makeDizzyAtlas();
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      brain.setBodyMotion(true, false, 0);
+      expect(brain.update(200)).toBe('fall_0');
+
+      brain.setBodyMotion(false, true, 500, DIZZY_LANDING_SPEED);
+      expect(brain.dragPhase).toBe('land');
+      expect(brain.update(500)).toBe('land_0');
+      expect(brain.update(619)).toBe('land_0');
+
+      expect(brain.update(620)).toBe('dizzy');
+      expect(brain.dragPhase).toBe('dizzy');
+      expect(brain.update(2819)).toBe('dizzy');
+
+      expect(brain.update(2820)).toBe('pet_annoyed');
+      expect(brain.dragPhase).toBe('dizzy_annoyed');
+      expect(brain.update(4019)).toBe('pet_annoyed');
+
+      expect(brain.update(4020)).toBe('idle');
+      expect(brain.dragPhase).toBe('none');
+
+      // dizzyLandingSpeed can be overridden via BigCatOptions
+      const sensitive = new BigCatBrain({
+        now: 0,
+        atlas,
+        dizzyLandingSpeed: 400,
+        random: () => 0.99,
+      });
+      sensitive.setBodyMotion(true, false, 0);
+      sensitive.setBodyMotion(false, true, 100, 450);
+      expect(sensitive.update(100)).toBe('land_0');
+      expect(sensitive.update(220)).toBe('dizzy');
+    });
+
+    it('soft landing just lands', () => {
+      const atlas = makeDizzyAtlas();
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      brain.setBodyMotion(true, false, 0);
+      expect(brain.update(200)).toBe('fall_0');
+
+      brain.setBodyMotion(false, true, 500, DIZZY_LANDING_SPEED - 100);
+      expect(brain.dragPhase).toBe('land');
+      expect(brain.update(500)).toBe('land_0');
+      expect(brain.update(1369)).toBe('land_0');
+      expect(brain.update(1370)).toBe('idle');
+      expect(brain.dragPhase).toBe('none');
+    });
+
+    it('rubbing during dizzy jumps to annoyed', () => {
+      const atlas = makeDizzyAtlas();
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      brain.setBodyMotion(true, false, 0);
+      brain.setBodyMotion(false, true, 500, DIZZY_LANDING_SPEED + 100);
+      expect(brain.update(620)).toBe('dizzy');
+
+      // Rubbing even a favorite zone during dizzy jumps straight to annoyed
+      brain.rubStart(1000, 'head_m');
+      brain.rubStroke(1050, 'head_m');
+      expect(brain.isRubbing).toBe(false);
+      expect(brain.dragPhase).toBe('dizzy_annoyed');
+      expect(brain.update(1050)).toBe('pet_annoyed');
+      brain.rubEnd(1100);
+
+      expect(brain.update(2199)).toBe('pet_annoyed');
+      expect(brain.update(2200)).toBe('idle');
+      expect(brain.dragPhase).toBe('none');
+    });
+
+    it('drag interrupts the dizzy sequence', () => {
+      const atlas = makeDizzyAtlas();
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      // Interrupt during dizzy
+      brain.setBodyMotion(true, false, 0);
+      brain.setBodyMotion(false, true, 500, DIZZY_LANDING_SPEED + 100);
+      expect(brain.update(700)).toBe('dizzy');
+
+      brain.setDragged(true, 1000, true);
+      expect(brain.dragPhase).toBe('float');
+      expect(brain.update(1000)).toBe('float_0');
+
+      // Gentle drop afterwards does not resume dizzy
+      brain.setDragged(false, 1200, true);
+      brain.setBodyMotion(false, true, 1300, 200);
+      expect(brain.update(1300)).toBe('land_0');
+      expect(brain.update(2170)).toBe('idle');
+
+      // Also interrupts during dizzy_annoyed
+      brain.setBodyMotion(true, false, 3000);
+      brain.setBodyMotion(false, true, 3500, DIZZY_LANDING_SPEED + 100);
+      expect(brain.update(5820)).toBe('pet_annoyed');
+      brain.setDragged(true, 6000, true);
+      expect(brain.dragPhase).toBe('float');
+      expect(brain.update(6000)).toBe('float_0');
+    });
+
+    it('missing dizzy anim goes straight to annoyed', () => {
+      // Missing dizzy, pet_annoyed present -> land_0 -> pet_annoyed -> idle
+      const noDizzyAtlas = makeDizzyAtlas({ includeDizzy: false, includeAnnoyed: true });
+      const brain = new BigCatBrain({ now: 0, atlas: noDizzyAtlas, random: () => 0.99 });
+
+      brain.setBodyMotion(true, false, 0);
+      brain.setBodyMotion(false, true, 500, DIZZY_LANDING_SPEED + 100);
+      expect(brain.update(500)).toBe('land_0');
+      expect(brain.update(619)).toBe('land_0');
+      expect(brain.update(620)).toBe('pet_annoyed');
+      expect(brain.dragPhase).toBe('dizzy_annoyed');
+      expect(brain.update(1819)).toBe('pet_annoyed');
+      expect(brain.update(1820)).toBe('idle');
+      expect(brain.dragPhase).toBe('none');
+
+      // Missing both dizzy and pet_annoyed -> normal landing only
+      const neitherAtlas = makeDizzyAtlas({ includeDizzy: false, includeAnnoyed: false });
+      const plainBrain = new BigCatBrain({ now: 0, atlas: neitherAtlas, random: () => 0.99 });
+      plainBrain.setBodyMotion(true, false, 0);
+      plainBrain.setBodyMotion(false, true, 500, DIZZY_LANDING_SPEED + 100);
+      expect(plainBrain.update(500)).toBe('land_0');
+      expect(plainBrain.update(1369)).toBe('land_0');
+      expect(plainBrain.update(1370)).toBe('idle');
+      expect(plainBrain.dragPhase).toBe('none');
+    });
+
+    it('no idle actions or talk during dizzy', () => {
+      const atlas = makeDizzyAtlas({ includeIdleAct: true });
+      const brain = new BigCatBrain({
+        now: 0,
+        atlas,
+        idleActionAfterMs: 0,
+        idleActionChance: 1,
+        random: () => 0,
+      });
+      const highBoredom: Mood = { boredom: 80, curiosity: 50, energy: 80, affection: 50 };
+      brain.setMood(highBoredom, 0);
+
+      const talkScheduler = new TalkScheduler({
+        random: () => 0,
+        minMs: 1_000,
+        maxMs: 1_000,
+        maxPerHour: 12,
+        ignoreLimit: 3,
+      });
+      talkScheduler.due(0, { mood: highBoredom, dnd: false, interacting: false });
+
+      brain.setBodyMotion(true, false, 500);
+      brain.setBodyMotion(false, true, 600, DIZZY_LANDING_SPEED + 100);
+
+      // During dizzy (720..2919): no idle actions, busy, no proactive talk
+      expect(brain.update(1500)).toBe('dizzy');
+      expect(brain.idleAction).toBeNull();
+      expect(brain.triggerIdleAction(['idle_act_look_up'], 1500)).toBeNull();
+      expect(brain.busyWithOtherAnim).toBe(true);
+      expect(brain.wantsRoam).toBe(false);
+      expect(
+        talkScheduler.due(1500, {
+          mood: highBoredom,
+          dnd: false,
+          interacting: brain.dragPhase !== 'none',
+        }),
+      ).toBe(false);
+
+      // During annoyed (2920..4119): still no idle actions or proactive talk
+      expect(brain.update(3000)).toBe('pet_annoyed');
+      expect(brain.idleAction).toBeNull();
+      expect(brain.triggerIdleAction(['idle_act_look_up'], 3000)).toBeNull();
+      expect(brain.busyWithOtherAnim).toBe(true);
+      expect(
+        talkScheduler.due(3000, {
+          mood: highBoredom,
+          dnd: false,
+          interacting: brain.dragPhase !== 'none',
+        }),
+      ).toBe(false);
+
+      // After recovering from dizzy (4120+): idle actions and talk can trigger again
+      expect(brain.update(4120)).toBe('idle_act_look_up');
+      expect(brain.dragPhase).toBe('none');
+      expect(
+        talkScheduler.due(5200, {
+          mood: highBoredom,
+          dnd: false,
+          interacting: brain.dragPhase !== 'none',
+        }),
+      ).toBe(true);
     });
   });
 });

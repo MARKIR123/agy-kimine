@@ -5,7 +5,10 @@ import {
   pickRandomVariant,
 } from '../sprites/variants.js';
 import type { GazeAnim } from './gaze.js';
+import { DIZZY_LANDING_SPEED, isDizzyLanding } from './body-physics.js';
 import type { Mood } from './mood.js';
+
+export { DIZZY_LANDING_SPEED };
 import {
   resolveRubAnim,
   rubAnimCandidates,
@@ -40,7 +43,7 @@ export type RubStage =
   | 'belly_angry'
   | 'annoyed';
 
-export type DragPhase = 'none' | 'float' | 'fall' | 'land';
+export type DragPhase = 'none' | 'float' | 'fall' | 'land' | 'dizzy' | 'dizzy_annoyed';
 
 type PerformanceCue = { waitForSpeech: boolean } & (
   | { anim: BigCatAnimId; ms: number }
@@ -50,6 +53,9 @@ type PerformanceCue = { waitForSpeech: boolean } & (
 const DRAG_FLOAT_CANDIDATES: readonly string[] = ['float_0', 'dragged'];
 const DRAG_FALL_CANDIDATES: readonly string[] = ['fall_0', ''];
 const DRAG_LAND_CANDIDATES: readonly string[] = ['land_0', ''];
+const DEFAULT_HARD_LAND_MS = 120;
+const DEFAULT_DIZZY_MS = 2200;
+const DEFAULT_DIZZY_ANNOYED_MS = 1200;
 const IDLE_ACTION_PREFIX = 'idle_act_';
 const DEFAULT_IDLE_ACTION_DURATION_MS = 3000;
 
@@ -161,6 +167,14 @@ export interface BigCatOptions {
   fallMs?: number;
   /** Duration in ms of the land pose after falling (default 870). */
   landMs?: number;
+  /** Landing speed (px/s) at or above which a fall triggers dizzy (default DIZZY_LANDING_SPEED). */
+  dizzyLandingSpeed?: number;
+  /** Duration in ms of the brief land impact before collapsing into dizzy (default 120). */
+  hardLandMs?: number;
+  /** Duration in ms of the dizzy loop after a hard landing (default 2200). */
+  dizzyMs?: number;
+  /** Duration in ms of pet_annoyed after dizzy before returning to idle (default 1200). */
+  dizzyAnnoyedMs?: number;
   /** Duration in ms to hold pet_enjoy / pet_annoyed after releasing a rub (default 1200). */
   petReactionMs?: number;
   /** Duration in ms of hiss before turning away to sulk (default 800). */
@@ -222,6 +236,10 @@ export class BigCatBrain {
   private readonly poseRelaxMs: number;
   private readonly fallMs: number;
   private readonly landMs: number;
+  private readonly dizzyLandingSpeed: number;
+  private readonly hardLandMs: number;
+  private readonly dizzyMs: number;
+  private readonly dizzyAnnoyedMs: number;
   private readonly petReactionMs: number;
   private readonly hissMs: number;
   private readonly sulkMs: number;
@@ -270,6 +288,7 @@ export class BigCatBrain {
   private _dragPhase: DragPhase = 'none';
   private dragPhaseStartedAt: number | null = null;
   private physicalFall = false;
+  private pendingDizzy = false;
 
   private lastActivityAt: number;
   private pendingActivityReset = false;
@@ -330,6 +349,10 @@ export class BigCatBrain {
     this.poseRelaxMs = Math.max(0, opts.poseRelaxMs ?? 800);
     this.fallMs = Math.max(1, opts.fallMs ?? 530);
     this.landMs = Math.max(1, opts.landMs ?? 870);
+    this.dizzyLandingSpeed = Math.max(1, opts.dizzyLandingSpeed ?? DIZZY_LANDING_SPEED);
+    this.hardLandMs = Math.max(1, opts.hardLandMs ?? Math.min(this.landMs, DEFAULT_HARD_LAND_MS));
+    this.dizzyMs = Math.max(1, opts.dizzyMs ?? DEFAULT_DIZZY_MS);
+    this.dizzyAnnoyedMs = Math.max(1, opts.dizzyAnnoyedMs ?? DEFAULT_DIZZY_ANNOYED_MS);
     this.petReactionMs = Math.max(1, opts.petReactionMs ?? 1200);
     this.hissMs = Math.max(1, opts.hissMs ?? 800);
     this.sulkMs = Math.max(1, opts.sulkMs ?? 3000);
@@ -551,13 +574,8 @@ export class BigCatBrain {
 
   rubStart(now: number, zone: PetZone, side?: RubSide): void {
     this.lastNow = Math.max(this.lastNow, now);
-    this.advanceDragPhase(now);
-    if (this._dragPhase === 'float' || this._dragPhase === 'fall') {
+    if (this.interruptDragOnRub(now)) {
       return;
-    }
-    if (this._dragPhase === 'land') {
-      this._dragPhase = 'none';
-      this.dragPhaseStartedAt = null;
     }
 
     this.syncPatience(now);
@@ -582,13 +600,8 @@ export class BigCatBrain {
 
   rubStroke(now: number, zone: PetZone, side?: RubSide): void {
     this.lastNow = Math.max(this.lastNow, now);
-    this.advanceDragPhase(now);
-    if (this._dragPhase === 'float' || this._dragPhase === 'fall') {
+    if (this.interruptDragOnRub(now)) {
       return;
-    }
-    if (this._dragPhase === 'land') {
-      this._dragPhase = 'none';
-      this.dragPhaseStartedAt = null;
     }
 
     this.syncPatience(now);
@@ -745,6 +758,7 @@ export class BigCatBrain {
     }
     if (on) {
       this.physicalFall = false;
+      this.pendingDizzy = false;
       this.cancelPerformances();
       const ts = now ?? Math.max(this.lastActivityAt, this.patienceSyncAt);
       if (this.rubbing) {
@@ -760,6 +774,7 @@ export class BigCatBrain {
     }
 
     if (this._dragPhase === 'float') {
+      this.pendingDizzy = false;
       if (!useBodyPhysics && this.resolveDragAnim('fall') !== null) {
         this._dragPhase = 'fall';
         this.dragPhaseStartedAt = now ?? null;
@@ -771,10 +786,12 @@ export class BigCatBrain {
     this.markWakeEvent(now);
   }
 
-  setBodyMotion(airborne: boolean, landed: boolean, now: number): void {
+  setBodyMotion(airborne: boolean, landed: boolean, now: number, landedSpeed?: number): void {
+    this.lastNow = Math.max(this.lastNow, now);
     if (airborne) {
       if (this.physicalFall) return;
       this.physicalFall = true;
+      this.pendingDizzy = false;
       if (this.resolveDragAnim('fall') !== null) {
         this._dragPhase = 'fall';
         this.dragPhaseStartedAt = now;
@@ -783,12 +800,27 @@ export class BigCatBrain {
       return;
     }
 
-    if (landed && this.resolveDragAnim('land') !== null) {
-      this._dragPhase = 'land';
-      this.dragPhaseStartedAt = now;
+    if (landed) {
+      const hard = isDizzyLanding(landedSpeed, this.dizzyLandingSpeed);
+      const postLandPhase = hard ? this.nextDizzyPhase('land') : 'none';
+      this.pendingDizzy = postLandPhase !== 'none';
+      if (this.resolveDragAnim('land') !== null) {
+        this._dragPhase = 'land';
+        this.dragPhaseStartedAt = now;
+        this.markWakeEvent(now);
+      } else if (postLandPhase !== 'none') {
+        this.pendingDizzy = false;
+        this._dragPhase = postLandPhase;
+        this.dragPhaseStartedAt = now;
+        this.markWakeEvent(now);
+      } else if (this.physicalFall && this._dragPhase === 'fall') {
+        this._dragPhase = 'none';
+        this.dragPhaseStartedAt = null;
+      }
     } else if (this.physicalFall && this._dragPhase === 'fall') {
       this._dragPhase = 'none';
       this.dragPhaseStartedAt = null;
+      this.pendingDizzy = false;
     }
     this.physicalFall = false;
   }
@@ -1069,13 +1101,63 @@ export class BigCatBrain {
     if (phase === 'float') {
       return resolveRubAnim(this.atlas, DRAG_FLOAT_CANDIDATES) as BigCatAnimId;
     }
+    if (phase === 'dizzy') {
+      return this.atlas && hasAnyAnim(this.atlas, 'dizzy') ? 'dizzy' : null;
+    }
+    if (phase === 'dizzy_annoyed') {
+      return this.atlas && hasAnyAnim(this.atlas, 'pet_annoyed') ? 'pet_annoyed' : null;
+    }
     const candidates = phase === 'fall' ? DRAG_FALL_CANDIDATES : DRAG_LAND_CANDIDATES;
     const resolved = resolveRubAnim(this.atlas, candidates);
     return resolved === '' ? null : (resolved as BigCatAnimId);
   }
 
+  private nextDizzyPhase(from: 'land' | 'dizzy'): DragPhase {
+    if (from === 'land' && this.resolveDragAnim('dizzy') !== null) {
+      return 'dizzy';
+    }
+    if (this.resolveDragAnim('dizzy_annoyed') !== null) {
+      return 'dizzy_annoyed';
+    }
+    return 'none';
+  }
+
+  private interruptDragOnRub(now: number): boolean {
+    this.advanceDragPhase(now);
+    if (
+      this._dragPhase === 'float' ||
+      this._dragPhase === 'fall' ||
+      this._dragPhase === 'dizzy_annoyed'
+    ) {
+      return true;
+    }
+    if (this._dragPhase === 'dizzy' || (this._dragPhase === 'land' && this.pendingDizzy)) {
+      this.pendingDizzy = false;
+      const annoyed = this.nextDizzyPhase('dizzy');
+      if (annoyed !== 'none') {
+        this._dragPhase = annoyed;
+        this.dragPhaseStartedAt = now;
+        this.markWakeEvent(now);
+        return true;
+      }
+      this._dragPhase = 'none';
+      this.dragPhaseStartedAt = null;
+      return false;
+    }
+    if (this._dragPhase === 'land') {
+      this._dragPhase = 'none';
+      this.dragPhaseStartedAt = null;
+    }
+    return false;
+  }
+
   private advanceDragPhase(now: number): void {
-    while (this._dragPhase === 'fall' || this._dragPhase === 'land') {
+    while (
+      this._dragPhase === 'fall' ||
+      this._dragPhase === 'land' ||
+      this._dragPhase === 'dizzy' ||
+      this._dragPhase === 'dizzy_annoyed'
+    ) {
       if (this.dragPhaseStartedAt === null) {
         this.dragPhaseStartedAt = now;
       }
@@ -1097,7 +1179,43 @@ export class BigCatBrain {
         break;
       }
 
-      const endAt = this.dragPhaseStartedAt + this.landMs;
+      if (this._dragPhase === 'land') {
+        const dur = this.pendingDizzy ? this.hardLandMs : this.landMs;
+        const endAt = this.dragPhaseStartedAt + dur;
+        if (now >= endAt) {
+          const next = this.pendingDizzy ? this.nextDizzyPhase('land') : 'none';
+          this.pendingDizzy = false;
+          if (next !== 'none') {
+            this._dragPhase = next;
+            this.dragPhaseStartedAt = endAt;
+            continue;
+          }
+          this.lastActivityAt = Math.max(this.lastActivityAt, endAt);
+          this._dragPhase = 'none';
+          this.dragPhaseStartedAt = null;
+          break;
+        }
+        break;
+      }
+
+      if (this._dragPhase === 'dizzy') {
+        const endAt = this.dragPhaseStartedAt + this.dizzyMs;
+        if (now >= endAt) {
+          const next = this.nextDizzyPhase('dizzy');
+          if (next !== 'none') {
+            this._dragPhase = next;
+            this.dragPhaseStartedAt = endAt;
+            continue;
+          }
+          this.lastActivityAt = Math.max(this.lastActivityAt, endAt);
+          this._dragPhase = 'none';
+          this.dragPhaseStartedAt = null;
+          break;
+        }
+        break;
+      }
+
+      const endAt = this.dragPhaseStartedAt + this.dizzyAnnoyedMs;
       if (now >= endAt) {
         this.lastActivityAt = Math.max(this.lastActivityAt, endAt);
         this._dragPhase = 'none';

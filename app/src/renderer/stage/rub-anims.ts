@@ -23,7 +23,7 @@ export type RubPoseAnim =
   | 'rub_belly_guard_0'
   | 'rub_belly_angry_0';
 
-export type DragPoseAnim = 'float_0' | 'fall_0' | 'land_0';
+export type DragPoseAnim = 'float_0' | 'fall_0' | 'land_0' | 'dizzy';
 
 /**
  * Return priority-ordered candidate animation IDs for a petting reaction.

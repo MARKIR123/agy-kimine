@@ -10,8 +10,14 @@ export type MoodEvent =
   | { kind: 'app_switched' }
   | { kind: 'screen_changed' }
   | { kind: 'agent_event' }
+  | { kind: 'dizzy' }
   | { kind: 'slept'; minutes: number }
   | { kind: 'delta'; delta: Partial<Mood> };
+
+export const DIZZY_MOOD_DELTA: Readonly<Partial<Mood>> = {
+  affection: -8,
+  boredom: -20,
+};
 
 export interface MoodOptions {
   boredomPerMin?: number;
@@ -133,6 +139,9 @@ export class MoodEngine {
         break;
       case 'agent_event':
         this.adjust('curiosity', 10);
+        break;
+      case 'dizzy':
+        this.apply({ kind: 'delta', delta: DIZZY_MOOD_DELTA }, _now);
         break;
       case 'slept':
         if (Number.isFinite(ev.minutes) && ev.minutes > 0) {
