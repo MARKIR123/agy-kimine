@@ -952,6 +952,23 @@
           0
         ]
       ]
+    },
+    "dizzy": {
+      "frames": [
+        "dizzy_0",
+        "dizzy_1"
+      ],
+      "ms": 165,
+      "headOffset": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     }
   },
   "layers": [
