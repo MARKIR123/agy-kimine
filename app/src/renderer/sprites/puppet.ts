@@ -13,8 +13,16 @@ export interface PuppetPartDef {
   anchor: [number, number];
 }
 
+export interface PuppetPad {
+  l: number;
+  t: number;
+  r: number;
+  b: number;
+}
+
 export interface PuppetRig {
   canvas: { w: number; h: number };
+  pad?: PuppetPad;
   base: Record<string, PuppetBaseDef>;
   layers: PuppetLayerName[];
   headSlots: string[];
@@ -383,27 +391,56 @@ export class PuppetPlayer {
 
     const nw = this.atlas.nativeSize.w;
     const nh = this.atlas.nativeSize.h;
-    const offCtx = this.getNativeContext(nw, nh);
+    const baseW = Math.max(nw, this.puppet.rig.canvas.w);
+    const baseH = Math.max(nh, this.puppet.rig.canvas.h);
+    const pad = this.puppet.rig.pad;
+    const padL = Math.max(0, Math.trunc(pad?.l ?? 0));
+    const padT = Math.max(0, Math.trunc(pad?.t ?? 0));
+    const padR = Math.max(0, Math.trunc(pad?.r ?? 0));
+    const padB = Math.max(0, Math.trunc(pad?.b ?? 0));
+    const offW = baseW + padL + padR;
+    const offH = baseH + padT + padB;
+    const offCtx = this.getNativeContext(offW, offH);
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
 
     if (offCtx && this.nativeCanvas) {
-      offCtx.clearRect(0, 0, nw, nh);
+      offCtx.clearRect(0, 0, offW, offH);
       offCtx.imageSmoothingEnabled = false;
       for (const item of drawList) {
         const af = this.resolveAtlasFrame(item.frame);
         if (!af) continue;
-        const dx = Math.trunc(item.x + (af.ox ?? 0));
-        const dy = Math.trunc(item.y + (af.oy ?? 0));
+        const dx = Math.trunc(item.x + (af.ox ?? 0)) + padL;
+        const dy = Math.trunc(item.y + (af.oy ?? 0)) + padT;
         offCtx.drawImage(this.img, af.x, af.y, af.w, af.h, dx, dy, af.w, af.h);
       }
       if (flip) {
         ctx.translate(x + nw * scale, y);
         ctx.scale(-1, 1);
-        ctx.drawImage(this.nativeCanvas, 0, 0, nw, nh, 0, 0, nw * scale, nh * scale);
+        ctx.drawImage(
+          this.nativeCanvas,
+          0,
+          0,
+          offW,
+          offH,
+          -padL * scale,
+          -padT * scale,
+          offW * scale,
+          offH * scale,
+        );
       } else {
-        ctx.drawImage(this.nativeCanvas, 0, 0, nw, nh, x, y, nw * scale, nh * scale);
+        ctx.drawImage(
+          this.nativeCanvas,
+          0,
+          0,
+          offW,
+          offH,
+          x - padL * scale,
+          y - padT * scale,
+          offW * scale,
+          offH * scale,
+        );
       }
     } else {
       // Fallback for headless / mock-ctx environments without a real 2D canvas

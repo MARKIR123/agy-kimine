@@ -1,9 +1,6 @@
 import './ui/style.css';
 import {
   BRAIN_MODEL,
-  STAGE_MARGIN_BOTTOM,
-  STAGE_MARGIN_TOP,
-  STAGE_MARGIN_X,
   STAGE_MINI_GAP,
 } from '../shared/config.js';
 import type {
@@ -26,7 +23,7 @@ import {
 } from './sprites/variants.js';
 import type { DevPreviewPanel } from './ui/dev-preview.js';
 import { BigCatBrain } from './stage/bigcat.js';
-import { layoutMinis } from './stage/layout.js';
+import { bigStagePad, layoutMinis } from './stage/layout.js';
 import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
 import {
   DEFAULT_TOAST_DURATION_MS,
@@ -53,6 +50,7 @@ const bigAtlas = spritePack.big.atlas;
 const bigPngUrl = spritePack.big.imageUrl;
 const miniAtlas = spritePack.mini.atlas;
 const miniPngUrl = spritePack.mini.imageUrl;
+const stagePad = bigStagePad(bigAtlas);
 
 // Native-pixel space reserved below Big Cat's feet so the hoverbar never shifts the stage.
 const HOVER_BAR_SPACE = 18;
@@ -704,7 +702,7 @@ async function boot(): Promise<void> {
     const measureTopFromBig = (el: HTMLElement, minNativeH: number, minNativeW: number): number => {
       const measuredH = el.offsetHeight > 0 ? Math.ceil(el.offsetHeight / scale) : minNativeH;
       const measuredW = el.offsetWidth > 0 ? Math.ceil(el.offsetWidth / scale) : minNativeW;
-      minTotalWidthNative = Math.max(minTotalWidthNative, measuredW + STAGE_MARGIN_X * 2);
+      minTotalWidthNative = Math.max(minTotalWidthNative, measuredW + stagePad.x * 2);
       return Math.max(minNativeH, measuredH) + 10;
     };
 
@@ -750,10 +748,10 @@ async function boot(): Promise<void> {
         Math.ceil(contextMenuAnchorNativeX) + mainNativeW + subNativeW + marginNative * 2;
       const catsSpanNativeW =
         lastLayoutXs.length > 0
-          ? lastLayoutXs[lastLayoutXs.length - 1] + miniAtlas.nativeSize.w + STAGE_MARGIN_X * 2
-          : bigAtlas.nativeSize.w + STAGE_MARGIN_X * 2;
+          ? lastLayoutXs[lastLayoutXs.length - 1] + miniAtlas.nativeSize.w + stagePad.x * 2
+          : bigAtlas.nativeSize.w + stagePad.x * 2;
       const menuTargetW =
-        contextMenuAnchorNativeX <= bigAtlas.nativeSize.w + STAGE_MARGIN_X * 2
+        contextMenuAnchorNativeX <= bigAtlas.nativeSize.w + stagePad.x * 2
           ? Math.max(minBothW, desiredRightW)
           : Math.max(minBothW, catsSpanNativeW);
       minTotalWidthNative = Math.max(minTotalWidthNative, menuTargetW);
@@ -764,8 +762,8 @@ async function boot(): Promise<void> {
           bigAtlas.nativeSize.h,
           bigAtlas.baseline - miniAtlas.baseline + miniAtlas.nativeSize.h,
         ) +
-        STAGE_MARGIN_TOP +
-        STAGE_MARGIN_BOTTOM +
+        stagePad.top +
+        stagePad.bottom +
         HOVER_BAR_SPACE;
       if (neededMenuH > baseStageH) {
         topPadNative = Math.max(topPadNative, neededMenuH - baseStageH);
@@ -783,11 +781,11 @@ async function boot(): Promise<void> {
       const miniIdx = minis.findIndex((m) => m.id === id);
       if (miniIdx >= 0) {
         const baseX = lastLayoutXs[miniIdx] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-        const centerNativeX = STAGE_MARGIN_X + baseX + miniAtlas.nativeSize.w / 2;
+        const centerNativeX = stagePad.x + baseX + miniAtlas.nativeSize.w / 2;
         const cardRightEdge = centerNativeX + measuredW / 2 + 6;
         minTotalWidthNative = Math.max(minTotalWidthNative, Math.ceil(cardRightEdge));
       } else {
-        minTotalWidthNative = Math.max(minTotalWidthNative, measuredW + STAGE_MARGIN_X * 2);
+        minTotalWidthNative = Math.max(minTotalWidthNative, measuredW + stagePad.x * 2);
       }
     }
 
@@ -807,13 +805,13 @@ async function boot(): Promise<void> {
       const miniIdx = anchorId ? minis.findIndex((m) => m.id === anchorId) : -1;
       if (miniIdx >= 0) {
         const baseX = lastLayoutXs[miniIdx] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-        const centerNativeX = STAGE_MARGIN_X + baseX + miniAtlas.nativeSize.w / 2;
+        const centerNativeX = stagePad.x + baseX + miniAtlas.nativeSize.w / 2;
         minTotalWidthNative = Math.max(
           minTotalWidthNative,
           Math.ceil(centerNativeX + toastW / 2 + 6),
         );
       } else {
-        minTotalWidthNative = Math.max(minTotalWidthNative, toastW + STAGE_MARGIN_X * 2);
+        minTotalWidthNative = Math.max(minTotalWidthNative, toastW + stagePad.x * 2);
       }
     }
 
@@ -825,20 +823,20 @@ async function boot(): Promise<void> {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = false;
 
-    const bigDrawX = Math.round(STAGE_MARGIN_X * scale);
-    const bigDrawY = Math.round(stageOffsetY + STAGE_MARGIN_TOP * scale);
+    const bigDrawX = Math.round(stagePad.x * scale);
+    const bigDrawY = Math.round(stageOffsetY + stagePad.top * scale);
     if (activeBigMode === 'puppet' && bigPuppetPlayer) {
       bigPuppetPlayer.draw(ctx, bigDrawX, bigDrawY, scale);
     } else {
       bigPlayer.draw(ctx, bigDrawX, bigDrawY, scale);
     }
 
-    const groundY = STAGE_MARGIN_TOP + bigAtlas.baseline;
+    const groundY = stagePad.top + bigAtlas.baseline;
     const miniDrawY = Math.round(stageOffsetY + (groundY - miniAtlas.baseline) * scale);
     for (let i = 0; i < minis.length; i++) {
       const entry = minis[i];
       const baseX = lastLayoutXs[i] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-      const miniDrawX = Math.round((STAGE_MARGIN_X + baseX + entry.frame.dx) * scale);
+      const miniDrawX = Math.round((stagePad.x + baseX + entry.frame.dx) * scale);
       entry.player.draw(ctx, miniDrawX, miniDrawY, scale);
     }
   };
@@ -855,7 +853,7 @@ async function boot(): Promise<void> {
     const { topPadNative, minTotalWidthNative, rightPadNative } =
       computeRequiredUiSpace();
 
-    const baseNativeW = layout.width + STAGE_MARGIN_X * 2 + rightPadNative;
+    const baseNativeW = layout.width + stagePad.x * 2 + rightPadNative;
     const nativeW = Math.max(baseNativeW, minTotalWidthNative);
     const stageCatsH = Math.max(
       bigAtlas.nativeSize.h,
@@ -864,8 +862,8 @@ async function boot(): Promise<void> {
     const nativeH =
       topPadNative +
       stageCatsH +
-      STAGE_MARGIN_TOP +
-      STAGE_MARGIN_BOTTOM +
+      stagePad.top +
+      stagePad.bottom +
       HOVER_BAR_SPACE;
 
     const scale = settings.scale;
@@ -903,10 +901,10 @@ async function boot(): Promise<void> {
     const scale = settings.scale;
     const entry = minis[miniIdx];
     const baseX = lastLayoutXs[miniIdx] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-    const miniX = (STAGE_MARGIN_X + baseX + entry.frame.dx) * scale;
+    const miniX = (stagePad.x + baseX + entry.frame.dx) * scale;
     const miniY =
       stageOffsetY +
-      (STAGE_MARGIN_TOP + bigAtlas.baseline - miniAtlas.baseline) * scale;
+      (stagePad.top + bigAtlas.baseline - miniAtlas.baseline) * scale;
     return {
       x: miniX,
       y: miniY,
@@ -924,12 +922,12 @@ async function boot(): Promise<void> {
       height: lastStageH,
       margin,
     };
-    const bigX = STAGE_MARGIN_X * scale;
-    const bigY = stageOffsetY + STAGE_MARGIN_TOP * scale;
+    const bigX = stagePad.x * scale;
+    const bigY = stageOffsetY + stagePad.top * scale;
     const bigW = bigAtlas.nativeSize.w * scale;
     const bigH = bigAtlas.nativeSize.h * scale;
     const bigCenterX = bigX + bigW / 2;
-    const bigFeetY = stageOffsetY + (STAGE_MARGIN_TOP + bigAtlas.baseline) * scale;
+    const bigFeetY = stageOffsetY + (stagePad.top + bigAtlas.baseline) * scale;
     const bigAnchor: AnchorRect = {
       x: bigX,
       y: bigY,
@@ -1167,20 +1165,20 @@ async function boot(): Promise<void> {
     const nx = clientX / scale;
     const ny = (clientY - stageOffsetY) / scale;
 
-    const bigX = STAGE_MARGIN_X;
-    const bigY = STAGE_MARGIN_TOP;
+    const bigX = stagePad.x;
+    const bigY = stagePad.top;
     const activeBigPlayer =
       activeBigMode === 'puppet' && bigPuppetPlayer ? bigPuppetPlayer : bigPlayer;
     if (activeBigPlayer.alphaAt(nx - bigX, ny - bigY) > 0) {
       return 'big';
     }
 
-    const groundY = STAGE_MARGIN_TOP + bigAtlas.baseline;
+    const groundY = stagePad.top + bigAtlas.baseline;
     const miniY = groundY - miniAtlas.baseline;
     for (let i = minis.length - 1; i >= 0; i--) {
       const entry = minis[i];
       const baseX = lastLayoutXs[i] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-      const miniX = STAGE_MARGIN_X + baseX + entry.frame.dx;
+      const miniX = stagePad.x + baseX + entry.frame.dx;
       if (entry.player.alphaAt(nx - miniX, ny - miniY) > 0) {
         return entry.id;
       }
@@ -1193,8 +1191,8 @@ async function boot(): Promise<void> {
     const scale = settings.scale;
     const nx = clientX / scale;
     const ny = (clientY - stageOffsetY) / scale;
-    const bigX = STAGE_MARGIN_X;
-    const bigY = STAGE_MARGIN_TOP;
+    const bigX = stagePad.x;
+    const bigY = stagePad.top;
     const bigW = bigAtlas.nativeSize.w;
     const bigH = bigAtlas.nativeSize.h;
     return (
@@ -1314,8 +1312,8 @@ async function boot(): Promise<void> {
       window.pet?.dragEnd();
     } else if (allowClick && state.hit === 'big') {
       const scale = settings.scale;
-      const bigNativeX = e.clientX / scale - STAGE_MARGIN_X;
-      const bigNativeY = (e.clientY - stageOffsetY) / scale - STAGE_MARGIN_TOP;
+      const bigNativeX = e.clientX / scale - stagePad.x;
+      const bigNativeY = (e.clientY - stageOffsetY) / scale - stagePad.top;
       const zone = hitPetZone(bigAtlas.petZones, bigNativeX, bigNativeY);
       bigCat.rubStart(now, zone);
       bigCat.rubStroke(now, zone);

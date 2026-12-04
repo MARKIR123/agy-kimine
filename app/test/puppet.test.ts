@@ -16,6 +16,7 @@ import {
   selectBigPlayback,
 } from '../src/renderer/sprites/variants.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
+import { bigStagePad } from '../src/renderer/stage/layout.js';
 import { DevPreviewPanel } from '../src/renderer/ui/dev-preview.js';
 
 function makeTestRig(): PuppetRig {
@@ -342,6 +343,135 @@ describe('PuppetPlayer', () => {
     expect(calls[0]).toEqual([fakeImg, 180, 0, 20, 20, 136, 208, 40, 40]);
     // Layer 1: base/idle-0 (ox=0, oy=1) -> dest (16, 18)
     expect(calls[1]).toEqual([fakeImg, 0, 0, 87, 129, 16, 18, 174, 258]);
+  });
+
+  it('pad shifts draw so idle stays put', () => {
+    const fakeImg = { width: 256, height: 256, naturalWidth: 256, naturalHeight: 256 } as unknown as HTMLImageElement;
+
+    const runDraw = (pad?: { l: number; t: number; r: number; b: number }) => {
+      const atlas = makePuppetAtlas(true);
+      if (pad && atlas.puppet) {
+        atlas.puppet.rig.pad = pad;
+      }
+
+      const offDraws: unknown[][] = [];
+      const offCtx = {
+        imageSmoothingEnabled: true,
+        clearRect: vi.fn(),
+        drawImage: vi.fn((...args: unknown[]) => offDraws.push(args)),
+      } as unknown as CanvasRenderingContext2D;
+
+      const origCreate = document.createElement.bind(document);
+      let createdOffCanvas: HTMLCanvasElement | null = null;
+      const createSpy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
+        const el = origCreate(tag);
+        if (tag === 'canvas') {
+          createdOffCanvas = el as HTMLCanvasElement;
+          vi.spyOn(createdOffCanvas, 'getContext').mockReturnValue(offCtx);
+        }
+        return el;
+      }) as typeof document.createElement);
+
+      const stageDraws: unknown[][] = [];
+      const stageCtx = {
+        imageSmoothingEnabled: true,
+        save: vi.fn(),
+        restore: vi.fn(),
+        translate: vi.fn(),
+        scale: vi.fn(),
+        drawImage: vi.fn((...args: unknown[]) => stageDraws.push(args)),
+      } as unknown as CanvasRenderingContext2D;
+
+      const player = new PuppetPlayer(atlas, fakeImg);
+      player.play('pet_enjoy@head');
+      player.update(0);
+      player.draw(stageCtx, 32, 24, 2);
+      createSpy.mockRestore();
+
+      expect(createdOffCanvas).not.toBeNull();
+      expect(stageDraws).toHaveLength(1);
+      // Layer 1 is base/idle-0 (layer 0 is tail/rest)
+      const baseOffCall = offDraws[1] as [unknown, number, number, number, number, number, number, number, number];
+      const stageCall = stageDraws[0] as [unknown, number, number, number, number, number, number, number, number];
+      return {
+        offW: createdOffCanvas!.width,
+        offH: createdOffCanvas!.height,
+        offDestX: baseOffCall[5],
+        offDestY: baseOffCall[6],
+        stageDestX: stageCall[5],
+        stageDestY: stageCall[6],
+        stageDestW: stageCall[7],
+        stageDestH: stageCall[8],
+        // Effective screen position of base/idle-0 top-left
+        idleScreenX: stageCall[5] + baseOffCall[5] * 2,
+        idleScreenY: stageCall[6] + baseOffCall[6] * 2,
+      };
+    };
+
+    const unpadded = runDraw();
+    const padded = runDraw({ l: 10, t: 6, r: 8, b: 4 });
+
+    expect(padded.offW).toBe(unpadded.offW + 18);
+    expect(padded.offH).toBe(unpadded.offH + 10);
+    expect(padded.stageDestX).toBe(32 - 10 * 2);
+    expect(padded.stageDestY).toBe(24 - 6 * 2);
+    expect(padded.offDestX).toBe(unpadded.offDestX + 10);
+    expect(padded.offDestY).toBe(unpadded.offDestY + 6);
+    expect(padded.idleScreenX).toBe(unpadded.idleScreenX);
+    expect(padded.idleScreenY).toBe(unpadded.idleScreenY);
+  });
+
+  it('alphaAt sees pixels outside base canvas', () => {
+    const atlas = makePuppetAtlas(true);
+    atlas.frames['base/lean-0'] = { x: 0, y: 0, w: 100, h: 140, ox: -5, oy: -4 };
+    atlas.puppet!.rig.pad = { l: 5, t: 4, r: 6, b: 6 };
+    atlas.puppet!.rig.base.lean = {
+      frames: ['lean-0'],
+      ms: 650,
+      headOffset: [[0, 0]],
+    };
+    atlas.puppet!.anims.rub_head_l_0 = {
+      base: 'lean',
+      loop: true,
+      durationMs: 650,
+      keys: [{ t: 0, eyes: null, mouth: null, blush: null, ears: null, tail: null, fx: null }],
+    };
+
+    const fakeImg = { width: 256, height: 256, naturalWidth: 256, naturalHeight: 256 } as unknown as HTMLImageElement;
+    const data = new Uint8ClampedArray(256 * 256 * 4);
+    const setOpaque = (ax: number, ay: number) => {
+      const idx = (ay * 256 + ax) * 4;
+      data[idx] = 200;
+      data[idx + 1] = 100;
+      data[idx + 2] = 255;
+      data[idx + 3] = 255;
+    };
+    // Frame starts at ox=-5, oy=-4 -> native (-3, 50) is frame-local (2, 54)
+    setOpaque(2, 54);
+    // Native (90, 134) is beyond 87x130, frame-local (95, 138)
+    setOpaque(95, 138);
+
+    const imgData = { data, width: 256, height: 256, colorSpace: 'srgb' } as ImageData;
+    const player = new PuppetPlayer(atlas, fakeImg, imgData);
+    player.play('rub_head_l_0');
+    player.update(0);
+
+    expect(player.alphaAt(-3, 50)).toBe(255);
+    expect(player.alphaAt(90, 134)).toBe(255);
+    expect(player.alphaAt(-6, 50)).toBe(0);
+    expect(player.alphaAt(96, 134)).toBe(0);
+  });
+
+  it('bigStagePad uses max of default stage margins and rig.pad', () => {
+    const atlasNoPuppet = makePuppetAtlas(false);
+    expect(bigStagePad(atlasNoPuppet)).toEqual({ x: 8, top: 8, bottom: 4 });
+
+    const atlasPadded = makePuppetAtlas(true);
+    atlasPadded.puppet!.rig.pad = { l: 16, t: 12, r: 6, b: 2 };
+    expect(bigStagePad(atlasPadded)).toEqual({ x: 16, top: 12, bottom: 4 });
+
+    atlasPadded.puppet!.rig.pad = { l: 4, t: 3, r: 22, b: 9 };
+    expect(bigStagePad(atlasPadded)).toEqual({ x: 22, top: 8, bottom: 9 });
   });
 });
 

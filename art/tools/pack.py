@@ -469,8 +469,9 @@ def load_puppet_inputs(
     if not isinstance(rig, dict) or not isinstance(anims, dict):
         return None
 
-    # Load all base frames referenced in rig.base
+    # Load all base frames referenced in rig.base (allowing sizes different from rig.canvas + optional <frame>.anchor.json)
     base_records: Dict[str, FrameRecord] = {}
+    base_anchors: Dict[str, Tuple[float, float]] = {}
     rig_base = rig.get("base", {})
     if not isinstance(rig_base, dict) or not rig_base:
         return None
@@ -488,6 +489,20 @@ def load_puppet_inputs(
                     base_records[fname] = analyze_frame(
                         f"base/{fname}", 0, im, max_colors=max_colors
                     )
+                anchor_path = base_dir / f"{fname}.anchor.json"
+                if anchor_path.is_file():
+                    raw_anchor = json.loads(anchor_path.read_text(encoding="utf-8"))
+                    if (
+                        not isinstance(raw_anchor, dict)
+                        or not isinstance(raw_anchor.get("x"), (int, float))
+                        or isinstance(raw_anchor.get("x"), bool)
+                        or not isinstance(raw_anchor.get("y"), (int, float))
+                        or isinstance(raw_anchor.get("y"), bool)
+                    ):
+                        raise ValueError(
+                            f"Invalid anchor JSON in {anchor_path}: expected numeric 'x' and 'y'"
+                        )
+                    base_anchors[fname] = (float(raw_anchor["x"]), float(raw_anchor["y"]))
 
     # Load all part PNGs under parts/<slot>/<name>.png
     part_records: Dict[str, FrameRecord] = {}
@@ -508,6 +523,7 @@ def load_puppet_inputs(
         "rig": rig,
         "anims": anims,
         "base_records": base_records,
+        "base_anchors": base_anchors,
         "part_records": part_records,
     }
 
@@ -615,14 +631,29 @@ def pack_role(
     puppet_base_raw: Dict[str, Tuple[FrameRecord, int, int]] = {}
     puppet_part_raw: Dict[str, Tuple[FrameRecord, Optional[Tuple[int, int]]]] = {}
     if puppet_inputs is not None:
+        base_anchors = puppet_inputs.get("base_anchors", {})
+        rig_canvas = puppet_inputs["rig"].get("canvas", {})
+        rig_cw = int(rig_canvas.get("w", idle_recs[0].canvas_w)) if isinstance(rig_canvas, dict) else idle_recs[0].canvas_w
+        rig_ch = int(rig_canvas.get("h", idle_recs[0].canvas_h)) if isinstance(rig_canvas, dict) else idle_recs[0].canvas_h
+
         for fname, rec in puppet_inputs["base_records"].items():
-            raw_x = rec.bbox[0] + idle_adx
-            raw_y = rec.bbox[1] + idle_ady
+            if fname in base_anchors:
+                ax, ay = base_anchors[fname]
+                frame_dx = int(round(idle_cx - ax))
+                frame_dy = int(round(idle_ground - ay))
+                raw_x = rec.bbox[0] + frame_dx
+                raw_y = rec.bbox[1] + frame_dy
+                expand_native = False
+            else:
+                raw_x = rec.bbox[0] + idle_adx
+                raw_y = rec.bbox[1] + idle_ady
+                expand_native = (rec.canvas_w == rig_cw and rec.canvas_h == rig_ch)
             puppet_base_raw[fname] = (rec, raw_x, raw_y)
-            all_ox0.append(raw_x)
-            all_ox1.append(raw_x + rec.image.width)
-            all_oy0.append(raw_y)
-            all_oy1.append(raw_y + rec.image.height)
+            if expand_native:
+                all_ox0.append(raw_x)
+                all_ox1.append(raw_x + rec.image.width)
+                all_oy0.append(raw_y)
+                all_oy1.append(raw_y + rec.image.height)
 
         rig_parts = puppet_inputs["rig"].get("parts", {})
         for part_key, rec in puppet_inputs["part_records"].items():
@@ -791,8 +822,30 @@ def pack_role(
                     ]
                 shifted_parts[part_key] = meta_copy
 
+        existing_pad = rig_in.get("pad") if isinstance(rig_in.get("pad"), dict) else {}
+        pad_l = max(0, int(existing_pad.get("l", 0)))
+        pad_t = max(0, int(existing_pad.get("t", 0)))
+        pad_r = max(0, int(existing_pad.get("r", 0)))
+        pad_b = max(0, int(existing_pad.get("b", 0)))
+        for fname, (rec, rx, ry) in puppet_base_raw.items():
+            ox = rx + shift_x
+            oy = ry + shift_y
+            pad_l = max(pad_l, -ox)
+            pad_t = max(pad_t, -oy)
+            pad_r = max(pad_r, (ox + rec.image.width) - native_w)
+            pad_b = max(pad_b, (oy + rec.image.height) - native_h)
+        for part_key, (rec, pos) in puppet_part_raw.items():
+            if pos is not None:
+                px = pos[0] + shift_x
+                py = pos[1] + shift_y
+                pad_l = max(pad_l, -px)
+                pad_t = max(pad_t, -py)
+                pad_r = max(pad_r, (px + rec.image.width) - native_w)
+                pad_b = max(pad_b, (py + rec.image.height) - native_h)
+
         rig_out = dict(rig_in)
         rig_out["parts"] = shifted_parts
+        rig_out["pad"] = {"l": pad_l, "t": pad_t, "r": pad_r, "b": pad_b}
         atlas_json["puppet"] = {
             "rig": rig_out,
             "anims": puppet_inputs["anims"],

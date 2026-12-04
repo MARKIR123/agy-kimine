@@ -517,6 +517,111 @@ class TestPack(unittest.TestCase):
             big_no_base = json.loads((out / "big.json").read_text(encoding="utf-8"))
             self.assertNotIn("puppet", big_no_base)
 
+    def test_oversize_base_frame_anchor(self) -> None:
+        """Oversize 120x140 base frame with anchor.json aligns feet to idle and sets rig.pad."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "source"
+            big_dir = src / "big"
+            mini_dir = src / "mini"
+            puppet_base = src / "puppet" / "base"
+            puppet_parts = src / "puppet" / "parts"
+            puppet_json = tmp_path / "puppet_json"
+            out = tmp_path / "neon"
+
+            for d in (big_dir, mini_dir, puppet_base, puppet_parts / "eyes", puppet_json):
+                d.mkdir(parents=True)
+
+            # Standard 87x130 idle: body x=[20, 67) (mean_x = 43.0), y=[1, 130) (ground = 129)
+            make_rect_sprite((87, 130), (20, 1, 67, 130)).save(big_dir / "idle-0.png")
+            make_rect_sprite((87, 130), (20, 2, 67, 130)).save(big_dir / "idle-1.png")
+            for a in ("wave_oh", "cheer", "shocked", "sulk", "cry"):
+                make_rect_sprite((87, 130), (20, 0, 67, 130)).save(big_dir / f"{a}-0.png")
+            make_rect_sprite((87, 130), (20, 1, 67, 126)).save(big_dir / "dragged-0.png")
+
+            for a in ("idle", "work", "shocked"):
+                make_rect_sprite((10, 14), (2, 2, 8, 13)).save(mini_dir / f"{a}-0.png")
+
+            # Puppet base frames: idle (87x130) + oversize pose (120x140) with foot anchor
+            make_rect_sprite((87, 130), (20, 1, 67, 130), (160, 110, 230, 255)).save(
+                puppet_base / "idle-0.png"
+            )
+            make_rect_sprite((87, 130), (20, 2, 67, 130), (160, 110, 230, 255)).save(
+                puppet_base / "idle-1.png"
+            )
+            # Oversize 120x140 frame: opaque rect x=[4, 116), y=[2, 138), foot anchor at (70, 135)
+            make_rect_sprite((120, 140), (4, 2, 116, 138), (220, 140, 250, 255)).save(
+                puppet_base / "lean_l-0.png"
+            )
+            (puppet_base / "lean_l-0.anchor.json").write_text(
+                json.dumps({"x": 70, "y": 135}),
+                encoding="utf-8",
+            )
+            make_rect_sprite((6, 4), (0, 0, 6, 4), (255, 220, 90, 255)).save(
+                puppet_parts / "eyes" / "happy.png"
+            )
+
+            rig = {
+                "canvas": {"w": 87, "h": 130},
+                "base": {
+                    "idle": {"frames": ["idle-0", "idle-1"], "ms": 650, "headOffset": [[0, 0], [0, 1]]},
+                    "lean_l": {"frames": ["lean_l-0"], "ms": 650, "headOffset": [[0, 0]]},
+                },
+                "layers": ["base", "eyes"],
+                "headSlots": ["eyes"],
+                "parts": {"eyes/happy": {"anchor": [31, 44]}},
+                "defaults": {"eyes": None},
+            }
+            anims = {
+                "rub_head_l_0": {
+                    "base": "lean_l",
+                    "loop": True,
+                    "durationMs": 650,
+                    "keys": [{"t": 0}],
+                }
+            }
+            (puppet_json / "rig.json").write_text(json.dumps(rig), encoding="utf-8")
+            (puppet_json / "anims.json").write_text(json.dumps(anims), encoding="utf-8")
+
+            pack.pack_all(
+                source_dir=src,
+                out_dir=out,
+                fallbacks_path=pack.DEFAULT_FALLBACKS_PATH,
+                zones_path=None,
+                puppet_json_dir=puppet_json,
+                preview_path=None,
+                zones_preview_path=None,
+            )
+
+            big = json.loads((out / "big.json").read_text(encoding="utf-8"))
+            ns = big["nativeSize"]
+            baseline = big["baseline"]
+            idle_f = big["frames"]["idle_0"]
+            lean_f = big["frames"]["base/lean_l-0"]
+
+            # nativeSize stays anchored to regular sprites (47x130), not inflated by 120x140 pose
+            self.assertEqual(ns, {"w": 47, "h": 130})
+            self.assertEqual(baseline, 129)
+
+            # idle_0 bbox started at (20, 1) -> idle_shift_x = idle_f["ox"] - 20 = -20
+            idle_shift_x = idle_f["ox"] - 20
+            # Anchor (70, 135) inside lean_l-0 (bbox starts at (4, 2)) must align with idle foot center & baseline
+            self.assertEqual(lean_f["ox"] + (70 - 4), 43 + idle_shift_x)
+            self.assertEqual(lean_f["oy"] + (135 - 2), baseline)
+            self.assertLess(lean_f["ox"], 0)
+            self.assertLess(lean_f["oy"], 0)
+
+            # rig.pad covers full overhang on all four sides
+            pad = big["puppet"]["rig"]["pad"]
+            self.assertEqual(pad["l"], max(0, -lean_f["ox"]))
+            self.assertEqual(pad["t"], max(0, -lean_f["oy"]))
+            self.assertEqual(pad["r"], max(0, lean_f["ox"] + lean_f["w"] - ns["w"]))
+            self.assertEqual(pad["b"], max(0, lean_f["oy"] + lean_f["h"] - ns["h"]))
+            self.assertGreater(pad["l"], 0)
+            self.assertGreater(pad["t"], 0)
+            self.assertGreater(pad["r"], 0)
+            self.assertGreater(pad["b"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
