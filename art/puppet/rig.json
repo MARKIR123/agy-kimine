@@ -789,6 +789,169 @@
           0
         ]
       ]
+    },
+    "rub_belly_shy_0": {
+      "frames": [
+        "rub_belly_shy_0"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "rub_belly_guard_0": {
+      "frames": [
+        "rub_belly_guard_0"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "idle_act_scratch": {
+      "frames": [
+        "idle_act_scratch_0",
+        "idle_act_scratch_0",
+        "idle_act_scratch_0",
+        "idle_act_scratch_0",
+        "idle_act_scratch_0",
+        "idle_act_scratch_0",
+        "idle_act_scratch_0",
+        "idle_act_scratch_0",
+        "idle_act_scratch_0",
+        "idle_act_scratch_0",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1",
+        "idle_act_scratch_1"
+      ],
+      "ms": 100,
+      "headOffset": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "idle_act_sit": {
+      "frames": [
+        "idle_act_sit_0"
+      ],
+      "ms": 3000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
     }
   },
   "layers": [

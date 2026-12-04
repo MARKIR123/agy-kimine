@@ -1404,7 +1404,7 @@ describe('BigCatBrain', () => {
         'idle_act_yawn',
         'idle_act_rub_eyes',
         'idle_act_scratch',
-        'idle_act_sit',
+        'idle_act_wave',
       ]);
 
       // Weights with energy < 25: yawn(3), rub_eyes(3), scratch(1), sit(1) -> total 8
@@ -1416,7 +1416,7 @@ describe('BigCatBrain', () => {
       expect(lowEnergyCounts.idle_act_yawn).toBe(30);
       expect(lowEnergyCounts.idle_act_rub_eyes).toBe(30);
       expect(lowEnergyCounts.idle_act_scratch).toBe(10);
-      expect(lowEnergyCounts.idle_act_sit).toBe(10);
+      expect(lowEnergyCounts.idle_act_wave).toBe(10);
 
       // Boundary: energy === 25 does not boost sleepy actions
       const boundaryCounts = sampleIdleActions(
@@ -1427,7 +1427,7 @@ describe('BigCatBrain', () => {
       expect(boundaryCounts.idle_act_yawn).toBe(20);
       expect(boundaryCounts.idle_act_rub_eyes).toBe(20);
       expect(boundaryCounts.idle_act_scratch).toBe(20);
-      expect(boundaryCounts.idle_act_sit).toBe(20);
+      expect(boundaryCounts.idle_act_wave).toBe(20);
     });
 
     it('very low energy dozes early', () => {
@@ -1465,7 +1465,7 @@ describe('BigCatBrain', () => {
         'idle_act_pace',
         'idle_act_stretch',
         'idle_act_scratch',
-        'idle_act_sit',
+        'idle_act_wave',
       ]);
 
       // Weights with boredom > 60: pace(3), stretch(3), scratch(1), sit(1) -> total 8
@@ -1477,7 +1477,7 @@ describe('BigCatBrain', () => {
       expect(boredCounts.idle_act_pace).toBe(30);
       expect(boredCounts.idle_act_stretch).toBe(30);
       expect(boredCounts.idle_act_scratch).toBe(10);
-      expect(boredCounts.idle_act_sit).toBe(10);
+      expect(boredCounts.idle_act_wave).toBe(10);
 
       // Boundary: boredom === 60 does not boost bored actions
       const boundaryCounts = sampleIdleActions(
@@ -1488,7 +1488,7 @@ describe('BigCatBrain', () => {
       expect(boundaryCounts.idle_act_pace).toBe(20);
       expect(boundaryCounts.idle_act_stretch).toBe(20);
       expect(boundaryCounts.idle_act_scratch).toBe(20);
-      expect(boundaryCounts.idle_act_sit).toBe(20);
+      expect(boundaryCounts.idle_act_wave).toBe(20);
     });
 
     it('curious prefers look_up', () => {
@@ -1497,7 +1497,7 @@ describe('BigCatBrain', () => {
         'idle_act_look_back',
         'idle_act_think',
         'idle_act_scratch',
-        'idle_act_sit',
+        'idle_act_wave',
       ]);
 
       // Weights with curiosity > 60: look_up(3), look_back(3), think(3), scratch(1), sit(1) -> total 11
@@ -1510,7 +1510,7 @@ describe('BigCatBrain', () => {
       expect(curiousCounts.idle_act_look_back).toBe(30);
       expect(curiousCounts.idle_act_think).toBe(30);
       expect(curiousCounts.idle_act_scratch).toBe(10);
-      expect(curiousCounts.idle_act_sit).toBe(10);
+      expect(curiousCounts.idle_act_wave).toBe(10);
 
       // Boundary: curiosity === 60 does not boost curious actions
       const boundaryCounts = sampleIdleActions(
@@ -1522,11 +1522,11 @@ describe('BigCatBrain', () => {
       expect(boundaryCounts.idle_act_look_back).toBe(20);
       expect(boundaryCounts.idle_act_think).toBe(20);
       expect(boundaryCounts.idle_act_scratch).toBe(20);
-      expect(boundaryCounts.idle_act_sit).toBe(20);
+      expect(boundaryCounts.idle_act_wave).toBe(20);
     });
 
     it('falls back to uniform when no matching anims', () => {
-      const atlas = makeMoodAtlas(['idle_act_scratch', 'idle_act_sit']);
+      const atlas = makeMoodAtlas(['idle_act_scratch', 'idle_act_wave']);
 
       for (const mood of [
         { ...neutralMood, energy: 15 },
@@ -1535,7 +1535,7 @@ describe('BigCatBrain', () => {
       ]) {
         const counts = sampleIdleActions(atlas, mood, 100);
         expect(counts.idle_act_scratch).toBe(50);
-        expect(counts.idle_act_sit).toBe(50);
+        expect(counts.idle_act_wave).toBe(50);
       }
     });
 

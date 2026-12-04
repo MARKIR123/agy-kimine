@@ -1183,5 +1183,131 @@
         "dy": 0
       }
     ]
+  },
+  "rub_belly_shy_0": {
+    "base": "rub_belly_shy_0",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "rub_belly_guard_0": {
+    "base": "rub_belly_guard_0",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "idle_act_scratch": {
+    "base": "idle_act_scratch",
+    "loop": false,
+    "durationMs": 2400,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "idle_act_sit": {
+    "base": "idle_act_sit",
+    "loop": false,
+    "durationMs": 3000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "face_moved": {
+    "base": "idle",
+    "loop": true,
+    "durationMs": 1200,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "weiqu",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "flick_l",
+        "tail": "rest",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 600,
+        "eyes": "weiqu",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "up",
+        "tail": "rest",
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "face_scheme": {
+    "base": "idle",
+    "loop": true,
+    "durationMs": 1200,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": "think",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "back",
+        "tail": "sway_l",
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 600,
+        "eyes": "think",
+        "mouth": "cat3",
+        "blush": "on",
+        "ears": "back",
+        "tail": "sway_r",
+        "dx": 0,
+        "dy": 0
+      }
+    ]
   }
 }

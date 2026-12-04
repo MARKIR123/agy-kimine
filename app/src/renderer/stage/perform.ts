@@ -14,6 +14,8 @@ const FACE_ANIMS = new Map<string, readonly string[]>([
   ['surprised', ['shocked']],
   ['shy', ['rub_belly_shy_0', 'rub_ear_shy_0']],
   ['cry', ['cry']],
+  ['moved', ['face_moved']],
+  ['scheming', ['face_scheme']],
 ]);
 const BASE_POSES = new Set(['idle', 'think', 'cheer', 'clap', 'listen']);
 const IDLE_PREFIX = 'idle_act_';

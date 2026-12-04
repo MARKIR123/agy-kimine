@@ -56,6 +56,8 @@ const DEFAULT_IDLE_ACTION_DURATION_MS = 3000;
 const LOW_ENERGY_IDLE_ACTIONS: ReadonlySet<string> = new Set([
   'idle_act_yawn',
   'idle_act_rub_eyes',
+  // Tired: sit down for a rest before falling asleep.
+  'idle_act_sit',
 ]);
 const BORED_IDLE_ACTIONS: ReadonlySet<string> = new Set([
   'idle_act_pace',
