@@ -1,4 +1,4 @@
-import type { AtlasJson } from '../sprites/atlas.js';
+import type { AtlasJson, AtlasRegion } from '../sprites/atlas.js';
 
 export const REGION_EMPTY = 0;
 export const REGION_BODY = 1;
@@ -326,50 +326,150 @@ export function classifyBaseRegions(
   return labels;
 }
 
-/** Infer the known idle poses from an untrimmed base or composed frame. */
-export function regionsFor(atlas: AtlasJson, frameId: string, rgba: Uint8ClampedArray): RegionMap | null {
-  const rig = atlas.puppet?.rig;
-  const idle = rig?.base.idle;
-  const id = frameId.replace(/^base\//, '');
-  const idleIndex = idle?.frames.indexOf(id) ?? -1;
-  const atlasIdleIndex = atlas.anims.idle?.frames.indexOf(frameId) ?? -1;
-  if (idleIndex < 0 && atlasIdleIndex < 0) return null;
-  if (!Object.hasOwn(atlas.frames, frameId) && !Object.hasOwn(atlas.frames, `base/${id}`)) return null;
+const decodedRegionCache = new WeakMap<AtlasRegion, Uint8Array | null>();
 
+/**
+ * Decode an RLE string (`"label:count,..."`) packed by `pack.py` into RegionId labels.
+ * Returns null if the string is malformed or its decoded length does not match `expectedLength`.
+ */
+export function decodeRegionRle(rle: string, expectedLength: number): Uint8Array | null {
+  if (!Number.isInteger(expectedLength) || expectedLength < 0) return null;
+  if (expectedLength === 0) return rle.length === 0 ? new Uint8Array(0) : null;
+  if (rle.length === 0) return null;
+
+  const out = new Uint8Array(expectedLength);
+  let pos = 0;
+  let start = 0;
+  const len = rle.length;
+
+  while (start <= len) {
+    let comma = rle.indexOf(',', start);
+    if (comma < 0) comma = len;
+    const colon = rle.indexOf(':', start);
+    let label: number;
+    let count: number;
+    if (colon >= 0 && colon < comma) {
+      label = Number(rle.slice(start, colon));
+      count = Number(rle.slice(colon + 1, comma));
+    } else {
+      label = Number(rle.slice(start, comma));
+      count = 1;
+    }
+    if (
+      !Number.isInteger(label) ||
+      label < REGION_EMPTY ||
+      label > REGION_EAR_R ||
+      !Number.isInteger(count) ||
+      count <= 0 ||
+      pos + count > expectedLength
+    ) {
+      return null;
+    }
+    if (label !== REGION_EMPTY) {
+      out.fill(label, pos, pos + count);
+    }
+    pos += count;
+    if (comma === len) break;
+    start = comma + 1;
+  }
+
+  return pos === expectedLength ? out : null;
+}
+
+function getDecodedPackedRegion(packed: AtlasRegion): Uint8Array | null {
+  if (decodedRegionCache.has(packed)) {
+    return decodedRegionCache.get(packed) ?? null;
+  }
+  const decoded =
+    packed.w > 0 && packed.h > 0 ? decodeRegionRle(packed.rle, packed.w * packed.h) : null;
+  decodedRegionCache.set(packed, decoded);
+  return decoded;
+}
+
+/**
+ * Resolve the packed RegionMap for a puppet base frame.
+ * Returns null when the pose has no packed region map (disabling chain physics cleanly).
+ */
+export function regionsFor(
+  atlas: AtlasJson,
+  frameId: string,
+  rgba: Uint8ClampedArray,
+): RegionMap | null {
+  const regions = atlas.regions;
+  if (!regions) return null;
+
+  const id = frameId.replace(/^base\//, '');
+  const packed = regions[frameId] ?? regions[`base/${id}`] ?? regions[id];
+  if (!packed) return null;
+
+  const decoded = getDecodedPackedRegion(packed);
+  if (!decoded) return null;
+
+  const rig = atlas.puppet?.rig;
   const canvas = rig?.canvas ?? atlas.nativeSize;
   const baseW = Math.max(atlas.nativeSize.w, canvas.w);
   const baseH = Math.max(atlas.nativeSize.h, canvas.h);
   const pad = rig?.pad;
-  const left = Math.max(0, Math.trunc(pad?.l ?? 0));
-  const top = Math.max(0, Math.trunc(pad?.t ?? 0));
-  const paddedW = baseW + left + Math.max(0, Math.trunc(pad?.r ?? 0));
-  const paddedH = baseH + top + Math.max(0, Math.trunc(pad?.b ?? 0));
-  const headDy = idle?.headOffset[idleIndex >= 0 ? idleIndex : atlasIdleIndex]?.[1] ??
-    (atlasIdleIndex > 0 ? 1 : 0);
+  const padL = Math.max(0, Math.trunc(pad?.l ?? 0));
+  const padT = Math.max(0, Math.trunc(pad?.t ?? 0));
+  const paddedW = baseW + padL + Math.max(0, Math.trunc(pad?.r ?? 0));
+  const paddedH = baseH + padT + Math.max(0, Math.trunc(pad?.b ?? 0));
 
-  if (rgba.length === canvas.w * canvas.h * 4) {
-    return { width: canvas.w, height: canvas.h, labels: classifyBaseRegions(rgba, canvas.w, canvas.h, headDy) };
-  }
-  const padded = rgba.length === paddedW * paddedH * 4;
-  const width = padded ? paddedW : baseW;
-  const height = padded ? paddedH : baseH;
-  if (rgba.length !== width * height * 4) return null;
+  let width = 0;
+  let height = 0;
+  let placeX = 0;
+  let placeY = 0;
 
-  const x = padded ? left : 0;
-  const y = padded ? top : 0;
-  const unpadded = new Uint8ClampedArray(canvas.w * canvas.h * 4);
-  for (let row = 0; row < canvas.h; row++) {
-    const start = ((row + y) * width + x) * 4;
-    unpadded.set(rgba.subarray(start, start + canvas.w * 4), row * canvas.w * 4);
+  if (rgba.length === paddedW * paddedH * 4) {
+    width = paddedW;
+    height = paddedH;
+    placeX = packed.ox + padL;
+    placeY = packed.oy + padT;
+  } else if (rgba.length === baseW * baseH * 4) {
+    width = baseW;
+    height = baseH;
+    placeX = packed.ox;
+    placeY = packed.oy;
+  } else if (rgba.length === atlas.nativeSize.w * atlas.nativeSize.h * 4) {
+    width = atlas.nativeSize.w;
+    height = atlas.nativeSize.h;
+    placeX = packed.ox;
+    placeY = packed.oy;
+  } else if (rgba.length === canvas.w * canvas.h * 4) {
+    width = canvas.w;
+    height = canvas.h;
+    placeX = packed.ox;
+    placeY = packed.oy;
+  } else if (rgba.length === packed.w * packed.h * 4) {
+    width = packed.w;
+    height = packed.h;
+    placeX = 0;
+    placeY = 0;
+  } else {
+    return null;
   }
-  const innerLabels = classifyBaseRegions(unpadded, canvas.w, canvas.h, headDy);
+
   const labels = new Uint8Array(width * height);
   for (let i = 0; i < labels.length; i++) {
     if (rgba[i * 4 + 3] >= 128) labels[i] = REGION_BODY;
   }
-  for (let row = 0; row < canvas.h; row++) {
-    const start = row * canvas.w;
-    labels.set(innerLabels.subarray(start, start + canvas.w), (row + y) * width + x);
+
+  const rw = packed.w;
+  const rh = packed.h;
+  const yStart = Math.max(0, -placeY);
+  const yEnd = Math.min(rh, height - placeY);
+  const xStart = Math.max(0, -placeX);
+  const xEnd = Math.min(rw, width - placeX);
+  for (let sy = yStart; sy < yEnd; sy++) {
+    const srcRow = sy * rw;
+    const dstRow = (placeY + sy) * width + placeX;
+    for (let sx = xStart; sx < xEnd; sx++) {
+      const label = decoded[srcRow + sx];
+      if (label !== REGION_EMPTY) {
+        labels[dstRow + sx] = label;
+      }
+    }
   }
+
   return { width, height, labels };
 }

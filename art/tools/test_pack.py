@@ -622,6 +622,193 @@ class TestPack(unittest.TestCase):
             self.assertGreater(pad["r"], 0)
             self.assertGreater(pad["b"], 0)
 
+    def test_regions_generated_for_every_base_frame(self) -> None:
+        """make_regions generates <frame>.regions.png for every base PNG and skips auxiliary PNGs."""
+        import make_regions  # noqa: E402
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            base_dir = tmp_path / "base"
+            base_dir.mkdir()
+
+            # Three base frames of different sizes (standard, wide with anchor, compact)
+            make_rect_sprite((87, 130), (20, 10, 67, 129), (166, 164, 254, 255)).save(
+                base_dir / "idle-0.png"
+            )
+            make_rect_sprite((116, 130), (30, 12, 95, 125), (166, 164, 254, 255)).save(
+                base_dir / "fall_0.png"
+            )
+            (base_dir / "fall_0.anchor.json").write_text(
+                json.dumps({"x": 65, "y": 129}), encoding="utf-8"
+            )
+            make_rect_sprite((84, 94), (10, 4, 74, 92), (254, 234, 225, 255)).save(
+                base_dir / "land_0.png"
+            )
+
+            # Auxiliary depth PNG must NOT be treated as a base frame
+            make_rect_sprite((87, 130), (20, 10, 67, 129), (128, 128, 128, 255)).save(
+                base_dir / "idle-0.depth.png"
+            )
+
+            result = make_regions.generate_all_regions(base_dir=base_dir, out_dir=base_dir)
+            self.assertEqual(sorted(result["generated"]), ["fall_0", "idle-0", "land_0"])
+            self.assertEqual(result["skipped_manual"], [])
+
+            for frame_name, expected_size in (
+                ("idle-0", (87, 130)),
+                ("fall_0", (116, 130)),
+                ("land_0", (84, 94)),
+            ):
+                reg_path = base_dir / f"{frame_name}.regions.png"
+                self.assertTrue(reg_path.is_file(), f"missing {reg_path.name}")
+                with Image.open(reg_path) as rim:
+                    self.assertEqual(rim.size, expected_size)
+                    self.assertEqual(rim.mode, "RGBA")
+
+            # Must not create nested .depth.regions.png
+            self.assertFalse((base_dir / "idle-0.depth.regions.png").exists())
+
+    def test_manual_region_override_kept(self) -> None:
+        """Existing <frame>.regions.png marked as manual override is preserved by make_regions."""
+        import make_regions  # noqa: E402
+        from PIL import PngImagePlugin
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base_dir = Path(tmp) / "base"
+            base_dir.mkdir()
+
+            make_rect_sprite((20, 20), (4, 4, 16, 16), (254, 234, 225, 255)).save(
+                base_dir / "pose_a.png"
+            )
+            make_rect_sprite((20, 20), (4, 4, 16, 16), (254, 234, 225, 255)).save(
+                base_dir / "pose_b.png"
+            )
+            make_rect_sprite((20, 20), (4, 4, 16, 16), (254, 234, 225, 255)).save(
+                base_dir / "pose_c.png"
+            )
+
+            # pose_a: marked manual via PNG text metadata (painted entirely tail color)
+            manual_tail = make_rect_sprite((20, 20), (4, 4, 16, 16), (255, 175, 55, 255))
+            meta = PngImagePlugin.PngInfo()
+            meta.add_text("regions_source", "manual")
+            manual_tail.save(base_dir / "pose_a.regions.png", pnginfo=meta)
+
+            # pose_b: marked manual via sidecar .regions.manual file (painted entirely ahoge color)
+            manual_ahoge = make_rect_sprite((20, 20), (4, 4, 16, 16), (80, 240, 150, 255))
+            manual_ahoge.save(base_dir / "pose_b.regions.png")
+            (base_dir / "pose_b.regions.manual").write_text("hand-edited\n", encoding="utf-8")
+
+            result = make_regions.generate_all_regions(base_dir=base_dir, out_dir=base_dir)
+            self.assertEqual(sorted(result["skipped_manual"]), ["pose_a", "pose_b"])
+            self.assertEqual(result["generated"], ["pose_c"])
+
+            # Manual pixels remain intact
+            with Image.open(base_dir / "pose_a.regions.png") as im_a:
+                self.assertEqual(im_a.getpixel((10, 10)), (255, 175, 55, 255))
+            with Image.open(base_dir / "pose_b.regions.png") as im_b:
+                self.assertEqual(im_b.getpixel((10, 10)), (80, 240, 150, 255))
+            # Auto pose_c was generated
+            self.assertTrue((base_dir / "pose_c.regions.png").is_file())
+
+    def test_pack_includes_regions(self) -> None:
+        """pack_all crops base .regions.png identically to base frames and writes big.json regions."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "source"
+            big_dir = src / "big"
+            mini_dir = src / "mini"
+            puppet_base = src / "puppet" / "base"
+            puppet_parts = src / "puppet" / "parts"
+            puppet_json = tmp_path / "puppet_json"
+            out = tmp_path / "neon"
+
+            for d in (big_dir, mini_dir, puppet_base, puppet_parts / "eyes", puppet_json):
+                d.mkdir(parents=True)
+
+            # Standard big/mini sprites; wave_oh extends left/top to test non-zero shift_x/shift_y
+            make_rect_sprite((20, 20), (6, 4, 14, 20)).save(big_dir / "idle-0.png")
+            make_rect_sprite((30, 26), (2, 0, 28, 26), (200, 120, 240, 255)).save(
+                big_dir / "wave_oh-0.png"
+            )
+            for a in ("cheer", "shocked", "sulk", "cry"):
+                make_rect_sprite((20, 20), (6, 4, 14, 20)).save(big_dir / f"{a}-0.png")
+            make_rect_sprite((20, 20), (6, 4, 14, 18)).save(big_dir / "dragged-0.png")
+
+            for a in ("idle", "work", "shocked"):
+                make_rect_sprite((10, 14), (2, 2, 8, 13)).save(mini_dir / f"{a}-0.png")
+
+            # Two puppet base frames: idle-0 HAS regions.png, nod-0 does NOT
+            make_rect_sprite((20, 20), (6, 4, 14, 20), (160, 110, 230, 255)).save(
+                puppet_base / "idle-0.png"
+            )
+            make_rect_sprite((20, 20), (6, 5, 14, 20), (160, 110, 230, 255)).save(
+                puppet_base / "nod-0.png"
+            )
+
+            # Region image for idle-0: left half of bbox (x=6..9) = hair_l, right half (x=10..13) = body, top row (y=4) = ahoge
+            reg_img = Image.new("RGBA", (20, 20), (0, 0, 0, 0))
+            rpx = reg_img.load()
+            for y in range(4, 20):
+                for x in range(6, 14):
+                    if y == 4:
+                        rpx[x, y] = (80, 240, 150, 255)  # ahoge (5)
+                    elif x < 10:
+                        rpx[x, y] = (80, 165, 255, 255)  # hair_l (2)
+                    else:
+                        rpx[x, y] = (110, 118, 138, 255)  # body (1)
+            reg_img.save(puppet_base / "idle-0.regions.png")
+
+            make_rect_sprite((6, 4), (0, 0, 6, 4), (255, 220, 90, 255)).save(
+                puppet_parts / "eyes" / "happy.png"
+            )
+
+            rig = {
+                "canvas": {"w": 20, "h": 20},
+                "base": {
+                    "idle": {"frames": ["idle-0"], "ms": 650, "headOffset": [[0, 0]]},
+                    "nod": {"frames": ["nod-0"], "ms": 650, "headOffset": [[0, 0]]},
+                },
+                "layers": ["base", "eyes"],
+                "headSlots": ["eyes"],
+                "parts": {"eyes/happy": {"anchor": [7, 8]}},
+                "defaults": {"eyes": None},
+            }
+            anims = {
+                "idle": {"base": "idle", "loop": True, "durationMs": 650, "keys": [{"t": 0}]},
+                "nod": {"base": "nod", "loop": True, "durationMs": 650, "keys": [{"t": 0}]},
+            }
+            (puppet_json / "rig.json").write_text(json.dumps(rig), encoding="utf-8")
+            (puppet_json / "anims.json").write_text(json.dumps(anims), encoding="utf-8")
+
+            pack.pack_all(
+                source_dir=src,
+                out_dir=out,
+                fallbacks_path=pack.DEFAULT_FALLBACKS_PATH,
+                zones_path=None,
+                puppet_json_dir=puppet_json,
+                preview_path=None,
+                zones_preview_path=None,
+            )
+
+            big = json.loads((out / "big.json").read_text(encoding="utf-8"))
+            self.assertIn("regions", big)
+            self.assertIn("base/idle-0", big["regions"])
+            self.assertNotIn("base/nod-0", big["regions"])
+
+            base_f = big["frames"]["base/idle-0"]
+            reg_entry = big["regions"]["base/idle-0"]
+            # Cropped size and offset match the base frame identically
+            self.assertEqual(reg_entry["w"], base_f["w"])
+            self.assertEqual(reg_entry["h"], base_f["h"])
+            self.assertEqual(reg_entry["ox"], base_f["ox"])
+            self.assertEqual(reg_entry["oy"], base_f["oy"])
+
+            decoded = pack.decode_region_rle(reg_entry["rle"])
+            self.assertEqual(len(decoded), reg_entry["w"] * reg_entry["h"])
+            # Row 0 is all ahoge (5); row 1 has 4 hair_l (2) + 4 body (1)
+            self.assertEqual(decoded[:8], [5] * 8)
+            self.assertEqual(decoded[8:16], [2, 2, 2, 2, 1, 1, 1, 1])
+
 
 if __name__ == "__main__":
     unittest.main()

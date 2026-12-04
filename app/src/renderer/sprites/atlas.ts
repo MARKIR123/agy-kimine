@@ -65,6 +65,14 @@ export interface AtlasAnim {
   next?: string;
 }
 
+export interface AtlasRegion {
+  w: number;
+  h: number;
+  ox: number;
+  oy: number;
+  rle: string;
+}
+
 export interface AtlasJson {
   image: string;
   nativeSize: { w: number; h: number };
@@ -73,6 +81,7 @@ export interface AtlasJson {
   anims: Record<string, AtlasAnim>;
   petZones?: PetZoneRect[];
   puppet?: PuppetData;
+  regions?: Record<string, AtlasRegion>;
 }
 
 export class SpritePlayer {

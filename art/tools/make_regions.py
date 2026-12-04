@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Generate per-pixel physics region maps for puppet base frames idle-0/1.
+"""Generate per-pixel physics region maps for every puppet base frame.
 
-Produces:
-  - art/source/puppet/base/idle-0.regions.png
-  - art/source/puppet/base/idle-1.regions.png
-  - art/source/regions-review-8x.png (8x overlay + legend for visual inspection)
+Scans `<source>/puppet/base/*.png` (skipping auxiliary maps like `*.regions.png`
+and `*.depth*.png`) and writes `<frame>.regions.png` to `--out-dir`. Existing
+region maps marked as manual overrides (via PNG text metadata
+`regions_source=manual` / `manual=true` or a sidecar `<frame>.regions.manual`
+file) are preserved unless `--force` is passed.
 
 Region labels (encoded as canonical RGB colors):
   0: transparent (0, 0, 0, 0)
@@ -21,16 +22,18 @@ Region labels (encoded as canonical RGB colors):
 from __future__ import annotations
 
 import argparse
+import json
 from collections import deque
 from pathlib import Path
-from typing import Dict, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, PngImagePlugin
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SOURCE = Path("G:/hz/codes/agy-mascot/art/source")
 DEFAULT_OUT_DIR = REPO_ROOT / "art" / "source" / "puppet" / "base"
+DEFAULT_RIG = REPO_ROOT / "art" / "puppet" / "rig.json"
 DEFAULT_REVIEW = REPO_ROOT / "art" / "source" / "regions-review-8x.png"
 
 REGION_IDS: Dict[str, int] = {
@@ -129,22 +132,33 @@ def flood_from_seeds(allowed: np.ndarray, seeds: np.ndarray) -> np.ndarray:
     return visited
 
 
-def classify_base_regions(rgba: np.ndarray, head_dy: int = 0) -> np.ndarray:
-    """Classify opaque pixels on an 87x130 puppet base frame into region IDs."""
+def classify_base_regions(
+    rgba: np.ndarray,
+    head_dy: int = 0,
+    anchor: Optional[Tuple[float, float]] = None,
+) -> np.ndarray:
+    """Classify opaque pixels on a puppet base frame into region IDs."""
     h, w = rgba.shape[:2]
     opaque = rgba[..., 3] > 0
     labels = np.zeros((h, w), dtype=np.uint8)
     labels[opaque] = REGION_IDS["body"]
 
     yy, xx = np.mgrid[0:h, 0:w]
+    if w != 87:
+        center_dx = int(round(anchor[0] - 43.0)) if anchor is not None else int(round((w - 87) / 2.0))
+    else:
+        center_dx = 0
+    xx_ref = xx - center_dx
+    skirt_dy = h - 130 if h != 130 else 0
+
     hair_px = color_mask(rgba, HAIR_COLORS)
     skin_px = color_mask(rgba, SKIN_COLORS)
     white_px = color_mask(rgba, WHITE_COLORS)
     navy_gold_px = color_mask(rgba, NAVY_GOLD_COLORS)
     outline_px = opaque & (rgba[..., 0] == OUTLINE_RGB[0]) & (rgba[..., 1] == OUTLINE_RGB[1]) & (rgba[..., 2] == OUTLINE_RGB[2])
 
-    # 1. Ahoge: above crown (y <= 15 + head_dy, x in 33..48)
-    ahoge_zone = opaque & (yy <= 15 + head_dy) & (xx >= 33) & (xx <= 48)
+    # 1. Ahoge: above crown (y <= 15 + head_dy, x_ref in 33..48)
+    ahoge_zone = opaque & (yy <= 15 + head_dy) & (xx_ref >= 33) & (xx_ref <= 48)
     ahoge_seed = ahoge_zone & (yy <= 12 + head_dy)
     ahoge_mask = flood_from_seeds(ahoge_zone, ahoge_seed)
     labels[ahoge_mask] = REGION_IDS["ahoge"]
@@ -156,28 +170,28 @@ def classify_base_regions(rgba: np.ndarray, head_dy: int = 0) -> np.ndarray:
     sleeve_right_bound = np.where(yy < 65 + head_dy, 56, np.minimum(72, 55 + (yy - (65 + head_dy)) * 0.62))
 
     # Left flowing hair: lower beside cheeks (y>=54) so cheek locks stay attached,
-    # higher on outer loose waves (y>=48 for x<=21)
-    hair_l_min_y = np.where(xx <= 21, 48 + head_dy, 54 + head_dy)
+    # higher on outer loose waves (y>=48 for x_ref<=21)
+    hair_l_min_y = np.where(xx_ref <= 21, 48 + head_dy, 54 + head_dy)
     hair_l_allowed = (
         hair_px
         & (yy >= hair_l_min_y)
         & (yy <= 95 + head_dy)
-        & (xx <= 31)
-        & ((xx <= sleeve_left_bound + 1) | (yy <= 66 + head_dy))
+        & (xx_ref <= 31)
+        & ((xx_ref <= sleeve_left_bound + 1) | (yy <= 66 + head_dy))
     )
-    hair_l_seeds = hair_l_allowed & ((xx <= 21) | ((yy >= 56 + head_dy) & (yy <= 64 + head_dy) & (xx <= 27)))
+    hair_l_seeds = hair_l_allowed & ((xx_ref <= 21) | ((yy >= 56 + head_dy) & (yy <= 64 + head_dy) & (xx_ref <= 27)))
     hair_l_mask = flood_from_seeds(hair_l_allowed, hair_l_seeds)
 
     # Right flowing hair
-    hair_r_min_y = np.where(xx >= 66, 48 + head_dy, 54 + head_dy)
+    hair_r_min_y = np.where(xx_ref >= 66, 48 + head_dy, 54 + head_dy)
     hair_r_allowed = (
         hair_px
         & (yy >= hair_r_min_y)
         & (yy <= 96 + head_dy)
-        & (xx >= 56)
-        & ((xx >= sleeve_right_bound - 1) | (yy <= 66 + head_dy))
+        & (xx_ref >= 56)
+        & ((xx_ref >= sleeve_right_bound - 1) | (yy <= 66 + head_dy))
     )
-    hair_r_seeds = hair_r_allowed & ((xx >= 66) | ((yy >= 56 + head_dy) & (yy <= 64 + head_dy) & (xx >= 60)))
+    hair_r_seeds = hair_r_allowed & ((xx_ref >= 66) | ((yy >= 56 + head_dy) & (yy <= 64 + head_dy) & (xx_ref >= 60)))
     hair_r_mask = flood_from_seeds(hair_r_allowed, hair_r_seeds)
 
     # Fill 1-2px enclosed holes inside hair_l / hair_r (e.g., tiny gold/white glints inside hair)
@@ -201,16 +215,16 @@ def classify_base_regions(rgba: np.ndarray, head_dy: int = 0) -> np.ndarray:
         hair_outline = outline_px & adj_hair & (~adj_body) & (yy >= 48 + head_dy)
         labels[mask | hair_outline] = rid
 
-    # 3. Skirt: navy pleated skirt + gold hem + white lace ruffle (y = 81..105)
-    # Exclude hands (skin pixels on outer sides x<27 or x>60) while keeping interior star highlights!
-    skirt_y0 = 81 + head_dy
-    skirt_y_ruffle = 95
-    skirt_y1 = 105
+    # 3. Skirt: navy pleated skirt + gold hem + white lace ruffle (y = 81..105 + skirt_dy)
+    # Exclude hands (skin pixels on outer sides x_ref<27 or x_ref>60) while keeping interior star highlights!
+    skirt_y0 = 81 + head_dy + skirt_dy
+    skirt_y_ruffle = 95 + skirt_dy
+    skirt_y1 = 105 + skirt_dy
     upper_x0 = np.maximum(28, 34 - np.maximum(0, yy - skirt_y0) * 0.5)
     upper_x1 = np.minimum(59, 53 + np.maximum(0, yy - skirt_y0) * 0.5)
-    in_upper_skirt = (yy >= skirt_y0) & (yy < skirt_y_ruffle) & (xx >= upper_x0) & (xx <= upper_x1)
-    in_lower_ruffle = (yy >= skirt_y_ruffle) & (yy <= skirt_y1) & (xx >= 20) & (xx <= 68)
-    hand_skin = skin_px & ((xx <= 27) | (xx >= 60))
+    in_upper_skirt = (yy >= skirt_y0) & (yy < skirt_y_ruffle) & (xx_ref >= upper_x0) & (xx_ref <= upper_x1)
+    in_lower_ruffle = (yy >= skirt_y_ruffle) & (yy <= skirt_y1) & (xx_ref >= 20) & (xx_ref <= 68)
+    hand_skin = skin_px & ((xx_ref <= 27) | (xx_ref >= 60))
 
     skirt_allowed = (
         opaque
@@ -218,7 +232,13 @@ def classify_base_regions(rgba: np.ndarray, head_dy: int = 0) -> np.ndarray:
         & (~hand_skin)
         & (labels == REGION_IDS["body"])
     )
-    skirt_seed = skirt_allowed & (yy >= 84) & (yy <= 101) & (xx >= 35) & (xx <= 52)
+    skirt_seed = (
+        skirt_allowed
+        & (yy >= 84 + skirt_dy)
+        & (yy <= 101 + skirt_dy)
+        & (xx_ref >= 35)
+        & (xx_ref <= 52)
+    )
     skirt_mask = flood_from_seeds(skirt_allowed, skirt_seed)
     labels[skirt_mask] = REGION_IDS["skirt"]
 
@@ -273,12 +293,143 @@ def labels_to_rgba(labels: np.ndarray) -> np.ndarray:
     return out
 
 
+def discover_base_frames(base_dir: Path) -> List[Path]:
+    """Return sorted puppet base frame PNGs, excluding auxiliary *.regions.png / *.depth*.png."""
+    if not base_dir.is_dir():
+        return []
+    return sorted(
+        p for p in base_dir.glob("*.png") if p.is_file() and "." not in p.stem
+    )
+
+
+def is_manual_region_override(region_path: Path) -> bool:
+    """Return True if an existing <frame>.regions.png is marked as hand-edited."""
+    if not region_path.is_file():
+        return False
+    if region_path.with_suffix(".manual").is_file():
+        return True
+    meta_path = region_path.with_suffix(".json")
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(meta, dict) and bool(meta.get("manual")):
+                return True
+        except (OSError, ValueError):
+            pass
+    try:
+        with Image.open(region_path) as im:
+            src_tag = str(im.info.get("regions_source", "")).strip().lower()
+            manual_tag = str(im.info.get("manual", "")).strip().lower()
+            comment_tag = str(im.info.get("Comment", "")).strip().lower()
+            return (
+                src_tag == "manual"
+                or manual_tag in ("1", "true", "yes")
+                or comment_tag == "manual"
+            )
+    except OSError:
+        return False
+
+
+def save_region_png(labels: np.ndarray, out_path: Path, manual: bool = False) -> None:
+    """Save a region label array as canonical RGBA PNG with source metadata."""
+    pnginfo = PngImagePlugin.PngInfo()
+    pnginfo.add_text("regions_source", "manual" if manual else "auto")
+    Image.fromarray(labels_to_rgba(labels), "RGBA").save(out_path, pnginfo=pnginfo)
+
+
+def load_head_offsets(rig_path: Optional[Path]) -> Dict[str, int]:
+    """Load per-frame headOffset dy values from rig.json when available."""
+    offsets: Dict[str, int] = {}
+    if rig_path is None or not rig_path.is_file():
+        return offsets
+    try:
+        rig = json.loads(rig_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return offsets
+    rig_base = rig.get("base") if isinstance(rig, dict) else None
+    if not isinstance(rig_base, dict):
+        return offsets
+    for base_def in rig_base.values():
+        if not isinstance(base_def, dict):
+            continue
+        frames = base_def.get("frames") or []
+        head_offsets = base_def.get("headOffset") or []
+        for idx, frame_name in enumerate(frames):
+            fname = str(frame_name)
+            dy = 0
+            if idx < len(head_offsets) and isinstance(head_offsets[idx], list) and len(head_offsets[idx]) >= 2:
+                dy = int(head_offsets[idx][1])
+            if fname not in offsets or dy != 0:
+                offsets[fname] = dy
+    return offsets
+
+
+def load_anchor(base_dir: Path, frame_name: str) -> Optional[Tuple[float, float]]:
+    anchor_path = base_dir / f"{frame_name}.anchor.json"
+    if not anchor_path.is_file():
+        return None
+    try:
+        raw = json.loads(anchor_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (
+        isinstance(raw, dict)
+        and isinstance(raw.get("x"), (int, float))
+        and not isinstance(raw.get("x"), bool)
+        and isinstance(raw.get("y"), (int, float))
+        and not isinstance(raw.get("y"), bool)
+    ):
+        return (float(raw["x"]), float(raw["y"]))
+    return None
+
+
+def generate_all_regions(
+    base_dir: Path,
+    out_dir: Optional[Path] = None,
+    rig_path: Optional[Path] = None,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Generate <frame>.regions.png for every base frame in base_dir, keeping manual overrides."""
+    target_dir = out_dir if out_dir is not None else base_dir
+    target_dir.mkdir(parents=True, exist_ok=True)
+    head_offsets = load_head_offsets(rig_path)
+
+    generated: List[str] = []
+    skipped_manual: List[str] = []
+    paths: Dict[str, Path] = {}
+
+    for base_path in discover_base_frames(base_dir):
+        frame_name = base_path.stem
+        out_path = target_dir / f"{frame_name}.regions.png"
+        paths[frame_name] = out_path
+
+        if not force and is_manual_region_override(out_path):
+            skipped_manual.append(frame_name)
+            continue
+
+        with Image.open(base_path) as im:
+            base_arr = np.array(im.convert("RGBA"))
+
+        head_dy = head_offsets.get(frame_name, 1 if frame_name == "idle-1" else 0)
+        anchor = load_anchor(base_dir, frame_name)
+        labels = classify_base_regions(base_arr, head_dy=head_dy, anchor=anchor)
+        save_region_png(labels, out_path, manual=False)
+        generated.append(frame_name)
+
+    return {
+        "generated": generated,
+        "skipped_manual": skipped_manual,
+        "paths": paths,
+    }
+
+
 def build_review_sheet(
     pairs: list[Tuple[str, Image.Image, np.ndarray]],
     scale: int = 8,
 ) -> Image.Image:
-    """Build an 8x review image showing source, 50% overlay, and solid region map."""
-    w, h = 87, 130
+    """Build an 8x review image showing source, 55% overlay, and solid region map."""
+    w = max((img.width for _, img, _ in pairs), default=87)
+    h = max((img.height for _, img, _ in pairs), default=130)
     sw, sh = w * scale, h * scale
     pad = 16
     legend_h = 56
@@ -303,9 +454,11 @@ def build_review_sheet(
         y0 = legend_h + pad + r_idx * (sh + 28 + pad)
         draw.text((pad, y0), title, fill=(255, 225, 160, 255))
         img_y = y0 + 20
+        fw, fh = comp_img.size
+        fsw, fsh = fw * scale, fh * scale
 
         # 1. Original
-        orig_big = comp_img.resize((sw, sh), Image.NEAREST)
+        orig_big = comp_img.resize((fsw, fsh), Image.NEAREST)
         sheet.alpha_composite(orig_big, (pad, img_y))
 
         # 2. 55% Overlay
@@ -315,64 +468,59 @@ def build_review_sheet(
         reg_overlay[reg_overlay[..., 3] > 0, 3] = 145
         overlay_comp = comp_img.copy()
         overlay_comp.alpha_composite(Image.fromarray(reg_overlay, "RGBA"))
-        sheet.alpha_composite(overlay_comp.resize((sw, sh), Image.NEAREST), (pad + sw + pad, img_y))
+        sheet.alpha_composite(overlay_comp.resize((fsw, fsh), Image.NEAREST), (pad + sw + pad, img_y))
 
         # 3. Pure region labels
-        sheet.alpha_composite(reg_img.resize((sw, sh), Image.NEAREST), (pad + 2 * (sw + pad), img_y))
+        sheet.alpha_composite(reg_img.resize((fsw, fsh), Image.NEAREST), (pad + 2 * (sw + pad), img_y))
 
     return sheet
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate physics region maps for idle-0/1.")
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Generate physics region maps for every puppet base frame.")
     parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE)
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument("--rig", type=Path, default=DEFAULT_RIG)
     parser.add_argument("--review", type=Path, default=DEFAULT_REVIEW)
-    args = parser.parse_args()
+    parser.add_argument("--no-review", action="store_true", help="Skip generating review sheet PNG")
+    parser.add_argument("--force", action="store_true", help="Overwrite manual region overrides")
+    args = parser.parse_args(argv)
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    args.review.parent.mkdir(parents=True, exist_ok=True)
+    base_dir = args.source / "puppet" / "base"
+    result = generate_all_regions(
+        base_dir=base_dir,
+        out_dir=args.out_dir,
+        rig_path=args.rig,
+        force=args.force,
+    )
+    print(
+        f"Generated {len(result['generated'])} region maps, "
+        f"kept {len(result['skipped_manual'])} manual overrides -> {args.out_dir}"
+    )
 
-    ears_path = args.source / "puppet" / "parts" / "ears" / "up.png"
-    tail_path = args.source / "puppet" / "parts" / "tail" / "rest.png"
-    ears_img = Image.open(ears_path).convert("RGBA") if ears_path.exists() else None
-    tail_img = Image.open(tail_path).convert("RGBA") if tail_path.exists() else None
-    ears_arr = np.array(ears_img) if ears_img is not None else None
-    tail_arr = np.array(tail_img) if tail_img is not None else None
+    if not args.no_review and result["paths"]:
+        args.review.parent.mkdir(parents=True, exist_ok=True)
+        review_pairs = []
+        for frame_name, reg_path in result["paths"].items():
+            base_path = base_dir / f"{frame_name}.png"
+            with Image.open(base_path) as bim, Image.open(reg_path) as rim:
+                base_img = bim.convert("RGBA")
+                reg_arr = np.array(rim.convert("RGBA"))
+            labels = np.zeros(reg_arr.shape[:2], dtype=np.uint8)
+            opaque = reg_arr[..., 3] >= 128
+            labels[opaque] = REGION_IDS["body"]
+            for rid, (cr, cg, cb, _ca) in REGION_COLORS.items():
+                if rid == 0:
+                    continue
+                m = opaque & (reg_arr[..., 0] == cr) & (reg_arr[..., 1] == cg) & (reg_arr[..., 2] == cb)
+                labels[m] = rid
+            review_pairs.append((frame_name, base_img, labels))
+        sheet = build_review_sheet(review_pairs, scale=8)
+        sheet.save(args.review)
+        print(f"Saved 8x region review -> {args.review.resolve()}")
 
-    review_pairs = []
-    for idx, head_dy in ((0, 0), (1, 1)):
-        base_path = args.source / "puppet" / "base" / f"idle-{idx}.png"
-        base_img = Image.open(base_path).convert("RGBA")
-        base_arr = np.array(base_img)
-
-        base_labels = classify_base_regions(base_arr, head_dy=head_dy)
-        out_path = args.out_dir / f"idle-{idx}.regions.png"
-        Image.fromarray(labels_to_rgba(base_labels), "RGBA").save(out_path)
-
-        # Composed image & composed region map (including ears/up + tail/rest) for review
-        comp = Image.new("RGBA", base_img.size, (0, 0, 0, 0))
-        if tail_img is not None:
-            comp.alpha_composite(tail_img, (55, 96))
-        comp.alpha_composite(base_img, (0, 0))
-        if ears_img is not None:
-            comp.alpha_composite(ears_img, (17, 12 + head_dy))
-
-        comp_labels = overlay_puppet_part_regions(
-            base_labels,
-            ears_rgba=ears_arr,
-            ears_anchor=(17, 12 + head_dy),
-            tail_rgba=tail_arr,
-            tail_anchor=(55, 96),
-        )
-        counts = {name: int((comp_labels == rid).sum()) for name, rid in REGION_IDS.items() if rid > 0}
-        print(f"idle-{idx}.regions.png -> {out_path} | counts: {counts}")
-        review_pairs.append((f"idle-{idx} (headOffset dy={head_dy})", comp, comp_labels))
-
-    sheet = build_review_sheet(review_pairs, scale=8)
-    sheet.save(args.review)
-    print(f"Saved 8x region review -> {args.review.resolve()}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

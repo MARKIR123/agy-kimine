@@ -92,6 +92,60 @@ VALID_PET_ZONES = frozenset(
 # Poses that hover off the ground and preserve their original canvas lift height
 FLOATING_ANIMS = frozenset({"dragged"})
 
+# Canonical region map RGB colors (kept in sync with make_regions.py and pixelfx/regions.ts)
+REGION_BY_RGB: Dict[Tuple[int, int, int], int] = {
+    (110, 118, 138): 1,  # body
+    (80, 165, 255): 2,   # hair_l
+    (255, 110, 210): 3,  # hair_r
+    (255, 175, 55): 4,   # tail
+    (80, 240, 150): 5,   # ahoge
+    (250, 230, 80): 6,   # skirt
+    (160, 120, 255): 7,  # ear_l
+    (80, 235, 235): 8,   # ear_r
+}
+
+
+def decode_region_image(img: Image.Image) -> List[int]:
+    """Decode an RGBA region PNG into row-major RegionId integers (0..8)."""
+    rgba = img.convert("RGBA")
+    return [
+        0 if a < 128 else REGION_BY_RGB.get((r, g, b), 1)
+        for r, g, b, a in rgba.getdata()
+    ]
+
+
+def encode_region_rle(labels: Sequence[int]) -> str:
+    """Run-length encode region labels as 'label:count,...'."""
+    if not labels:
+        return ""
+    parts: List[str] = []
+    cur = int(labels[0])
+    cnt = 1
+    for raw in labels[1:]:
+        val = int(raw)
+        if val == cur:
+            cnt += 1
+        else:
+            parts.append(f"{cur}:{cnt}")
+            cur = val
+            cnt = 1
+    parts.append(f"{cur}:{cnt}")
+    return ",".join(parts)
+
+
+def decode_region_rle(rle: str) -> List[int]:
+    """Decode an RLE string produced by encode_region_rle back into RegionId ints."""
+    if not rle:
+        return []
+    out: List[int] = []
+    for token in rle.split(","):
+        if ":" in token:
+            label_s, count_s = token.split(":", 1)
+            out.extend([int(label_s)] * int(count_s))
+        else:
+            out.append(int(token))
+    return out
+
 # Animation timing & playback rules matching Task 8, design spec, and sam_hybrid.py
 ANIM_SPECS: Dict[str, Dict[str, Dict[str, object]]] = {
     "big": {
@@ -439,8 +493,9 @@ def load_puppet_inputs(
     source_dir: Path,
     puppet_json_dir: Optional[Path],
     max_colors: int = 48,
+    regions_dir: Optional[Path] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Load puppet rig.json, anims.json, base PNGs, and part PNGs if all required inputs exist.
+    """Load puppet rig.json, anims.json, base PNGs, optional region PNGs, and part PNGs.
 
     Returns None (meaning omit `puppet` field from big.json) if any required input is missing:
       - <puppet_json_dir>/rig.json
@@ -469,9 +524,10 @@ def load_puppet_inputs(
     if not isinstance(rig, dict) or not isinstance(anims, dict):
         return None
 
-    # Load all base frames referenced in rig.base (allowing sizes different from rig.canvas + optional <frame>.anchor.json)
+    # Load all base frames referenced in rig.base (allowing sizes different from rig.canvas + optional <frame>.anchor.json / <frame>.regions.png)
     base_records: Dict[str, FrameRecord] = {}
     base_anchors: Dict[str, Tuple[float, float]] = {}
+    base_regions: Dict[str, Tuple[int, int, str]] = {}
     rig_base = rig.get("base", {})
     if not isinstance(rig_base, dict) or not rig_base:
         return None
@@ -486,9 +542,10 @@ def load_puppet_inputs(
                 return None
             if fname not in base_records:
                 with Image.open(fpath) as im:
-                    base_records[fname] = analyze_frame(
+                    rec = analyze_frame(
                         f"base/{fname}", 0, im, max_colors=max_colors
                     )
+                    base_records[fname] = rec
                 anchor_path = base_dir / f"{fname}.anchor.json"
                 if anchor_path.is_file():
                     raw_anchor = json.loads(anchor_path.read_text(encoding="utf-8"))
@@ -503,6 +560,25 @@ def load_puppet_inputs(
                             f"Invalid anchor JSON in {anchor_path}: expected numeric 'x' and 'y'"
                         )
                     base_anchors[fname] = (float(raw_anchor["x"]), float(raw_anchor["y"]))
+
+                region_path: Optional[Path] = None
+                if regions_dir is not None and (regions_dir / f"{fname}.regions.png").is_file():
+                    region_path = regions_dir / f"{fname}.regions.png"
+                elif (base_dir / f"{fname}.regions.png").is_file():
+                    region_path = base_dir / f"{fname}.regions.png"
+                if region_path is not None:
+                    with Image.open(region_path) as rim:
+                        if rim.size != (rec.canvas_w, rec.canvas_h):
+                            raise ValueError(
+                                f"Region map {region_path} size {rim.size} does not match base frame size {(rec.canvas_w, rec.canvas_h)}"
+                            )
+                        cropped_reg = rim.convert("RGBA").crop(rec.bbox)
+                        labels = decode_region_image(cropped_reg)
+                        base_regions[fname] = (
+                            cropped_reg.width,
+                            cropped_reg.height,
+                            encode_region_rle(labels),
+                        )
 
     # Load all part PNGs under parts/<slot>/<name>.png
     part_records: Dict[str, FrameRecord] = {}
@@ -524,6 +600,7 @@ def load_puppet_inputs(
         "anims": anims,
         "base_records": base_records,
         "base_anchors": base_anchors,
+        "base_regions": base_regions,
         "part_records": part_records,
     }
 
@@ -806,7 +883,23 @@ def pack_role(
 
     # Merge puppet rig + anims with shifted anchors when puppet inputs are complete
     puppet_anim_names: List[str] = []
+    regions_json: Dict[str, Dict[str, Any]] = {}
     if puppet_inputs is not None:
+        base_regions = puppet_inputs.get("base_regions", {})
+        for fname in sorted(puppet_base_raw.keys()):
+            if fname in base_regions:
+                _rec, rx, ry = puppet_base_raw[fname]
+                rw, rh, rle = base_regions[fname]
+                regions_json[f"base/{fname}"] = {
+                    "w": rw,
+                    "h": rh,
+                    "ox": rx + shift_x,
+                    "oy": ry + shift_y,
+                    "rle": rle,
+                }
+        if regions_json:
+            atlas_json["regions"] = regions_json
+
         rig_in = puppet_inputs["rig"]
         shifted_parts: Dict[str, Any] = {}
         raw_parts = rig_in.get("parts", {})
@@ -869,6 +962,7 @@ def pack_role(
         "realAnims": sorted(real_anim_frame_keys.keys()),
         "taggedAnims": tagged_anims,
         "puppetAnims": puppet_anim_names,
+        "regionFrames": sorted(regions_json.keys()),
         "usedFallbacks": used_fallbacks,
         "timingOverrides": sorted(k for k in timing_map if k in anims_json),
         "petZones": shifted_zones,
@@ -1103,6 +1197,7 @@ def pack_all(
     fallbacks_path: Path = DEFAULT_FALLBACKS_PATH,
     zones_path: Optional[Path] = DEFAULT_ZONES_PATH,
     puppet_json_dir: Optional[Path] = DEFAULT_PUPPET_JSON_DIR,
+    regions_dir: Optional[Path] = None,
     preview_path: Optional[Path] = DEFAULT_PREVIEW_PATH,
     zones_preview_path: Optional[Path] = DEFAULT_ZONES_PREVIEW_PATH,
     max_colors: int = 48,
@@ -1115,6 +1210,7 @@ def pack_all(
         source_dir=source_dir,
         puppet_json_dir=puppet_json_dir,
         max_colors=max_colors,
+        regions_dir=regions_dir,
     )
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1190,6 +1286,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help=f"Directory containing puppet rig.json and anims.json (default: {DEFAULT_PUPPET_JSON_DIR})",
     )
     parser.add_argument(
+        "--regions-dir",
+        type=Path,
+        default=None,
+        help="Optional override directory containing <frame>.regions.png files",
+    )
+    parser.add_argument(
         "--preview",
         type=Path,
         default=DEFAULT_PREVIEW_PATH,
@@ -1234,6 +1336,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         fallbacks_path=args.fallbacks,
         zones_path=args.zones,
         puppet_json_dir=args.puppet_json_dir,
+        regions_dir=args.regions_dir,
         preview_path=preview_path,
         zones_preview_path=zones_preview_path,
         max_colors=args.max_colors,
@@ -1253,6 +1356,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"       variants: {', '.join(s['taggedAnims'])}")
         if s["puppetAnims"]:
             print(f"       puppet: {', '.join(s['puppetAnims'])}")
+        if s.get("regionFrames"):
+            print(f"       regions: {len(s['regionFrames'])} frames")
         if s["usedFallbacks"]:
             fb_str = ", ".join(f"{k}->{v}" for k, v in s["usedFallbacks"].items())
             print(f"       fallbacks: {fb_str}")
