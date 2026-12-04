@@ -15,10 +15,12 @@ import {
 export type ReportKind = 'done' | 'error' | 'waiting';
 export type IdleVariant = 'none' | 'blink' | 'tail_flick' | 'ear_twitch';
 export type PuppetIdleVariantAnim = 'idle_blink' | 'idle_tail_flick' | 'idle_ear_twitch';
+export type IdleActionAnim = `idle_act_${string}`;
 export type BigCatAnimId =
   | BigCatAnimName
   | `${BigCatAnimName}@${string}`
   | PuppetIdleVariantAnim
+  | IdleActionAnim
   | RubPoseAnim
   | DragPoseAnim;
 
@@ -36,6 +38,28 @@ export type DragPhase = 'none' | 'float' | 'fall' | 'land';
 const DRAG_FLOAT_CANDIDATES: readonly string[] = ['float_0', 'dragged'];
 const DRAG_FALL_CANDIDATES: readonly string[] = ['fall_0', ''];
 const DRAG_LAND_CANDIDATES: readonly string[] = ['land_0', ''];
+const IDLE_ACTION_PREFIX = 'idle_act_';
+const DEFAULT_IDLE_ACTION_DURATION_MS = 3000;
+
+function collectIdleActions(atlas: AtlasJson | null): IdleActionAnim[] {
+  if (!atlas) {
+    return [];
+  }
+  const names = new Set<IdleActionAnim>();
+  if (atlas.puppet?.anims) {
+    for (const name of Object.keys(atlas.puppet.anims)) {
+      if (name.startsWith(IDLE_ACTION_PREFIX)) {
+        names.add(name as IdleActionAnim);
+      }
+    }
+  }
+  for (const name of Object.keys(atlas.anims)) {
+    if (name.startsWith(IDLE_ACTION_PREFIX)) {
+      names.add(name as IdleActionAnim);
+    }
+  }
+  return [...names].sort();
+}
 
 export const DEFAULT_STROKE_COST: Readonly<Record<PetZone, number>> = {
   chin: 0,
@@ -124,6 +148,14 @@ export interface BigCatOptions {
   idleVariantDurationMs?: number;
   /** Probability [0, 1] of triggering an idle variant on each check (default 0.3). */
   idleVariantChance?: number;
+  /** Idle duration in ms before occasional idle actions may trigger (default 15_000). */
+  idleActionAfterMs?: number;
+  /** Interval in ms between idle action rolls (default 8_000). */
+  idleActionCheckIntervalMs?: number;
+  /** Probability [0, 1] of triggering an idle action on each check (default 0.3). */
+  idleActionChance?: number;
+  /** Cooldown in ms after an idle action ends before another may trigger (default 20_000). */
+  idleActionCooldownMs?: number;
   /** Idle duration in ms before falling into doze (default 600_000). */
   dozeAfterMs?: number;
   /** Optional sprite atlas used to query hiss variants and animation durations. */
@@ -164,6 +196,11 @@ export class BigCatBrain {
   private readonly idleVariantCheckIntervalMs: number;
   private readonly idleVariantDurationMs: number;
   private readonly idleVariantChance: number;
+  private readonly idleActionAfterMs: number;
+  private readonly idleActionCheckIntervalMs: number;
+  private readonly idleActionChance: number;
+  private readonly idleActionCooldownMs: number;
+  private readonly idleActionCandidates: readonly IdleActionAnim[];
   private readonly dozeAfterMs: number;
   private readonly atlas: AtlasJson | null;
   private readonly animDurationLookup: ((anim: string) => number | null) | null;
@@ -202,6 +239,12 @@ export class BigCatBrain {
   private idleVariantStartedAt = 0;
   private activeIdleVariantDurationMs: number;
   private nextIdleVariantCheckAt: number | null = null;
+
+  private _idleAction: IdleActionAnim | null = null;
+  private idleActionStartedAt = 0;
+  private activeIdleActionDurationMs = DEFAULT_IDLE_ACTION_DURATION_MS;
+  private nextIdleActionCheckAt: number | null = null;
+  private lastIdleAction: IdleActionAnim | null = null;
 
   constructor(opts: BigCatOptions = {}) {
     const initialNow = opts.now ?? 0;
@@ -255,8 +298,19 @@ export class BigCatBrain {
       1,
       Math.max(0, opts.idleVariantChance ?? 0.3),
     );
+    this.idleActionAfterMs = Math.max(0, opts.idleActionAfterMs ?? 15_000);
+    this.idleActionCheckIntervalMs = Math.max(
+      1,
+      opts.idleActionCheckIntervalMs ?? 8_000,
+    );
+    this.idleActionChance = Math.min(
+      1,
+      Math.max(0, opts.idleActionChance ?? 0.3),
+    );
+    this.idleActionCooldownMs = Math.max(0, opts.idleActionCooldownMs ?? 20_000);
     this.dozeAfterMs = Math.max(0, opts.dozeAfterMs ?? 600_000);
     this.atlas = opts.atlas ?? null;
+    this.idleActionCandidates = collectIdleActions(this.atlas);
     this.animDurationLookup = opts.getAnimDurationMs ?? null;
 
     this._patience = this.patienceMax;
@@ -274,6 +328,10 @@ export class BigCatBrain {
 
   get idleVariant(): IdleVariant {
     return this._idleVariant;
+  }
+
+  get idleAction(): string | null {
+    return this._idleAction;
   }
 
   get rubZone(): PetZone | null {
@@ -304,7 +362,7 @@ export class BigCatBrain {
     this.advancePetPhase(now);
     this.lastActivityAt = Math.max(this.lastActivityAt, now);
     this.pendingActivityReset = false;
-    this.clearIdleVariant();
+    this.clearIdleState();
 
     this.rubbing = true;
     this._rubZone = zone;
@@ -334,7 +392,7 @@ export class BigCatBrain {
     this.advancePetPhase(now);
     this.lastActivityAt = Math.max(this.lastActivityAt, now);
     this.pendingActivityReset = false;
-    this.clearIdleVariant();
+    this.clearIdleState();
 
     if (this.rubbing) {
       this._rubZone = zone;
@@ -425,7 +483,7 @@ export class BigCatBrain {
     this.advanceActiveReport(now);
     this.lastActivityAt = Math.max(this.lastActivityAt, now);
     this.pendingActivityReset = false;
-    this.clearIdleVariant();
+    this.clearIdleState();
 
     if (kind === 'waiting') {
       let insertAt = 0;
@@ -504,7 +562,7 @@ export class BigCatBrain {
       const dragAnim = this.resolveDragAnim(this._dragPhase);
       if (dragAnim !== null) {
         this.lastActivityAt = Math.max(this.lastActivityAt, now);
-        this.clearIdleVariant();
+        this.clearIdleState();
         return dragAnim;
       }
     }
@@ -513,42 +571,42 @@ export class BigCatBrain {
       const nextKind = this.reportQueue.shift()!;
       this.activeReport = { kind: nextKind, startedAt: now };
       this.petPhase = 'none';
-      this.clearIdleVariant();
+      this.clearIdleState();
     }
 
     if (this.activeReport !== null) {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
-      this.clearIdleVariant();
+      this.clearIdleState();
       return this.activeReportAnim(this.activeReport, now);
     }
 
     if (this.thinking) {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
-      this.clearIdleVariant();
+      this.clearIdleState();
       return 'think';
     }
 
     if (this.listening) {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
-      this.clearIdleVariant();
+      this.clearIdleState();
       return 'listen';
     }
 
     if (this.petPhase === 'hiss') {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
-      this.clearIdleVariant();
+      this.clearIdleState();
       return this.activeHissAnim;
     }
 
     if (this.petPhase === 'sulk') {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
-      this.clearIdleVariant();
+      this.clearIdleState();
       return 'sulk';
     }
 
     if (this.rubbing && this._rubZone !== null) {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
-      this.clearIdleVariant();
+      this.clearIdleState();
       this.syncRubPoseRelax(now);
       return resolveRubAnim(
         this.atlas,
@@ -558,23 +616,30 @@ export class BigCatBrain {
 
     if (this.petPhase !== 'none') {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
-      this.clearIdleVariant();
+      this.clearIdleState();
       return this.activeRubAnim;
     }
 
     if (this.menuListening) {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
-      this.clearIdleVariant();
+      this.clearIdleState();
       return 'listen';
     }
 
     const idleElapsed = Math.max(0, now - this.lastActivityAt);
     if (idleElapsed >= this.dozeAfterMs) {
-      this.clearIdleVariant();
+      this.clearIdleState();
       return 'doze';
     }
 
-    this.updateIdleVariant(now, idleElapsed);
+    this.expireIdleAction(now, idleElapsed);
+    this.expireIdleVariant(now, idleElapsed);
+    this.maybeStartIdleAction(now, idleElapsed);
+    this.maybeStartIdleVariant(now, idleElapsed);
+
+    if (this._idleAction !== null) {
+      return this._idleAction;
+    }
     if (this._idleVariant !== 'none') {
       const puppetIdleName = `idle_${this._idleVariant}` as PuppetIdleVariantAnim;
       if (this.atlas?.puppet?.anims && puppetIdleName in this.atlas.puppet.anims) {
@@ -628,8 +693,22 @@ export class BigCatBrain {
     return this.hissMs;
   }
 
+  private resolveIdleActionDurationMs(animName: string): number {
+    const custom = this.animDurationLookup?.(animName);
+    if (typeof custom === 'number' && Number.isFinite(custom) && custom > 0) {
+      return custom;
+    }
+    if (this.atlas) {
+      const fromAtlas = computeAnimDurationMs(this.atlas, animName);
+      if (fromAtlas !== null && Number.isFinite(fromAtlas) && fromAtlas > 0) {
+        return fromAtlas;
+      }
+    }
+    return DEFAULT_IDLE_ACTION_DURATION_MS;
+  }
+
   private markWakeEvent(now?: number): void {
-    this.clearIdleVariant();
+    this.clearIdleState();
     if (now !== undefined) {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
       this.pendingActivityReset = false;
@@ -808,20 +887,88 @@ export class BigCatBrain {
     this.nextIdleVariantCheckAt = null;
   }
 
-  private updateIdleVariant(now: number, idleElapsed: number): void {
+  private clearIdleAction(): void {
+    this._idleAction = null;
+    this.nextIdleActionCheckAt = null;
+  }
+
+  private clearIdleState(): void {
+    this.clearIdleVariant();
+    this.clearIdleAction();
+  }
+
+  private expireIdleAction(now: number, idleElapsed: number): void {
+    if (this.idleActionCandidates.length === 0 || idleElapsed < this.idleActionAfterMs) {
+      this.clearIdleAction();
+      return;
+    }
+    if (this._idleAction !== null) {
+      const endAt = this.idleActionStartedAt + this.activeIdleActionDurationMs;
+      if (now >= endAt) {
+        this._idleAction = null;
+        this.nextIdleActionCheckAt =
+          endAt + Math.max(this.idleActionCooldownMs, this.idleActionCheckIntervalMs);
+      }
+    }
+  }
+
+  private maybeStartIdleAction(now: number, idleElapsed: number): void {
+    if (
+      this.idleActionCandidates.length === 0 ||
+      idleElapsed < this.idleActionAfterMs ||
+      this._idleAction !== null ||
+      this._idleVariant !== 'none'
+    ) {
+      return;
+    }
+
+    if (this.nextIdleActionCheckAt === null) {
+      this.nextIdleActionCheckAt = this.lastActivityAt + this.idleActionAfterMs;
+    }
+
+    if (now >= this.nextIdleActionCheckAt) {
+      const r = this.random();
+      if (r < this.idleActionChance) {
+        const pool =
+          this.idleActionCandidates.length > 1 && this.lastIdleAction !== null
+            ? this.idleActionCandidates.filter((a) => a !== this.lastIdleAction)
+            : this.idleActionCandidates;
+        const raw = this.random();
+        const clamped = Number.isFinite(raw)
+          ? Math.min(0.999999999999, Math.max(0, raw))
+          : 0;
+        const chosen = pool[Math.floor(clamped * pool.length)];
+        this._idleAction = chosen;
+        this.lastIdleAction = chosen;
+        this.activeIdleActionDurationMs = this.resolveIdleActionDurationMs(chosen);
+        this.idleActionStartedAt = now;
+      } else {
+        this.nextIdleActionCheckAt = now + this.idleActionCheckIntervalMs;
+      }
+    }
+  }
+
+  private expireIdleVariant(now: number, idleElapsed: number): void {
     if (idleElapsed < this.idleVariantAfterMs) {
       this.clearIdleVariant();
       return;
     }
-
     if (this._idleVariant !== 'none') {
       const endAt = this.idleVariantStartedAt + this.activeIdleVariantDurationMs;
       if (now >= endAt) {
         this._idleVariant = 'none';
         this.nextIdleVariantCheckAt = endAt + this.idleVariantCheckIntervalMs;
-      } else {
-        return;
       }
+    }
+  }
+
+  private maybeStartIdleVariant(now: number, idleElapsed: number): void {
+    if (
+      idleElapsed < this.idleVariantAfterMs ||
+      this._idleVariant !== 'none' ||
+      this._idleAction !== null
+    ) {
+      return;
     }
 
     if (this.nextIdleVariantCheckAt === null) {

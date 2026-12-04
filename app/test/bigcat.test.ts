@@ -921,4 +921,342 @@ describe('BigCatBrain', () => {
       expect(brainNoLand.dragPhase).toBe('none');
     });
   });
+
+  describe('idle actions (idle_act_*)', () => {
+    function makeIdleActionAtlas(opts: {
+      puppetAnims?: NonNullable<AtlasJson['puppet']>['anims'];
+      extraSpriteAnims?: AtlasJson['anims'];
+      includePuppet?: boolean;
+    } = {}): AtlasJson {
+      const anims: AtlasJson['anims'] = {
+        idle: { frames: ['f0', 'f1'], ms: 650, loop: true },
+        doze: { frames: ['f0', 'f1'], ms: 900, loop: true },
+        pet_enjoy: { frames: ['f0', 'f1'], ms: 320, loop: true },
+        pet_annoyed: { frames: ['f0', 'f1'], ms: 220, loop: true },
+        hiss: { frames: ['f0', 'f1'], ms: 180, loop: false, next: 'sulk' },
+        sulk: { frames: ['f0', 'f1'], ms: 500, loop: true },
+        wave_oh: { frames: ['f0', 'f1'], ms: 200, loop: true },
+        cheer: { frames: ['f0', 'f1'], ms: 220, loop: true },
+        shocked: { frames: ['f0', 'f1'], ms: 120, loop: true },
+        cry: { frames: ['f0', 'f1'], ms: 220, loop: true },
+        listen: { frames: ['f0', 'f1'], ms: 650, loop: true },
+        think: { frames: ['f0', 'f1'], ms: 500, loop: true },
+        dragged: { frames: ['f0', 'f1'], ms: 140, loop: true },
+        ...(opts.extraSpriteAnims ?? {}),
+      };
+      const atlas: AtlasJson = {
+        image: 'big.png',
+        nativeSize: { w: 89, h: 130 },
+        baseline: 129,
+        frames: {
+          f0: { x: 0, y: 0, w: 10, h: 10 },
+          f1: { x: 10, y: 0, w: 10, h: 10 },
+        },
+        anims,
+      };
+      if (opts.includePuppet ?? true) {
+        atlas.puppet = {
+          rig: {
+            canvas: { w: 89, h: 130 },
+            base: { idle: { frames: ['f0'], ms: 650, headOffset: [[0, 0]] } },
+            layers: ['base'],
+            headSlots: [],
+            parts: {},
+            defaults: {},
+          },
+          anims: opts.puppetAnims ?? {},
+        };
+      }
+      return atlas;
+    }
+
+    function makeTwoActionAtlas(): AtlasJson {
+      return makeIdleActionAtlas({
+        puppetAnims: {
+          idle_act_scratch: {
+            base: 'idle',
+            loop: false,
+            durationMs: 1500,
+            keys: [{ t: 0 }],
+          },
+          idle_act_look_up: {
+            base: 'idle',
+            loop: false,
+            durationMs: 2000,
+            keys: [{ t: 0 }],
+          },
+        },
+      });
+    }
+
+    it('no idle actions without idle_act anims', () => {
+      const atlas = makeIdleActionAtlas({
+        puppetAnims: {
+          idle_blink: { base: 'idle', loop: false, durationMs: 240, keys: [{ t: 0 }] },
+          idle_tail_flick: { base: 'idle', loop: false, durationMs: 400, keys: [{ t: 0 }] },
+          idle_ear_twitch: { base: 'idle', loop: false, durationMs: 300, keys: [{ t: 0 }] },
+        },
+      });
+      const allowed = new Set(['idle', 'idle_blink', 'idle_tail_flick', 'idle_ear_twitch']);
+      let tick = 0;
+      const brain = new BigCatBrain({
+        now: 0,
+        atlas,
+        random: () => ((tick++ % 3) * 0.1), // cycles through blink, tail_flick, ear_twitch
+      });
+
+      for (let t = 0; t <= 300_000; t += 1000) {
+        const anim = brain.update(t);
+        expect(allowed.has(anim), `unexpected anim "${anim}" at t=${t}`).toBe(true);
+        expect(brain.idleAction).toBeNull();
+      }
+    });
+
+    it('plays an idle action after idleActionAfterMs', () => {
+      const atlas = makeTwoActionAtlas();
+      const brain = new BigCatBrain({
+        now: 0,
+        atlas,
+        random: () => 0,
+      });
+
+      // Before 15s -> never plays idle action
+      expect(brain.update(0)).toBe('idle');
+      expect(brain.idleAction).toBeNull();
+      expect(brain.update(14_999)).toBe('idle');
+      expect(brain.idleAction).toBeNull();
+
+      // At 15s -> picks first sorted candidate ('idle_act_look_up', 2000ms)
+      expect(brain.update(15_000)).toBe('idle_act_look_up');
+      expect(brain.idleAction).toBe('idle_act_look_up');
+      expect(brain.update(16_999)).toBe('idle_act_look_up');
+      expect(brain.idleAction).toBe('idle_act_look_up');
+
+      // Returns to idle once durationMs elapses
+      expect(brain.update(17_000)).toBe('idle');
+      expect(brain.idleAction).toBeNull();
+    });
+
+    it('does not repeat the same action twice in a row', () => {
+      const atlas = makeTwoActionAtlas();
+      const brain = new BigCatBrain({
+        now: 0,
+        atlas,
+        random: () => 0,
+      });
+
+      // 1st action at 15_000: idle_act_look_up (2000ms -> ends 17_000)
+      const first = brain.update(15_000);
+      expect(first).toBe('idle_act_look_up');
+      expect(brain.update(17_000)).toBe('idle');
+
+      // 2nd action after 20s cooldown at 37_000: must be idle_act_scratch (1500ms -> ends 38_500)
+      const second = brain.update(37_000);
+      expect(second).toBe('idle_act_scratch');
+      expect(second).not.toBe(first);
+      expect(brain.update(38_499)).toBe('idle_act_scratch');
+      expect(brain.update(38_500)).toBe('idle');
+
+      // 3rd action after 20s cooldown at 58_500: switches back to idle_act_look_up
+      const third = brain.update(58_500);
+      expect(third).toBe('idle_act_look_up');
+      expect(third).not.toBe(second);
+
+      // Single candidate is allowed to repeat
+      const singleAtlas = makeIdleActionAtlas({
+        extraSpriteAnims: {
+          idle_act_yawn: { frames: ['f0', 'f1'], ms: 600, loop: false }, // 1200ms sprite anim
+        },
+        includePuppet: false,
+      });
+      const singleBrain = new BigCatBrain({
+        now: 0,
+        atlas: singleAtlas,
+        random: () => 0,
+      });
+      expect(singleBrain.update(15_000)).toBe('idle_act_yawn');
+      expect(singleBrain.update(16_199)).toBe('idle_act_yawn');
+      expect(singleBrain.update(16_200)).toBe('idle');
+      expect(singleBrain.update(36_200)).toBe('idle_act_yawn');
+    });
+
+    it('cooldown between actions', () => {
+      const atlas = makeTwoActionAtlas();
+      const brain = new BigCatBrain({
+        now: 0,
+        atlas,
+        random: () => 0,
+      });
+
+      // Action 1: 15_000 .. 17_000
+      expect(brain.update(15_000)).toBe('idle_act_look_up');
+      expect(brain.update(17_000)).toBe('idle');
+
+      // During 20s cooldown (17_000 .. 36_999), no new action triggers
+      for (const t of [17_001, 25_000, 33_000, 36_999]) {
+        expect(brain.update(t)).toBe('idle');
+        expect(brain.idleAction).toBeNull();
+      }
+
+      // At 37_000 (endAt + 20_000), next action triggers
+      expect(brain.update(37_000)).toBe('idle_act_scratch');
+      expect(brain.idleAction).toBe('idle_act_scratch');
+
+      // Missed roll retries every idleActionCheckIntervalMs (8000ms)
+      let roll = 0.9;
+      const retryBrain = new BigCatBrain({
+        now: 0,
+        atlas,
+        random: () => roll,
+      });
+      expect(retryBrain.update(15_000)).toBe('idle');
+      expect(retryBrain.update(22_999)).toBe('idle');
+      roll = 0;
+      expect(retryBrain.update(23_000)).toBe('idle_act_look_up');
+    });
+
+    it('activity interrupts an idle action', () => {
+      const atlas = makeTwoActionAtlas();
+      const brain = new BigCatBrain({
+        now: 0,
+        atlas,
+        random: () => 0,
+      });
+
+      expect(brain.update(15_000)).toBe('idle_act_look_up');
+      expect(brain.idleAction).toBe('idle_act_look_up');
+
+      // rubStart immediately interrupts idle action and resets idle timer
+      brain.rubStart(15_500, 'head_m');
+      expect(brain.idleAction).toBeNull();
+      expect(brain.update(15_500)).toBe('pet_enjoy');
+      brain.rubEnd(15_500);
+      expect(brain.update(15_500)).toBe('idle');
+
+      // Timer reset: does not trigger again until 15s after last activity (15_500 + 15_000 = 30_500)
+      expect(brain.update(30_499)).toBe('idle');
+      expect(brain.idleAction).toBeNull();
+      expect(brain.update(30_500)).toBe('idle_act_scratch');
+
+      // Report / menu / drag / listen / think also interrupt immediately
+      brain.report('done', 31_000);
+      expect(brain.idleAction).toBeNull();
+      expect(brain.update(31_000)).toBe('cheer');
+      expect(brain.update(33_500)).toBe('idle'); // done finishes at 33_500
+
+      // 33_500 + 15_000 = 48_500
+      expect(brain.update(48_499)).toBe('idle');
+      expect(brain.update(48_500)).toBe('idle_act_look_up');
+      brain.setMenuOpen(true, 49_000);
+      expect(brain.idleAction).toBeNull();
+      expect(brain.update(49_000)).toBe('listen');
+    });
+
+    it('doze wins over idle actions', () => {
+      const atlas = makeTwoActionAtlas();
+
+      // Case 1: doze starts while an idle action is in progress -> interrupts to doze
+      const brain = new BigCatBrain({
+        now: 0,
+        atlas,
+        dozeAfterMs: 16_000,
+        random: () => 0,
+      });
+      expect(brain.update(15_000)).toBe('idle_act_look_up');
+      expect(brain.idleAction).toBe('idle_act_look_up');
+      expect(brain.update(16_000)).toBe('doze');
+      expect(brain.idleAction).toBeNull();
+      expect(brain.update(50_000)).toBe('doze');
+      expect(brain.idleAction).toBeNull();
+
+      // Case 2: dozeAfterMs <= idleActionAfterMs -> never plays idle action
+      const sleepyBrain = new BigCatBrain({
+        now: 0,
+        atlas,
+        dozeAfterMs: 10_000,
+        idleActionAfterMs: 15_000,
+        random: () => 0,
+      });
+      expect(sleepyBrain.update(10_000)).toBe('doze');
+      expect(sleepyBrain.update(15_000)).toBe('doze');
+      expect(sleepyBrain.update(40_000)).toBe('doze');
+      expect(sleepyBrain.idleAction).toBeNull();
+    });
+
+    it('idle variants and actions are mutually exclusive', () => {
+      const atlas = makeIdleActionAtlas({
+        puppetAnims: {
+          idle_blink: { base: 'idle', loop: false, durationMs: 2000, keys: [{ t: 0 }] },
+          idle_act_look_up: { base: 'idle', loop: false, durationMs: 2000, keys: [{ t: 0 }] },
+          idle_act_scratch: { base: 'idle', loop: false, durationMs: 1500, keys: [{ t: 0 }] },
+        },
+      });
+
+      // Part 1: while an idle action is playing, idle variant does not trigger
+      const actionFirst = new BigCatBrain({
+        now: 0,
+        atlas,
+        idleActionAfterMs: 15_000,
+        idleVariantAfterMs: 16_000,
+        random: () => 0,
+      });
+      expect(actionFirst.update(15_000)).toBe('idle_act_look_up');
+      expect(actionFirst.idleAction).toBe('idle_act_look_up');
+      expect(actionFirst.idleVariant).toBe('none');
+
+      // At 16_000 (variant check time), action is still playing -> no variant
+      expect(actionFirst.update(16_000)).toBe('idle_act_look_up');
+      expect(actionFirst.idleAction).toBe('idle_act_look_up');
+      expect(actionFirst.idleVariant).toBe('none');
+
+      // Once action ends at 17_000, variant may play (mutually exclusive)
+      expect(actionFirst.update(17_000)).toBe('idle_blink');
+      expect(actionFirst.idleAction).toBeNull();
+      expect(actionFirst.idleVariant).toBe('blink');
+
+      // Part 2: while an idle variant is playing, idle action does not trigger
+      const variantFirst = new BigCatBrain({
+        now: 0,
+        atlas,
+        idleVariantAfterMs: 10_000,
+        idleActionAfterMs: 11_000,
+        random: () => 0,
+      });
+      expect(variantFirst.update(10_000)).toBe('idle_blink');
+      expect(variantFirst.idleVariant).toBe('blink');
+      expect(variantFirst.idleAction).toBeNull();
+
+      // At 11_000 (action check time), variant is still playing -> no action
+      expect(variantFirst.update(11_000)).toBe('idle_blink');
+      expect(variantFirst.idleVariant).toBe('blink');
+      expect(variantFirst.idleAction).toBeNull();
+
+      // Once variant ends at 12_000, idle action can now play
+      expect(variantFirst.update(12_000)).toBe('idle_act_look_up');
+      expect(variantFirst.idleVariant).toBe('none');
+      expect(variantFirst.idleAction).toBe('idle_act_look_up');
+    });
+
+    it('falls back to 3000ms duration when idle_act anim duration is unavailable', () => {
+      const atlas = makeIdleActionAtlas({
+        puppetAnims: {
+          idle_act_mystery: {
+            base: 'idle',
+            loop: false,
+            durationMs: 0,
+            keys: [{ t: 0 }],
+          },
+        },
+      });
+      const brain = new BigCatBrain({
+        now: 0,
+        atlas,
+        random: () => 0,
+      });
+
+      expect(brain.update(15_000)).toBe('idle_act_mystery');
+      expect(brain.update(17_999)).toBe('idle_act_mystery');
+      expect(brain.update(18_000)).toBe('idle');
+    });
+  });
 });

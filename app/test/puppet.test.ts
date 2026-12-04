@@ -561,4 +561,59 @@ describe('playback selection, BigCatBrain puppet integration, and DevPreviewPane
     expect(panel.selectedAnim).toBeNull();
     expect(selected.at(-1)).toBeNull();
   });
+
+  it('DevPreviewPanel and playback helpers accept and list idle_act_* anims', () => {
+    const atlas = makePuppetAtlas(true);
+    atlas.puppet!.anims['idle_act_look_up'] = {
+      base: 'idle',
+      loop: false,
+      durationMs: 2000,
+      keys: [{ t: 0, eyes: 'eyes_open' }],
+    };
+    atlas.anims['idle_act_yawn'] = {
+      frames: ['idle_0', 'idle_1'],
+      ms: 500,
+      loop: false,
+    };
+
+    expect(selectBigPlayback(atlas, 'idle_act_look_up')).toEqual({
+      mode: 'puppet',
+      anim: 'idle_act_look_up',
+    });
+    expect(selectBigPlayback(atlas, 'idle_act_yawn')).toEqual({
+      mode: 'sprite',
+      anim: 'idle_act_yawn',
+    });
+    expect(getAnimDurationMs(atlas, 'idle_act_look_up')).toBe(2000);
+    expect(getAnimDurationMs(atlas, 'idle_act_yawn')).toBe(1000);
+
+    const listed = listAllAtlasAnims(atlas);
+    expect(listed.find((a) => a.name === 'idle_act_look_up')).toEqual({
+      name: 'idle_act_look_up',
+      mode: 'puppet',
+    });
+    expect(listed.find((a) => a.name === 'idle_act_yawn')).toEqual({
+      name: 'idle_act_yawn',
+      mode: 'sprite',
+    });
+
+    const selected: (string | null)[] = [];
+    const panel = new DevPreviewPanel(listed, {
+      onSelectAnim: (a) => selected.push(a),
+      onToggle: () => {},
+      onLayoutChange: () => {},
+    });
+    panel.toggle();
+
+    const puppetBtn = panel.element.querySelector<HTMLButtonElement>('[data-anim="idle_act_look_up"]');
+    const spriteBtn = panel.element.querySelector<HTMLButtonElement>('[data-anim="idle_act_yawn"]');
+    expect(puppetBtn).not.toBeNull();
+    expect(puppetBtn?.dataset.mode).toBe('puppet');
+    expect(spriteBtn).not.toBeNull();
+    expect(spriteBtn?.dataset.mode).toBe('sprite');
+
+    puppetBtn?.click();
+    expect(panel.selectedAnim).toBe('idle_act_look_up');
+    expect(selected.at(-1)).toBe('idle_act_look_up');
+  });
 });
