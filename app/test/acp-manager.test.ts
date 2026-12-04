@@ -540,4 +540,176 @@ describe('AcpManager', () => {
     await manager.ensureBrain('喵');
     expect(manager.getBrainSessionEpoch()).toBe(2);
   });
+
+  function formatLocalDate(d: Date): string {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function daysAgoDate(days: number): Date {
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    return d;
+  }
+
+  it('debug log lines are appended to a dated file', async () => {
+    const homeDir = makeTempDir('agy-acp-home-');
+    const workDir = makeTempDir('agy-acp-cwd-');
+    const manager = createManager({
+      registry: new SessionRegistry(),
+      homeDir,
+      env: {
+        FAKE_AGENT_DEBUG_OUTPUT: '1',
+        FAKE_AGENT_ACCOUNT: 'cat@example.test',
+      },
+    });
+
+    await manager.ensureBrain('喵');
+    const hostedId = await manager.newHosted(workDir, 'hello hosted');
+    await expect(manager.askBrain('DEBUG_RPC_ERROR', () => {})).rejects.toThrow(
+      'Verification Required',
+    );
+
+    const expectedFileName = `agy-${formatLocalDate(new Date())}.log`;
+    expect(manager.getDebugInfo().logFile).toBe(expectedFileName);
+
+    const logPath = path.join(homeDir, MASCOT_DATA_DIR, 'logs', expectedFileName);
+    const content = await waitFor(() => {
+      if (!fs.existsSync(logPath)) return undefined;
+      const raw = fs.readFileSync(logPath, 'utf8');
+      return raw.includes('Verification Required') && raw.includes('stopReason=end_turn')
+        ? raw
+        : undefined;
+    });
+
+    expect(content).toMatch(/\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\] \[stdout\] debug stdout/);
+    expect(content).toMatch(/\[stderr\] Signed in as cat@example\.test/);
+    expect(content).toMatch(/\[rpc:send\] session\/prompt #\d+ sid=fake-ses/);
+    expect(content).toContain(`hosted_session_created session=${hostedId}`);
+    expect(content).toContain(`cwd=${workDir}`);
+    expect(content).toContain('model=gemini-4-neon-high');
+    expect(content).toContain(`session_prompt_end session=${hostedId} stopReason=end_turn`);
+    expect(content).toContain('session_error');
+    expect(content).toContain('Verification Required');
+  });
+
+  it('rotates at 2 MB and keeps 7 days', async () => {
+    const homeDir = makeTempDir('agy-acp-home-');
+    const logsDir = path.join(homeDir, MASCOT_DATA_DIR, 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+
+    const todayStr = formatLocalDate(new Date());
+    const keepStr = formatLocalDate(daysAgoDate(6));
+    const oldStr = formatLocalDate(daysAgoDate(7));
+    const veryOldStr = formatLocalDate(daysAgoDate(10));
+
+    const baseLog = path.join(logsDir, `agy-${todayStr}.log`);
+    const rotated1 = path.join(logsDir, `agy-${todayStr}-1.log`);
+    const rotated2 = path.join(logsDir, `agy-${todayStr}-2.log`);
+    const keepFile = path.join(logsDir, `agy-${keepStr}.log`);
+    const oldFile = path.join(logsDir, `agy-${oldStr}.log`);
+    const veryOldFile = path.join(logsDir, `agy-${veryOldStr}-1.log`);
+
+    const twoMb = 2 * 1024 * 1024;
+    fs.writeFileSync(baseLog, 'a'.repeat(twoMb - 16), 'utf8');
+    fs.writeFileSync(keepFile, 'keep\n', 'utf8');
+    fs.writeFileSync(oldFile, 'old\n', 'utf8');
+    fs.writeFileSync(veryOldFile, 'very old\n', 'utf8');
+
+    const manager1 = createManager({ registry: new SessionRegistry(), homeDir });
+    await manager1.ensureBrain('喵');
+
+    await waitFor(() =>
+      fs.existsSync(rotated1) && !fs.existsSync(oldFile) && !fs.existsSync(veryOldFile)
+        ? true
+        : undefined,
+    );
+
+    expect(fs.existsSync(rotated1)).toBe(true);
+    expect(fs.readFileSync(rotated1, 'utf8')).toContain('[rpc:');
+    expect(manager1.getDebugInfo().logFile).toBe(`agy-${todayStr}-1.log`);
+    expect(fs.existsSync(keepFile)).toBe(true);
+    expect(fs.existsSync(oldFile)).toBe(false);
+    expect(fs.existsSync(veryOldFile)).toBe(false);
+    manager1.dispose();
+
+    // Fill -1.log up to 2 MB so the next manager rotates to -2.log
+    fs.writeFileSync(rotated1, 'b'.repeat(twoMb - 16), 'utf8');
+    const manager2 = createManager({ registry: new SessionRegistry(), homeDir });
+    await manager2.ensureBrain('喵');
+
+    await waitFor(() => (fs.existsSync(rotated2) ? true : undefined));
+    expect(fs.readFileSync(rotated2, 'utf8')).toContain('[rpc:');
+    expect(manager2.getDebugInfo().logFile).toBe(`agy-${todayStr}-2.log`);
+  });
+
+  it('permission request and answer are logged with session id', async () => {
+    const registry = new SessionRegistry();
+    const homeDir = makeTempDir('agy-acp-home-');
+    const workDir = makeTempDir('agy-acp-cwd-');
+    const manager = createManager({ registry, homeDir });
+
+    const p1 = manager.newHosted(workDir, 'NEED_PERMISSION');
+    const waitingView = await waitFor<SessionView>(() =>
+      registry.visible().shown.find((s) => s.permission !== undefined),
+    );
+    const sid = waitingView.id;
+    manager.answerPermission(sid, 'allow-once');
+    await p1;
+
+    const p2 = manager.send(sid, 'NEED_PERMISSION');
+    await waitFor(() => registry.get(sid)?.permission);
+    manager.answerPermission(sid, null);
+    await p2;
+
+    const logPath = path.join(
+      homeDir,
+      MASCOT_DATA_DIR,
+      'logs',
+      `agy-${formatLocalDate(new Date())}.log`,
+    );
+    const content = await waitFor(() => {
+      if (!fs.existsSync(logPath)) return undefined;
+      const raw = fs.readFileSync(logPath, 'utf8');
+      return raw.includes('cancelled') && raw.includes('allow-once') ? raw : undefined;
+    });
+
+    expect(content).toContain(`permission_request session=${sid}`);
+    expect(content).toContain('run_command');
+    expect(content).toContain('dir');
+    expect(content).toContain(`permission_answer session=${sid} selected option=allow-once`);
+    expect(content).toContain(`permission_answer session=${sid} cancelled`);
+    expect(content).toContain(`session/request_permission`);
+    expect(content).toContain(`sid=${sid.slice(0, 8)}`);
+  });
+
+  it('prompt and reply text never reach the log file', async () => {
+    const homeDir = makeTempDir('agy-acp-home-');
+    const workDir = makeTempDir('agy-acp-cwd-');
+    const manager = createManager({ registry: new SessionRegistry(), homeDir });
+
+    await manager.ensureBrain('喵');
+    await manager.askBrain('TOP_SECRET_BRAIN_PROMPT_9911', () => {});
+    const hostedId = await manager.newHosted(workDir, 'TOP_SECRET_HOSTED_PROMPT_8822');
+
+    const logsDir = path.join(homeDir, MASCOT_DATA_DIR, 'logs');
+    const logPath = path.join(logsDir, `agy-${formatLocalDate(new Date())}.log`);
+    await waitFor(() => {
+      if (!fs.existsSync(logPath)) return undefined;
+      const raw = fs.readFileSync(logPath, 'utf8');
+      return raw.includes(`session_prompt_end session=${hostedId}`) ? raw : undefined;
+    });
+
+    const allLogs = fs
+      .readdirSync(logsDir)
+      .map((name) => fs.readFileSync(path.join(logsDir, name), 'utf8'))
+      .join('\n');
+
+    expect(allLogs).not.toContain('TOP_SECRET_BRAIN_PROMPT_9911');
+    expect(allLogs).not.toContain('TOP_SECRET_HOSTED_PROMPT_8822');
+    expect(allLogs).not.toContain('part1:');
+    expect(allLogs).not.toContain('part2(');
+  });
 });

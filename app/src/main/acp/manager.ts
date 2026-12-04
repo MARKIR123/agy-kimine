@@ -6,6 +6,7 @@ import { BRAIN_DEBUG_LOG_LIMIT, MASCOT_DATA_DIR } from '../../shared/config.js';
 import type { BrainDebugInfo, BrainLogEntry, BrainLogLine } from '../../shared/types.js';
 import { explainBrainIssue } from '../brain/issues.js';
 import type { SessionRegistry } from '../registry.js';
+import { AcpFileLogger } from './log-file.js';
 import { JsonRpcPeer } from './rpc.js';
 
 export type PromptBlock =
@@ -240,6 +241,7 @@ export class AcpManager {
   private readonly debug: Omit<BrainDebugInfo, 'logs'>;
   private readonly debugLogs: BrainLogLine[] = [];
   private oldestLogIndex = 0;
+  private readonly fileLogger: AcpFileLogger;
   private debugChild: ChildProcess | null = null;
   private debugTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPushedRevision = 0;
@@ -262,6 +264,15 @@ export class AcpManager {
     this.baseEnv = opts.env;
     this.onDebugUpdate = opts.onDebugUpdate;
     this.onStderrIssue = opts.onStderrIssue;
+    this.fileLogger = new AcpFileLogger({
+      dir: path.join(this.homeDir, MASCOT_DATA_DIR, 'logs'),
+      onFileNameChange: (logFile) => {
+        if (this.debug.logFile !== logFile) {
+          this.debug.logFile = logFile;
+          this.debugChanged();
+        }
+      },
+    });
     this.debug = {
       revision: 0,
       status: 'not-started',
@@ -272,7 +283,12 @@ export class AcpManager {
       initializeResponse: null,
       accountHint: '未知（agy 未报告）',
       lastError: null,
+      logFile: this.fileLogger.getCurrentFileName(),
     };
+  }
+
+  getLogsDir(): string {
+    return this.fileLogger.dir;
   }
 
   getBrainSessionEpoch(): number {
@@ -310,6 +326,7 @@ export class AcpManager {
       this.debugLogs[this.oldestLogIndex] = line;
       this.oldestLogIndex = (this.oldestLogIndex + 1) % BRAIN_DEBUG_LOG_LIMIT;
     }
+    this.fileLogger.append(line);
     this.debugChanged();
   }
 
@@ -501,9 +518,11 @@ export class AcpManager {
       this.debugChanged();
     }
 
+    const activeHosted = new Set<string>();
     const affectedHosted = new Set<string>();
     for (const [sessionId, prompt] of this.activePrompts.entries()) {
       if (this.sessions.get(sessionId)?.source === 'hosted') {
+        activeHosted.add(sessionId);
         affectedHosted.add(sessionId);
         prompt.markedError = true;
       }
@@ -529,6 +548,12 @@ export class AcpManager {
 
     if (!this.shuttingDown) {
       for (const sessionId of affectedHosted) {
+        if (!activeHosted.has(sessionId)) {
+          this.appendLog({
+            source: 'event',
+            text: `session_error session=${sessionId} error=${reason.message}`,
+          });
+        }
         this.registry.markError(sessionId, reason.message);
       }
     }
@@ -571,6 +596,16 @@ export class AcpManager {
     const sessionId = params.sessionId ?? '';
     const options = Array.isArray(params.options) ? params.options : [];
     const toolCall = params.toolCall;
+    const toolName =
+      toolCall?.name || toolCall?.toolName || toolCall?.title || toolCall?.kind || 'tool';
+    const toolLabel =
+      toolCall?.title && toolCall.title !== toolName
+        ? `${toolName} (${toolCall.title})`
+        : toolName;
+    this.appendLog({
+      source: 'event',
+      text: `permission_request session=${sessionId} tool=${toolLabel}`,
+    });
 
     const isBrain =
       sessionId === this.brainId ||
@@ -583,10 +618,18 @@ export class AcpManager {
           options.find((o) => o.kind === 'allow_once') ??
           options.find((o) => o.kind.includes('allow'));
         if (allowOpt) {
+          this.appendLog({
+            source: 'event',
+            text: `permission_answer session=${sessionId} auto selected option=${allowOpt.optionId}`,
+          });
           return Promise.resolve({
             outcome: { outcome: 'selected', optionId: allowOpt.optionId },
           });
         }
+        this.appendLog({
+          source: 'event',
+          text: `permission_answer session=${sessionId} auto cancelled`,
+        });
         return Promise.resolve({ outcome: { outcome: 'cancelled' } });
       }
 
@@ -594,21 +637,31 @@ export class AcpManager {
         options.find((o) => o.kind === 'reject_once') ??
         options.find((o) => o.kind.includes('reject'));
       if (rejectOpt) {
+        this.appendLog({
+          source: 'event',
+          text: `permission_answer session=${sessionId} auto selected option=${rejectOpt.optionId}`,
+        });
         return Promise.resolve({
           outcome: { outcome: 'selected', optionId: rejectOpt.optionId },
         });
       }
+      this.appendLog({
+        source: 'event',
+        text: `permission_answer session=${sessionId} auto cancelled`,
+      });
       return Promise.resolve({ outcome: { outcome: 'cancelled' } });
     }
 
     const previous = this.pendingPermissions.get(sessionId);
     if (previous) {
       this.pendingPermissions.delete(sessionId);
+      this.appendLog({
+        source: 'event',
+        text: `permission_answer session=${sessionId} cancelled (superseded)`,
+      });
       previous.resolve({ outcome: { outcome: 'cancelled' } });
     }
 
-    const toolName =
-      toolCall?.name || toolCall?.toolName || toolCall?.title || toolCall?.kind || 'tool';
     const summary = formatPermissionSummary(toolCall);
 
     this.registry.setPermission(sessionId, {
@@ -666,18 +719,28 @@ export class AcpManager {
     this.activePrompts.set(sessionId, state);
 
     try {
-      await peer.request('session/prompt', {
+      const result = await peer.request<{ stopReason?: string } | null>('session/prompt', {
         sessionId,
         prompt: blocks,
       });
       this.lastReplies.set(sessionId, state.chunks.join(''));
+      const stopReason =
+        result && typeof result === 'object' && typeof result.stopReason === 'string'
+          ? result.stopReason
+          : 'unknown';
+      this.appendLog({
+        source: 'event',
+        text: `session_prompt_end session=${sessionId} stopReason=${stopReason}`,
+      });
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.appendLog({
+        source: 'event',
+        text: `session_error session=${sessionId} error=${message}`,
+      });
       if (!state.markedError && this.sessions.get(sessionId)?.source === 'hosted') {
         state.markedError = true;
-        this.registry.markError(
-          sessionId,
-          err instanceof Error ? err.message : String(err),
-        );
+        this.registry.markError(sessionId, message);
       }
       throw err;
     } finally {
@@ -820,8 +883,16 @@ export class AcpManager {
       newParams._meta = _meta;
     }
 
-    const created = await peer.request<{ sessionId: string }>('session/new', newParams);
+    const created = await peer.request<{
+      sessionId: string;
+      models?: { currentModelId?: string };
+    }>('session/new', newParams);
     const sessionId = created.sessionId;
+    const model = created.models?.currentModelId ?? 'unknown';
+    this.appendLog({
+      source: 'event',
+      text: `hosted_session_created session=${sessionId} cwd=${cwd} model=${model}`,
+    });
     this.sessions.set(sessionId, {
       source: 'hosted',
       cwd,
@@ -875,6 +946,11 @@ export class AcpManager {
     if (!pending) return;
     this.pendingPermissions.delete(id);
     this.registry.setPermission(id, undefined);
+    const outcomeText = optionId === null ? 'cancelled' : `selected option=${optionId}`;
+    this.appendLog({
+      source: 'event',
+      text: `permission_answer session=${id} ${outcomeText}`,
+    });
     if (optionId === null) {
       pending.resolve({ outcome: { outcome: 'cancelled' } });
     } else {
@@ -935,6 +1011,7 @@ export class AcpManager {
 
   dispose(): void {
     this.shuttingDown = true;
+    this.fileLogger.dispose();
     if (this.debugTimer) clearTimeout(this.debugTimer);
     this.debugTimer = null;
     const reason = new Error('AcpManager disposed');

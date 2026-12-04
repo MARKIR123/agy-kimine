@@ -164,6 +164,13 @@ export class StatusCardView {
 
     titlebar.append(dots, slotTag);
 
+    if (session.permission) {
+      const permBadge = document.createElement('span');
+      permBadge.className = 'px-card-permission-badge';
+      permBadge.textContent = statusDisplayLabel('waiting');
+      titlebar.appendChild(permBadge);
+    }
+
     if (pinnableClose) {
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
@@ -202,7 +209,10 @@ export class StatusCardView {
     labelLine.className = 'px-card-label';
     if (session.permission) {
       const summary = session.permission.summary || session.label;
-      labelLine.textContent = `${session.permission.toolName} · ${summary}`;
+      labelLine.textContent =
+        summary && summary !== session.permission.toolName
+          ? `${session.permission.toolName} · ${summary}`
+          : session.permission.toolName;
     } else {
       labelLine.textContent = session.label.trim() || statusDisplayLabel(session.status);
     }

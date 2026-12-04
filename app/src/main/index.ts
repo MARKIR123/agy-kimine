@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, clipboard, ipcMain, screen } from 'electron';
+import { app, clipboard, ipcMain, screen, shell } from 'electron';
 import {
   APPROVAL_TOOLS,
   MASCOT_DATA_DIR,
@@ -349,6 +349,12 @@ if (!gotSingleInstanceLock) {
       ipcMain.handle('pet:get-brain-debug', () => getAcpManager().getDebugInfo());
       ipcMain.handle('pet:restart-brain', () => getAcpManager().restart());
       ipcMain.handle('pet:copy-brain-logs', (_event, text: string) => clipboard.writeText(text));
+      ipcMain.handle('pet:open-brain-log-dir', async () => {
+        const logsDir = getAcpManager().getLogsDir();
+        await fs.promises.mkdir(logsDir, { recursive: true });
+        const err = await shell.openPath(logsDir);
+        if (err) throw new Error(err);
+      });
 
       ipcMain.handle('pet:get-sessions', () => buildSessionsPayload());
 

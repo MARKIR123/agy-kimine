@@ -70,6 +70,9 @@ const petApi: PetApi = {
   copyBrainLogs(text: string): Promise<void> {
     return ipcRenderer.invoke('pet:copy-brain-logs', text) as Promise<void>;
   },
+  openBrainLogDir(): Promise<void> {
+    return ipcRenderer.invoke('pet:open-brain-log-dir') as Promise<void>;
+  },
   askBrain(text: string): void {
     ipcRenderer.send('pet:ask-brain', text);
   },

@@ -6,6 +6,7 @@ interface BrainDebugCallbacks {
   getInfo(): Promise<BrainDebugInfo>;
   onRestart(): void | Promise<void>;
   copy(text: string): void | Promise<void>;
+  onOpenLogDir?(): void | Promise<void>;
   onOpenChange?(open: boolean): void;
   onLayoutChange(): void;
 }
@@ -19,11 +20,12 @@ const STATUS_LABEL = {
 function formatLogLine(line: BrainLogLine): string {
   const time = new Date(line.ts).toISOString().slice(11, 23);
   if (line.source !== 'rpc') return `[${time}] [${line.source}] ${line.text}`;
-  const { direction, method, id, error, errorMessage } = line.rpc;
+  const { direction, method, id, sessionId, error, errorMessage } = line.rpc;
   const target = method ?? '响应';
   const idLabel = id === null ? '' : ` #${id}`;
+  const sidLabel = sessionId ? ` [${sessionId}]` : '';
   const result = error ? ` · 错误${errorMessage ? `：${errorMessage}` : ''}` : '';
-  return `[${time}] [RPC ${direction === 'send' ? '发' : '收'}] ${target}${idLabel}${result}`;
+  return `[${time}] [RPC ${direction === 'send' ? '发' : '收'}] ${target}${idLabel}${sidLabel}${result}`;
 }
 
 export class BrainDebugPanel {
@@ -31,7 +33,9 @@ export class BrainDebugPanel {
   readonly logEl = document.createElement('pre');
   readonly restartBtn = document.createElement('button');
   readonly copyBtn = document.createElement('button');
+  readonly openLogDirBtn = document.createElement('button');
 
+  private readonly titleEl = document.createElement('span');
   private readonly statusEl = document.createElement('div');
   private readonly messageEl = document.createElement('div');
   private info: BrainDebugInfo | null = null;
@@ -49,16 +53,15 @@ export class BrainDebugPanel {
 
     const titlebar = document.createElement('div');
     titlebar.className = 'px-titlebar';
-    const title = document.createElement('span');
-    title.className = 'px-titlebar-text';
-    title.textContent = '大脑状态';
+    this.titleEl.className = 'px-titlebar-text';
+    this.titleEl.textContent = '大脑状态';
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'px-titlebar-close';
     closeBtn.setAttribute('aria-label', '关闭');
     closeBtn.append(createPixelIcon('close', 'px-icon px-icon--sm'));
     closeBtn.addEventListener('click', () => this.close());
-    titlebar.append(title, closeBtn);
+    titlebar.append(this.titleEl, closeBtn);
 
     this.statusEl.className = 'px-brain-debug-status';
     this.logEl.className = 'px-brain-debug-log';
@@ -67,17 +70,19 @@ export class BrainDebugPanel {
 
     const footer = document.createElement('div');
     footer.className = 'px-brain-debug-footer';
-    this.restartBtn.type = this.copyBtn.type = 'button';
-    this.restartBtn.className = this.copyBtn.className = 'px-btn';
+    this.restartBtn.type = this.copyBtn.type = this.openLogDirBtn.type = 'button';
+    this.restartBtn.className = this.copyBtn.className = this.openLogDirBtn.className = 'px-btn';
     this.resetConfirmation();
     this.copyBtn.textContent = '复制日志';
     this.copyBtn.disabled = true;
+    this.openLogDirBtn.textContent = '打开日志文件夹';
     this.restartBtn.addEventListener('click', () => void this.handleRestart());
     this.copyBtn.addEventListener('click', () => void this.copyLogs());
+    this.openLogDirBtn.addEventListener('click', () => void this.openLogDir());
     this.messageEl.className = 'px-brain-debug-message';
     this.messageEl.setAttribute('role', 'status');
     this.messageEl.hidden = true;
-    footer.append(this.restartBtn, this.copyBtn, this.messageEl);
+    footer.append(this.restartBtn, this.copyBtn, this.openLogDirBtn, this.messageEl);
     this.element.append(titlebar, this.statusEl, this.logEl, footer);
     this.element.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
@@ -149,6 +154,9 @@ export class BrainDebugPanel {
 
   private renderStatus(): void {
     const info = this.info;
+    const logFile = info?.logFile;
+    this.titleEl.textContent = logFile ? `大脑状态 · ${logFile}` : '大脑状态';
+    this.titleEl.title = logFile ?? '大脑状态';
     const status = info ? STATUS_LABEL[info.status] : '正在读取…';
     const exitCode = info?.exitCode == null ? '' : ` · 退出码 ${info.exitCode}`;
     const startedAt = info?.startedAt == null ? '—' : new Date(info.startedAt).toLocaleString('zh-CN');
@@ -179,6 +187,14 @@ export class BrainDebugPanel {
       this.showMessage('日志已复制');
     } catch {
       this.showMessage('复制日志失败');
+    }
+  }
+
+  private async openLogDir(): Promise<void> {
+    try {
+      await this.callbacks.onOpenLogDir?.();
+    } catch {
+      this.showMessage('打开日志文件夹失败');
     }
   }
 

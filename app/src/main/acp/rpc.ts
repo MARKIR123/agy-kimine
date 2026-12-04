@@ -16,8 +16,20 @@ export class JsonRpcError extends Error {
 
 interface PendingRequest {
   method: string;
+  sessionId?: string;
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
+}
+
+function extractSessionId(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const sid = (value as Record<string, unknown>).sessionId;
+  return typeof sid === 'string' && sid.length > 0 ? sid : undefined;
+}
+
+function shortSessionId(sessionId?: string): string | undefined {
+  if (!sessionId) return undefined;
+  return sessionId.slice(0, 8);
 }
 
 type RequestHandler = (
@@ -118,6 +130,7 @@ export class JsonRpcPeer {
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, {
         method,
+        sessionId: extractSessionId(params),
         resolve: resolve as (value: unknown) => void,
         reject,
       });
@@ -171,23 +184,32 @@ export class JsonRpcPeer {
     }
   }
 
-  private writeMessage(msg: RawJsonRpcMessage, responseMethod?: string): void {
+  private writeMessage(
+    msg: RawJsonRpcMessage,
+    responseMethod?: string,
+    fallbackSessionId?: string,
+  ): void {
     if (this.closedError) {
       throw this.closedError;
     }
     this.stdin.write(JSON.stringify(msg) + '\n');
-    this.observeMessage('send', msg, responseMethod);
+    this.observeMessage('send', msg, responseMethod, fallbackSessionId);
   }
 
   private observeMessage(
     direction: BrainRpcSummary['direction'],
     msg: RawJsonRpcMessage,
     responseMethod?: string,
+    fallbackSessionId?: string,
   ): void {
+    const sid = shortSessionId(
+      extractSessionId(msg.params) ?? extractSessionId(msg.result) ?? fallbackSessionId,
+    );
     this.observer?.onMessage({
       direction,
       method: msg.method ?? responseMethod ?? null,
       id: msg.id ?? null,
+      ...(sid ? { sessionId: sid } : {}),
       error: msg.error != null,
       ...(typeof msg.error?.message === 'string' ? { errorMessage: msg.error.message } : {}),
     });
@@ -221,7 +243,7 @@ export class JsonRpcPeer {
     }
 
     const entry = hasId && !hasMethod ? this.pending.get(msg.id!) : undefined;
-    this.observeMessage('receive', msg, entry?.method);
+    this.observeMessage('receive', msg, entry?.method, entry?.sessionId);
     if (this.closedError) return;
 
     if (isResponse) {
@@ -245,13 +267,14 @@ export class JsonRpcPeer {
 
     if (hasMethod && hasId) {
       const reqId = msg.id!;
+      const reqSessionId = extractSessionId(msg.params);
       const handler = this.requestHandlers.get(msg.method!);
       if (!handler) {
         this.safeWrite({
           jsonrpc: '2.0',
           id: reqId,
           error: { code: -32601, message: `Method not found: ${msg.method}` },
-        }, msg.method);
+        }, msg.method, reqSessionId);
         return;
       }
 
@@ -265,7 +288,7 @@ export class JsonRpcPeer {
             jsonrpc: '2.0',
             id: reqId,
             result: result === undefined ? null : result,
-          }, msg.method);
+          }, msg.method, reqSessionId);
         })
         .catch((err: unknown) => {
           if (this.closedError) return;
@@ -275,7 +298,7 @@ export class JsonRpcPeer {
             jsonrpc: '2.0',
             id: reqId,
             error: { code, message },
-          }, msg.method);
+          }, msg.method, reqSessionId);
         });
       return;
     }
@@ -291,9 +314,13 @@ export class JsonRpcPeer {
     }
   }
 
-  private safeWrite(msg: RawJsonRpcMessage, responseMethod?: string): void {
+  private safeWrite(
+    msg: RawJsonRpcMessage,
+    responseMethod?: string,
+    fallbackSessionId?: string,
+  ): void {
     try {
-      this.writeMessage(msg, responseMethod);
+      this.writeMessage(msg, responseMethod, fallbackSessionId);
     } catch {
       // Ignore write failures if stream closed mid-flight
     }

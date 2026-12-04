@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
+import { SessionRegistry } from '../src/main/registry.js';
 import type { BrainDebugInfo, ChatEntry, MemoryItem, Proposal, SessionView } from '../src/shared/types.js';
 import type { AtlasJson } from '../src/renderer/sprites/atlas.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
@@ -80,6 +81,35 @@ describe('BrainDebugPanel', () => {
     expect(onRestart).not.toHaveBeenCalled();
     panel.restartBtn.click();
     expect(onRestart).toHaveBeenCalledTimes(1);
+    panel.close();
+  });
+
+  it('brain debug panel offers open log folder', async () => {
+    const info: BrainDebugInfo = {
+      ...makeBrainDebugInfo(),
+      logFile: 'agy-2026-12-04.log',
+    };
+    const onOpenLogDir = vi.fn().mockResolvedValue(undefined);
+    const panel = new BrainDebugPanel({
+      getInfo: async () => info,
+      onRestart: vi.fn(),
+      copy: vi.fn(),
+      onOpenLogDir,
+      onLayoutChange: vi.fn(),
+    });
+    await panel.open('neon-model');
+
+    const titlebar = panel.element.querySelector('.px-titlebar-text');
+    expect(titlebar?.textContent).toContain('agy-2026-12-04.log');
+
+    const openDirBtn = Array.from(panel.element.querySelectorAll('.px-brain-debug-footer button'))
+      .find((btn) => btn.textContent === '打开日志文件夹') as HTMLButtonElement | undefined;
+    expect(openDirBtn).toBeDefined();
+    openDirBtn!.click();
+    expect(onOpenLogDir).toHaveBeenCalledTimes(1);
+
+    panel.update({ ...info, revision: 2, logFile: 'agy-2026-12-04-1.log', logs: [] });
+    expect(titlebar?.textContent).toContain('agy-2026-12-04-1.log');
     panel.close();
   });
 
@@ -335,6 +365,80 @@ describe('StatusCardView DOM & permission actions', () => {
     (buttons[2] as HTMLButtonElement).click();
     expect(onGoLook).toHaveBeenCalledWith(session, true);
     expect(onMarkRead).toHaveBeenCalledWith('h1');
+  });
+
+  it('a freshly created hosted mini shows pending permission with approve and deny', () => {
+    const registry = new SessionRegistry();
+    registry.registerHosted('fresh-hosted-1', 'hosted');
+    const [initialView] = registry.visible().shown;
+    expect(initialView.title).toBe('');
+    expect(initialView.status).toBe('idle');
+
+    const onApprove = vi.fn();
+    const onReject = vi.fn();
+    const callbacks = {
+      onReply: vi.fn(),
+      onApprove,
+      onReject,
+      onGoLook: vi.fn(),
+      onReadProgress: vi.fn().mockResolvedValue(null),
+      onMarkRead: vi.fn(),
+      onClose: vi.fn(),
+      onHoverChange: vi.fn(),
+      onLayoutChange: vi.fn(),
+    };
+
+    const card = new StatusCardView(
+      {
+        session: initialView,
+        slotIndex: 1,
+        expanded: false,
+        progress: null,
+        loadingProgress: false,
+        pinnableClose: false,
+      },
+      callbacks,
+    );
+
+    // Immediately requests permission before any title update arrives
+    registry.setPermission('fresh-hosted-1', {
+      requestId: 'req-fresh-1',
+      toolName: 'run_command',
+      summary: 'dir',
+      options: [
+        { optionId: 'allow-once', kind: 'allow_once', name: 'Allow once' },
+        { optionId: 'reject-once', kind: 'reject_once', name: 'Reject once' },
+      ],
+    });
+    const [waitingView] = registry.visible().shown;
+    expect(waitingView.status).toBe('waiting');
+    expect(waitingView.permission).toBeDefined();
+
+    card.update({
+      session: waitingView,
+      slotIndex: 1,
+      expanded: false,
+      progress: null,
+      loadingProgress: false,
+      pinnableClose: false,
+    });
+
+    expect(card.element.dataset.status).toBe('waiting');
+    expect(card.element.textContent).toContain('等你批准');
+    expect(card.element.textContent).toContain('小氖猫 1号');
+    expect(card.element.textContent).toContain('run_command · dir');
+
+    const buttons = Array.from(card.element.querySelectorAll('.px-card-actions button'));
+    const approveBtn = buttons.find((b) => b.textContent === '批准') as HTMLButtonElement | undefined;
+    const rejectBtn = buttons.find((b) => b.textContent === '拒绝') as HTMLButtonElement | undefined;
+    expect(approveBtn).toBeDefined();
+    expect(rejectBtn).toBeDefined();
+
+    approveBtn!.click();
+    expect(onApprove).toHaveBeenCalledWith(waitingView, 'allow-once');
+
+    rejectBtn!.click();
+    expect(onReject).toHaveBeenCalledWith(waitingView);
   });
 });
 

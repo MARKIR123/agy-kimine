@@ -662,6 +662,7 @@ async function boot(): Promise<void> {
     getInfo: () => window.pet?.getBrainDebug() ?? Promise.reject(new Error('大脑状态不可用')),
     onRestart: () => window.pet?.restartBrain(),
     copy: (text) => window.pet?.copyBrainLogs(text),
+    onOpenLogDir: () => window.pet?.openBrainLogDir(),
     onOpenChange: (open) => {
       if (open) {
         quitPlea.cancel();

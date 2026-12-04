@@ -200,12 +200,13 @@ export interface BrainRpcSummary {
   direction: 'send' | 'receive';
   method: string | null;
   id: string | number | null;
+  sessionId?: string;
   error: boolean;
   errorMessage?: string;
 }
 
 export type BrainLogEntry =
-  | { source: 'stdout' | 'stderr'; text: string; rpc?: never }
+  | { source: 'stdout' | 'stderr' | 'event'; text: string; rpc?: never }
   | { source: 'rpc'; text?: never; rpc: BrainRpcSummary };
 
 export type BrainLogLine = BrainLogEntry & { seq: number; ts: number };
@@ -220,6 +221,7 @@ export interface BrainDebugInfo {
   initializeResponse: unknown;
   accountHint: string;
   lastError: string | null;
+  logFile?: string;
   logs: BrainLogLine[];
 }
 
@@ -306,6 +308,7 @@ export interface PetApi {
   getBrainDebug(): Promise<BrainDebugInfo>;
   restartBrain(): Promise<void>;
   copyBrainLogs(text: string): Promise<void>;
+  openBrainLogDir(): Promise<void>;
   askBrain(text: string): void;
   heartbeat(payload: HeartbeatPayload): void;
   send(id: string, text: string): Promise<void>;

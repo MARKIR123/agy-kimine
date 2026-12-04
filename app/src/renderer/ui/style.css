@@ -424,6 +424,20 @@
   background: #ffebc4;
 }
 
+.px-card-permission-badge {
+  flex-shrink: 0;
+  padding: calc(1 * var(--px)) calc(2 * var(--px));
+  background: var(--px-waiting);
+  color: #ffffff;
+  font-size: var(--font-px);
+  line-height: 1;
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 var(--px-waiting-dark),
+    0 var(--px) 0 0 var(--px-waiting-dark),
+    calc(-1 * var(--px)) 0 0 0 var(--px-waiting-dark),
+    var(--px) 0 0 0 var(--px-waiting-dark);
+}
+
 .px-card[data-status='working'] .px-titlebar,
 .px-card[data-status='thinking'] .px-titlebar {
   background: #ddd6ff;
