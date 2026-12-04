@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { AtlasJson } from '../src/renderer/sprites/atlas.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
-import { BodyPhysics, dragReleaseVelocity, type DragSample } from '../src/renderer/stage/body-physics.js';
+import {
+  BodyPhysics,
+  dragReleaseVelocity,
+  rowShearOffset,
+  type DragSample,
+} from '../src/renderer/stage/body-physics.js';
 
 const tick = 1000 / 60;
 const workArea = { x: 0, y: 0, width: 1000, height: 800 };
@@ -131,6 +136,95 @@ describe('BodyPhysics', () => {
     expect(next.x).toBe(400);
     expect(next.y).toBeGreaterThan(200);
     expect(untilLanding(body)).toMatchObject({ x: 400, y: 550 });
+  });
+
+  it('rows below the pivot shear more', () => {
+    const body = makeBody();
+    body.grab({ x: 43, y: 20 }, 0);
+    body.drag(45, 0, tick);
+
+    const { deform } = body.step(0);
+    expect(deform.pivotRow).toBe(20);
+    expect(deform.shearPerRow).toBeLessThan(0);
+
+    const near = rowShearOffset(40, deform);
+    const mid = rowShearOffset(80, deform);
+    const feet = rowShearOffset(120, deform);
+
+    expect(Number.isInteger(near)).toBe(true);
+    expect(Number.isInteger(mid)).toBe(true);
+    expect(Number.isInteger(feet)).toBe(true);
+    expect(near).toBeLessThan(0);
+    expect(Math.abs(mid)).toBeGreaterThan(Math.abs(near));
+    expect(Math.abs(feet)).toBeGreaterThan(Math.abs(mid));
+  });
+
+  it('pivot row never moves', () => {
+    const body = makeBody();
+    body.grab({ x: 43, y: 35 }, 0);
+
+    let sawNegative = false;
+    let sawPositive = false;
+    let now = 0;
+    for (const dx of [60, 40, -100, -80, 0, 0, 0, 0]) {
+      now += tick;
+      body.drag(dx, 0, now);
+      const { deform } = body.step(tick);
+      if (deform.shearPerRow < 0) sawNegative = true;
+      if (deform.shearPerRow > 0) sawPositive = true;
+      expect(deform.pivotRow).toBe(35);
+      expect(Object.is(rowShearOffset(35, deform), 0)).toBe(true);
+    }
+    expect(sawNegative).toBe(true);
+    expect(sawPositive).toBe(true);
+  });
+
+  it('horizontal drag swings and damps out', () => {
+    const body = makeBody();
+    body.grab({ x: 43, y: 20 }, 0);
+
+    // Pure vertical drag should not create horizontal swing.
+    body.drag(0, -40, tick);
+    expect(body.step(tick).deform.shearPerRow).toBe(0);
+
+    // Drag right steadily so the body lags left, then stop moving.
+    let now = tick;
+    for (let i = 0; i < 6; i++) {
+      now += tick;
+      body.drag(15, 0, now);
+      body.step(tick);
+    }
+    const atStop = body.step(0).deform.shearPerRow;
+    expect(atStop).toBeLessThan(0);
+
+    // After stopping, inertia swings past vertical and damps to rest within 1.5s.
+    const shears: number[] = [];
+    for (let i = 0; i < 90; i++) {
+      shears.push(body.step(tick).deform.shearPerRow);
+    }
+    expect(Math.max(...shears)).toBeGreaterThan(0);
+    expect(shears.at(-1)).toBe(0);
+    expect(body.settled).toBe(true);
+    expect(body.step(100).deform.shearPerRow).toBe(0);
+  });
+
+  it('interaction resets deformation', () => {
+    const body = makeBody({ y: 550 });
+    body.grab({ x: 43, y: 20 }, 0);
+    body.drag(50, 0, tick);
+    expect(body.step(0).deform.shearPerRow).not.toBe(0);
+
+    body.reset();
+    expect(body.settled).toBe(true);
+    expect(body.step(0).deform).toEqual({ squashRows: 0, shearPerRow: 0, pivotRow: 0 });
+    expect(body.step(tick).deform).toEqual({ squashRows: 0, shearPerRow: 0, pivotRow: 0 });
+
+    // Also resets active click squash.
+    body.click(tick);
+    expect(body.step(0).deform.squashRows).toBe(-2);
+    body.reset();
+    expect(body.settled).toBe(true);
+    expect(body.step(0).deform).toEqual({ squashRows: 0, shearPerRow: 0, pivotRow: 0 });
   });
 });
 

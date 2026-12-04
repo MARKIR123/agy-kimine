@@ -33,6 +33,8 @@ import {
   BodyPhysics,
   DRAG_RELEASE_MS,
   dragReleaseVelocity,
+  rowShearOffset,
+  type BodyDeform,
   type DragSample,
 } from './stage/body-physics.js';
 import { GazeController, hasGazeAnims } from './stage/gaze.js';
@@ -111,6 +113,7 @@ interface DragState {
   pointerId: number;
   button: number;
   hit: 'big' | string;
+  pivot: { x: number; y: number };
   startScreenX: number;
   startScreenY: number;
   lastScreenX: number;
@@ -216,11 +219,12 @@ async function boot(): Promise<void> {
     rememberEvent(REPORT_EVENTS[kind]);
   };
 
+  const ZERO_DEFORM: BodyDeform = { squashRows: 0, shearPerRow: 0, pivotRow: 0 };
   let walkState: WalkState | null = null;
   let workArea: PetWorkArea | null = null;
   let bodyRun: BodyRun | null = null;
   let pendingDrop: DragState | null = null;
-  let squashRows = 0;
+  let bodyDeform: BodyDeform = { ...ZERO_DEFORM };
   // The window moves with her in the air, so the ground shadow is only drawn while grounded.
   let bodyAirborne = false;
   let dndActive = false;
@@ -273,18 +277,62 @@ async function boot(): Promise<void> {
     },
   });
 
-  const setBigCatDragged = (on: boolean, now: number): void => {
+  const setBigCatDragged = (
+    on: boolean,
+    now: number,
+    pivot?: { x: number; y: number },
+  ): void => {
     bigCat.setDragged(on, now, true);
     noteUserInteraction(now);
     if (on) {
       bodyRun = null;
       pendingDrop = null;
-      squashRows = 0;
+      bodyDeform = { ...ZERO_DEFORM };
       roam.onDragStarted();
       mood.apply({ kind: 'delta', delta: { boredom: -10 } }, now);
       bigCat.setMood(mood.mood, now);
+      if (pivot) {
+        const area: PetWorkArea = workArea ?? {
+          displayId: 0,
+          x: 0,
+          y: 0,
+          width: lastStageW,
+          footOffsetY: footOffsetY(),
+          workArea: {
+            x: 0,
+            y: 0,
+            width: Math.max(1, lastStageW),
+            height: Math.max(1, lastStageH),
+          },
+          taskbarSide: 'bottom',
+        };
+        const run = startBody(area, now, false);
+        run.physics.grab(pivot, now);
+      }
     } else {
       rememberEvent('用户把氖猫拖到了新位置');
+    }
+  };
+
+  const resetBodyDeform = (now: number, cancelDrag = false): void => {
+    if (cancelDrag && dragState) {
+      const state = dragState;
+      dragState = null;
+      releaseCaptureSafe(state.pointerId);
+      if (state.dragging) {
+        setBigCatDragged(false, now);
+        window.pet?.dragEnd();
+        roam.onDragDropped();
+      }
+    }
+    pendingDrop = null;
+    bodyDeform = { ...ZERO_DEFORM };
+    if (bodyRun) {
+      bodyRun.physics.reset();
+      if (!bodyRun.movesWindow || bodyRun.physics.settled) {
+        bodyRun = null;
+        bodyAirborne = false;
+      }
     }
   };
 
@@ -322,6 +370,7 @@ async function boot(): Promise<void> {
   let miniClickState: MiniClickState | null = null;
   const rubTarget = {
     rubStart: (now: number, zone: PetZone, side?: RubSide): void => {
+      resetBodyDeform(now, true);
       bigCat.rubStart(now, zone, side);
       noteUserInteraction(now);
       rememberEvent(`用户摸了氖猫的${PET_ZONE_LABELS[zone]}`);
@@ -709,6 +758,7 @@ async function boot(): Promise<void> {
       const now = performance.now();
       bigCat.setMenuOpen(open, now);
       if (open) {
+        resetBodyDeform(now, true);
         speechBubble.hide();
         if (inputBubble.isOpen) {
           inputBubble.close();
@@ -1207,31 +1257,64 @@ async function boot(): Promise<void> {
 
   const drawBigCat = (x: number, y: number, scale: number): void => {
     const player = activeBigMode === 'puppet' && bigPuppetPlayer ? bigPuppetPlayer : bigPlayer;
-    if (squashRows === 0 || !nativeBodyCtx || !deformedBodyCtx || isReducedMotion()) {
+    const { squashRows, shearPerRow } = bodyDeform;
+    if (
+      (squashRows === 0 && shearPerRow === 0) ||
+      !nativeBodyCtx ||
+      !deformedBodyCtx ||
+      isReducedMotion()
+    ) {
       player.draw(ctx, x, y, scale);
       return;
     }
 
-    // Keep the feet fixed and delete/duplicate whole rows around the torso.
     const width = nativeBodyCanvas.width;
     const height = nativeBodyCanvas.height;
-    const seam = stagePad.top + Math.round(bigAtlas.baseline * 0.62);
     nativeBodyCtx.clearRect(0, 0, width, height);
     player.draw(nativeBodyCtx, stagePad.x, stagePad.top, 1);
     deformedBodyCtx.clearRect(0, 0, width + 1, height);
     deformedBodyCtx.imageSmoothingEnabled = false;
-    if (squashRows < 0) {
-      const removed = -squashRows;
-      deformedBodyCtx.drawImage(nativeBodyCanvas, 0, 0, width, seam - removed,
-        0, removed, width, seam - removed);
-    } else {
-      deformedBodyCtx.drawImage(nativeBodyCanvas, 0, squashRows, width, seam - squashRows,
-        0, 0, width, seam - squashRows);
-      deformedBodyCtx.drawImage(nativeBodyCanvas, 0, seam, width, 1,
-        0, seam - squashRows, width, squashRows);
+
+    if (squashRows !== 0) {
+      // Keep the feet fixed and delete/duplicate whole rows around the torso.
+      const seam = stagePad.top + Math.round(bigAtlas.baseline * 0.62);
+      if (squashRows < 0) {
+        const removed = -squashRows;
+        deformedBodyCtx.drawImage(nativeBodyCanvas, 0, 0, width, seam - removed,
+          0, removed, width, seam - removed);
+      } else {
+        deformedBodyCtx.drawImage(nativeBodyCanvas, 0, squashRows, width, seam - squashRows,
+          0, 0, width, seam - squashRows);
+        deformedBodyCtx.drawImage(nativeBodyCanvas, 0, seam, width, 1,
+          0, seam - squashRows, width, squashRows);
+      }
+      deformedBodyCtx.drawImage(nativeBodyCanvas, 0, seam, width, height - seam,
+        0, seam, width, height - seam);
     }
-    deformedBodyCtx.drawImage(nativeBodyCanvas, 0, seam, width, height - seam,
-      0, seam, width, height - seam);
+
+    if (shearPerRow !== 0) {
+      if (squashRows !== 0) {
+        nativeBodyCtx.clearRect(0, 0, width, height);
+        nativeBodyCtx.imageSmoothingEnabled = false;
+        nativeBodyCtx.drawImage(deformedBodyCanvas, 0, 0, width, height, 0, 0, width, height);
+        deformedBodyCtx.clearRect(0, 0, width + 1, height);
+      }
+      let bandStart = 0;
+      let bandShift = rowShearOffset(-stagePad.top, bodyDeform);
+      for (let cy = 1; cy <= height; cy++) {
+        const nextShift = cy < height ? rowShearOffset(cy - stagePad.top, bodyDeform) : Number.NaN;
+        if (nextShift !== bandShift) {
+          const bandH = cy - bandStart;
+          deformedBodyCtx.drawImage(
+            nativeBodyCanvas,
+            0, bandStart, width, bandH,
+            bandShift, bandStart, width, bandH,
+          );
+          bandStart = cy;
+          bandShift = nextShift;
+        }
+      }
+    }
 
     const left = x - stagePad.x * scale;
     const top = y - stagePad.top * scale;
@@ -1242,7 +1325,8 @@ async function boot(): Promise<void> {
       ctx.drawImage(deformedBodyCanvas, middle, 0, width - middle, height,
         left + (middle + 1) * scale, top, (width - middle) * scale, height * scale);
     } else {
-      ctx.drawImage(deformedBodyCanvas, left, top, (width + 1) * scale, height * scale);
+      ctx.drawImage(deformedBodyCanvas, 0, 0, width, height,
+        left, top, width * scale, height * scale);
     }
   };
 
@@ -1357,7 +1441,7 @@ async function boot(): Promise<void> {
     if (!run) return;
     const frame = run.physics.step(now - run.lastAt);
     run.lastAt = now;
-    squashRows = frame.deform.squashRows;
+    bodyDeform = frame.deform;
     bodyAirborne = frame.airborne;
     if (run.movesWindow) {
       bigCat.setBodyMotion(frame.airborne, frame.landedSpeed !== undefined, now);
@@ -1372,8 +1456,9 @@ async function boot(): Promise<void> {
         positionHoverBar();
       }
     }
-    if (run.physics.settled) {
+    if (!dragState?.dragging && run.physics.settled) {
       bodyRun = null;
+      bodyDeform = { ...ZERO_DEFORM };
       bodyAirborne = false;
       if (run.saveHome) {
         window.pet?.dragEnd();
@@ -1752,6 +1837,24 @@ async function boot(): Promise<void> {
     };
   };
 
+  const dragPivot = (
+    hit: 'big' | string,
+    clientX: number,
+    clientY: number,
+  ): { x: number; y: number } => {
+    if (hit !== 'big') {
+      return {
+        x: bigAtlas.nativeSize.w / 2,
+        y: Math.round(bigAtlas.nativeSize.h * 0.25),
+      };
+    }
+    const native = toBigNative(clientX, clientY);
+    return {
+      x: Math.min(Math.max(native.x, 0), bigAtlas.nativeSize.w - 1),
+      y: Math.min(Math.max(native.y, 0), bigAtlas.nativeSize.h - 1),
+    };
+  };
+
   const releaseCaptureSafe = (pointerId: number): void => {
     try {
       canvas.releasePointerCapture(pointerId);
@@ -1767,6 +1870,9 @@ async function boot(): Promise<void> {
     releaseCaptureSafe(state.pointerId);
 
     if (state.dragging) {
+      bodyRun?.physics.reset();
+      bodyRun = null;
+      bodyDeform = { ...ZERO_DEFORM };
       setBigCatDragged(false, now);
       const pet = window.pet;
       if (pet) {
@@ -1817,7 +1923,7 @@ async function boot(): Promise<void> {
       const totalDy = e.screenY - dragState.startScreenY;
       if (!dragState.dragging && isDrag(totalDx, totalDy)) {
         dragState.dragging = true;
-        setBigCatDragged(true, now);
+        setBigCatDragged(true, now, dragState.pivot);
       }
       if (dragState.dragging) {
         const stepDx = e.screenX - dragState.lastScreenX;
@@ -1825,6 +1931,7 @@ async function boot(): Promise<void> {
         dragState.lastScreenX = e.screenX;
         dragState.lastScreenY = e.screenY;
         if (stepDx !== 0 || stepDy !== 0) {
+          bodyRun?.physics.drag(stepDx, stepDy, now);
           window.pet?.moveBy(stepDx, stepDy);
           if (workArea) {
             workArea = { ...workArea, x: workArea.x + stepDx, y: workArea.y + stepDy };
@@ -1918,11 +2025,12 @@ async function boot(): Promise<void> {
       rubPress = null;
       rubSession.cancel(now);
       if (activePointerId !== undefined) {
-        setBigCatDragged(true, now);
+        const pivot = dragPivot('big', e.clientX, e.clientY);
         dragState = {
           pointerId: activePointerId,
           button: 1,
           hit: 'big',
+          pivot,
           startScreenX: e.screenX,
           startScreenY: e.screenY,
           lastScreenX: e.screenX,
@@ -1930,6 +2038,7 @@ async function boot(): Promise<void> {
           dragging: true,
           samples: [{ x: e.screenX, y: e.screenY, at: now }],
         };
+        setBigCatDragged(true, now, pivot);
       }
     }
   });
@@ -1973,6 +2082,7 @@ async function boot(): Promise<void> {
         pointerId: e.pointerId,
         button: e.button,
         hit,
+        pivot: dragPivot(hit, e.clientX, e.clientY),
         startScreenX: e.screenX,
         startScreenY: e.screenY,
         lastScreenX: e.screenX,
@@ -1984,12 +2094,14 @@ async function boot(): Promise<void> {
     }
 
     if (action === 'rub') {
+      resetBodyDeform(now, true);
       miniClickState = null;
       const { x, y } = toBigNative(e.clientX, e.clientY);
       rubPress = { pointerId: e.pointerId, screenX: e.screenX, screenY: e.screenY, x, y };
       return;
     }
 
+    resetBodyDeform(now, true);
     miniClickState = {
       pointerId: e.pointerId,
       hit,
@@ -2106,7 +2218,9 @@ async function boot(): Promise<void> {
   );
 
   window.addEventListener('blur', () => {
-    cancelActiveRub(performance.now());
+    const now = performance.now();
+    cancelActiveRub(now);
+    resetBodyDeform(now, true);
     if (contextMenu.isOpen) {
       contextMenuOpenSeq++;
       contextMenu.close({ immediate: true });
@@ -2123,6 +2237,7 @@ async function boot(): Promise<void> {
       }
       return;
     }
+    resetBodyDeform(performance.now(), true);
 
     const scale = settings.scale;
     // Open the menu beside the cat that was clicked, not on top of her.
