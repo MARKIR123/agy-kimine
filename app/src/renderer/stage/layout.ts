@@ -3,6 +3,7 @@ import {
   STAGE_MARGIN_TOP,
   STAGE_MARGIN_X,
 } from '../../shared/config.js';
+import { SHADOW_HEIGHT } from '../pixelfx/shadow.js';
 import type { AtlasJson } from '../sprites/atlas.js';
 
 export interface MiniLayout {
@@ -25,7 +26,7 @@ export function bigStagePad(atlas: AtlasJson): StagePad {
   return {
     x: Math.max(STAGE_MARGIN_X, padL, padR),
     top: Math.max(STAGE_MARGIN_TOP, padT),
-    bottom: Math.max(STAGE_MARGIN_BOTTOM, padB),
+    bottom: Math.max(STAGE_MARGIN_BOTTOM, SHADOW_HEIGHT, padB),
   };
 }
 

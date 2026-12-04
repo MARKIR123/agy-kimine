@@ -17,6 +17,7 @@ import type {
   WalkState,
 } from '../shared/types.js';
 import { isDrag } from '../main/window-geometry.js';
+import { drawShadow, shadowRect } from './pixelfx/shadow.js';
 import { SpritePlayer, type PetZone } from './sprites/atlas.js';
 import { resolveSpritePack } from './sprites/loader.js';
 import { PuppetPlayer } from './sprites/puppet.js';
@@ -1166,20 +1167,27 @@ async function boot(): Promise<void> {
     return { topPadNative, minTotalWidthNative, rightPadNative };
   };
 
-  const drawStage = (): void => {
+  const drawStage = (heightAboveGround = 0): void => {
     const scale = settings.scale;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = false;
 
     const bigDrawX = Math.round(stagePad.x * scale);
     const bigDrawY = Math.round(stageOffsetY + stagePad.top * scale);
+    const groundY = stagePad.top + bigAtlas.baseline;
+    drawShadow(
+      ctx,
+      bigDrawX + (bigAtlas.nativeSize.w * scale) / 2,
+      Math.round(stageOffsetY + groundY * scale),
+      scale,
+      shadowRect(bigAtlas.nativeSize.w, heightAboveGround),
+    );
     if (activeBigMode === 'puppet' && bigPuppetPlayer) {
       bigPuppetPlayer.draw(ctx, bigDrawX, bigDrawY, scale);
     } else {
       bigPlayer.draw(ctx, bigDrawX, bigDrawY, scale);
     }
 
-    const groundY = stagePad.top + bigAtlas.baseline;
     const miniDrawY = Math.round(stageOffsetY + (groundY - miniAtlas.baseline) * scale);
     for (let i = 0; i < minis.length; i++) {
       const entry = minis[i];
