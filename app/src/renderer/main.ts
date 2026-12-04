@@ -153,6 +153,9 @@ async function boot(): Promise<void> {
     scale: 2,
     brainModel: BRAIN_MODEL,
     reducedMotion: reducedMotionQuery.matches,
+    screenWatch: 'peek',
+    screenBlacklist: [],
+    meetingApps: [],
   };
   let lastReducedMotion = settings.reducedMotion || reducedMotionQuery.matches;
   let lastStageW = 0;
@@ -1571,6 +1574,7 @@ async function boot(): Promise<void> {
       visible: true,
       scale: settings.scale,
       brainModel: settings.brainModel,
+      screenWatch: settings.screenWatch,
     };
 
     if (window.pet?.getMenuState) {

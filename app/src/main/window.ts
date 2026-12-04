@@ -31,12 +31,22 @@ import type {
   DisplayWorkArea,
   MenuAction,
   MenuState,
+  ScreenWatch,
   SessionSource,
   Settings,
   WindowPosition,
 } from '../shared/types.js';
 import { layoutMinis } from '../renderer/stage/layout.js';
-import { dispatchMenuAction, type MenuActionHandlers } from './menu-actions.js';
+import {
+  dispatchMenuAction,
+  isScreenWatch,
+  type MenuActionHandlers,
+} from './menu-actions.js';
+import {
+  DEFAULT_MEETING_APPS,
+  DEFAULT_SCREEN_BLACKLIST,
+  DEFAULT_SCREEN_WATCH,
+} from './screen-context.js';
 import { clampToDisplays, isDrag } from './window-geometry.js';
 
 export { clampToDisplays, isDrag };
@@ -52,11 +62,22 @@ interface StoredSettings {
   scale?: 1 | 2 | 3 | 4;
   brainModel?: string;
   reducedMotion?: boolean;
+  screenWatch?: ScreenWatch;
+  screenBlacklist?: string[];
+  meetingApps?: string[];
   position?: WindowPosition;
 }
 
 function isValidScale(value: unknown): value is 1 | 2 | 3 | 4 {
   return value === 1 || value === 2 || value === 3 || value === 4;
+}
+
+function sanitizeStringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
 }
 
 function isValidPosition(value: unknown): value is WindowPosition {
@@ -89,6 +110,17 @@ function readStoredSettings(): StoredSettings {
     }
     if (typeof obj.reducedMotion === 'boolean') {
       out.reducedMotion = obj.reducedMotion;
+    }
+    if (isScreenWatch(obj.screenWatch)) {
+      out.screenWatch = obj.screenWatch;
+    }
+    const blacklist = sanitizeStringList(obj.screenBlacklist);
+    if (blacklist !== undefined) {
+      out.screenBlacklist = blacklist;
+    }
+    const meetingApps = sanitizeStringList(obj.meetingApps);
+    if (meetingApps !== undefined) {
+      out.meetingApps = meetingApps;
     }
     if (isValidPosition(obj.position)) {
       out.position = {
@@ -369,6 +401,13 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     scale: stored.scale ?? 2,
     brainModel: stored.brainModel ?? BRAIN_MODEL,
     reducedMotion: Boolean(stored.reducedMotion) || getSystemReducedMotion(),
+    screenWatch: stored.screenWatch ?? DEFAULT_SCREEN_WATCH,
+    screenBlacklist: stored.screenBlacklist
+      ? [...stored.screenBlacklist]
+      : [...DEFAULT_SCREEN_BLACKLIST],
+    meetingApps: stored.meetingApps
+      ? [...stored.meetingApps]
+      : [...DEFAULT_MEETING_APPS],
     ...(stored.position ? { position: { ...stored.position } } : {}),
   });
 
@@ -562,6 +601,21 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     if (typeof partial.reducedMotion === 'boolean') {
       stored.reducedMotion = partial.reducedMotion;
     }
+    if (partial.screenWatch !== undefined && isScreenWatch(partial.screenWatch)) {
+      stored.screenWatch = partial.screenWatch;
+    }
+    if (partial.screenBlacklist !== undefined) {
+      const list = sanitizeStringList(partial.screenBlacklist);
+      if (list !== undefined) {
+        stored.screenBlacklist = list;
+      }
+    }
+    if (partial.meetingApps !== undefined) {
+      const list = sanitizeStringList(partial.meetingApps);
+      if (list !== undefined) {
+        stored.meetingApps = list;
+      }
+    }
     if (partial.position && isValidPosition(partial.position)) {
       stored.position = { ...partial.position };
     }
@@ -616,6 +670,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       visible,
       scale: cfg.scale,
       brainModel: cfg.brainModel,
+      screenWatch: cfg.screenWatch,
     };
   };
 
@@ -626,6 +681,12 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   const buildPetMenu = (): Menu => {
     const state = getMenuState();
     const scales: Array<1 | 2 | 3 | 4> = [1, 2, 3, 4];
+    const screenWatchOptions: ReadonlyArray<{ mode: ScreenWatch; label: string }> = [
+      { mode: 'peek', label: '偷瞄' },
+      { mode: 'watch', label: '围观' },
+      { mode: 'summon', label: '叫我才看' },
+      { mode: 'off', label: '关闭' },
+    ];
     const template: MenuItemConstructorOptions[] = [
       {
         label: state.visible ? '隐藏氖猫' : '显示氖猫',
@@ -663,6 +724,22 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
             },
           },
         ],
+      },
+      {
+        label: '看屏幕',
+        submenu: screenWatchOptions.map(({ mode, label }) => ({
+          label,
+          type: 'radio',
+          checked: state.screenWatch === mode,
+          click: () => {
+            handleMenuAction(`setScreenWatch:${mode}`);
+          },
+        })),
+      },
+      {
+        label: '现在别看',
+        enabled: state.screenWatch !== 'off',
+        click: () => handleMenuAction('setScreenWatch:off'),
       },
       { type: 'separator' },
       {

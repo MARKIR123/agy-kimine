@@ -95,10 +95,21 @@ export interface WindowPosition {
   displayId: number;
 }
 
+export type ScreenWatch = 'peek' | 'watch' | 'summon' | 'off';
+
+export interface ForegroundInfo {
+  app: string;
+  title: string;
+  fullscreen: boolean;
+}
+
 export interface Settings {
   scale: 1 | 2 | 3 | 4;
   brainModel: string;
   reducedMotion: boolean;
+  screenWatch: ScreenWatch;
+  screenBlacklist: string[];
+  meetingApps: string[];
   position?: WindowPosition;
 }
 
@@ -106,12 +117,14 @@ export interface MenuState {
   visible: boolean;
   scale: 1 | 2 | 3 | 4;
   brainModel: string;
+  screenWatch: ScreenWatch;
 }
 
 export type MenuAction =
   | 'hide'
   | `setScale:${1 | 2 | 3 | 4}`
   | `setBrainModel:${string}`
+  | `setScreenWatch:${ScreenWatch}`
   | 'quit'
   /** Dev-only: handled in the renderer, never sent to main. */
   | 'devPreview';

@@ -1,4 +1,13 @@
-import type { MenuAction, Settings } from '../shared/types.js';
+import type { MenuAction, ScreenWatch, Settings } from '../shared/types.js';
+
+export function isScreenWatch(value: unknown): value is ScreenWatch {
+  return (
+    value === 'peek' ||
+    value === 'watch' ||
+    value === 'summon' ||
+    value === 'off'
+  );
+}
 
 export interface MenuActionHandlers {
   hide(): void;
@@ -12,6 +21,7 @@ export type ParsedMenuAction =
   | { kind: 'toggleVisible' }
   | { kind: 'setScale'; scale: 1 | 2 | 3 | 4 }
   | { kind: 'setBrainModel'; model: string }
+  | { kind: 'setScreenWatch'; mode: ScreenWatch }
   | { kind: 'quit' };
 
 export function parseMenuAction(action: string): ParsedMenuAction | null {
@@ -35,6 +45,13 @@ export function parseMenuAction(action: string): ParsedMenuAction | null {
     const model = action.slice('setBrainModel:'.length).trim();
     if (model.length > 0) {
       return { kind: 'setBrainModel', model };
+    }
+    return null;
+  }
+  if (action.startsWith('setScreenWatch:')) {
+    const mode = action.slice('setScreenWatch:'.length);
+    if (isScreenWatch(mode)) {
+      return { kind: 'setScreenWatch', mode };
     }
     return null;
   }
@@ -64,6 +81,9 @@ export function dispatchMenuAction(
       return true;
     case 'setBrainModel':
       handlers.updateSettings({ brainModel: parsed.model });
+      return true;
+    case 'setScreenWatch':
+      handlers.updateSettings({ screenWatch: parsed.mode });
       return true;
     case 'quit':
       handlers.quit();
