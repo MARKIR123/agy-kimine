@@ -49,6 +49,7 @@ import {
   handleTrayQuit,
   isLightingMode,
   isScreenWatch,
+  isValidSoundVolume,
   type MenuActionHandlers,
 } from './menu-actions.js';
 import {
@@ -95,6 +96,8 @@ interface StoredSettings {
   reducedMotion?: boolean;
   screenWatch?: ScreenWatch;
   lighting?: LightingMode;
+  soundVolume?: number;
+  soundMuted?: boolean;
   screenBlacklist?: string[];
   meetingApps?: string[];
   position?: WindowPosition;
@@ -148,6 +151,12 @@ function readStoredSettings(): StoredSettings {
     }
     if (isLightingMode(obj.lighting)) {
       out.lighting = obj.lighting;
+    }
+    if (isValidSoundVolume(obj.soundVolume)) {
+      out.soundVolume = obj.soundVolume;
+    }
+    if (typeof obj.soundMuted === 'boolean') {
+      out.soundMuted = obj.soundMuted;
     }
     const blacklist = sanitizeStringList(obj.screenBlacklist);
     if (blacklist !== undefined) {
@@ -445,6 +454,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     reducedMotion: Boolean(stored.reducedMotion) || getSystemReducedMotion(),
     screenWatch: stored.screenWatch ?? DEFAULT_SCREEN_WATCH,
     lighting: stored.lighting ?? 'time',
+    soundVolume: stored.soundVolume ?? 0.5,
+    soundMuted: stored.soundMuted ?? false,
     screenBlacklist: stored.screenBlacklist
       ? [...stored.screenBlacklist]
       : [...DEFAULT_SCREEN_BLACKLIST],
@@ -880,6 +891,12 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     if (partial.lighting !== undefined && isLightingMode(partial.lighting)) {
       stored.lighting = partial.lighting;
     }
+    if (typeof partial.soundVolume === 'number' && Number.isFinite(partial.soundVolume)) {
+      stored.soundVolume = Math.min(1, Math.max(0, partial.soundVolume));
+    }
+    if (typeof partial.soundMuted === 'boolean') {
+      stored.soundMuted = partial.soundMuted;
+    }
     if (partial.screenBlacklist !== undefined) {
       const list = sanitizeStringList(partial.screenBlacklist);
       if (list !== undefined) {
@@ -958,6 +975,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       brainModel: cfg.brainModel,
       screenWatch: cfg.screenWatch,
       lighting: cfg.lighting,
+      soundVolume: cfg.soundVolume,
+      soundMuted: cfg.soundMuted,
     };
   };
 
@@ -1043,6 +1062,14 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
             handleMenuAction(`setLighting:${mode}`);
           },
         })),
+      },
+      {
+        label: '静音',
+        type: 'checkbox',
+        checked: state.soundMuted,
+        click: () => {
+          handleMenuAction(state.soundMuted ? 'setSoundMuted:false' : 'setSoundMuted:true');
+        },
       },
       { type: 'separator' },
       {

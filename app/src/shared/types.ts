@@ -169,6 +169,8 @@ export interface Settings {
   reducedMotion: boolean;
   screenWatch: ScreenWatch;
   lighting: LightingMode;
+  soundVolume: number;
+  soundMuted: boolean;
   screenBlacklist: string[];
   meetingApps: string[];
   position?: WindowPosition;
@@ -180,6 +182,8 @@ export interface MenuState {
   brainModel: string;
   screenWatch: ScreenWatch;
   lighting: LightingMode;
+  soundVolume: number;
+  soundMuted: boolean;
 }
 
 export type ChatEntryRole = 'user' | 'cat';
@@ -233,6 +237,8 @@ export type MenuAction =
   | `setBrainModel:${string}`
   | `setScreenWatch:${ScreenWatch}`
   | `setLighting:${LightingMode}`
+  | `setSoundMuted:${'true' | 'false'}`
+  | `setSoundVolume:${number}`
   | 'quit'
   /** Renderer-only panel actions. */
   | 'chatHistory'

@@ -389,6 +389,10 @@ export class BigCatBrain {
     return this._rubZone;
   }
 
+  get isRubbing(): boolean {
+    return this.rubbing;
+  }
+
   get zoneStage(): RubStage {
     return this._zoneStage;
   }

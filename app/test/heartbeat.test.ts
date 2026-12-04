@@ -33,6 +33,8 @@ function makeSettings(overrides: Partial<Settings> = {}): Settings {
     reducedMotion: false,
     screenWatch: DEFAULT_SCREEN_WATCH,
     lighting: 'time',
+    soundVolume: 0.5,
+    soundMuted: false,
     screenBlacklist: [...DEFAULT_SCREEN_BLACKLIST],
     meetingApps: [...DEFAULT_MEETING_APPS],
     ...overrides,

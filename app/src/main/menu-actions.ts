@@ -13,6 +13,10 @@ export function isLightingMode(value: unknown): value is LightingMode {
   return value === 'time' || value === 'mouse' || value === 'off';
 }
 
+export function isValidSoundVolume(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
 export const CONFIRM_QUIT_CHANNEL = 'pet:confirm-quit';
 export const QUIT_CONFIRMED_CHANNEL = 'pet:quit-confirmed';
 
@@ -44,6 +48,8 @@ export type ParsedMenuAction =
   | { kind: 'setBrainModel'; model: string }
   | { kind: 'setScreenWatch'; mode: ScreenWatch }
   | { kind: 'setLighting'; mode: LightingMode }
+  | { kind: 'setSoundMuted'; muted: boolean }
+  | { kind: 'setSoundVolume'; volume: number }
   | { kind: 'quit' };
 
 export function parseMenuAction(action: string): ParsedMenuAction | null {
@@ -84,6 +90,22 @@ export function parseMenuAction(action: string): ParsedMenuAction | null {
     }
     return null;
   }
+  if (action.startsWith('setSoundMuted:')) {
+    const raw = action.slice('setSoundMuted:'.length);
+    if (raw === 'true' || raw === 'false') {
+      return { kind: 'setSoundMuted', muted: raw === 'true' };
+    }
+    return null;
+  }
+  if (action.startsWith('setSoundVolume:')) {
+    const rawStr = action.slice('setSoundVolume:'.length).trim();
+    if (rawStr.length === 0) return null;
+    const raw = Number(rawStr);
+    if (isValidSoundVolume(raw)) {
+      return { kind: 'setSoundVolume', volume: raw };
+    }
+    return null;
+  }
   return null;
 }
 
@@ -116,6 +138,12 @@ export function dispatchMenuAction(
       return true;
     case 'setLighting':
       handlers.updateSettings({ lighting: parsed.mode });
+      return true;
+    case 'setSoundMuted':
+      handlers.updateSettings({ soundMuted: parsed.muted });
+      return true;
+    case 'setSoundVolume':
+      handlers.updateSettings({ soundVolume: parsed.volume });
       return true;
     case 'quit':
       handlers.quit();

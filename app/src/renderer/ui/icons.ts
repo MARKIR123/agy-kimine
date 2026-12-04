@@ -27,6 +27,8 @@ export type PixelIconName =
   | 'brain'
   | 'chat'
   | 'memory'
+  | 'sound'
+  | 'soundMuted'
   | 'door';
 
 const ICON_SVG: Record<PixelIconName, string> = {
@@ -195,6 +197,20 @@ const ICON_SVG: Record<PixelIconName, string> = {
     <path fill="#faf7ff" d="M3 1h5v7H3z"/>
     <path fill="#f094d8" d="M4 2h3v1H4zm0 2h3v1H4z"/>
     <path fill="#e4dbff" d="M2 8h6v1H2z"/>
+  </svg>`,
+
+  // 10x10 pixel speaker (context menu: sound on)
+  sound: `<svg viewBox="0 0 10 10" shape-rendering="crispEdges" aria-hidden="true">
+    <path fill="#2a2238" d="M4 1h2v8H4V8H3V7H0V3h3V2h1z"/>
+    <path fill="#faf7ff" d="M1 4h2v2H1zM4 2h1v6H4V7H3V3h1z"/>
+    <path fill="#b28dff" d="M7 3h1v4H7zM9 2h1v6H9z"/>
+  </svg>`,
+
+  // 10x10 pixel muted speaker with red cross (context menu: sound muted)
+  soundMuted: `<svg viewBox="0 0 10 10" shape-rendering="crispEdges" aria-hidden="true">
+    <path fill="#2a2238" d="M4 1h2v8H4V8H3V7H0V3h3V2h1z"/>
+    <path fill="#e4dbff" d="M1 4h2v2H1zM4 2h1v6H4V7H3V3h1z"/>
+    <path fill="#e5485b" d="M7 3h1v1H7zm2 0h1v1H9zM8 4h1v2H8zM7 6h1v1H7zm2 0h1v1H9z"/>
   </svg>`,
 
   // 10x10 pixel exit door with arrow (context menu: quit)

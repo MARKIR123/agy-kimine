@@ -34,10 +34,19 @@ import {
 } from '../src/renderer/ui/layout.js';
 
 describe('buildContextMenuModel', () => {
+  const baseMenuState = (overrides: Partial<MenuState> = {}): MenuState => ({
+    visible: true,
+    scale: 2,
+    brainModel: BRAIN_MODEL_NEON,
+    screenWatch: 'peek',
+    lighting: 'time',
+    soundVolume: 0.5,
+    soundMuted: false,
+    ...overrides,
+  });
+
   it('brain model submenu offers reconnect and status', () => {
-    const model = buildContextMenuModel({
-      visible: true, scale: 2, brainModel: BRAIN_MODEL_NEON, screenWatch: 'peek', lighting: 'time',
-    });
+    const model = buildContextMenuModel(baseMenuState());
     const brain = model.find((entry) => entry.id === 'brainModel');
     expect(brain).toMatchObject({
       kind: 'submenu',
@@ -49,9 +58,7 @@ describe('buildContextMenuModel', () => {
   });
 
   it('debug brain terminal item only in dev', () => {
-    const state: MenuState = {
-      visible: true, scale: 2, brainModel: BRAIN_MODEL_NEON, screenWatch: 'peek', lighting: 'time',
-    };
+    const state = baseMenuState();
     expect(buildContextMenuModel(state).some((entry) => entry.id === 'debugBrainTerminal')).toBe(false);
     expect(buildContextMenuModel(state, { devPreview: true })).toContainEqual(
       expect.objectContaining({
@@ -61,26 +68,14 @@ describe('buildContextMenuModel', () => {
   });
 
   it('adds the dev preview item first only when devPreview is enabled', () => {
-    const state: MenuState = {
-      visible: true,
-      scale: 2,
-      brainModel: BRAIN_MODEL_NEON,
-      screenWatch: 'peek',
-      lighting: 'time',
-    };
+    const state = baseMenuState();
     expect(buildContextMenuModel(state).some((e) => e.id === 'devPreview')).toBe(false);
     const dev = buildContextMenuModel(state, { devPreview: true });
     expect(dev[0]).toMatchObject({ kind: 'action', id: 'devPreview', action: 'devPreview' });
   });
 
   it('debug roam and talk items only in dev', () => {
-    const state: MenuState = {
-      visible: true,
-      scale: 2,
-      brainModel: BRAIN_MODEL_NEON,
-      screenWatch: 'peek',
-      lighting: 'time',
-    };
+    const state = baseMenuState();
 
     const prod = buildContextMenuModel(state);
     expect(prod.some((e) => e.id === 'debugRoam')).toBe(false);
@@ -109,13 +104,7 @@ describe('buildContextMenuModel', () => {
   });
 
   it('builds menu items matching the native tray menu with active checkmarks for scale and brainModel', () => {
-    const state: MenuState = {
-      visible: true,
-      scale: 3,
-      brainModel: BRAIN_MODEL_NEON,
-      screenWatch: 'peek',
-      lighting: 'time',
-    };
+    const state = baseMenuState({ scale: 3 });
     const model = buildContextMenuModel(state);
 
     expect(model.map((e) => e.id)).toEqual([
@@ -125,6 +114,7 @@ describe('buildContextMenuModel', () => {
       'screenWatch',
       'screenWatchOff',
       'lighting',
+      'sound',
       'chatHistory',
       'memoryPanel',
       'sep-quit',
@@ -163,22 +153,22 @@ describe('buildContextMenuModel', () => {
       action: 'setScreenWatch:off',
     });
 
-    expect(model[6]).toMatchObject({
+    expect(model[7]).toMatchObject({
       kind: 'action',
       label: '聊天记录',
       icon: 'chat',
       action: 'chatHistory',
     });
 
-    expect(model[7]).toMatchObject({
+    expect(model[8]).toMatchObject({
       kind: 'action',
       label: '她的记忆',
       icon: 'memory',
       action: 'memoryPanel',
     });
 
-    expect(model[8]).toMatchObject({ kind: 'separator' });
-    expect(model[9]).toMatchObject({
+    expect(model[9]).toMatchObject({ kind: 'separator' });
+    expect(model[10]).toMatchObject({
       kind: 'action',
       label: '退出',
       icon: 'door',
@@ -190,13 +180,9 @@ describe('buildContextMenuModel', () => {
   it('screen watch submenu shows four modes with current checked', () => {
     const modes = ['peek', 'watch', 'summon', 'off'] as const;
     for (const mode of modes) {
-      const model = buildContextMenuModel({
-        visible: true,
-        scale: 2,
-        brainModel: BRAIN_MODEL_HYDROGEN,
-        screenWatch: mode,
-        lighting: 'time',
-      });
+      const model = buildContextMenuModel(
+        baseMenuState({ brainModel: BRAIN_MODEL_HYDROGEN, screenWatch: mode }),
+      );
 
       const screenItem = model.find((e) => e.id === 'screenWatch') as ContextMenuSubmenuItem;
       expect(screenItem).toBeDefined();
@@ -223,13 +209,9 @@ describe('buildContextMenuModel', () => {
   it('lighting submenu shows three modes with current checked', () => {
     const modes = ['time', 'mouse', 'off'] as const;
     for (const mode of modes) {
-      const model = buildContextMenuModel({
-        visible: true,
-        scale: 2,
-        brainModel: BRAIN_MODEL_HYDROGEN,
-        screenWatch: 'peek',
-        lighting: mode,
-      });
+      const model = buildContextMenuModel(
+        baseMenuState({ brainModel: BRAIN_MODEL_HYDROGEN, lighting: mode }),
+      );
 
       const lightingItem = model.find((e) => e.id === 'lighting') as ContextMenuSubmenuItem;
       expect(lightingItem).toBeDefined();
@@ -243,14 +225,51 @@ describe('buildContextMenuModel', () => {
     }
   });
 
-  it('marks Hydrogen checked when brainModel is hydrogen and scale 1 checked when scale is 1', () => {
+  it('sound submenu offers mute and five volume levels', () => {
     const model = buildContextMenuModel({
       visible: true,
-      scale: 1,
+      scale: 2,
       brainModel: BRAIN_MODEL_HYDROGEN,
       screenWatch: 'peek',
       lighting: 'time',
+      soundVolume: 0.75,
+      soundMuted: false,
     });
+
+    const soundItem = model.find((e) => e.id === 'sound') as ContextMenuSubmenuItem;
+    expect(soundItem).toBeDefined();
+    expect(soundItem.kind).toBe('submenu');
+    expect(soundItem.label).toBe('声音');
+    expect(soundItem.children.map((c) => [c.label, c.action, c.checked])).toEqual([
+      ['静音', 'setSoundMuted:true', false],
+      ['0%', 'setSoundVolume:0', false],
+      ['25%', 'setSoundVolume:0.25', false],
+      ['50%', 'setSoundVolume:0.5', false],
+      ['75%', 'setSoundVolume:0.75', true],
+      ['100%', 'setSoundVolume:1', false],
+    ]);
+
+    const mutedModel = buildContextMenuModel({
+      visible: true,
+      scale: 2,
+      brainModel: BRAIN_MODEL_HYDROGEN,
+      screenWatch: 'peek',
+      lighting: 'time',
+      soundVolume: 0.5,
+      soundMuted: true,
+    });
+    const mutedSound = mutedModel.find((e) => e.id === 'sound') as ContextMenuSubmenuItem;
+    expect(mutedSound.children[0]).toMatchObject({
+      label: '静音',
+      action: 'setSoundMuted:false',
+      checked: true,
+    });
+  });
+
+  it('marks Hydrogen checked when brainModel is hydrogen and scale 1 checked when scale is 1', () => {
+    const model = buildContextMenuModel(
+      baseMenuState({ scale: 1, brainModel: BRAIN_MODEL_HYDROGEN }),
+    );
 
     const scaleItem = model[1] as ContextMenuSubmenuItem;
     const brainItem = model[2] as ContextMenuSubmenuItem;
@@ -263,13 +282,9 @@ describe('buildContextMenuModel', () => {
   });
 
   it('context menu offers 她的记忆', () => {
-    const model = buildContextMenuModel({
-      visible: true,
-      scale: 2,
-      brainModel: BRAIN_MODEL_HYDROGEN,
-      screenWatch: 'peek',
-      lighting: 'time',
-    });
+    const model = buildContextMenuModel(
+      baseMenuState({ brainModel: BRAIN_MODEL_HYDROGEN }),
+    );
     const chatIdx = model.findIndex((e) => e.id === 'chatHistory');
     const memIdx = model.findIndex((e) => e.kind === 'action' && e.label === '她的记忆');
     expect(memIdx).toBeGreaterThanOrEqual(0);
@@ -368,25 +383,27 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
     brainModel: BRAIN_MODEL_HYDROGEN,
     screenWatch: 'peek',
     lighting: 'time',
+    soundVolume: 0.5,
+    soundMuted: false,
   });
 
   it('moves up/down skipping separators and wrapping around', () => {
     let nav = createInitialNavState(entries);
     expect(nav.activeIndex).toBe(0); // hide
 
-    // ArrowUp from 0 wraps to quit (index 9), skipping separator (index 8)
+    // ArrowUp from 0 wraps to quit (index 10), skipping separator (index 9)
     nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
-    expect(nav.activeIndex).toBe(9);
+    expect(nav.activeIndex).toBe(10);
 
-    // ArrowUp from quit (9) skips separator (8) and lands on memoryPanel (7)
+    // ArrowUp from quit (10) skips separator (9) and lands on memoryPanel (8)
     nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
-    expect(nav.activeIndex).toBe(7);
+    expect(nav.activeIndex).toBe(8);
 
-    // ArrowDown from memoryPanel (7) skips separator (8) and lands on quit (9)
+    // ArrowDown from memoryPanel (8) skips separator (9) and lands on quit (10)
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
-    expect(nav.activeIndex).toBe(9);
+    expect(nav.activeIndex).toBe(10);
 
-    // ArrowDown from quit (9) wraps back to hide (0)
+    // ArrowDown from quit (10) wraps back to hide (0)
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
     expect(nav.activeIndex).toBe(0);
   });
@@ -441,6 +458,8 @@ describe('main menu-actions dispatcher', () => {
       reducedMotion: false,
       screenWatch: 'peek',
       lighting: 'time',
+      soundVolume: 0.5,
+      soundMuted: false,
       screenBlacklist: [],
       meetingApps: [],
     };
@@ -488,6 +507,15 @@ describe('main menu-actions dispatcher', () => {
     expect(dispatchMenuAction('setLighting:time', h)).toBe(true);
     expect(h.updateSettings).toHaveBeenCalledWith({ lighting: 'time' });
 
+    expect(dispatchMenuAction('setSoundMuted:true', h)).toBe(true);
+    expect(h.updateSettings).toHaveBeenCalledWith({ soundMuted: true });
+
+    expect(dispatchMenuAction('setSoundMuted:false', h)).toBe(true);
+    expect(h.updateSettings).toHaveBeenCalledWith({ soundMuted: false });
+
+    expect(dispatchMenuAction('setSoundVolume:0.75', h)).toBe(true);
+    expect(h.updateSettings).toHaveBeenCalledWith({ soundVolume: 0.75 });
+
     expect(dispatchMenuAction('quit', h)).toBe(true);
     expect(h.quit).toHaveBeenCalledTimes(1);
   });
@@ -499,6 +527,10 @@ describe('main menu-actions dispatcher', () => {
     expect(parseMenuAction('setBrainModel:   ')).toBeNull();
     expect(parseMenuAction('setScreenWatch:invalid')).toBeNull();
     expect(parseMenuAction('setLighting:invalid')).toBeNull();
+    expect(parseMenuAction('setSoundMuted:maybe')).toBeNull();
+    expect(parseMenuAction('setSoundVolume:1.5')).toBeNull();
+    expect(parseMenuAction('setSoundVolume:-0.1')).toBeNull();
+    expect(parseMenuAction('setSoundVolume:')).toBeNull();
     expect(dispatchMenuAction('unknown', h)).toBe(false);
     expect(dispatchMenuAction('setScale:99', h)).toBe(false);
     expect(dispatchMenuAction('setScreenWatch:always', h)).toBe(false);
@@ -595,7 +627,15 @@ describe('PixelContextMenu DOM interactions', () => {
     document.body.appendChild(menu.element);
 
     menu.open(
-      { visible: true, scale: 2, brainModel: BRAIN_MODEL_HYDROGEN, screenWatch: 'peek', lighting: 'time' },
+      {
+        visible: true,
+        scale: 2,
+        brainModel: BRAIN_MODEL_HYDROGEN,
+        screenWatch: 'peek',
+        lighting: 'time',
+        soundVolume: 0.5,
+        soundMuted: false,
+      },
       { x: 60, y: 40 },
     );
     menu.updateLayout(
@@ -606,7 +646,7 @@ describe('PixelContextMenu DOM interactions', () => {
 
     expect(menu.isOpen).toBe(true);
     expect(openChanges).toEqual([true]);
-    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(9);
+    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(10);
     expect(menu.menuEl.querySelectorAll('.px-menu-sep').length).toBe(1);
 
     // Keyboard: ArrowDown -> scale -> ArrowRight -> ArrowDown -> Enter (setScale:3)
@@ -668,7 +708,15 @@ describe('PixelContextMenu DOM interactions', () => {
     document.body.append(menu.element, plea.element);
 
     menu.open(
-      { visible: true, scale: 2, brainModel: BRAIN_MODEL_HYDROGEN, screenWatch: 'peek', lighting: 'time' },
+      {
+        visible: true,
+        scale: 2,
+        brainModel: BRAIN_MODEL_HYDROGEN,
+        screenWatch: 'peek',
+        lighting: 'time',
+        soundVolume: 0.5,
+        soundMuted: false,
+      },
       { x: 60, y: 40 },
     );
     const quitBtn = menu.menuEl.querySelector('[data-menu-id="quit"]') as HTMLButtonElement;
@@ -711,7 +759,13 @@ describe('PixelContextMenu DOM interactions', () => {
     document.body.append(menu.element, plea.element);
 
     const state: MenuState = {
-      visible: true, scale: 2, brainModel: BRAIN_MODEL_HYDROGEN, screenWatch: 'peek', lighting: 'time',
+      visible: true,
+      scale: 2,
+      brainModel: BRAIN_MODEL_HYDROGEN,
+      screenWatch: 'peek',
+      lighting: 'time',
+      soundVolume: 0.5,
+      soundMuted: false,
     };
     menu.open(state, { x: 60, y: 40 });
     (menu.menuEl.querySelector('[data-menu-id="quit"]') as HTMLButtonElement).click();

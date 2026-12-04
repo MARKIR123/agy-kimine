@@ -303,6 +303,10 @@ export class PuppetPlayer {
     return this._current;
   }
 
+  get currentFrameIndex(): number {
+    return this.breathFrameIndex;
+  }
+
   play(anim: string, opts?: { restart?: boolean; forceLoop?: boolean }): void {
     if (!(anim in this.puppet.anims)) {
       throw new Error(`Unknown puppet animation: "${anim}"`);

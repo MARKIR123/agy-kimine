@@ -113,6 +113,10 @@ export class SpritePlayer {
     return this._current;
   }
 
+  get currentFrameIndex(): number {
+    return this.frameIndex;
+  }
+
   play(anim: string, opts?: { restart?: boolean }): void {
     if (!(anim in this.atlas.anims)) {
       throw new Error(`Unknown animation: "${anim}"`);

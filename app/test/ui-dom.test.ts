@@ -294,7 +294,14 @@ describe('SpeechBubble DOM & streaming flow', () => {
   });
 
   it('offers 帮我看看 in summon mode', () => {
-    const state = { visible: true, scale: 2 as const, brainModel: '', lighting: 'time' as const };
+    const state = {
+      visible: true,
+      scale: 2 as const,
+      brainModel: '',
+      lighting: 'time' as const,
+      soundVolume: 0.5,
+      soundMuted: false,
+    };
     expect(buildContextMenuModel({ ...state, screenWatch: 'summon' })).toContainEqual(
       expect.objectContaining({ kind: 'action', label: '帮我看看', action: 'summonScreen' }),
     );
@@ -664,6 +671,8 @@ describe('ChatHistoryPanel DOM & context menu entry', () => {
       brainModel: '',
       screenWatch: 'peek',
       lighting: 'time',
+      soundVolume: 0.5,
+      soundMuted: false,
     });
     expect(model).toContainEqual(
       expect.objectContaining({

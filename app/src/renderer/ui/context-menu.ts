@@ -90,6 +90,13 @@ const LIGHTING_OPTIONS: ReadonlyArray<{ mode: LightingMode; label: string }> = [
   { mode: 'mouse', label: '跟随鼠标' },
   { mode: 'off', label: '关闭' },
 ];
+const SOUND_VOLUME_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: '0%' },
+  { value: 0.25, label: '25%' },
+  { value: 0.5, label: '50%' },
+  { value: 0.75, label: '75%' },
+  { value: 1, label: '100%' },
+];
 const POP_OUT_MS = 70;
 
 /**
@@ -224,6 +231,28 @@ export function buildContextMenuModel(
         action: `setLighting:${mode}` as MenuAction,
         checked: state.lighting === mode,
       })),
+    },
+    {
+      kind: 'submenu',
+      id: 'sound',
+      label: '声音',
+      icon: state.soundMuted || state.soundVolume === 0 ? 'soundMuted' : 'sound',
+      children: [
+        {
+          kind: 'action',
+          id: 'sound-muted',
+          label: '静音',
+          action: state.soundMuted ? 'setSoundMuted:false' : 'setSoundMuted:true',
+          checked: state.soundMuted,
+        },
+        ...SOUND_VOLUME_OPTIONS.map(({ value, label }) => ({
+          kind: 'action' as const,
+          id: `sound-volume-${Math.round(value * 100)}`,
+          label,
+          action: `setSoundVolume:${value}` as MenuAction,
+          checked: Math.abs(state.soundVolume - value) < 0.01,
+        })),
+      ],
     },
     {
       kind: 'action',

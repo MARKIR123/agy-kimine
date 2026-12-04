@@ -18,6 +18,14 @@ import type {
   WalkState,
 } from '../shared/types.js';
 import { isDrag } from '../main/window-geometry.js';
+import { Sfx } from './audio/sfx.js';
+import {
+  normalizeLandingStrength,
+  shouldPlayWalkStep,
+  shouldPurr,
+  triggerSpeechBlips,
+  type WalkAnimSample,
+} from './audio/triggers.js';
 import {
   applyLighting,
   bigLightState,
@@ -371,8 +379,30 @@ async function boot(): Promise<void> {
     reducedMotion: reducedMotionQuery.matches,
     screenWatch: 'peek',
     lighting: 'time',
+    soundVolume: 0.5,
+    soundMuted: false,
     screenBlacklist: [],
     meetingApps: [],
+  };
+  const sfx = new Sfx({ volume: settings.soundVolume, muted: settings.soundMuted });
+  const unlockSfx = (): void => {
+    sfx.unlock();
+    window.removeEventListener('pointerdown', unlockSfx, true);
+    window.removeEventListener('keydown', unlockSfx, true);
+  };
+  window.addEventListener('pointerdown', unlockSfx, true);
+  window.addEventListener('keydown', unlockSfx, true);
+  window.addEventListener('beforeunload', () => sfx.dispose());
+
+  const syncPurr = (): void => {
+    sfx.purr(
+      shouldPurr({
+        rubbing: bigCat.isRubbing,
+        zone: bigCat.rubZone,
+        zoneStage: bigCat.zoneStage,
+        patience: bigCat.patience,
+      }),
+    );
   };
   let lastReducedMotion = settings.reducedMotion || reducedMotionQuery.matches;
   let lastStageW = 0;
@@ -389,11 +419,13 @@ async function boot(): Promise<void> {
     rubStart: (now: number, zone: PetZone, side?: RubSide): void => {
       resetBodyDeform(now, true);
       bigCat.rubStart(now, zone, side);
+      syncPurr();
       noteUserInteraction(now);
       rememberEvent(`用户摸了氖猫的${PET_ZONE_LABELS[zone]}`);
     },
     rubStroke: (now: number, zone: PetZone, side?: RubSide): void => {
       bigCat.rubStroke(now, zone, side);
+      syncPurr();
       if (bigCat.dragPhase === 'float' || bigCat.dragPhase === 'fall') {
         return;
       }
@@ -405,6 +437,7 @@ async function boot(): Promise<void> {
     },
     rubEnd: (now: number): void => {
       bigCat.rubEnd(now);
+      syncPurr();
       noteUserInteraction(now);
     },
   };
@@ -1659,6 +1692,7 @@ async function boot(): Promise<void> {
       }
       if (frame.landedSpeed !== undefined && frame.landedSpeed > 0) {
         pendingChainImpulseY += Math.min(10, frame.landedSpeed / (120 * settings.scale));
+        sfx.thud(normalizeLandingStrength(frame.landedSpeed));
       }
       bigCat.setBodyMotion(frame.airborne, frame.landedSpeed !== undefined, now);
       const x = Math.round(frame.x);
@@ -1891,6 +1925,8 @@ async function boot(): Promise<void> {
 
   const applySettings = (next: Settings): void => {
     settings = next;
+    sfx.setVolume(next.soundVolume);
+    sfx.setMuted(next.soundMuted);
     brainDebugPanel.setModel(next.brainModel);
     const rm = isReducedMotion();
     if (rm && !lastReducedMotion) {
@@ -2356,6 +2392,7 @@ async function boot(): Promise<void> {
       ) {
         const body = bodyRun ?? startBody(workArea, now, false);
         body.physics.click(now);
+        sfx.thud(0.15);
         pendingChainImpulseY += 3.5;
         noteUserInteraction(now);
       }
@@ -2493,6 +2530,8 @@ async function boot(): Promise<void> {
       brainModel: settings.brainModel,
       screenWatch: settings.screenWatch,
       lighting: settings.lighting,
+      soundVolume: settings.soundVolume,
+      soundMuted: settings.soundMuted,
     };
 
     if (window.pet?.getMenuState) {
@@ -2548,6 +2587,9 @@ async function boot(): Promise<void> {
     });
     window.pet.onBrainChunk((chunk: string, done: boolean) => {
       inputBubble.appendBrainChunk(chunk, done);
+      if (chunk && inputBubble.isOpen) {
+        triggerSpeechBlips(chunk, sfx);
+      }
     });
     window.pet.onBrainLog((update) => brainDebugPanel.update(update));
     window.pet.onBrainIssue((context, message) => {
@@ -2571,8 +2613,13 @@ async function boot(): Promise<void> {
       speechBubble.appendChunk(chunk, done);
       if (speechIsObstructed()) {
         speechBubble.hide();
-      } else if (!wasVisible && speechBubble.isVisible) {
-        talkScheduler.onSpeechShown(performance.now());
+      } else {
+        if (!wasVisible && speechBubble.isVisible) {
+          talkScheduler.onSpeechShown(performance.now());
+        }
+        if (chunk && speechBubble.isVisible) {
+          triggerSpeechBlips(chunk, sfx);
+        }
       }
     });
     window.pet.onWalkState?.((state: WalkState) => {
@@ -2592,6 +2639,10 @@ async function boot(): Promise<void> {
     window.pet.onDndState?.((state: DndState) => {
       dndActive = Boolean(state?.dnd);
       userBusy = Boolean(state?.busy);
+      sfx.setDnd(dndActive);
+      if (!dndActive) {
+        syncPurr();
+      }
     });
     window.pet.onPerform(({ action, cursorX, dnd, waitForSpeech }) =>
       executePerform(action, {
@@ -2653,6 +2704,7 @@ async function boot(): Promise<void> {
   let lastPerformanceSequence = bigCat.performanceSequence;
   let wasLooking = false;
   let lastGazeRewardAt = -Infinity;
+  let lastWalkSample: WalkAnimSample | null = null;
 
   const renderLoop = (now: number): void => {
     const reduced = isReducedMotion();
@@ -2761,19 +2813,28 @@ async function boot(): Promise<void> {
     const sel = selectBigPlayback(bigAtlas, rawBigAnim);
     const restart = lastPerformanceSequence !== bigCat.performanceSequence;
     lastPerformanceSequence = bigCat.performanceSequence;
+    let activeFrameIndex = 0;
     if (sel.mode === 'puppet' && bigPuppetPlayer) {
       activeBigMode = 'puppet';
       bigPuppetPlayer.play(sel.anim, { restart, forceLoop: devPreviewAnim !== null });
       if (!reduced) {
         bigPuppetPlayer.update(now);
       }
+      activeFrameIndex = bigPuppetPlayer.currentFrameIndex;
     } else {
       activeBigMode = 'sprite';
       bigPlayer.play(sel.anim, { restart });
       if (!reduced) {
         bigPlayer.update(now);
       }
+      activeFrameIndex = bigPlayer.currentFrameIndex;
     }
+    const walkSample: WalkAnimSample = { anim: sel.anim, frameIndex: activeFrameIndex };
+    if (shouldPlayWalkStep(lastWalkSample, walkSample)) {
+      sfx.step();
+    }
+    lastWalkSample = walkSample;
+    syncPurr();
     canvas.dataset.bigAnim = sel.anim;
     canvas.dataset.bigMode = activeBigMode;
 
