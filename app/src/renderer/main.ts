@@ -65,6 +65,7 @@ import { PixelContextMenu } from './ui/context-menu.js';
 import { ChatHistoryPanel } from './ui/history.js';
 import { HoverBar, OverflowBadge } from './ui/hoverbar.js';
 import { InputBubble } from './ui/input.js';
+import { MemoryPanel } from './ui/memory-panel.js';
 import {
   placeFloatingRect,
   placeStackedPair,
@@ -524,6 +525,8 @@ async function boot(): Promise<void> {
           contextMenuOpenSeq++;
           contextMenu.close({ immediate: true });
         }
+        memoryPanel.close();
+        brainDebugPanel.close();
         if (sessionTray.isOpen) {
           sessionTray.close();
         }
@@ -534,7 +537,12 @@ async function boot(): Promise<void> {
         window.pet?.setFocusable(true);
       } else {
         noteUserInteraction(now);
-        if (!contextMenu.isOpen && !brainDebugPanel.isOpen && !quitPlea.isPleading) {
+        if (
+          !contextMenu.isOpen &&
+          !brainDebugPanel.isOpen &&
+          !memoryPanel.isOpen &&
+          !quitPlea.isPleading
+        ) {
           window.pet?.setFocusable(false);
         }
       }
@@ -612,6 +620,8 @@ async function boot(): Promise<void> {
           contextMenuOpenSeq++;
           contextMenu.close({ immediate: true });
         }
+        memoryPanel.close();
+        brainDebugPanel.close();
         if (sessionTray.isOpen) {
           sessionTray.close();
         }
@@ -662,11 +672,17 @@ async function boot(): Promise<void> {
         }
         historyOpenSeq++;
         historyPanel.close();
+        memoryPanel.close();
         sessionTray.close();
         devPreviewPanel?.close();
         closeAllStatusCards();
         window.pet?.setFocusable(true);
-      } else if (!inputBubble.isOpen && !contextMenu.isOpen && !quitPlea.isPleading) {
+      } else if (
+        !inputBubble.isOpen &&
+        !contextMenu.isOpen &&
+        !memoryPanel.isOpen &&
+        !quitPlea.isPleading
+      ) {
         window.pet?.setFocusable(false);
       }
       syncStatusCards(performance.now());
@@ -678,9 +694,50 @@ async function boot(): Promise<void> {
     void brainDebugPanel.open(settings.brainModel, confirmRestart);
   };
 
+  const memoryPanel = new MemoryPanel({
+    listMemories: () => window.pet?.listMemories?.() ?? Promise.resolve([]),
+    onUpdate: (id, text) =>
+      window.pet?.updateMemory?.(id, text) ??
+      Promise.resolve({ rejected: 'not_found' as const }),
+    onForget: (id) => window.pet?.forgetMemory?.(id) ?? Promise.resolve(false),
+    onClearAll: () => window.pet?.clearMemories?.() ?? Promise.resolve(),
+    onOpenChange: (open) => {
+      if (open) {
+        quitPlea.cancel();
+        speechBubble.hide();
+        if (contextMenu.isVisible) {
+          contextMenuOpenSeq++;
+          contextMenu.close({ immediate: true });
+        }
+        historyOpenSeq++;
+        historyPanel.close();
+        brainDebugPanel.close();
+        sessionTray.close();
+        devPreviewPanel?.close();
+        closeAllStatusCards();
+        window.pet?.setFocusable(true);
+      } else if (
+        !inputBubble.isOpen &&
+        !contextMenu.isOpen &&
+        !brainDebugPanel.isOpen &&
+        !quitPlea.isPleading
+      ) {
+        window.pet?.setFocusable(false);
+      }
+      syncStatusCards(performance.now());
+      refreshHoverBarState();
+      syncStageDimensions();
+      positionUiElements();
+    },
+    onLayoutChange: () => scheduleLayoutSync(),
+  });
+
   const getRightSidePanel = () => {
     if (brainDebugPanel.isOpen) {
       return { element: brainDebugPanel.element, width: 216, height: 156 };
+    }
+    if (memoryPanel.isOpen) {
+      return { element: memoryPanel.element, width: 196, height: 156 };
     }
     if (historyPanel.isOpen) {
       return { element: historyPanel.element, width: 168, height: 136 };
@@ -729,6 +786,7 @@ async function boot(): Promise<void> {
       sessionTray.close();
       historyOpenSeq++;
       historyPanel.close();
+      memoryPanel.close();
       brainDebugPanel.close();
       if (devPreviewPanel?.isOpen) {
         devPreviewPanel.close();
@@ -789,6 +847,14 @@ async function boot(): Promise<void> {
         }
         return;
       }
+      if (action === 'memoryPanel') {
+        if (memoryPanel.isOpen) {
+          memoryPanel.close();
+        } else {
+          void memoryPanel.open();
+        }
+        return;
+      }
       if (action === 'viewBrainStatus' || action === 'debugBrainTerminal' || action === 'restartBrain') {
         openBrainDebug(action === 'restartBrain');
         return;
@@ -822,6 +888,7 @@ async function boot(): Promise<void> {
           historyOpenSeq++;
           historyPanel.close();
         }
+        memoryPanel.close();
         brainDebugPanel.close();
         if (devPreviewPanel?.isOpen) {
           devPreviewPanel.close();
@@ -831,7 +898,12 @@ async function boot(): Promise<void> {
         hoverOverBigFeet = false;
         hoverOverBar = false;
         window.pet?.setFocusable(true);
-      } else if (!inputBubble.isOpen && !brainDebugPanel.isOpen && !quitPlea.isPleading) {
+      } else if (
+        !inputBubble.isOpen &&
+        !brainDebugPanel.isOpen &&
+        !memoryPanel.isOpen &&
+        !quitPlea.isPleading
+      ) {
         window.pet?.setFocusable(false);
       }
       syncStatusCards(now);
@@ -868,6 +940,7 @@ async function boot(): Promise<void> {
           historyOpenSeq++;
           historyPanel.close();
         }
+        memoryPanel.close();
         brainDebugPanel.close();
         if (devPreviewPanel?.isOpen) {
           devPreviewPanel.close();
@@ -877,7 +950,12 @@ async function boot(): Promise<void> {
         hoverOverBigFeet = false;
         hoverOverBar = false;
         window.pet?.setFocusable(true);
-      } else if (!inputBubble.isOpen && !contextMenu.isOpen && !brainDebugPanel.isOpen) {
+      } else if (
+        !inputBubble.isOpen &&
+        !contextMenu.isOpen &&
+        !brainDebugPanel.isOpen &&
+        !memoryPanel.isOpen
+      ) {
         window.pet?.setFocusable(false);
       }
       syncStatusCards(now);
@@ -902,6 +980,7 @@ async function boot(): Promise<void> {
     quitPlea.element,
     proposalBubble.element,
     historyPanel.element,
+    memoryPanel.element,
     brainDebugPanel.element,
     toast.element,
     contextMenu.element,
@@ -1085,7 +1164,11 @@ async function boot(): Promise<void> {
       trayOpen: sessionTray.isOpen,
       hasProposals: proposalBubble.hasProposals,
       candidateCardId,
-      contextMenuOpen: contextMenu.isOpen || brainDebugPanel.isOpen || quitPlea.isVisible,
+      contextMenuOpen:
+        contextMenu.isOpen ||
+        brainDebugPanel.isOpen ||
+        memoryPanel.isOpen ||
+        quitPlea.isVisible,
     });
 
     proposalBubble.setDisplayAllowed(visibility.showProposal);
@@ -2475,6 +2558,9 @@ async function boot(): Promise<void> {
     });
     window.pet.onChatAppended?.((entry: ChatEntry) => {
       historyPanel.appendEntry(entry);
+    });
+    window.pet.onMemoryChanged?.(() => {
+      void memoryPanel.handleMemoryChanged();
     });
     window.pet.onConfirmQuit(() => {
       quitPlea.requestQuit();

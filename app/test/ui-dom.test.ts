@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import type { BrainDebugInfo, ChatEntry, Proposal, SessionView } from '../src/shared/types.js';
+import type { BrainDebugInfo, ChatEntry, MemoryItem, Proposal, SessionView } from '../src/shared/types.js';
 import type { AtlasJson } from '../src/renderer/sprites/atlas.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 import { MoodEngine } from '../src/renderer/stage/mood.js';
@@ -11,6 +11,7 @@ import { buildContextMenuModel } from '../src/renderer/ui/context-menu.js';
 import { ChatHistoryPanel } from '../src/renderer/ui/history.js';
 import { HoverBar, OverflowBadge } from '../src/renderer/ui/hoverbar.js';
 import { InputBubble } from '../src/renderer/ui/input.js';
+import { MemoryPanel } from '../src/renderer/ui/memory-panel.js';
 import {
   QUIT_FAREWELL_LINE,
   QUIT_HAPPY_LINE,
@@ -803,5 +804,255 @@ describe('QuitPleaBubble DOM & state flow', () => {
     expect(rmPlea.textEl.textContent).toBe(QUIT_HAPPY_LINE);
     expect(rmBrain.update(200)).toBe('idle');
     rmPlea.dispose();
+  });
+});
+
+describe('MemoryPanel DOM interactions', () => {
+  it('memory panel shows three tabs and groups diary by date', async () => {
+    const items: MemoryItem[] = [
+      { id: 'a1', kind: 'about_you', date: '2026-12-01', text: '喜欢喝冰美式' },
+      { id: 'd1', kind: 'diary', date: '2026-12-02', text: '那天聊了很久像素画' },
+      { id: 'd2', kind: 'diary', date: '2026-12-04', text: '今天一起写了记忆面板' },
+      { id: 'd3', kind: 'diary', date: '2026-12-04', text: '顺便修了右键菜单' },
+      { id: 'd4', kind: 'diary', date: '2026-12-03', text: '测试了挽留气泡' },
+      { id: 's1', kind: 'self', date: '2026-12-01', text: '喜欢窝在右下角晒太阳' },
+    ];
+
+    const panel = new MemoryPanel({
+      listMemories: vi.fn().mockResolvedValue(items),
+      onUpdate: vi.fn(),
+      onForget: vi.fn(),
+      onClearAll: vi.fn(),
+      onLayoutChange: vi.fn(),
+    });
+
+    await panel.open();
+    expect(panel.isOpen).toBe(true);
+    expect(panel.element.hidden).toBe(false);
+
+    const tabs = Array.from(panel.element.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
+    expect(tabs.map((t) => t.textContent)).toEqual(['关于你', '我们的事', '她自己']);
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    expect(panel.listEl.textContent).toContain('喜欢喝冰美式');
+    expect(panel.listEl.textContent).toContain('2026-12-01');
+    expect(panel.listEl.textContent).not.toContain('今天一起写了记忆面板');
+
+    // Switch to 我们的事 tab -> grouped by date, newest first
+    tabs[1].click();
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+    const groups = Array.from(panel.listEl.querySelectorAll('.px-memory-group'));
+    expect(groups).toHaveLength(3);
+    const groupDates = groups.map(
+      (g) => g.querySelector('.px-memory-group-date')?.textContent,
+    );
+    expect(groupDates).toEqual(['2026-12-04', '2026-12-03', '2026-12-02']);
+    expect(groups[0].querySelectorAll('.px-memory-item')).toHaveLength(2);
+    expect(groups[0].textContent).toContain('今天一起写了记忆面板');
+    expect(groups[0].textContent).toContain('顺便修了右键菜单');
+
+    // Switch to 她自己 tab
+    tabs[2].click();
+    expect(tabs[2].getAttribute('aria-selected')).toBe('true');
+    expect(panel.listEl.textContent).toContain('喜欢窝在右下角晒太阳');
+    expect(panel.listEl.textContent).not.toContain('喜欢喝冰美式');
+
+    panel.dispose();
+  });
+
+  it('editing an item saves on enter and cancels on esc', async () => {
+    const items: MemoryItem[] = [
+      { id: 'a1', kind: 'about_you', date: '2026-12-04', text: '喜欢喝冰美式' },
+    ];
+    const onUpdate = vi.fn().mockResolvedValue({
+      id: 'a1',
+      kind: 'about_you',
+      date: '2026-12-04',
+      text: '喜欢喝燕麦拿铁',
+    });
+
+    const panel = new MemoryPanel({
+      listMemories: vi.fn().mockResolvedValue(items),
+      onUpdate,
+      onForget: vi.fn(),
+      onClearAll: vi.fn(),
+      onLayoutChange: vi.fn(),
+    });
+    await panel.open();
+
+    // Click text to enter edit mode, modify, press Esc -> cancels without saving
+    const textEl = panel.listEl.querySelector('.px-memory-text') as HTMLElement;
+    expect(textEl).not.toBeNull();
+    textEl.click();
+
+    const escInput = panel.listEl.querySelector('.px-memory-edit-input') as HTMLInputElement;
+    expect(escInput).not.toBeNull();
+    expect(escInput.value).toBe('喜欢喝冰美式');
+    escInput.value = '不想保存的改动';
+    escInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(panel.isOpen).toBe(true);
+    expect(panel.listEl.querySelector('.px-memory-edit-input')).toBeNull();
+    expect(panel.listEl.querySelector('.px-memory-text')?.textContent).toBe('喜欢喝冰美式');
+
+    // Click text again, change value, press Enter -> calls onUpdate and updates text
+    (panel.listEl.querySelector('.px-memory-text') as HTMLElement).click();
+    const saveInput = panel.listEl.querySelector('.px-memory-edit-input') as HTMLInputElement;
+    expect(saveInput).not.toBeNull();
+    saveInput.value = '喜欢喝燕麦拿铁';
+    saveInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith('a1', '喜欢喝燕麦拿铁');
+    expect(panel.listEl.querySelector('.px-memory-edit-input')).toBeNull();
+    expect(panel.listEl.querySelector('.px-memory-text')?.textContent).toBe('喜欢喝燕麦拿铁');
+
+    panel.dispose();
+  });
+
+  it('delete needs a second click within 3 seconds', async () => {
+    const onForget = vi.fn().mockResolvedValue(true);
+    const panel = new MemoryPanel({
+      listMemories: vi.fn().mockResolvedValue([
+        { id: 'a1', kind: 'about_you', date: '2026-12-04', text: '要删掉的记忆' },
+      ]),
+      onUpdate: vi.fn(),
+      onForget,
+      onClearAll: vi.fn(),
+      onLayoutChange: vi.fn(),
+    });
+    await panel.open();
+
+    const getDelBtn = () =>
+      panel.listEl.querySelector('.px-memory-delete-btn') as HTMLButtonElement;
+    expect(getDelBtn().textContent).toBe('删');
+
+    vi.useFakeTimers();
+    try {
+      // First click arms confirmation without deleting
+      getDelBtn().click();
+      expect(getDelBtn().textContent).toBe('确定？');
+      expect(onForget).not.toHaveBeenCalled();
+
+      // After 3 seconds, resets back to 删
+      vi.advanceTimersByTime(3000);
+      expect(getDelBtn().textContent).toBe('删');
+      expect(onForget).not.toHaveBeenCalled();
+
+      // Click once, then again within 3 seconds -> deletes
+      getDelBtn().click();
+      expect(getDelBtn().textContent).toBe('确定？');
+      vi.advanceTimersByTime(2999);
+      getDelBtn().click();
+      await Promise.resolve();
+
+      expect(onForget).toHaveBeenCalledTimes(1);
+      expect(onForget).toHaveBeenCalledWith('a1');
+      expect(panel.listEl.querySelectorAll('.px-memory-item')).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    panel.dispose();
+  });
+
+  it('clear all needs confirmation', async () => {
+    const onClearAll = vi.fn().mockResolvedValue(undefined);
+    const panel = new MemoryPanel({
+      listMemories: vi.fn().mockResolvedValue([
+        { id: 'a1', kind: 'about_you', date: '2026-12-04', text: '一条记忆' },
+      ]),
+      onUpdate: vi.fn(),
+      onForget: vi.fn(),
+      onClearAll,
+      onLayoutChange: vi.fn(),
+    });
+    await panel.open();
+
+    expect(panel.clearBtn.textContent).toBe('一键清空');
+
+    vi.useFakeTimers();
+    try {
+      panel.clearBtn.click();
+      expect(panel.clearBtn.textContent).toBe('真的清空所有记忆？');
+      expect(onClearAll).not.toHaveBeenCalled();
+
+      // Waiting 3 seconds resets without clearing
+      vi.advanceTimersByTime(3000);
+      expect(panel.clearBtn.textContent).toBe('一键清空');
+      expect(onClearAll).not.toHaveBeenCalled();
+
+      // Second click within 3 seconds clears all
+      panel.clearBtn.click();
+      expect(panel.clearBtn.textContent).toBe('真的清空所有记忆？');
+      vi.advanceTimersByTime(2999);
+      panel.clearBtn.click();
+
+      expect(onClearAll).toHaveBeenCalledTimes(1);
+      expect(panel.clearBtn.textContent).toBe('一键清空');
+      expect(panel.listEl.textContent).toContain('她还什么都没记住呢');
+    } finally {
+      vi.useRealTimers();
+    }
+    panel.dispose();
+  });
+
+  it('refreshes on memory-changed', async () => {
+    const listMemories = vi
+      .fn<() => Promise<MemoryItem[]>>()
+      .mockResolvedValueOnce([
+        { id: 'a1', kind: 'about_you', date: '2026-12-04', text: '初始记忆' },
+      ])
+      .mockResolvedValueOnce([
+        { id: 'a1', kind: 'about_you', date: '2026-12-04', text: '初始记忆' },
+        { id: 'a2', kind: 'about_you', date: '2026-12-04', text: '聊天中新记住的事' },
+      ]);
+
+    const panel = new MemoryPanel({
+      listMemories,
+      onUpdate: vi.fn(),
+      onForget: vi.fn(),
+      onClearAll: vi.fn(),
+      onLayoutChange: vi.fn(),
+    });
+
+    // When closed, memory-changed does not fetch
+    await panel.handleMemoryChanged();
+    expect(listMemories).not.toHaveBeenCalled();
+
+    // Open panel -> loads initial items
+    await panel.open();
+    expect(listMemories).toHaveBeenCalledTimes(1);
+    expect(panel.listEl.textContent).toContain('初始记忆');
+    expect(panel.listEl.textContent).not.toContain('聊天中新记住的事');
+
+    // Receive memory-changed while open -> refreshes and renders new item
+    await panel.handleMemoryChanged();
+    expect(listMemories).toHaveBeenCalledTimes(2);
+    expect(panel.listEl.textContent).toContain('聊天中新记住的事');
+
+    panel.dispose();
+  });
+
+  it('empty state text', async () => {
+    const panel = new MemoryPanel({
+      listMemories: vi.fn().mockResolvedValue([]),
+      onUpdate: vi.fn(),
+      onForget: vi.fn(),
+      onClearAll: vi.fn(),
+      onLayoutChange: vi.fn(),
+    });
+
+    await panel.open();
+    expect(panel.listEl.textContent).toContain('她还什么都没记住呢');
+
+    const tabs = Array.from(panel.element.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
+    tabs[1].click();
+    expect(panel.listEl.textContent).toContain('她还什么都没记住呢');
+    tabs[2].click();
+    expect(panel.listEl.textContent).toContain('她还什么都没记住呢');
+
+    panel.dispose();
   });
 });

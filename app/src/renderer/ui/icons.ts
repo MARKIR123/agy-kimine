@@ -26,6 +26,7 @@ export type PixelIconName =
   | 'magnifier'
   | 'brain'
   | 'chat'
+  | 'memory'
   | 'door';
 
 const ICON_SVG: Record<PixelIconName, string> = {
@@ -185,6 +186,15 @@ const ICON_SVG: Record<PixelIconName, string> = {
     <path fill="#2a2238" d="M1 1h8v1h1v5H9v1H5v1H4v1H3V8H1V7H0V2h1z"/>
     <path fill="#faf7ff" d="M1 2h8v5H4v1H3V7H1z"/>
     <path fill="#b28dff" d="M2 3h6v1H2zm0 2h4v1H2z"/>
+  </svg>`,
+
+  // 10x10 pixel memory notebook (context menu: her memories)
+  memory: `<svg viewBox="0 0 10 10" shape-rendering="crispEdges" aria-hidden="true">
+    <path fill="#2a2238" d="M2 0h7v9H8v1H2V9H1V1h1z"/>
+    <path fill="#b28dff" d="M2 1h1v7H2z"/>
+    <path fill="#faf7ff" d="M3 1h5v7H3z"/>
+    <path fill="#f094d8" d="M4 2h3v1H4zm0 2h3v1H4z"/>
+    <path fill="#e4dbff" d="M2 8h6v1H2z"/>
   </svg>`,
 
   // 10x10 pixel exit door with arrow (context menu: quit)

@@ -126,6 +126,7 @@ describe('buildContextMenuModel', () => {
       'screenWatchOff',
       'lighting',
       'chatHistory',
+      'memoryPanel',
       'sep-quit',
       'quit',
     ]);
@@ -169,8 +170,15 @@ describe('buildContextMenuModel', () => {
       action: 'chatHistory',
     });
 
-    expect(model[7]).toMatchObject({ kind: 'separator' });
-    expect(model[8]).toMatchObject({
+    expect(model[7]).toMatchObject({
+      kind: 'action',
+      label: '她的记忆',
+      icon: 'memory',
+      action: 'memoryPanel',
+    });
+
+    expect(model[8]).toMatchObject({ kind: 'separator' });
+    expect(model[9]).toMatchObject({
       kind: 'action',
       label: '退出',
       icon: 'door',
@@ -252,6 +260,25 @@ describe('buildContextMenuModel', () => {
     expect(brainItem.children.filter((c) => c.checked).map((c) => c.id)).toEqual([
       'model-hydrogen',
     ]);
+  });
+
+  it('context menu offers 她的记忆', () => {
+    const model = buildContextMenuModel({
+      visible: true,
+      scale: 2,
+      brainModel: BRAIN_MODEL_HYDROGEN,
+      screenWatch: 'peek',
+      lighting: 'time',
+    });
+    const chatIdx = model.findIndex((e) => e.id === 'chatHistory');
+    const memIdx = model.findIndex((e) => e.kind === 'action' && e.label === '她的记忆');
+    expect(memIdx).toBeGreaterThanOrEqual(0);
+    expect(Math.abs(memIdx - chatIdx)).toBe(1);
+    expect(model[memIdx]).toMatchObject({
+      kind: 'action',
+      label: '她的记忆',
+      action: 'memoryPanel',
+    });
   });
 });
 
@@ -347,19 +374,19 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
     let nav = createInitialNavState(entries);
     expect(nav.activeIndex).toBe(0); // hide
 
-    // ArrowUp from 0 wraps to quit (index 8), skipping separator (index 7)
+    // ArrowUp from 0 wraps to quit (index 9), skipping separator (index 8)
     nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
-    expect(nav.activeIndex).toBe(8);
+    expect(nav.activeIndex).toBe(9);
 
-    // ArrowUp from quit (8) skips separator (7) and lands on chatHistory (6)
+    // ArrowUp from quit (9) skips separator (8) and lands on memoryPanel (7)
     nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
-    expect(nav.activeIndex).toBe(6);
+    expect(nav.activeIndex).toBe(7);
 
-    // ArrowDown from chatHistory (6) skips separator (7) and lands on quit (8)
+    // ArrowDown from memoryPanel (7) skips separator (8) and lands on quit (9)
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
-    expect(nav.activeIndex).toBe(8);
+    expect(nav.activeIndex).toBe(9);
 
-    // ArrowDown from quit (8) wraps back to hide (0)
+    // ArrowDown from quit (9) wraps back to hide (0)
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
     expect(nav.activeIndex).toBe(0);
   });
@@ -579,7 +606,7 @@ describe('PixelContextMenu DOM interactions', () => {
 
     expect(menu.isOpen).toBe(true);
     expect(openChanges).toEqual([true]);
-    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(8);
+    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(9);
     expect(menu.menuEl.querySelectorAll('.px-menu-sep').length).toBe(1);
 
     // Keyboard: ArrowDown -> scale -> ArrowRight -> ArrowDown -> Enter (setScale:3)

@@ -7,6 +7,8 @@ import type {
   CursorPosition,
   DndState,
   HeartbeatPayload,
+  MemoryItem,
+  MemoryUpdateResult,
   MenuAction,
   MenuState,
   PerformCatalog,
@@ -187,6 +189,23 @@ const petApi: PetApi = {
   onChatAppended(cb: (entry: ChatEntry) => void): void {
     ipcRenderer.on('pet:chat-appended', (_event, entry: ChatEntry) => {
       cb(entry);
+    });
+  },
+  listMemories(): Promise<MemoryItem[]> {
+    return ipcRenderer.invoke('pet:memory-list') as Promise<MemoryItem[]>;
+  },
+  updateMemory(id: string, text: string): Promise<MemoryUpdateResult> {
+    return ipcRenderer.invoke('pet:memory-update', id, text) as Promise<MemoryUpdateResult>;
+  },
+  forgetMemory(id: string): Promise<boolean> {
+    return ipcRenderer.invoke('pet:memory-forget', id) as Promise<boolean>;
+  },
+  clearMemories(): Promise<void> {
+    return ipcRenderer.invoke('pet:memory-clear') as Promise<void>;
+  },
+  onMemoryChanged(cb: () => void): void {
+    ipcRenderer.on('pet:memory-changed', () => {
+      cb();
     });
   },
   onConfirmQuit(cb: () => void): void {

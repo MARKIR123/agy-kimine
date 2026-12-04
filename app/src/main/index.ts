@@ -28,6 +28,8 @@ import { createBrainRunner } from './brain/heartbeat.js';
 import { PERSONA } from './brain/persona.js';
 import { createBrainHandlers, formatPerformAppendix, type BrainAcpClient } from './brain/tools.js';
 import { ChatHistory } from './chat-history.js';
+import { getMemoryStore } from './memory-instance.js';
+import { MEMORY_IPC_CHANNELS, registerMemoryIpc } from './memory-ipc.js';
 import { QUIT_CONFIRMED_CHANNEL } from './menu-actions.js';
 import { SessionRegistry } from './registry.js';
 import { disposeForegroundProbe, ScreenContext } from './screen-context.js';
@@ -334,6 +336,11 @@ if (!gotSingleInstanceLock) {
 
       ipcMain.handle('pet:get-chat-history', () => chatHistory.list());
       ipcMain.handle('pet:clear-chat-history', () => chatHistory.clear());
+      registerMemoryIpc({
+        ipc: ipcMain,
+        store: getMemoryStore(),
+        notifyChanged: () => petWindow?.send(MEMORY_IPC_CHANNELS.changed),
+      });
       ipcMain.handle('pet:get-brain-debug', () => getAcpManager().getDebugInfo());
       ipcMain.handle('pet:restart-brain', () => getAcpManager().restart());
       ipcMain.handle('pet:copy-brain-logs', (_event, text: string) => clipboard.writeText(text));

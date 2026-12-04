@@ -233,6 +233,13 @@ export function buildContextMenuModel(
       action: 'chatHistory',
     },
     {
+      kind: 'action',
+      id: 'memoryPanel',
+      label: '她的记忆',
+      icon: 'memory',
+      action: 'memoryPanel',
+    },
+    {
       kind: 'separator',
       id: 'sep-quit',
     },

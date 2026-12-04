@@ -1424,6 +1424,155 @@
   background: var(--px-surface-alt);
 }
 
+/* ==========================================================================
+   Memory Panel ("她的记忆", anchored right of Big Cat)
+   ========================================================================== */
+
+.px-memory-panel {
+  width: calc(196 * var(--px));
+  margin: 0;
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+}
+
+.px-memory-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(3 * var(--px));
+  padding: calc(2 * var(--px)) calc(4 * var(--px));
+  background: var(--px-surface-alt);
+  border-bottom: var(--px) solid #cfc2ed;
+}
+
+.px-memory-notice {
+  flex: 1;
+  min-width: 0;
+  color: var(--px-error-dark);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.px-memory-clear-btn {
+  flex-shrink: 0;
+}
+
+.px-memory-tabs {
+  display: flex;
+  background: var(--px-surface-inset);
+  border-bottom: var(--px) solid var(--px-outline);
+}
+
+.px-memory-tab {
+  appearance: none;
+  border: none;
+  flex: 1;
+  padding: calc(3 * var(--px)) calc(3 * var(--px));
+  background: transparent;
+  color: var(--px-text-sub);
+  font-family: inherit;
+  font-size: var(--font-px);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.px-memory-tab + .px-memory-tab {
+  border-left: var(--px) solid var(--px-outline);
+}
+
+.px-memory-tab:hover {
+  background: #dfd3ff;
+  color: var(--px-outline);
+}
+
+.px-memory-tab--active {
+  background: var(--px-surface);
+  color: var(--px-outline);
+  box-shadow: inset 0 calc(-2 * var(--px)) 0 0 #7c6cf0;
+}
+
+.px-memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3 * var(--px));
+  max-height: calc(112 * var(--px));
+  overflow-y: auto;
+  padding: calc(4 * var(--px));
+  background: var(--px-surface);
+}
+
+.px-memory-empty {
+  padding: calc(10 * var(--px)) calc(4 * var(--px));
+  color: var(--px-text-muted);
+  text-align: center;
+}
+
+.px-memory-group {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--px));
+}
+
+.px-memory-group-date {
+  padding: calc(1 * var(--px)) calc(2 * var(--px));
+  color: var(--px-working-dark);
+  border-bottom: var(--px) solid #d7ccf2;
+}
+
+.px-memory-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: calc(3 * var(--px));
+  padding: calc(3 * var(--px)) calc(4 * var(--px));
+  background: var(--px-surface-alt);
+  border-left: calc(2 * var(--px)) solid #b8a6e8;
+}
+
+.px-memory-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1 * var(--px));
+  flex: 1;
+  min-width: 0;
+}
+
+.px-memory-text {
+  color: var(--px-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: text;
+}
+
+.px-memory-text:hover {
+  background: #e6dcff;
+}
+
+.px-memory-edit-input {
+  width: 100%;
+  font-family: inherit;
+  font-size: var(--font-px);
+  line-height: 1.2;
+  padding: calc(1 * var(--px)) calc(2 * var(--px));
+  border: var(--px) solid var(--px-outline);
+  background: #ffffff;
+  color: var(--px-text);
+  outline: none;
+}
+
+.px-memory-date {
+  color: var(--px-text-muted);
+  line-height: 1.1;
+}
+
+.px-memory-delete-btn {
+  flex-shrink: 0;
+  padding: calc(1 * var(--px)) calc(3 * var(--px));
+}
+
 .px-brain-debug-panel {
   width: calc(216 * var(--px));
   z-index: 32;

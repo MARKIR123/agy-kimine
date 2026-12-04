@@ -172,6 +172,18 @@ export type ChatEntry = {
   text: string;
 };
 
+export type MemoryKind = 'about_you' | 'diary' | 'self';
+
+export interface MemoryItem {
+  id: string;
+  kind: MemoryKind;
+  date: string;
+  text: string;
+}
+
+export type MemoryUpdateRejectReason = 'sensitive' | 'empty' | 'not_found';
+export type MemoryUpdateResult = MemoryItem | { rejected: MemoryUpdateRejectReason };
+
 export interface BrainRpcSummary {
   direction: 'send' | 'receive';
   method: string | null;
@@ -210,6 +222,7 @@ export type MenuAction =
   | 'quit'
   /** Renderer-only panel actions. */
   | 'chatHistory'
+  | 'memoryPanel'
   | 'viewBrainStatus'
   | 'restartBrain'
   /** Dev-only: handled in the renderer, never sent to main. */
@@ -317,6 +330,11 @@ export interface PetApi {
   getChatHistory(): Promise<ChatEntry[]>;
   clearChatHistory(): Promise<void>;
   onChatAppended(cb: (entry: ChatEntry) => void): void;
+  listMemories(): Promise<MemoryItem[]>;
+  updateMemory(id: string, text: string): Promise<MemoryUpdateResult>;
+  forgetMemory(id: string): Promise<boolean>;
+  clearMemories(): Promise<void>;
+  onMemoryChanged(cb: () => void): void;
   onConfirmQuit(cb: () => void): void;
   quitConfirmed(): void;
 }
