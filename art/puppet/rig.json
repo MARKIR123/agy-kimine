@@ -20,6 +20,114 @@
           1
         ]
       ]
+    },
+    "rub_chin_0": {
+      "frames": [
+        "rub_chin_0"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "rub_chin_1": {
+      "frames": [
+        "rub_chin_1"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "rub_head_l_0": {
+      "frames": [
+        "rub_head_l_0"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "rub_head_l_1": {
+      "frames": [
+        "rub_head_l_1"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "rub_head_r_0": {
+      "frames": [
+        "rub_head_r_0"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "rub_head_r_1": {
+      "frames": [
+        "rub_head_r_1"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "float_0": {
+      "frames": [
+        "float_0"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "fall_0": {
+      "frames": [
+        "fall_0"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "land_0": {
+      "frames": [
+        "land_0"
+      ],
+      "ms": 1000,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
     }
   },
   "layers": [

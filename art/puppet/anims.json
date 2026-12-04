@@ -797,5 +797,200 @@
         "dy": 0
       }
     ]
+  },
+  "rub_chin_0": {
+    "base": "rub_chin_0",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "rub_chin_1": {
+    "base": "rub_chin_1",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "rub_head_l_0": {
+    "base": "rub_head_l_0",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "rub_head_l_1": {
+    "base": "rub_head_l_1",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "rub_head_r_0": {
+    "base": "rub_head_r_0",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "rub_head_r_1": {
+    "base": "rub_head_r_1",
+    "loop": true,
+    "durationMs": 1000,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "float_0": {
+    "base": "float_0",
+    "loop": true,
+    "durationMs": 1200,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      },
+      {
+        "t": 300,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": -1
+      },
+      {
+        "t": 600,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": -2
+      },
+      {
+        "t": 900,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": -1
+      }
+    ]
+  },
+  "fall_0": {
+    "base": "fall_0",
+    "loop": false,
+    "durationMs": 530,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "land_0": {
+    "base": "land_0",
+    "loop": false,
+    "durationMs": 870,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
   }
 }

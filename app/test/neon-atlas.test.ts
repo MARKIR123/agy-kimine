@@ -148,6 +148,8 @@ function validateNeonAtlas(
   expect(png.width).toBeGreaterThan(0);
   expect(png.height).toBeGreaterThan(0);
 
+  // Oversize puppet base poses may extend into rig.pad around the native canvas.
+  const pad = atlas.puppet?.rig.pad ?? { l: 0, t: 0, r: 0, b: 0 };
   for (const [name, f] of Object.entries(atlas.frames)) {
     expect(f.x, `${role} frame ${name} x < 0`).toBeGreaterThanOrEqual(0);
     expect(f.y, `${role} frame ${name} y < 0`).toBeGreaterThanOrEqual(0);
@@ -158,13 +160,13 @@ function validateNeonAtlas(
 
     const ox = f.ox ?? 0;
     const oy = f.oy ?? 0;
-    expect(ox, `${role} frame ${name} ox < 0`).toBeGreaterThanOrEqual(0);
-    expect(oy, `${role} frame ${name} oy < 0`).toBeGreaterThanOrEqual(0);
-    expect(ox + f.w, `${role} frame ${name} exceeds nativeSize.w`).toBeLessThanOrEqual(
-      atlas.nativeSize.w,
+    expect(ox, `${role} frame ${name} ox < -pad.l`).toBeGreaterThanOrEqual(-pad.l);
+    expect(oy, `${role} frame ${name} oy < -pad.t`).toBeGreaterThanOrEqual(-pad.t);
+    expect(ox + f.w, `${role} frame ${name} exceeds nativeSize.w + pad.r`).toBeLessThanOrEqual(
+      atlas.nativeSize.w + pad.r,
     );
-    expect(oy + f.h, `${role} frame ${name} exceeds nativeSize.h`).toBeLessThanOrEqual(
-      atlas.nativeSize.h,
+    expect(oy + f.h, `${role} frame ${name} exceeds nativeSize.h + pad.b`).toBeLessThanOrEqual(
+      atlas.nativeSize.h + pad.b,
     );
   }
 
