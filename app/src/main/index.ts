@@ -10,6 +10,7 @@ import {
   STALE_MS,
 } from '../shared/config.js';
 import type {
+  ForegroundInfo,
   HeartbeatPayload,
   MenuAction,
   SessionsPayload,
@@ -157,12 +158,39 @@ if (!gotSingleInstanceLock) {
         brain,
       });
 
-      // 5. 1-second registry tick
+      const screenContext = new ScreenContext();
+      let lastFg: ForegroundInfo | null = null;
+      let lastFgProbeAt = 0;
+      let fgProbeInFlight = false;
+      const FG_PROBE_INTERVAL_MS = 5_000;
+
+      // 5. 1-second registry tick & DND state push
       tickTimer = setInterval(() => {
+        const now = Date.now();
         try {
-          registry.tick(Date.now());
+          registry.tick(now);
         } catch (err) {
           console.error('[registry] tick error:', err);
+        }
+        if (petWindow) {
+          if (!fgProbeInFlight && now - lastFgProbeAt >= FG_PROBE_INTERVAL_MS) {
+            fgProbeInFlight = true;
+            lastFgProbeAt = now;
+            void screenContext
+              .foreground()
+              .then((fg) => {
+                lastFg = fg;
+              })
+              .finally(() => {
+                fgProbeInFlight = false;
+              });
+          }
+          const dnd = screenContext.doNotDisturb(
+            lastFg,
+            petWindow.getSettings(),
+            false,
+          );
+          petWindow.send('pet:dnd-state', { dnd });
         }
       }, 1000);
 
@@ -206,10 +234,10 @@ if (!gotSingleInstanceLock) {
         pushSessions();
         petWindow?.send('pet:proposals', brain.proposals.list());
         petWindow?.send('pet:settings', petWindow.getSettings());
+        petWindow?.send('pet:walk-state', petWindow.getWalkState());
       });
 
       // Serialize brain turns so ensureBrain / askBrain / heartbeat never race.
-      const screenContext = new ScreenContext();
       const brainRunner = createBrainRunner({
         getAcp: getAcpManager,
         screen: screenContext,
@@ -316,6 +344,20 @@ if (!gotSingleInstanceLock) {
       ipcMain.on('pet:drag-end', () => {
         petWindow?.dragEnd();
       });
+
+      ipcMain.handle(
+        'pet:walk-to',
+        (_event, x: number, speedPxPerSec: number) => {
+          if (!petWindow) return 'cancelled' as const;
+          return petWindow.walkTo(x, speedPxPerSec);
+        },
+      );
+
+      ipcMain.on('pet:walk-cancel', () => {
+        petWindow?.cancelWalk();
+      });
+
+      ipcMain.handle('pet:walk-state', () => petWindow?.getWalkState());
     })
     .catch((err) => {
       console.error('[main] Fatal startup error:', err);

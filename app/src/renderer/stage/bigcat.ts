@@ -1,6 +1,7 @@
 import type { AtlasJson, BigCatAnimName, PetZone } from '../sprites/atlas.js';
 import {
   getAnimDurationMs as computeAnimDurationMs,
+  hasAnyAnim,
   pickRandomVariant,
 } from '../sprites/variants.js';
 import type { Mood } from './mood.js';
@@ -17,11 +18,13 @@ export type ReportKind = 'done' | 'error' | 'waiting';
 export type IdleVariant = 'none' | 'blink' | 'tail_flick' | 'ear_twitch';
 export type PuppetIdleVariantAnim = 'idle_blink' | 'idle_tail_flick' | 'idle_ear_twitch';
 export type IdleActionAnim = `idle_act_${string}`;
+export type WalkAnim = 'walk_l' | 'walk_r';
 export type BigCatAnimId =
   | BigCatAnimName
   | `${BigCatAnimName}@${string}`
   | PuppetIdleVariantAnim
   | IdleActionAnim
+  | WalkAnim
   | RubPoseAnim
   | DragPoseAnim;
 
@@ -274,6 +277,7 @@ export class BigCatBrain {
   private mood: Mood | null = null;
   private highBoredomSince: number | null = null;
   private roaming = false;
+  private walkingDir: 'l' | 'r' | null = null;
   private lastNow: number;
 
   constructor(opts: BigCatOptions = {}) {
@@ -413,8 +417,42 @@ export class BigCatBrain {
       this.lastNow = Math.max(this.lastNow, now);
     }
     this.roaming = false;
+    this.walkingDir = null;
     this.highBoredomSince = null;
     this.markWakeEvent(now);
+  }
+
+  setWalking(dir: 'l' | 'r' | null, now?: number): void {
+    if (now !== undefined) {
+      this.lastNow = Math.max(this.lastNow, now);
+    }
+    this.walkingDir = dir;
+    this.markWakeEvent(now);
+  }
+
+  triggerIdleAction(
+    candidates: readonly IdleActionAnim[],
+    now: number,
+  ): IdleActionAnim | null {
+    this.lastNow = Math.max(this.lastNow, now);
+    if (!this.atlas || this.isInteractingOrBusy() || this.isDozing(now)) {
+      return null;
+    }
+    const available = candidates.filter((anim) => hasAnyAnim(this.atlas!, anim));
+    if (available.length === 0) {
+      return null;
+    }
+    const raw = this.random();
+    const clamped = Number.isFinite(raw)
+      ? Math.min(0.999999999999, Math.max(0, raw))
+      : 0;
+    const chosen = available[Math.floor(clamped * available.length)];
+    this.clearIdleVariant();
+    this._idleAction = chosen;
+    this.lastIdleAction = chosen;
+    this.activeIdleActionDurationMs = this.resolveIdleActionDurationMs(chosen);
+    this.idleActionStartedAt = now;
+    return chosen;
   }
 
   rubStart(now: number, zone: PetZone, side?: RubSide): void {
@@ -715,6 +753,16 @@ export class BigCatBrain {
       return 'listen';
     }
 
+    if (this.walkingDir !== null) {
+      this.lastActivityAt = Math.max(this.lastActivityAt, now);
+      this.clearIdleState();
+      const walkAnim: WalkAnim = this.walkingDir === 'l' ? 'walk_l' : 'walk_r';
+      if (this.atlas && hasAnyAnim(this.atlas, walkAnim)) {
+        return walkAnim;
+      }
+      return 'idle';
+    }
+
     const idleElapsed = Math.max(0, now - this.lastActivityAt);
     const lowEnergyDoze =
       this.mood !== null && this.mood.energy < EARLY_DOZE_ENERGY_THRESHOLD;
@@ -989,10 +1037,6 @@ export class BigCatBrain {
   }
 
   private expireIdleAction(now: number, idleElapsed: number): void {
-    if (this.idleActionCandidates.length === 0 || idleElapsed < this.idleActionAfterMs) {
-      this.clearIdleAction();
-      return;
-    }
     if (this._idleAction !== null) {
       const endAt = this.idleActionStartedAt + this.activeIdleActionDurationMs;
       if (now >= endAt) {
@@ -1000,6 +1044,10 @@ export class BigCatBrain {
         this.nextIdleActionCheckAt =
           endAt + Math.max(this.idleActionCooldownMs, this.idleActionCheckIntervalMs);
       }
+      return;
+    }
+    if (this.idleActionCandidates.length === 0 || idleElapsed < this.idleActionAfterMs) {
+      this.nextIdleActionCheckAt = null;
     }
   }
 
@@ -1109,7 +1157,8 @@ export class BigCatBrain {
       this.listening ||
       this.rubbing ||
       this.petPhase !== 'none' ||
-      this.menuListening
+      this.menuListening ||
+      this.walkingDir !== null
     );
   }
 

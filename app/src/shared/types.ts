@@ -150,6 +150,23 @@ export interface SessionsPayload {
   aggregate: SessionStatus;
 }
 
+export type WalkResult = 'arrived' | 'cancelled';
+
+export interface WalkState {
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  workArea: Rect;
+  winWidth: number;
+  walking: boolean;
+  direction: 'l' | 'r' | null;
+}
+
+export interface DndState {
+  dnd: boolean;
+}
+
 export interface PetApi {
   onSessions(cb: (v: SessionsPayload) => void): void;
   onProposals(cb: (p: Proposal[]) => void): void;
@@ -178,4 +195,9 @@ export interface PetApi {
   getSettings(): Promise<Settings>;
   setSettings(s: Partial<Settings>): void;
   onDevPreviewToggle?(cb: () => void): void;
+  walkTo?(x: number, speedPxPerSec: number): Promise<WalkResult>;
+  cancelWalk?(): void;
+  getWalkState?(): Promise<WalkState>;
+  onWalkState?(cb: (state: WalkState) => void): void;
+  onDndState?(cb: (state: DndState) => void): void;
 }

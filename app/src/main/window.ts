@@ -31,9 +31,12 @@ import type {
   DisplayWorkArea,
   MenuAction,
   MenuState,
+  Rect,
   ScreenWatch,
   SessionSource,
   Settings,
+  WalkResult,
+  WalkState,
   WindowPosition,
 } from '../shared/types.js';
 import { layoutMinis } from '../renderer/stage/layout.js';
@@ -47,9 +50,9 @@ import {
   DEFAULT_SCREEN_BLACKLIST,
   DEFAULT_SCREEN_WATCH,
 } from './screen-context.js';
-import { clampToDisplays, isDrag } from './window-geometry.js';
+import { clampRoamTarget, clampToDisplays, isDrag } from './window-geometry.js';
 
-export { clampToDisplays, isDrag };
+export { clampRoamTarget, clampToDisplays, isDrag };
 
 const windowModuleDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -375,6 +378,11 @@ export interface PetWindowController {
   updateMiniCount(count: number): void;
   moveBy(dx: number, dy: number): void;
   dragEnd(): void;
+  walkTo(x: number, speedPxPerSec: number): Promise<WalkResult>;
+  cancelWalk(): void;
+  getHome(): WindowPosition;
+  setHome(pos?: { x: number; y: number; displayId?: number }): WindowPosition;
+  getWalkState(): WalkState;
   openContextMenu(): void;
   getMenuState(): MenuState;
   menuAction(action: MenuAction): void;
@@ -437,6 +445,15 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   let posX = initialPos.x;
   let posY = initialPos.y;
+  const initialDisplay =
+    stored.position?.displayId !== undefined
+      ? displays.find((d) => d.id === stored.position?.displayId) ?? displays[0]
+      : displays[0];
+  let homePos: WindowPosition = {
+    x: Math.round(posX),
+    y: Math.round(posY),
+    displayId: initialDisplay?.id ?? 0,
+  };
   let interactive = false;
   let visible = true;
   let rendererControlledSize = false;
@@ -510,6 +527,139 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     }
   };
 
+  interface ActiveWalk {
+    requestedTargetX: number;
+    targetX: number;
+    walkY: number;
+    speedPxPerSec: number;
+    direction: 'l' | 'r';
+    lastTickAt: number;
+    lastSentX: number;
+    lastSentY: number;
+    timer: NodeJS.Timeout;
+    resolve: (result: WalkResult) => void;
+  }
+
+  let activeWalk: ActiveWalk | null = null;
+
+  const getCurrentDisplayInfo = (): { displayId: number; workArea: Rect } => {
+    if (!win.isDestroyed()) {
+      const display = screen.getDisplayMatching(win.getBounds());
+      return { displayId: display.id, workArea: display.workArea };
+    }
+    const primary = screen.getPrimaryDisplay();
+    return { displayId: primary.id, workArea: primary.workArea };
+  };
+
+  const getWalkState = (): WalkState => {
+    const { workArea } = getCurrentDisplayInfo();
+    return {
+      x: Math.round(posX),
+      y: Math.round(posY),
+      homeX: homePos.x,
+      homeY: homePos.y,
+      workArea: { ...workArea },
+      winWidth: stageSize.width,
+      walking: activeWalk !== null,
+      direction: activeWalk?.direction ?? null,
+    };
+  };
+
+  const emitWalkState = (): void => {
+    send('pet:walk-state', getWalkState());
+  };
+
+  const cancelWalk = (): void => {
+    if (!activeWalk) return;
+    const current = activeWalk;
+    activeWalk = null;
+    clearInterval(current.timer);
+    emitWalkState();
+    current.resolve('cancelled');
+  };
+
+  const walkTo = (x: number, speedPxPerSec: number): Promise<WalkResult> => {
+    cancelWalk();
+    if (
+      win.isDestroyed() ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(speedPxPerSec) ||
+      speedPxPerSec <= 0
+    ) {
+      return Promise.resolve('cancelled');
+    }
+
+    const { workArea } = getCurrentDisplayInfo();
+    const targetX = clampRoamTarget(homePos.x, x, workArea, stageSize.width);
+    const walkY = Math.round(
+      Math.max(workArea.y, workArea.y + workArea.height - stageSize.height),
+    );
+
+    if (Math.abs(targetX - posX) < 0.5) {
+      if (Math.round(posX) !== targetX || Math.round(posY) !== walkY) {
+        applyBounds(targetX, walkY, stageSize.width, stageSize.height);
+      }
+      emitWalkState();
+      return Promise.resolve('arrived');
+    }
+
+    const direction: 'l' | 'r' = targetX < posX ? 'l' : 'r';
+
+    return new Promise<WalkResult>((resolve) => {
+      const walk: ActiveWalk = {
+        requestedTargetX: x,
+        targetX,
+        walkY,
+        speedPxPerSec,
+        direction,
+        lastTickAt: Date.now(),
+        lastSentX: Math.round(posX),
+        lastSentY: Math.round(posY),
+        resolve,
+        timer: setInterval(() => {
+          if (activeWalk !== walk) {
+            clearInterval(walk.timer);
+            return;
+          }
+          if (win.isDestroyed()) {
+            cancelWalk();
+            return;
+          }
+
+          const now = Date.now();
+          const dtSec = Math.min(0.1, Math.max(0, (now - walk.lastTickAt) / 1000));
+          walk.lastTickAt = now;
+          const step = walk.speedPxPerSec * dtSec;
+          const diff = walk.targetX - posX;
+
+          if (Math.abs(diff) <= step) {
+            activeWalk = null;
+            clearInterval(walk.timer);
+            applyBounds(walk.targetX, walk.walkY, stageSize.width, stageSize.height);
+            emitWalkState();
+            walk.resolve('arrived');
+            return;
+          }
+
+          const nextX = posX + (diff > 0 ? step : -step);
+          const roundedX = Math.round(nextX);
+          const roundedY = Math.round(walk.walkY);
+          if (roundedX !== walk.lastSentX || roundedY !== walk.lastSentY) {
+            walk.lastSentX = roundedX;
+            walk.lastSentY = roundedY;
+            applyBounds(nextX, walk.walkY, stageSize.width, stageSize.height);
+          } else {
+            posX = nextX;
+            posY = walk.walkY;
+          }
+        }, 16),
+      };
+
+      activeWalk = walk;
+      emitWalkState();
+    });
+  };
+
   const persistCurrentPosition = (): void => {
     if (win.isDestroyed()) return;
     const bounds = win.getBounds();
@@ -526,24 +676,77 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       posX = bounds.x;
       posY = bounds.y;
     }
-    stored.position = {
+    homePos = {
       x: Math.round(posX),
       y: Math.round(posY),
       displayId: display.id,
     };
+    stored.position = { ...homePos };
     writeStoredSettings(stored);
+    emitWalkState();
+  };
+
+  const getHome = (): WindowPosition => ({ ...homePos });
+
+  const setHome = (
+    pos?: { x: number; y: number; displayId?: number },
+  ): WindowPosition => {
+    if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+      const ordered = getOrderedDisplays();
+      const clamped = clampToDisplays(
+        { x: pos.x, y: pos.y, displayId: pos.displayId ?? homePos.displayId },
+        stageSize,
+        ordered,
+      );
+      const matched =
+        pos.displayId !== undefined
+          ? ordered.find((d) => d.id === pos.displayId) ?? ordered[0]
+          : ordered[0];
+      homePos = {
+        x: Math.round(clamped.x),
+        y: Math.round(clamped.y),
+        displayId: matched?.id ?? homePos.displayId,
+      };
+      stored.position = { ...homePos };
+      writeStoredSettings(stored);
+      emitWalkState();
+      return getHome();
+    }
+    persistCurrentPosition();
+    return getHome();
   };
 
   const reclampToVisibleDisplays = (): void => {
     if (win.isDestroyed()) return;
+    const ordered = getOrderedDisplays();
     const bounds = win.getBounds();
-    const displayId = stored.position?.displayId ?? screen.getDisplayMatching(bounds).id;
+    const displayId = homePos.displayId ?? screen.getDisplayMatching(bounds).id;
+    const clampedHome = clampToDisplays(homePos, stageSize, ordered);
+    const homeDisplay = ordered.find((d) => d.id === homePos.displayId) ?? ordered[0];
+    homePos = {
+      x: Math.round(clampedHome.x),
+      y: Math.round(clampedHome.y),
+      displayId: homeDisplay?.id ?? homePos.displayId,
+    };
     const clamped = clampToDisplays(
       { x: posX, y: posY, displayId },
       stageSize,
-      getOrderedDisplays(),
+      ordered,
     );
     applyBounds(clamped.x, clamped.y, stageSize.width, stageSize.height);
+    if (activeWalk) {
+      const { workArea } = getCurrentDisplayInfo();
+      activeWalk.targetX = clampRoamTarget(
+        homePos.x,
+        activeWalk.requestedTargetX,
+        workArea,
+        stageSize.width,
+      );
+      activeWalk.walkY = Math.round(
+        Math.max(workArea.y, workArea.y + workArea.height - stageSize.height),
+      );
+    }
+    emitWalkState();
   };
 
   const setStageSize = (width: number, height: number): void => {
@@ -566,6 +769,19 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       ordered,
     );
     applyBounds(clamped.x, clamped.y, nextW, nextH);
+    if (activeWalk) {
+      const { workArea } = getCurrentDisplayInfo();
+      activeWalk.targetX = clampRoamTarget(
+        homePos.x,
+        activeWalk.requestedTargetX,
+        workArea,
+        stageSize.width,
+      );
+      activeWalk.walkY = Math.round(
+        Math.max(workArea.y, workArea.y + workArea.height - stageSize.height),
+      );
+    }
+    emitWalkState();
   };
 
   const updateMiniCount = (count: number): void => {
@@ -642,6 +858,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   };
 
   const hide = (): void => {
+    cancelWalk();
     visible = false;
     if (!win.isDestroyed()) {
       win.hide();
@@ -835,11 +1052,18 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     updateMiniCount,
     moveBy(dx: number, dy: number): void {
       if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      cancelWalk();
       applyBounds(posX + dx, posY + dy, stageSize.width, stageSize.height);
     },
     dragEnd(): void {
-      persistCurrentPosition();
+      cancelWalk();
+      setHome();
     },
+    walkTo,
+    cancelWalk,
+    getHome,
+    setHome,
+    getWalkState,
     openContextMenu(): void {
       if (win.isDestroyed()) return;
       const menu = buildPetMenu();
@@ -854,6 +1078,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     hide,
     send,
     dispose(): void {
+      cancelWalk();
       screen.removeListener('display-removed', onDisplayChanged);
       screen.removeListener('display-metrics-changed', onDisplayChanged);
       nativeTheme.removeListener('updated', onNativeThemeUpdated);

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { clampToDisplays, isDrag } from '../src/main/window-geometry.js';
+import {
+  clampRoamTarget,
+  clampToDisplays,
+  isDrag,
+} from '../src/main/window-geometry.js';
 
 describe('clampToDisplays', () => {
   const primary = {
@@ -85,5 +89,38 @@ describe('isDrag', () => {
     expect(isDrag(5, 0)).toBe(true);
     expect(isDrag(-5, 0)).toBe(true);
     expect(isDrag(3, 4)).toBe(true);
+  });
+});
+
+describe('clampRoamTarget', () => {
+  const workArea = { x: 0, y: 0, width: 1920, height: 1040 };
+
+  it('roam target clamped to work area', () => {
+    // Clamped to workArea right edge so window stays completely inside
+    expect(clampRoamTarget(1600, 1900, workArea, 200)).toBe(1720);
+
+    // Clamped to workArea left edge
+    expect(clampRoamTarget(200, -300, workArea, 200)).toBe(0);
+
+    // Clamped to at most workArea.width / 2 (960) away from homeX
+    expect(clampRoamTarget(1500, 100, workArea, 200)).toBe(540);
+    expect(clampRoamTarget(100, 1600, workArea, 200)).toBe(1060);
+
+    // Within both constraints remains unchanged
+    expect(clampRoamTarget(1000, 700, workArea, 200)).toBe(700);
+
+    // Negative-coordinate secondary monitor
+    const leftMonitor = { x: -1920, y: 0, width: 1920, height: 1040 };
+    expect(clampRoamTarget(-400, -1800, leftMonitor, 200)).toBe(-1360);
+    expect(clampRoamTarget(-300, 100, leftMonitor, 200)).toBe(-200);
+
+    // Work area shrank / monitor changed while pet was out (homeX outside new workArea)
+    const smaller = { x: 0, y: 0, width: 1000, height: 800 };
+    const res = clampRoamTarget(1800, 1700, smaller, 200);
+    expect(res).toBeGreaterThanOrEqual(smaller.x);
+    expect(res + 200).toBeLessThanOrEqual(smaller.x + smaller.width);
+
+    // Window wider than workArea pins to workArea.x
+    expect(clampRoamTarget(100, 500, smaller, 1200)).toBe(0);
   });
 });

@@ -4,12 +4,14 @@ import {
   STAGE_MINI_GAP,
 } from '../shared/config.js';
 import type {
+  DndState,
   MenuState,
   ProgressView,
   Proposal,
   SessionsPayload,
   SessionView,
   Settings,
+  WalkState,
 } from '../shared/types.js';
 import { isDrag } from '../main/window-geometry.js';
 import { SpritePlayer, type PetZone } from './sprites/atlas.js';
@@ -26,6 +28,7 @@ import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad, layoutMinis } from './stage/layout.js';
 import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
 import { MoodEngine } from './stage/mood.js';
+import { RoamController } from './stage/roam.js';
 import type { RubSide } from './stage/rub-anims.js';
 import {
   DEFAULT_TOAST_DURATION_MS,
@@ -148,9 +151,60 @@ async function boot(): Promise<void> {
     bigCat.setMood(mood.mood, now);
   };
 
+  let walkState: WalkState | null = null;
+  let dndActive = false;
+
+  const roam = new RoamController({
+    getGeometry: () => {
+      if (walkState) {
+        return {
+          homeX: walkState.homeX,
+          currentX: walkState.x,
+          workArea: walkState.workArea,
+          winWidth: walkState.winWidth,
+          scale: settings.scale,
+        };
+      }
+      return {
+        homeX: 0,
+        currentX: 0,
+        workArea: { x: 0, y: 0, width: 0, height: 0 },
+        winWidth: lastStageW,
+        scale: settings.scale,
+      };
+    },
+    walkTo: (targetX, speedPxPerSec) =>
+      window.pet?.walkTo
+        ? window.pet.walkTo(targetX, speedPxPerSec)
+        : Promise.resolve('cancelled'),
+    cancelWalk: () => {
+      window.pet?.cancelWalk?.();
+    },
+    setHome: () => {
+      // Main process persists and updates home on dragEnd()
+    },
+    setWalking: (dir) => {
+      bigCat.setWalking(dir, performance.now());
+    },
+    onRoamStarted: (now) => {
+      bigCat.roamStarted(now);
+    },
+    onRoamEnded: (now, completed) => {
+      bigCat.roamEnded(now);
+      if (completed) {
+        mood.apply({ kind: 'roamed' }, now);
+        bigCat.setMood(mood.mood, now);
+      }
+    },
+    onLinger: (now) => {
+      bigCat.triggerIdleAction(['idle_act_look_back', 'idle_act_sit'], now);
+    },
+  });
+
   const setBigCatDragged = (on: boolean, now: number): void => {
     bigCat.setDragged(on, now);
     if (on) {
+      roam.onDragStarted();
       mood.apply({ kind: 'delta', delta: { boredom: -10 } }, now);
       bigCat.setMood(mood.mood, now);
     }
@@ -1306,6 +1360,7 @@ async function boot(): Promise<void> {
     if (state.dragging) {
       setBigCatDragged(false, now);
       window.pet?.dragEnd();
+      roam.onDragDropped();
     }
 
     const hit = hitTest(clientX, clientY);
@@ -1646,16 +1701,26 @@ async function boot(): Promise<void> {
     window.pet.onBrainChunk((chunk: string, done: boolean) => {
       inputBubble.appendBrainChunk(chunk, done);
     });
+    window.pet.onWalkState?.((state: WalkState) => {
+      walkState = state;
+    });
+    window.pet.onDndState?.((state: DndState) => {
+      dndActive = Boolean(state?.dnd);
+    });
 
-    const [initialSettings, initialSessions] = await Promise.all([
+    const [initialSettings, initialSessions, initialWalkState] = await Promise.all([
       window.pet.getSettings(),
       window.pet.getSessions(),
+      window.pet.getWalkState?.() ?? Promise.resolve(null),
     ]);
     if (initialSettings) {
       applySettings(initialSettings);
     }
     if (initialSessions) {
       applySessions(initialSessions);
+    }
+    if (initialWalkState) {
+      walkState = initialWalkState;
     }
   } else {
     syncStageDimensions();
@@ -1731,6 +1796,14 @@ async function boot(): Promise<void> {
       lastCardSweepAt = now;
       syncStatusCards(now);
     }
+
+    // Advance roaming state before big cat updates its animation
+    roam.update(now, {
+      wantsRoam: bigCat.wantsRoam,
+      dnd: dndActive,
+      interacting: isUserInteracting() || devPreviewAnim !== null,
+      dragging: Boolean(dragState?.dragging),
+    });
 
     // Advance big cat
     const rawBigAnim = devPreviewAnim ?? bigCat.update(now);

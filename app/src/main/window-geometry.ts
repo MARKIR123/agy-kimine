@@ -53,6 +53,22 @@ export function clampToDisplays(
 }
 
 /**
+ * Clamp a roam target X coordinate so that:
+ * 1. Distance from `homeX` does not exceed `workArea.width / 2`.
+ * 2. The full window `[x, x + winW]` stays inside `workArea`.
+ */
+export function clampRoamTarget(
+  homeX: number,
+  targetX: number,
+  workArea: Rect,
+  winW: number,
+): number {
+  const maxDist = Math.floor(Math.max(0, workArea.width) / 2);
+  const nearHome = Math.min(Math.max(targetX, homeX - maxDist), homeX + maxDist);
+  return Math.round(clampAxis(nearHome, winW, workArea.x, workArea.width));
+}
+
+/**
  * Returns true if pointer movement distance strictly exceeds the drag threshold (4px).
  */
 export function isDrag(dx: number, dy: number): boolean {

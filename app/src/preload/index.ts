@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  DndState,
   HeartbeatPayload,
   MenuAction,
   MenuState,
@@ -8,6 +9,8 @@ import type {
   Proposal,
   SessionsPayload,
   Settings,
+  WalkResult,
+  WalkState,
 } from '../shared/types.js';
 
 const petApi: PetApi = {
@@ -102,6 +105,25 @@ const petApi: PetApi = {
   onDevPreviewToggle(cb: () => void): void {
     ipcRenderer.on('pet:dev-preview-toggle', () => {
       cb();
+    });
+  },
+  walkTo(x: number, speedPxPerSec: number): Promise<WalkResult> {
+    return ipcRenderer.invoke('pet:walk-to', x, speedPxPerSec) as Promise<WalkResult>;
+  },
+  cancelWalk(): void {
+    ipcRenderer.send('pet:walk-cancel');
+  },
+  getWalkState(): Promise<WalkState> {
+    return ipcRenderer.invoke('pet:walk-state') as Promise<WalkState>;
+  },
+  onWalkState(cb: (state: WalkState) => void): void {
+    ipcRenderer.on('pet:walk-state', (_event, state: WalkState) => {
+      cb(state);
+    });
+  },
+  onDndState(cb: (state: DndState) => void): void {
+    ipcRenderer.on('pet:dnd-state', (_event, state: DndState) => {
+      cb(state);
     });
   },
 };
