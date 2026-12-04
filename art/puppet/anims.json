@@ -1057,5 +1057,23 @@
         "dy": 0
       }
     ]
+  },
+  "idle_act_yawn": {
+    "base": "idle_act_yawn",
+    "loop": false,
+    "durationMs": 2250,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
   }
 }
