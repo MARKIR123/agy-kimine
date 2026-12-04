@@ -1,10 +1,10 @@
-import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import type {
   ForegroundInfo,
   ScreenWatch,
   Settings,
 } from '../shared/types.js';
+import { ForegroundProbeProcess } from './foreground-probe-process.js';
 
 export type { ForegroundInfo, ScreenWatch };
 
@@ -30,7 +30,6 @@ export const DEFAULT_MEETING_APPS: readonly string[] = [
   '飞书会议',
 ];
 
-const PROBE_TIMEOUT_MS = 1500;
 const DND_IDLE_THRESHOLD_SEC = 3;
 const CAPTURE_MAX_SIDE_PX = 1024;
 const HEARTBEAT_CAPTURE_COOLDOWN_MS = 180_000;
@@ -61,145 +60,27 @@ function getElectron(): typeof import('electron') | null {
   return null;
 }
 
-const FOREGROUND_PROBE_PS = `
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -TypeDefinition @'
-using System;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class AgyFgProbe {
-  [StructLayout(LayoutKind.Sequential)]
-  public struct RECT { public int Left, Top, Right, Bottom; }
-  [StructLayout(LayoutKind.Sequential)]
-  public struct MONITORINFO {
-    public int cbSize;
-    public RECT rcMonitor;
-    public RECT rcWork;
-    public uint dwFlags;
-  }
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hWnd);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int maxCount);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int maxCount);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
-  [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint dwFlags);
-  [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO info);
-
-  public static object Query() {
-    IntPtr hWnd = GetForegroundWindow();
-    if (hWnd == IntPtr.Zero) return null;
-    uint pid = 0;
-    GetWindowThreadProcessId(hWnd, out pid);
-    string app = "";
-    try { app = Process.GetProcessById((int)pid).ProcessName; } catch {}
-    int len = GetWindowTextLength(hWnd);
-    var titleSb = new StringBuilder(Math.Max(len + 1, 1));
-    if (len > 0) GetWindowText(hWnd, titleSb, titleSb.Capacity);
-    var clsSb = new StringBuilder(128);
-    GetClassName(hWnd, clsSb, clsSb.Capacity);
-    string cls = clsSb.ToString();
-    bool isShell = cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd";
-    RECT wr;
-    bool hasRect = GetWindowRect(hWnd, out wr);
-    IntPtr hMon = MonitorFromWindow(hWnd, 2); // MONITOR_DEFAULTTONEAREST
-    var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
-    bool hasMon = hMon != IntPtr.Zero && GetMonitorInfo(hMon, ref mi);
-    bool fullscreen = false;
-    int cx = 0, cy = 0;
-    bool hasCenter = false;
-    if (hasRect && hasMon) {
-      cx = (wr.Left + wr.Right) / 2;
-      cy = (wr.Top + wr.Bottom) / 2;
-      hasCenter = true;
-      int w = wr.Right - wr.Left;
-      int h = wr.Bottom - wr.Top;
-      fullscreen = !isShell && w > 0 && h > 0 &&
-        wr.Left <= mi.rcMonitor.Left &&
-        wr.Top <= mi.rcMonitor.Top &&
-        wr.Right >= mi.rcMonitor.Right &&
-        wr.Bottom >= mi.rcMonitor.Bottom;
-    }
-    return new { app = app, title = titleSb.ToString(), fullscreen = fullscreen, cx = cx, cy = cy, hasCenter = hasCenter };
-  }
-}
-'@
-$r = [AgyFgProbe]::Query()
-if ($null -ne $r) { $r | ConvertTo-Json -Compress }
-`;
-
-interface RawProbeResult {
-  app?: unknown;
-  title?: unknown;
-  fullscreen?: unknown;
-  cx?: unknown;
-  cy?: unknown;
-  hasCenter?: unknown;
-}
-
+const foregroundProbe = new ForegroundProbeProcess();
 let lastForegroundCenter: { x: number; y: number } | null = null;
 
-export function defaultProbe(): Promise<ForegroundInfo | null> {
-  if (process.platform !== 'win32') {
-    return Promise.resolve(null);
+export function disposeForegroundProbe(): void {
+  foregroundProbe.dispose();
+}
+
+export async function defaultProbe(): Promise<ForegroundInfo | null> {
+  if (process.platform !== 'win32') return null;
+  const result = await foregroundProbe.probe();
+  if (!result) return null;
+  if (
+    result.hasCenter === true &&
+    typeof result.cx === 'number' &&
+    Number.isFinite(result.cx) &&
+    typeof result.cy === 'number' &&
+    Number.isFinite(result.cy)
+  ) {
+    lastForegroundCenter = { x: result.cx, y: result.cy };
   }
-  return new Promise((resolve) => {
-    execFile(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-WindowStyle',
-        'Hidden',
-        '-Command',
-        FOREGROUND_PROBE_PS,
-      ],
-      {
-        timeout: PROBE_TIMEOUT_MS,
-        windowsHide: true,
-        maxBuffer: 64 * 1024,
-      },
-      (err, stdout) => {
-        if (err) {
-          resolve(null);
-          return;
-        }
-        const trimmed = stdout.trim();
-        if (!trimmed) {
-          resolve(null);
-          return;
-        }
-        try {
-          const parsed = JSON.parse(trimmed) as RawProbeResult;
-          if (
-            typeof parsed.app !== 'string' ||
-            typeof parsed.title !== 'string' ||
-            typeof parsed.fullscreen !== 'boolean'
-          ) {
-            resolve(null);
-            return;
-          }
-          if (
-            parsed.hasCenter === true &&
-            typeof parsed.cx === 'number' &&
-            Number.isFinite(parsed.cx) &&
-            typeof parsed.cy === 'number' &&
-            Number.isFinite(parsed.cy)
-          ) {
-            lastForegroundCenter = { x: parsed.cx, y: parsed.cy };
-          }
-          resolve({
-            app: parsed.app,
-            title: parsed.title,
-            fullscreen: parsed.fullscreen,
-          });
-        } catch {
-          resolve(null);
-        }
-      },
-    );
-  });
+  return { app: result.app, title: result.title, fullscreen: result.fullscreen };
 }
 
 export function defaultIdleSeconds(): number {

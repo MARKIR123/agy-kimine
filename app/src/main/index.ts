@@ -25,7 +25,7 @@ import { createBrainRunner } from './brain/heartbeat.js';
 import { PERSONA } from './brain/persona.js';
 import { createBrainHandlers, formatPerformAppendix, type BrainAcpClient } from './brain/tools.js';
 import { SessionRegistry } from './registry.js';
-import { ScreenContext } from './screen-context.js';
+import { disposeForegroundProbe, ScreenContext } from './screen-context.js';
 import { startStateServer, type StateServerHandle } from './state-server.js';
 import {
   createPetWindow,
@@ -67,6 +67,7 @@ if (!gotSingleInstanceLock) {
         clearInterval(tickTimer);
         tickTimer = null;
       }
+      disposeForegroundProbe();
       petWindow?.dispose();
       if (acpManager) {
         acpManager.dispose();
@@ -96,6 +97,7 @@ if (!gotSingleInstanceLock) {
     // Keep app running until explicitly quit via tray/context menu.
   });
 
+  process.once('exit', disposeForegroundProbe);
   process.once('SIGINT', () => {
     void cleanup().finally(() => app.exit(0));
   });
