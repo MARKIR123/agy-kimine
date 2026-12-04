@@ -32,7 +32,7 @@ export const DEFAULT_MEETING_APPS: readonly string[] = [
 
 const DND_IDLE_THRESHOLD_SEC = 3;
 const CAPTURE_MAX_SIDE_PX = 1024;
-const HEARTBEAT_CAPTURE_COOLDOWN_MS = 180_000;
+const CAPTURE_COOLDOWN_MS = 180_000;
 
 export interface ScreenContextDeps {
   probe(): Promise<ForegroundInfo | null>;
@@ -157,7 +157,8 @@ function matchesAnyKeyword(
 
 export class ScreenContext {
   private readonly deps: ScreenContextDeps;
-  private lastHeartbeatCaptureAt: number | null = null;
+  private lastCaptureAt: number | null = null;
+  private captureInProgress = false;
 
   constructor(deps: Partial<ScreenContextDeps> = {}) {
     this.deps = {
@@ -212,22 +213,22 @@ export class ScreenContext {
 
     const now = this.deps.now();
     if (
-      reason === 'heartbeat' &&
-      this.lastHeartbeatCaptureAt !== null &&
-      now - this.lastHeartbeatCaptureAt < HEARTBEAT_CAPTURE_COOLDOWN_MS
+      this.captureInProgress ||
+      (this.lastCaptureAt !== null && now - this.lastCaptureAt < CAPTURE_COOLDOWN_MS)
     ) {
       return null;
     }
 
+    this.captureInProgress = true;
     try {
       const buf = await this.deps.capture(CAPTURE_MAX_SIDE_PX);
       if (!buf) return null;
-      if (reason === 'heartbeat') {
-        this.lastHeartbeatCaptureAt = now;
-      }
+      this.lastCaptureAt = this.deps.now();
       return buf;
     } catch {
       return null;
+    } finally {
+      this.captureInProgress = false;
     }
   }
 }

@@ -5,6 +5,7 @@ import {
 } from '../shared/config.js';
 import type {
   DndState,
+  HeartbeatReason,
   MenuState,
   ProgressView,
   Proposal,
@@ -31,6 +32,7 @@ import { MoodEngine } from './stage/mood.js';
 import { buildPerformCatalog, executePerform } from './stage/perform.js';
 import { RoamController } from './stage/roam.js';
 import type { RubSide } from './stage/rub-anims.js';
+import { TalkScheduler } from './stage/talk-scheduler.js';
 import {
   DEFAULT_TOAST_DURATION_MS,
   PixelToast,
@@ -49,6 +51,7 @@ import {
   type PlacedRect,
   type StageBounds,
 } from './ui/layout.js';
+import { SpeechBubble } from './ui/speech.js';
 import { SessionTray } from './ui/tray.js';
 
 const spritePack = resolveSpritePack();
@@ -63,6 +66,23 @@ const HOVER_BAR_SPACE = 18;
 const OVERFLOW_BADGE_SPACE = 32;
 const AUTO_SHOW_CARD_MS = 5000;
 const HOVER_LEAVE_DELAY_MS = 280;
+const RECENT_EVENT_LIMIT = 5;
+const PET_ZONE_LABELS: Record<PetZone, string> = {
+  head_l: '头',
+  head_m: '头',
+  head_r: '头',
+  ear: '耳朵',
+  face: '脸',
+  chin: '下巴',
+  belly: '肚子',
+  tail: '尾巴',
+  body: '身子',
+};
+const REPORT_EVENTS: Record<ReportKind, string> = {
+  done: '小氖猫完成了任务',
+  error: '小氖猫遇到了错误',
+  waiting: '小氖猫在等用户',
+};
 
 interface MiniEntry {
   id: string;
@@ -146,10 +166,29 @@ async function boot(): Promise<void> {
   const mood = new MoodEngine({ now: bootNow });
   bigCat.setMood(mood.mood, bootNow);
 
+  const talkScheduler = new TalkScheduler({
+    random: Math.random,
+    minMs: 180_000,
+    maxMs: 300_000,
+    maxPerHour: 12,
+    ignoreLimit: 3,
+  });
+  talkScheduler.onUserInteraction(bootNow);
+  const recentEvents: string[] = [];
+  const rememberEvent = (event: string): void => {
+    recentEvents.push(event);
+    if (recentEvents.length > RECENT_EVENT_LIMIT) recentEvents.shift();
+  };
+  const noteUserInteraction = (now: number): void => {
+    talkScheduler.onUserInteraction(now);
+    speechBubble.hide();
+  };
+
   const reportBigCat = (kind: ReportKind, now: number): void => {
     bigCat.report(kind, now);
     mood.apply({ kind: 'agent_event' }, now);
     bigCat.setMood(mood.mood, now);
+    rememberEvent(REPORT_EVENTS[kind]);
   };
 
   let walkState: WalkState | null = null;
@@ -204,10 +243,13 @@ async function boot(): Promise<void> {
 
   const setBigCatDragged = (on: boolean, now: number): void => {
     bigCat.setDragged(on, now);
+    noteUserInteraction(now);
     if (on) {
       roam.onDragStarted();
       mood.apply({ kind: 'delta', delta: { boredom: -10 } }, now);
       bigCat.setMood(mood.mood, now);
+    } else {
+      rememberEvent('用户把氖猫拖到了新位置');
     }
   };
 
@@ -241,6 +283,8 @@ async function boot(): Promise<void> {
   const rubTarget = {
     rubStart: (now: number, zone: PetZone, side?: RubSide): void => {
       bigCat.rubStart(now, zone, side);
+      noteUserInteraction(now);
+      rememberEvent(`用户摸了氖猫的${PET_ZONE_LABELS[zone]}`);
     },
     rubStroke: (now: number, zone: PetZone, side?: RubSide): void => {
       bigCat.rubStroke(now, zone, side);
@@ -255,6 +299,7 @@ async function boot(): Promise<void> {
     },
     rubEnd: (now: number): void => {
       bigCat.rubEnd(now);
+      noteUserInteraction(now);
     },
   };
   const rubSession = new RubSession(rubTarget, bigAtlas.petZones);
@@ -332,16 +377,21 @@ async function boot(): Promise<void> {
 
   const inputBubble = new InputBubble({
     onSendDirect: async (targetId, body) => {
+      noteUserInteraction(performance.now());
       await window.pet?.send(targetId, body);
     },
     onAskBrain: (text) => {
       const now = performance.now();
+      noteUserInteraction(now);
+      rememberEvent('用户刚和氖猫聊过');
       mood.apply({ kind: 'talked' }, now);
       bigCat.setMood(mood.mood, now);
       window.pet?.askBrain(text);
     },
     onOpenChange: (open) => {
+      const now = performance.now();
       if (open) {
+        speechBubble.hide();
         if (contextMenu.isVisible) {
           contextMenuOpenSeq++;
           contextMenu.close({ immediate: true });
@@ -354,11 +404,12 @@ async function boot(): Promise<void> {
         }
         closeAllStatusCards();
         window.pet?.setFocusable(true);
-      } else if (!contextMenu.isOpen) {
-        window.pet?.setFocusable(false);
+      } else {
+        noteUserInteraction(now);
+        if (!contextMenu.isOpen) window.pet?.setFocusable(false);
       }
-      bigCat.setListening(open, performance.now());
-      syncStatusCards(performance.now());
+      bigCat.setListening(open, now);
+      syncStatusCards(now);
       refreshHoverBarState();
       scheduleLayoutSync();
     },
@@ -368,6 +419,24 @@ async function boot(): Promise<void> {
     onLayoutChange: () => scheduleLayoutSync(),
   });
   inputBubble.element.addEventListener('input', () => bigCat.cancelPerformances());
+
+  const speechBubble = new SpeechBubble({
+    onClick: () => {
+      talkScheduler.onBubbleClicked(performance.now());
+      inputBubble.open();
+    },
+    onIgnored: () => talkScheduler.onBubbleIgnored(),
+    onLayoutChange: scheduleLayoutSync,
+  });
+  const requestSpeech = (reason: HeartbeatReason, interacting: boolean): void => {
+    window.pet?.heartbeat({
+      mood: mood.mood,
+      moodSummary: mood.summary(),
+      events: [...recentEvents],
+      interacting,
+      reason,
+    });
+  };
 
   const proposalBubble = new ProposalBubble({
     onAccept: (id) => {
@@ -395,7 +464,10 @@ async function boot(): Promise<void> {
       refreshHoverBarState();
       scheduleLayoutSync();
     },
-    onLayoutChange: () => scheduleLayoutSync(),
+    onLayoutChange: () => {
+      if (sessionTray.isOpen) speechBubble.hide();
+      scheduleLayoutSync();
+    },
   });
 
   const hoverBar = new HoverBar({
@@ -428,6 +500,7 @@ async function boot(): Promise<void> {
     },
     onHideClick: () => {
       hoverBar.setVisible(false);
+      speechBubble.hide();
       if (contextMenu.isVisible) {
         contextMenuOpenSeq++;
         contextMenu.close({ immediate: true });
@@ -473,10 +546,15 @@ async function boot(): Promise<void> {
       }
       window.pet?.menuAction(action);
     },
+    onSummonScreen: () => {
+      noteUserInteraction(performance.now());
+      requestSpeech('summon', isUserInteracting());
+    },
     onOpenChange: (open) => {
       const now = performance.now();
       bigCat.setMenuOpen(open, now);
       if (open) {
+        speechBubble.hide();
         if (inputBubble.isOpen) {
           inputBubble.close();
         }
@@ -510,6 +588,7 @@ async function boot(): Promise<void> {
     overflowBadge.element,
     sessionTray.element,
     inputBubble.element,
+    speechBubble.element,
     proposalBubble.element,
     toast.element,
     contextMenu.element,
@@ -534,6 +613,7 @@ async function boot(): Promise<void> {
         },
         onToggle: (open) => {
           if (open) {
+            speechBubble.hide();
             if (contextMenu.isVisible) {
               contextMenuOpenSeq++;
               contextMenu.close({ immediate: true });
@@ -817,10 +897,12 @@ async function boot(): Promise<void> {
       return Math.max(minNativeH, measuredH) + 10;
     };
 
-    // Big Cat top stack (Input Bubble and/or Proposal Bubble, mutually exclusive with tray & cards)
+    // Big Cat's chat, speech and proposal bubbles share the space above her head.
     let bigStackTop = 0;
     if (inputBubble.isOpen) {
       bigStackTop += measureTopFromBig(inputBubble.element, 66, 174);
+    } else if (speechBubble.isVisible) {
+      bigStackTop += measureTopFromBig(speechBubble.element, 22, 128);
     }
     if (proposalBubble.isVisible) {
       bigStackTop += measureTopFromBig(proposalBubble.element, 64, 170);
@@ -1063,39 +1145,33 @@ async function boot(): Promise<void> {
       overflowBadge.element.style.top = `${Math.round(badgeY)}px`;
     }
 
-    // 3. Input Bubble & Proposal Bubble (adjacent pair or single floating panel, guaranteed non-overlapping & in-bounds)
-    if (inputBubble.isOpen && proposalBubble.isVisible) {
-      const inputSize = {
-        width: inputBubble.element.offsetWidth || 168 * scale,
-        height: inputBubble.element.offsetHeight || 66 * scale,
-      };
-      const proposalSize = {
-        width: proposalBubble.element.offsetWidth || 164 * scale,
-        height: proposalBubble.element.offsetHeight || 64 * scale,
-      };
+    // 3. Chat or speech above Big Cat, paired with a pending proposal when present.
+    const primaryBubble = inputBubble.isOpen ? inputBubble.element
+      : speechBubble.isVisible ? speechBubble.element : null;
+    const primarySize = primaryBubble ? {
+      width: primaryBubble.offsetWidth || (inputBubble.isOpen ? 168 : 128) * scale,
+      height: primaryBubble.offsetHeight || (inputBubble.isOpen ? 66 : 22) * scale,
+    } : null;
+    const proposalSize = {
+      width: proposalBubble.element.offsetWidth || 164 * scale,
+      height: proposalBubble.element.offsetHeight || 64 * scale,
+    };
+    if (primaryBubble && primarySize && proposalBubble.isVisible) {
       const { primary, secondary } = placeStackedPair(
         bigAnchor,
-        inputSize,
+        primarySize,
         proposalSize,
         bounds,
         gap,
       );
-      applyPlacedRect(inputBubble.element, primary);
+      applyPlacedRect(primaryBubble, primary);
       applyPlacedRect(proposalBubble.element, secondary);
-    } else if (inputBubble.isOpen) {
-      const inputSize = {
-        width: inputBubble.element.offsetWidth || 168 * scale,
-        height: inputBubble.element.offsetHeight || 66 * scale,
-      };
+    } else if (primaryBubble && primarySize) {
       applyPlacedRect(
-        inputBubble.element,
-        placeFloatingRect(bigAnchor, inputSize, bounds, gap, 'top'),
+        primaryBubble,
+        placeFloatingRect(bigAnchor, primarySize, bounds, gap, 'top'),
       );
     } else if (proposalBubble.isVisible) {
-      const proposalSize = {
-        width: proposalBubble.element.offsetWidth || 164 * scale,
-        height: proposalBubble.element.offsetHeight || 64 * scale,
-      };
       applyPlacedRect(
         proposalBubble.element,
         placeFloatingRect(bigAnchor, proposalSize, bounds, gap, 'top'),
@@ -1701,6 +1777,10 @@ async function boot(): Promise<void> {
     (inputBubble.isOpen && (includeWaitingInput || !inputBubble.isThinking)) ||
     contextMenu.isOpen;
 
+  const speechIsObstructed = (): boolean =>
+    document.hidden || isUserInteracting() || inputBubble.isThinking ||
+    sessionTray.isOpen || Boolean(devPreviewPanel?.isOpen);
+
   if (window.pet) {
     window.pet.onSettings(applySettings);
     window.pet.onSessions(applySessions);
@@ -1709,6 +1789,15 @@ async function boot(): Promise<void> {
     });
     window.pet.onBrainChunk((chunk: string, done: boolean) => {
       inputBubble.appendBrainChunk(chunk, done);
+    });
+    window.pet.onSpeech((chunk, done) => {
+      const wasVisible = speechBubble.isVisible;
+      speechBubble.appendChunk(chunk, done);
+      if (speechIsObstructed()) {
+        speechBubble.hide();
+      } else if (!wasVisible && speechBubble.isVisible) {
+        talkScheduler.onSpeechShown(performance.now());
+      }
     });
     window.pet.onWalkState?.((state: WalkState) => {
       walkState = state;
@@ -1759,6 +1848,15 @@ async function boot(): Promise<void> {
       interacting: isUserInteracting(),
     });
     bigCat.setMood(mood.mood, now);
+    if (window.pet && talkScheduler.due(now, {
+      mood: mood.mood,
+      dnd: dndActive,
+      interacting: speechIsObstructed(),
+    })) {
+      // A quiet or discarded heartbeat still occupies this opportunity.
+      talkScheduler.onSpoke(now);
+      requestSpeech('heartbeat', false);
+    }
   }, 1000);
 
   let lastCardSweepAt = 0;

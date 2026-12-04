@@ -242,6 +242,20 @@ describe('ScreenContext', () => {
     expect(capture).toHaveBeenCalledWith(1024);
   });
 
+  it('watch and summon share the three-minute capture cooldown', async () => {
+    let clock = 10_000;
+    const ctx = new ScreenContext(makeDeps({ now: () => clock }));
+    const watch = makeSettings({ screenWatch: 'watch' });
+    const summon = makeSettings({ screenWatch: 'summon' });
+
+    await expect(ctx.maybeCapture(watch, 'heartbeat')).resolves.toBeInstanceOf(Buffer);
+    await expect(ctx.maybeCapture(summon, 'summon')).resolves.toBeNull();
+    clock += 180_000;
+    await expect(ctx.maybeCapture(summon, 'summon')).resolves.toBeInstanceOf(Buffer);
+    await expect(ctx.maybeCapture(summon, 'summon')).resolves.toBeNull();
+    await expect(ctx.maybeCapture(watch, 'heartbeat')).resolves.toBeNull();
+  });
+
   it('blocked window never captures', async () => {
     const capture = vi.fn(async () => Buffer.from('secret-png'));
     const ctx = new ScreenContext(

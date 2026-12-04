@@ -6,12 +6,14 @@ import type { MenuAction, MenuState, ScreenWatch } from '../../shared/types.js';
 import { createPixelIcon, type PixelIconName } from './icons.js';
 import type { BoxSize, StageBounds } from './layout.js';
 
+type ContextMenuAction = MenuAction | 'summonScreen';
+
 export interface ContextMenuLeafItem {
   kind: 'action';
   id: string;
   label: string;
   icon?: PixelIconName;
-  action: MenuAction;
+  action: ContextMenuAction;
   checked?: boolean;
   danger?: boolean;
 }
@@ -65,12 +67,13 @@ export interface ContextMenuNavState {
 export interface ContextMenuNavResult {
   state: ContextMenuNavState;
   close?: boolean;
-  triggerAction?: MenuAction;
+  triggerAction?: ContextMenuAction;
   handled: boolean;
 }
 
 export interface PixelContextMenuCallbacks {
   onAction(action: MenuAction): void;
+  onSummonScreen?(): void;
   onOpenChange(open: boolean): void;
   onLayoutChange(): void;
 }
@@ -101,6 +104,9 @@ export function buildContextMenuModel(
           action: 'devPreview',
         },
       ]
+    : [];
+  const summonEntry: ContextMenuLeafItem[] = state.screenWatch === 'summon'
+    ? [{ kind: 'action', id: 'summonScreen', label: '帮我看看', icon: 'eye', action: 'summonScreen' }]
     : [];
   return [
     ...devEntries,
@@ -159,6 +165,7 @@ export function buildContextMenuModel(
         checked: state.screenWatch === mode,
       })),
     },
+    ...summonEntry,
     {
       kind: 'action',
       id: 'screenWatchOff',
@@ -889,9 +896,13 @@ export class PixelContextMenu {
     });
   }
 
-  private triggerAction(action: MenuAction): void {
+  private triggerAction(action: ContextMenuAction): void {
     const immediate = action === 'hide' || action === 'quit';
     this.close({ immediate });
+    if (action === 'summonScreen') {
+      this.callbacks.onSummonScreen?.();
+      return;
+    }
     this.callbacks.onAction(action);
   }
 

@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Proposal, SessionView } from '../src/shared/types.js';
 import { PixelToast, ProposalBubble } from '../src/renderer/ui/bubble.js';
 import { StatusCardView } from '../src/renderer/ui/card.js';
+import { buildContextMenuModel } from '../src/renderer/ui/context-menu.js';
 import { HoverBar, OverflowBadge } from '../src/renderer/ui/hoverbar.js';
 import { InputBubble } from '../src/renderer/ui/input.js';
+import { SpeechBubble } from '../src/renderer/ui/speech.js';
 import { SessionTray } from '../src/renderer/ui/tray.js';
 
 function makeSession(overrides: Partial<SessionView> & { id: string }): SessionView {
@@ -94,6 +96,75 @@ describe('InputBubble DOM & streaming flow', () => {
     bubble.close();
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
     expect(bubble.isOpen).toBe(false);
+  });
+});
+
+describe('SpeechBubble DOM & streaming flow', () => {
+  it('speech bubble stays 4 to 8 seconds by length and opens input on click', () => {
+    const input = new InputBubble({
+      onSendDirect: vi.fn(),
+      onAskBrain: vi.fn(),
+      onOpenChange: vi.fn(),
+      onThinkingChange: vi.fn(),
+      onLayoutChange: vi.fn(),
+    });
+    const onIgnored = vi.fn();
+    const speech = new SpeechBubble({
+      onClick: () => input.open(),
+      onIgnored,
+      onLayoutChange: vi.fn(),
+    });
+    vi.useFakeTimers();
+    try {
+      speech.show('喵');
+      vi.advanceTimersByTime(4249);
+      expect(speech.element.hidden).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(speech.element.hidden).toBe(true);
+
+      speech.appendChunk('你在', false);
+      vi.advanceTimersByTime(8000);
+      expect(speech.element.hidden).toBe(false);
+      speech.appendChunk('忙什么？'.repeat(4), true);
+      expect(speech.element.textContent).toBe('你在' + '忙什么？'.repeat(4));
+      vi.advanceTimersByTime(7999);
+      expect(speech.element.hidden).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(speech.element.hidden).toBe(true);
+      expect(onIgnored).toHaveBeenCalledTimes(2);
+
+      speech.show('一起歇会儿？');
+      speech.element.click();
+      expect(speech.element.hidden).toBe(true);
+      expect(input.isOpen).toBe(true);
+      vi.advanceTimersByTime(8000);
+      expect(onIgnored).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clicking a streaming speech bubble keeps later chunks from reopening it', () => {
+    const onClick = vi.fn();
+    const onIgnored = vi.fn();
+    const speech = new SpeechBubble({ onClick, onIgnored, onLayoutChange: vi.fn() });
+    speech.appendChunk('喵，', false);
+    speech.element.click();
+    speech.appendChunk('晚点聊。', true);
+
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(speech.element.hidden).toBe(true);
+    expect(onIgnored).not.toHaveBeenCalled();
+  });
+
+  it('offers 帮我看看 in summon mode', () => {
+    const state = { visible: true, scale: 2 as const, brainModel: '' };
+    expect(buildContextMenuModel({ ...state, screenWatch: 'summon' })).toContainEqual(
+      expect.objectContaining({ kind: 'action', label: '帮我看看', action: 'summonScreen' }),
+    );
+    expect(buildContextMenuModel({ ...state, screenWatch: 'off' })).not.toContainEqual(
+      expect.objectContaining({ action: 'summonScreen' }),
+    );
   });
 });
 
