@@ -1,3 +1,4 @@
+import type { PixelPipeline } from '../pixelfx/pipeline.js';
 import type { AtlasFrame, AtlasJson } from './atlas.js';
 
 export type PuppetSlotName = 'eyes' | 'mouth' | 'blush' | 'ears' | 'tail' | 'fx';
@@ -263,6 +264,7 @@ export class PuppetPlayer {
   private imageData: ImageData | null;
   private nativeCanvas: HTMLCanvasElement | null = null;
   private nativeCtx: CanvasRenderingContext2D | null = null;
+  private pipeline: PixelPipeline | null = null;
 
   private _current: string;
   private animStartTime: number | null = null;
@@ -276,6 +278,7 @@ export class PuppetPlayer {
     atlas: AtlasJson,
     img: HTMLImageElement | ImageBitmap,
     imageData?: ImageData,
+    pipeline?: PixelPipeline | null,
   ) {
     if (!atlas.puppet) {
       throw new Error('AtlasJson is missing required "puppet" definition');
@@ -284,11 +287,16 @@ export class PuppetPlayer {
     this.puppet = atlas.puppet;
     this.img = img;
     this.imageData = imageData ?? null;
+    this.pipeline = pipeline ?? null;
     if ('idle' in this.puppet.anims) {
       this._current = 'idle';
     } else {
       this._current = Object.keys(this.puppet.anims)[0] ?? '';
     }
+  }
+
+  setPipeline(pipeline: PixelPipeline | null): void {
+    this.pipeline = pipeline;
   }
 
   get current(): string {
@@ -419,6 +427,18 @@ export class PuppetPlayer {
         const dx = Math.trunc(item.x + (af.ox ?? 0)) + padL;
         const dy = Math.trunc(item.y + (af.oy ?? 0)) + padT;
         offCtx.drawImage(this.img, af.x, af.y, af.w, af.h, dx, dy, af.w, af.h);
+      }
+      if (
+        this.pipeline &&
+        !this.pipeline.isIdentity() &&
+        typeof offCtx.getImageData === 'function' &&
+        typeof offCtx.putImageData === 'function'
+      ) {
+        const baseItem = drawList.find((item) => item.frame.startsWith('base/'));
+        const frameId = baseItem?.frame ?? '';
+        const imgData = offCtx.getImageData(0, 0, offW, offH);
+        this.pipeline.process(frameId, imgData.data, offW, offH, imgData.data);
+        offCtx.putImageData(imgData, 0, 0);
       }
       if (flip) {
         ctx.translate(x + nw * scale, y);
@@ -568,7 +588,7 @@ export class PuppetPlayer {
       const canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (ctx) {
         this.nativeCanvas = canvas;
         this.nativeCtx = ctx;

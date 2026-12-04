@@ -26,6 +26,7 @@ import {
   miniLightState,
   type LightState,
 } from './pixelfx/lighting.js';
+import { PixelPipeline } from './pixelfx/pipeline.js';
 import { drawShadow, shadowRect } from './pixelfx/shadow.js';
 import { SpritePlayer, type PetZone } from './sprites/atlas.js';
 import { resolveSpritePack } from './sprites/loader.js';
@@ -41,7 +42,6 @@ import {
   BodyPhysics,
   DRAG_RELEASE_MS,
   dragReleaseVelocity,
-  rowShearOffset,
   type BodyDeform,
   type DragSample,
 } from './stage/body-physics.js';
@@ -137,6 +137,9 @@ interface BodyRun {
   lastAt: number;
   x: number;
   y: number;
+  frameX: number;
+  frameY: number;
+  lastShear: number;
 }
 
 interface MiniClickState {
@@ -335,6 +338,9 @@ async function boot(): Promise<void> {
     }
     pendingDrop = null;
     bodyDeform = { ...ZERO_DEFORM };
+    pendingChainImpulseX = 0;
+    pendingChainImpulseY = 0;
+    bigPipeline.reset();
     if (bodyRun) {
       bodyRun.physics.reset();
       if (!bodyRun.movesWindow || bodyRun.physics.settled) {
@@ -422,6 +428,24 @@ async function boot(): Promise<void> {
   const isReducedMotion = (): boolean =>
     settings.reducedMotion || reducedMotionQuery.matches;
 
+  const puppetPad = bigAtlas.puppet?.rig.pad;
+  const bigPadL = bigAtlas.puppet ? Math.max(0, Math.trunc(puppetPad?.l ?? 0)) : stagePad.x;
+  const bigPadT = bigAtlas.puppet ? Math.max(0, Math.trunc(puppetPad?.t ?? 0)) : stagePad.top;
+  const bigPadR = bigAtlas.puppet ? Math.max(0, Math.trunc(puppetPad?.r ?? 0)) : stagePad.x;
+  const bigPadB = bigAtlas.puppet ? Math.max(0, Math.trunc(puppetPad?.b ?? 0)) : stagePad.bottom;
+  const bigLightPad = { x: bigPadL, top: bigPadT };
+  const bigPipeline = new PixelPipeline({
+    ramps: COMPILED_RAMPS,
+    reducedMotion: isReducedMotion,
+    atlas: bigAtlas,
+    baseline: bigAtlas.baseline,
+    padTop: bigPadT,
+  });
+  bigPuppetPlayer?.setPipeline(bigPipeline);
+  let pendingChainImpulseX = 0;
+  let pendingChainImpulseY = 0;
+  let lastPipelineAt = bootNow;
+
   const syncCssGlobals = (): void => {
     document.documentElement.style.setProperty('--s', String(settings.scale));
     document.documentElement.dataset.reducedMotion = String(isReducedMotion());
@@ -435,6 +459,9 @@ async function boot(): Promise<void> {
   };
 
   const snapAllToFirstFrame = (): void => {
+    pendingChainImpulseX = 0;
+    pendingChainImpulseY = 0;
+    bigPipeline.reset();
     bigPlayer.play(bigPlayer.current, { restart: true });
     if (bigPuppetPlayer && bigPuppetPlayer.current) {
       bigPuppetPlayer.play(bigPuppetPlayer.current, { restart: true });
@@ -1255,15 +1282,16 @@ async function boot(): Promise<void> {
     return { topPadNative, minTotalWidthNative, rightPadNative };
   };
 
+  const bigBaseW = bigAtlas.puppet
+    ? Math.max(bigAtlas.nativeSize.w, bigAtlas.puppet.rig.canvas.w)
+    : bigAtlas.nativeSize.w;
+  const bigBaseH = bigAtlas.puppet
+    ? Math.max(bigAtlas.nativeSize.h, bigAtlas.puppet.rig.canvas.h)
+    : bigAtlas.nativeSize.h;
   const nativeBodyCanvas = document.createElement('canvas');
-  nativeBodyCanvas.width = bigAtlas.nativeSize.w + stagePad.x * 2;
-  nativeBodyCanvas.height = bigAtlas.nativeSize.h + stagePad.top + stagePad.bottom;
+  nativeBodyCanvas.width = bigBaseW + bigPadL + bigPadR;
+  nativeBodyCanvas.height = bigBaseH + bigPadT + bigPadB;
   const nativeBodyCtx = nativeBodyCanvas.getContext('2d', { willReadFrequently: true });
-  const deformedBodyCanvas = document.createElement('canvas');
-  deformedBodyCanvas.width = nativeBodyCanvas.width + 1;
-  deformedBodyCanvas.height = nativeBodyCanvas.height;
-  const deformedBodyCtx = deformedBodyCanvas.getContext('2d', { willReadFrequently: true });
-  const bigLightOut = new Uint8ClampedArray(nativeBodyCanvas.width * nativeBodyCanvas.height * 4);
 
   let miniMinX = 0;
   let miniMinY = 0;
@@ -1286,97 +1314,43 @@ async function boot(): Promise<void> {
   const miniLightOut = new Uint8ClampedArray(nativeMiniCanvas.width * nativeMiniCanvas.height * 4);
 
   const drawBigCat = (x: number, y: number, scale: number, light: LightState): void => {
-    const player = activeBigMode === 'puppet' && bigPuppetPlayer ? bigPuppetPlayer : bigPlayer;
-    const { squashRows, shearPerRow } = bodyDeform;
-    const hasDeform = (squashRows !== 0 || shearPerRow !== 0) && !isReducedMotion();
-    const lightActive = isLightingActive(light);
-    if ((!hasDeform && !lightActive) || !nativeBodyCtx || !deformedBodyCtx) {
-      player.draw(ctx, x, y, scale);
+    bigPipeline.setBodyDeform(bodyDeform);
+    bigPipeline.setLight(light);
+
+    if (activeBigMode === 'puppet' && bigPuppetPlayer) {
+      bigPuppetPlayer.draw(ctx, x, y, scale);
+      return;
+    }
+
+    if (bigPipeline.isIdentity() || !nativeBodyCtx) {
+      bigPlayer.draw(ctx, x, y, scale);
       return;
     }
 
     const width = nativeBodyCanvas.width;
     const height = nativeBodyCanvas.height;
     nativeBodyCtx.clearRect(0, 0, width, height);
-    player.draw(nativeBodyCtx, stagePad.x, stagePad.top, 1);
+    nativeBodyCtx.imageSmoothingEnabled = false;
+    bigPlayer.draw(nativeBodyCtx, bigPadL, bigPadT, 1);
 
-    let targetCanvas = nativeBodyCanvas;
-    let targetCtx = nativeBodyCtx;
+    const imgData = nativeBodyCtx.getImageData(0, 0, width, height);
+    bigPipeline.process('', imgData.data, width, height, imgData.data);
+    nativeBodyCtx.putImageData(imgData, 0, 0);
 
-    if (hasDeform) {
-      deformedBodyCtx.clearRect(0, 0, width + 1, height);
-      deformedBodyCtx.imageSmoothingEnabled = false;
-
-      if (squashRows !== 0) {
-        // Keep the feet fixed and delete/duplicate whole rows around the torso.
-        const seam = stagePad.top + Math.round(bigAtlas.baseline * 0.62);
-        if (squashRows < 0) {
-          const removed = -squashRows;
-          deformedBodyCtx.drawImage(nativeBodyCanvas, 0, 0, width, seam - removed,
-            0, removed, width, seam - removed);
-        } else {
-          deformedBodyCtx.drawImage(nativeBodyCanvas, 0, squashRows, width, seam - squashRows,
-            0, 0, width, seam - squashRows);
-          deformedBodyCtx.drawImage(nativeBodyCanvas, 0, seam, width, 1,
-            0, seam - squashRows, width, squashRows);
-        }
-        deformedBodyCtx.drawImage(nativeBodyCanvas, 0, seam, width, height - seam,
-          0, seam, width, height - seam);
-      }
-
-      if (shearPerRow !== 0) {
-        if (squashRows !== 0) {
-          nativeBodyCtx.clearRect(0, 0, width, height);
-          nativeBodyCtx.imageSmoothingEnabled = false;
-          nativeBodyCtx.drawImage(deformedBodyCanvas, 0, 0, width, height, 0, 0, width, height);
-          deformedBodyCtx.clearRect(0, 0, width + 1, height);
-        }
-        let bandStart = 0;
-        let bandShift = rowShearOffset(-stagePad.top, bodyDeform);
-        for (let cy = 1; cy <= height; cy++) {
-          const nextShift = cy < height ? rowShearOffset(cy - stagePad.top, bodyDeform) : Number.NaN;
-          if (nextShift !== bandShift) {
-            const bandH = cy - bandStart;
-            deformedBodyCtx.drawImage(
-              nativeBodyCanvas,
-              0, bandStart, width, bandH,
-              bandShift, bandStart, width, bandH,
-            );
-            bandStart = cy;
-            bandShift = nextShift;
-          }
-        }
-      }
-
-      targetCanvas = deformedBodyCanvas;
-      targetCtx = deformedBodyCtx;
-    }
-
-    if (lightActive) {
-      const imgData = targetCtx.getImageData(0, 0, width, height);
-      applyLighting(imgData.data, width, height, bigLightOut, light, COMPILED_RAMPS);
-      imgData.data.set(bigLightOut);
-      targetCtx.putImageData(imgData, 0, 0);
-    }
-
-    const left = x - stagePad.x * scale;
-    const top = y - stagePad.top * scale;
-    if (hasDeform && squashRows < 0) {
-      const middle = Math.floor(width / 2);
-      ctx.drawImage(targetCanvas, 0, 0, middle + 1, height,
-        left, top, (middle + 1) * scale, height * scale);
-      ctx.drawImage(targetCanvas, middle, 0, width - middle, height,
-        left + (middle + 1) * scale, top, (width - middle) * scale, height * scale);
-    } else {
-      ctx.drawImage(targetCanvas, 0, 0, width, height,
-        left, top, width * scale, height * scale);
-    }
+    ctx.drawImage(
+      nativeBodyCanvas,
+      0, 0, width, height,
+      x - bigPadL * scale,
+      y - bigPadT * scale,
+      width * scale,
+      height * scale,
+    );
   };
 
   const drawStage = (heightAboveGround = 0): void => {
     const scale = settings.scale;
     const hour = new Date().getHours();
-    const bigLight = bigLightState(settings.lighting, hour, gazeCursor, stagePad);
+    const bigLight = bigLightState(settings.lighting, hour, gazeCursor, bigLightPad);
     const miniLight = miniLightState(settings.lighting, hour);
     const miniLit = isLightingActive(miniLight) && nativeMiniCtx !== null;
 
@@ -1484,7 +1458,17 @@ async function boot(): Promise<void> {
       ? state.y
       : Math.max(state.workArea.y, state.workArea.y + state.workArea.height - state.footOffsetY);
     const physics = new BodyPhysics({ ...state, y, dnd: () => dndActive });
-    bodyRun = { physics, movesWindow, saveHome, lastAt: now, x: state.x, y: state.y };
+    bodyRun = {
+      physics,
+      movesWindow,
+      saveHome,
+      lastAt: now,
+      x: state.x,
+      y: state.y,
+      frameX: state.x,
+      frameY: y,
+      lastShear: 0,
+    };
     return bodyRun;
   };
 
@@ -1497,6 +1481,8 @@ async function boot(): Promise<void> {
       bodyRun.physics.setWorkArea(state.workArea, state.taskbarSide);
       bodyRun.x = state.x;
       bodyRun.y = state.y;
+      bodyRun.frameX = state.x;
+      bodyRun.frameY = state.y;
     } else if (state.y + state.footOffsetY < state.workArea.y + state.workArea.height) {
       startBody(state, performance.now(), true);
     }
@@ -1511,6 +1497,17 @@ async function boot(): Promise<void> {
     bodyDeform = frame.deform;
     bodyAirborne = frame.airborne;
     if (run.movesWindow) {
+      const moveDx = frame.x - run.frameX;
+      const moveDy = frame.y - run.frameY;
+      run.frameX = frame.x;
+      run.frameY = frame.y;
+      if (moveDx !== 0 || moveDy !== 0) {
+        pendingChainImpulseX += moveDx / settings.scale;
+        pendingChainImpulseY += moveDy / settings.scale;
+      }
+      if (frame.landedSpeed !== undefined && frame.landedSpeed > 0) {
+        pendingChainImpulseY += Math.min(10, frame.landedSpeed / (120 * settings.scale));
+      }
       bigCat.setBodyMotion(frame.airborne, frame.landedSpeed !== undefined, now);
       const x = Math.round(frame.x);
       const y = Math.round(frame.y);
@@ -1522,7 +1519,14 @@ async function boot(): Promise<void> {
         if (walkState) walkState = { ...walkState, x, y };
         positionHoverBar();
       }
+    } else {
+      const shearDelta = frame.deform.shearPerRow - run.lastShear;
+      if (shearDelta !== 0 && pendingChainImpulseX === 0) {
+        // Pendulum swing while held still trails hair/tail half a beat behind.
+        pendingChainImpulseX += shearDelta * 50;
+      }
     }
+    run.lastShear = frame.deform.shearPerRow;
     if (!dragState?.dragging && run.physics.settled) {
       bodyRun = null;
       bodyDeform = { ...ZERO_DEFORM };
@@ -1999,6 +2003,8 @@ async function boot(): Promise<void> {
         dragState.lastScreenY = e.screenY;
         if (stepDx !== 0 || stepDy !== 0) {
           bodyRun?.physics.drag(stepDx, stepDy, now);
+          pendingChainImpulseX += stepDx / settings.scale;
+          pendingChainImpulseY += stepDy / settings.scale;
           window.pet?.moveBy(stepDx, stepDy);
           if (workArea) {
             workArea = { ...workArea, x: workArea.x + stepDx, y: workArea.y + stepDy };
@@ -2197,6 +2203,7 @@ async function boot(): Promise<void> {
       ) {
         const body = bodyRun ?? startBody(workArea, now, false);
         body.physics.click(now);
+        pendingChainImpulseY += 3.5;
         noteUserInteraction(now);
       }
       setInteractive(hit !== null);
@@ -2408,6 +2415,12 @@ async function boot(): Promise<void> {
       }
     });
     window.pet.onWalkState?.((state: WalkState) => {
+      if (state.walking && walkState) {
+        const dx = state.x - walkState.x;
+        if (dx !== 0) {
+          pendingChainImpulseX += (dx / settings.scale) * 2.5;
+        }
+      }
       walkState = state;
       if (workArea && !dragState?.dragging && !pendingDrop) {
         workArea = { ...workArea, x: state.x, y: state.y };
@@ -2483,6 +2496,21 @@ async function boot(): Promise<void> {
   const renderLoop = (now: number): void => {
     const reduced = isReducedMotion();
     advanceBody(now);
+
+    const dtMs = Math.max(0, now - lastPipelineAt);
+    lastPipelineAt = now;
+    if (reduced) {
+      pendingChainImpulseX = 0;
+      pendingChainImpulseY = 0;
+      bigPipeline.resetChains();
+    } else if (dtMs > 0) {
+      const ticks = Math.max(1e-3, Math.min(dtMs, 250) / (1000 / 60));
+      const vx = pendingChainImpulseX / ticks;
+      const vy = pendingChainImpulseY / ticks;
+      pendingChainImpulseX = 0;
+      pendingChainImpulseY = 0;
+      bigPipeline.step(dtMs, { vx, vy });
+    }
 
     // Advance mini cats and trigger big cat reports on rising edge of reporting
     let removedAny = false;
