@@ -1,4 +1,4 @@
-import type { MenuAction, ScreenWatch, Settings } from '../shared/types.js';
+import type { LightingMode, MenuAction, ScreenWatch, Settings } from '../shared/types.js';
 
 export function isScreenWatch(value: unknown): value is ScreenWatch {
   return (
@@ -7,6 +7,10 @@ export function isScreenWatch(value: unknown): value is ScreenWatch {
     value === 'summon' ||
     value === 'off'
   );
+}
+
+export function isLightingMode(value: unknown): value is LightingMode {
+  return value === 'time' || value === 'mouse' || value === 'off';
 }
 
 export interface MenuActionHandlers {
@@ -22,6 +26,7 @@ export type ParsedMenuAction =
   | { kind: 'setScale'; scale: 1 | 2 | 3 | 4 }
   | { kind: 'setBrainModel'; model: string }
   | { kind: 'setScreenWatch'; mode: ScreenWatch }
+  | { kind: 'setLighting'; mode: LightingMode }
   | { kind: 'quit' };
 
 export function parseMenuAction(action: string): ParsedMenuAction | null {
@@ -55,6 +60,13 @@ export function parseMenuAction(action: string): ParsedMenuAction | null {
     }
     return null;
   }
+  if (action.startsWith('setLighting:')) {
+    const mode = action.slice('setLighting:'.length);
+    if (isLightingMode(mode)) {
+      return { kind: 'setLighting', mode };
+    }
+    return null;
+  }
   return null;
 }
 
@@ -84,6 +96,9 @@ export function dispatchMenuAction(
       return true;
     case 'setScreenWatch':
       handlers.updateSettings({ screenWatch: parsed.mode });
+      return true;
+    case 'setLighting':
+      handlers.updateSettings({ lighting: parsed.mode });
       return true;
     case 'quit':
       handlers.quit();

@@ -2,7 +2,7 @@ import {
   BRAIN_MODEL_HYDROGEN,
   BRAIN_MODEL_NEON,
 } from '../../shared/config.js';
-import type { MenuAction, MenuState, ScreenWatch } from '../../shared/types.js';
+import type { LightingMode, MenuAction, MenuState, ScreenWatch } from '../../shared/types.js';
 import { createPixelIcon, type PixelIconName } from './icons.js';
 import type { BoxSize, StageBounds } from './layout.js';
 
@@ -83,6 +83,11 @@ const SCREEN_WATCH_OPTIONS: ReadonlyArray<{ mode: ScreenWatch; label: string }> 
   { mode: 'peek', label: '偷瞄' },
   { mode: 'watch', label: '围观' },
   { mode: 'summon', label: '叫我才看' },
+  { mode: 'off', label: '关闭' },
+];
+const LIGHTING_OPTIONS: ReadonlyArray<{ mode: LightingMode; label: string }> = [
+  { mode: 'time', label: '按时间' },
+  { mode: 'mouse', label: '跟随鼠标' },
   { mode: 'off', label: '关闭' },
 ];
 const POP_OUT_MS = 70;
@@ -206,6 +211,19 @@ export function buildContextMenuModel(
       icon: 'eyeClosed',
       action: 'setScreenWatch:off',
       checked: state.screenWatch === 'off',
+    },
+    {
+      kind: 'submenu',
+      id: 'lighting',
+      label: '光照',
+      icon: 'star',
+      children: LIGHTING_OPTIONS.map(({ mode, label }) => ({
+        kind: 'action' as const,
+        id: `lighting-${mode}`,
+        label,
+        action: `setLighting:${mode}` as MenuAction,
+        checked: state.lighting === mode,
+      })),
     },
     {
       kind: 'action',

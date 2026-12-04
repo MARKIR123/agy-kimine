@@ -30,6 +30,7 @@ import {
 import type {
   BigCatStageGeometry,
   DisplayWorkArea,
+  LightingMode,
   MenuAction,
   MenuState,
   PetWorkArea,
@@ -45,6 +46,7 @@ import type {
 import { layoutMinis } from '../renderer/stage/layout.js';
 import {
   dispatchMenuAction,
+  isLightingMode,
   isScreenWatch,
   type MenuActionHandlers,
 } from './menu-actions.js';
@@ -91,6 +93,7 @@ interface StoredSettings {
   brainModel?: string;
   reducedMotion?: boolean;
   screenWatch?: ScreenWatch;
+  lighting?: LightingMode;
   screenBlacklist?: string[];
   meetingApps?: string[];
   position?: WindowPosition;
@@ -141,6 +144,9 @@ function readStoredSettings(): StoredSettings {
     }
     if (isScreenWatch(obj.screenWatch)) {
       out.screenWatch = obj.screenWatch;
+    }
+    if (isLightingMode(obj.lighting)) {
+      out.lighting = obj.lighting;
     }
     const blacklist = sanitizeStringList(obj.screenBlacklist);
     if (blacklist !== undefined) {
@@ -437,6 +443,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     brainModel: stored.brainModel ?? BRAIN_MODEL,
     reducedMotion: Boolean(stored.reducedMotion) || getSystemReducedMotion(),
     screenWatch: stored.screenWatch ?? DEFAULT_SCREEN_WATCH,
+    lighting: stored.lighting ?? 'time',
     screenBlacklist: stored.screenBlacklist
       ? [...stored.screenBlacklist]
       : [...DEFAULT_SCREEN_BLACKLIST],
@@ -869,6 +876,9 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     if (partial.screenWatch !== undefined && isScreenWatch(partial.screenWatch)) {
       stored.screenWatch = partial.screenWatch;
     }
+    if (partial.lighting !== undefined && isLightingMode(partial.lighting)) {
+      stored.lighting = partial.lighting;
+    }
     if (partial.screenBlacklist !== undefined) {
       const list = sanitizeStringList(partial.screenBlacklist);
       if (list !== undefined) {
@@ -937,6 +947,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       scale: cfg.scale,
       brainModel: cfg.brainModel,
       screenWatch: cfg.screenWatch,
+      lighting: cfg.lighting,
     };
   };
 
@@ -951,6 +962,11 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       { mode: 'peek', label: '偷瞄' },
       { mode: 'watch', label: '围观' },
       { mode: 'summon', label: '叫我才看' },
+      { mode: 'off', label: '关闭' },
+    ];
+    const lightingOptions: ReadonlyArray<{ mode: LightingMode; label: string }> = [
+      { mode: 'time', label: '按时间' },
+      { mode: 'mouse', label: '跟随鼠标' },
       { mode: 'off', label: '关闭' },
     ];
     const template: MenuItemConstructorOptions[] = [
@@ -1006,6 +1022,17 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
         label: '现在别看',
         enabled: state.screenWatch !== 'off',
         click: () => handleMenuAction('setScreenWatch:off'),
+      },
+      {
+        label: '光照',
+        submenu: lightingOptions.map(({ mode, label }) => ({
+          label,
+          type: 'radio',
+          checked: state.lighting === mode,
+          click: () => {
+            handleMenuAction(`setLighting:${mode}`);
+          },
+        })),
       },
       { type: 'separator' },
       {

@@ -15,6 +15,7 @@ function makeSettings(overrides: Partial<Settings> = {}): Settings {
     brainModel: 'gemini-4-hydrogen-medium',
     reducedMotion: false,
     screenWatch: DEFAULT_SCREEN_WATCH,
+    lighting: 'time',
     screenBlacklist: [...DEFAULT_SCREEN_BLACKLIST],
     meetingApps: [...DEFAULT_MEETING_APPS],
     ...overrides,

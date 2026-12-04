@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyLighting,
+  bigLightState,
   compileRamps,
+  isLightingActive,
+  miniLightState,
   RAMPS_CONFIG,
   type LightState,
 } from '../src/renderer/pixelfx/lighting.js';
@@ -9,6 +12,9 @@ import {
 const ORIGINAL = [138, 128, 232, 255]; // #8a80e8
 const DARKER = [112, 102, 208, 255]; // #7066d0
 const LIGHTER = [166, 164, 254, 255]; // #a6a4fe
+const SKIN = [247, 210, 204, 255]; // #f7d2cc
+const SKIN_WARMER = [218, 128, 150, 255]; // #da8096
+const MINI_UNMAPPED = [132, 208, 251, 255]; // #84d0fb (mini hairpin cyan, not in big ramps)
 const OUTLINE = [27, 20, 46, 255];
 const TRANSPARENT = [0, 0, 0, 0];
 const ramps = compileRamps();
@@ -36,6 +42,74 @@ describe('pixel lighting', () => {
     expect(Array.from(out)).toEqual([...DARKER, ...ORIGINAL, ...LIGHTER]);
     applyLighting(src, 3, 1, out, { mode: 'mouse', hour: 12, mouse: { x: -4, y: 0 } }, ramps);
     expect(Array.from(out)).toEqual([...LIGHTER, ...ORIGINAL, ...DARKER]);
+  });
+
+  it('dusk warms one step', () => {
+    const src = new Uint8ClampedArray([...OUTLINE, ...ORIGINAL, ...SKIN, ...TRANSPARENT]);
+    const out = new Uint8ClampedArray(src.length);
+
+    applyLighting(src, 4, 1, out, { mode: 'time', hour: 16 }, ramps);
+    expect(Array.from(out)).toEqual([...OUTLINE, ...ORIGINAL, ...SKIN, ...TRANSPARENT]);
+
+    for (const hour of [17, 18]) {
+      applyLighting(src, 4, 1, out, { mode: 'time', hour }, ramps);
+      expect(Array.from(out)).toEqual([...OUTLINE, ...LIGHTER, ...SKIN_WARMER, ...TRANSPARENT]);
+    }
+
+    applyLighting(src, 4, 1, out, { mode: 'time', hour: 19 }, ramps);
+    expect(Array.from(out)).toEqual([...OUTLINE, ...DARKER, ...SKIN_WARMER, ...TRANSPARENT]);
+  });
+
+  it('mini cats use time lighting', () => {
+    expect(miniLightState('time', 22)).toEqual({ mode: 'time', hour: 22 });
+    expect(miniLightState('mouse', 18)).toEqual({ mode: 'time', hour: 18 });
+    expect(miniLightState('off', 22)).toEqual({ mode: 'off', hour: 22 });
+
+    const src = new Uint8ClampedArray([
+      ...OUTLINE,
+      ...ORIGINAL,
+      ...MINI_UNMAPPED,
+      ...TRANSPARENT,
+    ]);
+    const out = new Uint8ClampedArray(src.length);
+
+    // Even when Big Cat is in mouse mode, mini cats follow time-of-day lighting
+    // and keep unmapped colors unchanged.
+    applyLighting(src, 4, 1, out, miniLightState('mouse', 22), ramps);
+    expect(Array.from(out)).toEqual([...OUTLINE, ...DARKER, ...MINI_UNMAPPED, ...TRANSPARENT]);
+
+    applyLighting(src, 4, 1, out, miniLightState('mouse', 18), ramps);
+    expect(Array.from(out)).toEqual([...OUTLINE, ...LIGHTER, ...MINI_UNMAPPED, ...TRANSPARENT]);
+
+    applyLighting(src, 4, 1, out, miniLightState('off', 22), ramps);
+    expect(Array.from(out)).toEqual(Array.from(src));
+  });
+
+  it('bigLightState maps cursor into padded native canvas coordinates and skips off/daytime', () => {
+    expect(bigLightState('mouse', 12, { x: 10, y: 20 }, { x: 4, top: 6 })).toEqual({
+      mode: 'mouse',
+      hour: 12,
+      mouse: { x: 14, y: 26 },
+    });
+    expect(bigLightState('time', 18, { x: 10, y: 20 }, { x: 4, top: 6 })).toEqual({
+      mode: 'time',
+      hour: 18,
+    });
+    expect(bigLightState('off', 22, { x: 10, y: 20 }, { x: 4, top: 6 })).toEqual({
+      mode: 'off',
+      hour: 22,
+    });
+    expect(bigLightState('mouse', 12, null, { x: 4, top: 6 })).toEqual({
+      mode: 'mouse',
+      hour: 12,
+    });
+
+    expect(isLightingActive({ mode: 'off', hour: 22 })).toBe(false);
+    expect(isLightingActive({ mode: 'time', hour: 12 })).toBe(false);
+    expect(isLightingActive({ mode: 'time', hour: 18 })).toBe(true);
+    expect(isLightingActive({ mode: 'time', hour: 22 })).toBe(true);
+    expect(isLightingActive({ mode: 'mouse', hour: 12 })).toBe(false);
+    expect(isLightingActive({ mode: 'mouse', hour: 12, mouse: { x: 5, y: 5 } })).toBe(true);
   });
 
   it('lighting output stays in palette', () => {

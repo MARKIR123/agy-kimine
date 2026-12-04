@@ -99,6 +99,8 @@ export interface WindowPosition {
 
 export type ScreenWatch = 'peek' | 'watch' | 'summon' | 'off';
 
+export type LightingMode = 'time' | 'mouse' | 'off';
+
 export interface ForegroundInfo {
   app: string;
   title: string;
@@ -145,6 +147,7 @@ export interface Settings {
   brainModel: string;
   reducedMotion: boolean;
   screenWatch: ScreenWatch;
+  lighting: LightingMode;
   screenBlacklist: string[];
   meetingApps: string[];
   position?: WindowPosition;
@@ -155,6 +158,7 @@ export interface MenuState {
   scale: 1 | 2 | 3 | 4;
   brainModel: string;
   screenWatch: ScreenWatch;
+  lighting: LightingMode;
 }
 
 export type ChatEntryRole = 'user' | 'cat';
@@ -202,6 +206,7 @@ export type MenuAction =
   | `setScale:${1 | 2 | 3 | 4}`
   | `setBrainModel:${string}`
   | `setScreenWatch:${ScreenWatch}`
+  | `setLighting:${LightingMode}`
   | 'quit'
   /** Renderer-only panel actions. */
   | 'chatHistory'

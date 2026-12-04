@@ -1,13 +1,40 @@
 import rampsData from '../../../../art/puppet/ramps.json';
+import type { LightingMode } from '../../shared/types.js';
 
 export type DepthSourceId = 'distance' | 'a' | 'b' | 'c';
 
 export type LightState = {
-  mode: 'time' | 'mouse' | 'off';
+  mode: LightingMode;
   hour: number;
   /** Cursor in native canvas coordinates. */
   mouse?: { x: number; y: number };
 };
+
+export function bigLightState(
+  mode: LightingMode,
+  hour: number,
+  cursor: { x: number; y: number } | null,
+  pad: { x: number; top: number } = { x: 0, top: 0 },
+): LightState {
+  if (mode === 'mouse' && cursor && Number.isFinite(cursor.x) && Number.isFinite(cursor.y)) {
+    return {
+      mode: 'mouse',
+      hour,
+      mouse: { x: cursor.x + pad.x, y: cursor.y + pad.top },
+    };
+  }
+  return { mode, hour };
+}
+
+export function miniLightState(mode: LightingMode, hour: number): LightState {
+  return { mode: mode === 'off' ? 'off' : 'time', hour };
+}
+
+export function isLightingActive(light: LightState): boolean {
+  if (light.mode === 'off') return false;
+  if (light.mode === 'time') return light.hour < 6 || light.hour >= 17;
+  return Boolean(light.mouse && Number.isFinite(light.mouse.x) && Number.isFinite(light.mouse.y));
+}
 
 export interface RampDef {
   label: string;

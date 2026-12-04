@@ -29,7 +29,7 @@ import {
 describe('buildContextMenuModel', () => {
   it('brain model submenu offers reconnect and status', () => {
     const model = buildContextMenuModel({
-      visible: true, scale: 2, brainModel: BRAIN_MODEL_NEON, screenWatch: 'peek',
+      visible: true, scale: 2, brainModel: BRAIN_MODEL_NEON, screenWatch: 'peek', lighting: 'time',
     });
     const brain = model.find((entry) => entry.id === 'brainModel');
     expect(brain).toMatchObject({
@@ -43,7 +43,7 @@ describe('buildContextMenuModel', () => {
 
   it('debug brain terminal item only in dev', () => {
     const state: MenuState = {
-      visible: true, scale: 2, brainModel: BRAIN_MODEL_NEON, screenWatch: 'peek',
+      visible: true, scale: 2, brainModel: BRAIN_MODEL_NEON, screenWatch: 'peek', lighting: 'time',
     };
     expect(buildContextMenuModel(state).some((entry) => entry.id === 'debugBrainTerminal')).toBe(false);
     expect(buildContextMenuModel(state, { devPreview: true })).toContainEqual(
@@ -59,6 +59,7 @@ describe('buildContextMenuModel', () => {
       scale: 2,
       brainModel: BRAIN_MODEL_NEON,
       screenWatch: 'peek',
+      lighting: 'time',
     };
     expect(buildContextMenuModel(state).some((e) => e.id === 'devPreview')).toBe(false);
     const dev = buildContextMenuModel(state, { devPreview: true });
@@ -71,6 +72,7 @@ describe('buildContextMenuModel', () => {
       scale: 2,
       brainModel: BRAIN_MODEL_NEON,
       screenWatch: 'peek',
+      lighting: 'time',
     };
 
     const prod = buildContextMenuModel(state);
@@ -105,6 +107,7 @@ describe('buildContextMenuModel', () => {
       scale: 3,
       brainModel: BRAIN_MODEL_NEON,
       screenWatch: 'peek',
+      lighting: 'time',
     };
     const model = buildContextMenuModel(state);
 
@@ -114,6 +117,7 @@ describe('buildContextMenuModel', () => {
       'brainModel',
       'screenWatch',
       'screenWatchOff',
+      'lighting',
       'chatHistory',
       'sep-quit',
       'quit',
@@ -151,15 +155,15 @@ describe('buildContextMenuModel', () => {
       action: 'setScreenWatch:off',
     });
 
-    expect(model[5]).toMatchObject({
+    expect(model[6]).toMatchObject({
       kind: 'action',
       label: '聊天记录',
       icon: 'chat',
       action: 'chatHistory',
     });
 
-    expect(model[6]).toMatchObject({ kind: 'separator' });
-    expect(model[7]).toMatchObject({
+    expect(model[7]).toMatchObject({ kind: 'separator' });
+    expect(model[8]).toMatchObject({
       kind: 'action',
       label: '退出',
       icon: 'door',
@@ -176,6 +180,7 @@ describe('buildContextMenuModel', () => {
         scale: 2,
         brainModel: BRAIN_MODEL_HYDROGEN,
         screenWatch: mode,
+        lighting: 'time',
       });
 
       const screenItem = model.find((e) => e.id === 'screenWatch') as ContextMenuSubmenuItem;
@@ -200,12 +205,36 @@ describe('buildContextMenuModel', () => {
     }
   });
 
+  it('lighting submenu shows three modes with current checked', () => {
+    const modes = ['time', 'mouse', 'off'] as const;
+    for (const mode of modes) {
+      const model = buildContextMenuModel({
+        visible: true,
+        scale: 2,
+        brainModel: BRAIN_MODEL_HYDROGEN,
+        screenWatch: 'peek',
+        lighting: mode,
+      });
+
+      const lightingItem = model.find((e) => e.id === 'lighting') as ContextMenuSubmenuItem;
+      expect(lightingItem).toBeDefined();
+      expect(lightingItem.kind).toBe('submenu');
+      expect(lightingItem.label).toBe('光照');
+      expect(lightingItem.children.map((c) => [c.label, c.action, c.checked])).toEqual([
+        ['按时间', 'setLighting:time', mode === 'time'],
+        ['跟随鼠标', 'setLighting:mouse', mode === 'mouse'],
+        ['关闭', 'setLighting:off', mode === 'off'],
+      ]);
+    }
+  });
+
   it('marks Hydrogen checked when brainModel is hydrogen and scale 1 checked when scale is 1', () => {
     const model = buildContextMenuModel({
       visible: true,
       scale: 1,
       brainModel: BRAIN_MODEL_HYDROGEN,
       screenWatch: 'peek',
+      lighting: 'time',
     });
 
     const scaleItem = model[1] as ContextMenuSubmenuItem;
@@ -304,25 +333,26 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
     scale: 3,
     brainModel: BRAIN_MODEL_HYDROGEN,
     screenWatch: 'peek',
+    lighting: 'time',
   });
 
   it('moves up/down skipping separators and wrapping around', () => {
     let nav = createInitialNavState(entries);
     expect(nav.activeIndex).toBe(0); // hide
 
-    // ArrowUp from 0 wraps to quit (index 7), skipping separator (index 6)
+    // ArrowUp from 0 wraps to quit (index 8), skipping separator (index 7)
     nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
-    expect(nav.activeIndex).toBe(7);
+    expect(nav.activeIndex).toBe(8);
 
-    // ArrowUp from quit (7) skips separator (6) and lands on chatHistory (5)
+    // ArrowUp from quit (8) skips separator (7) and lands on chatHistory (6)
     nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
-    expect(nav.activeIndex).toBe(5);
+    expect(nav.activeIndex).toBe(6);
 
-    // ArrowDown from chatHistory (5) skips separator (6) and lands on quit (7)
+    // ArrowDown from chatHistory (6) skips separator (7) and lands on quit (8)
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
-    expect(nav.activeIndex).toBe(7);
+    expect(nav.activeIndex).toBe(8);
 
-    // ArrowDown from quit (7) wraps back to hide (0)
+    // ArrowDown from quit (8) wraps back to hide (0)
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
     expect(nav.activeIndex).toBe(0);
   });
@@ -376,6 +406,7 @@ describe('main menu-actions dispatcher', () => {
       brainModel: BRAIN_MODEL_HYDROGEN,
       reducedMotion: false,
       screenWatch: 'peek',
+      lighting: 'time',
       screenBlacklist: [],
       meetingApps: [],
     };
@@ -414,6 +445,15 @@ describe('main menu-actions dispatcher', () => {
     expect(dispatchMenuAction('setScreenWatch:off', h)).toBe(true);
     expect(h.updateSettings).toHaveBeenCalledWith({ screenWatch: 'off' });
 
+    expect(dispatchMenuAction('setLighting:mouse', h)).toBe(true);
+    expect(h.updateSettings).toHaveBeenCalledWith({ lighting: 'mouse' });
+
+    expect(dispatchMenuAction('setLighting:off', h)).toBe(true);
+    expect(h.updateSettings).toHaveBeenCalledWith({ lighting: 'off' });
+
+    expect(dispatchMenuAction('setLighting:time', h)).toBe(true);
+    expect(h.updateSettings).toHaveBeenCalledWith({ lighting: 'time' });
+
     expect(dispatchMenuAction('quit', h)).toBe(true);
     expect(h.quit).toHaveBeenCalledTimes(1);
   });
@@ -424,9 +464,11 @@ describe('main menu-actions dispatcher', () => {
     expect(parseMenuAction('setScale:0')).toBeNull();
     expect(parseMenuAction('setBrainModel:   ')).toBeNull();
     expect(parseMenuAction('setScreenWatch:invalid')).toBeNull();
+    expect(parseMenuAction('setLighting:invalid')).toBeNull();
     expect(dispatchMenuAction('unknown', h)).toBe(false);
     expect(dispatchMenuAction('setScale:99', h)).toBe(false);
     expect(dispatchMenuAction('setScreenWatch:always', h)).toBe(false);
+    expect(dispatchMenuAction('setLighting:noon', h)).toBe(false);
     expect(h.hide).not.toHaveBeenCalled();
     expect(h.updateSettings).not.toHaveBeenCalled();
     expect(h.quit).not.toHaveBeenCalled();
@@ -519,7 +561,7 @@ describe('PixelContextMenu DOM interactions', () => {
     document.body.appendChild(menu.element);
 
     menu.open(
-      { visible: true, scale: 2, brainModel: BRAIN_MODEL_HYDROGEN, screenWatch: 'peek' },
+      { visible: true, scale: 2, brainModel: BRAIN_MODEL_HYDROGEN, screenWatch: 'peek', lighting: 'time' },
       { x: 60, y: 40 },
     );
     menu.updateLayout(
@@ -530,7 +572,7 @@ describe('PixelContextMenu DOM interactions', () => {
 
     expect(menu.isOpen).toBe(true);
     expect(openChanges).toEqual([true]);
-    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(7);
+    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(8);
     expect(menu.menuEl.querySelectorAll('.px-menu-sep').length).toBe(1);
 
     // Keyboard: ArrowDown -> scale -> ArrowRight -> ArrowDown -> Enter (setScale:3)

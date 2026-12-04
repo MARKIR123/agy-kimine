@@ -18,6 +18,14 @@ import type {
   WalkState,
 } from '../shared/types.js';
 import { isDrag } from '../main/window-geometry.js';
+import {
+  applyLighting,
+  bigLightState,
+  COMPILED_RAMPS,
+  isLightingActive,
+  miniLightState,
+  type LightState,
+} from './pixelfx/lighting.js';
 import { drawShadow, shadowRect } from './pixelfx/shadow.js';
 import { SpritePlayer, type PetZone } from './sprites/atlas.js';
 import { resolveSpritePack } from './sprites/loader.js';
@@ -354,6 +362,7 @@ async function boot(): Promise<void> {
     brainModel: BRAIN_MODEL,
     reducedMotion: reducedMotionQuery.matches,
     screenWatch: 'peek',
+    lighting: 'time',
     screenBlacklist: [],
     meetingApps: [],
   };
@@ -1249,21 +1258,39 @@ async function boot(): Promise<void> {
   const nativeBodyCanvas = document.createElement('canvas');
   nativeBodyCanvas.width = bigAtlas.nativeSize.w + stagePad.x * 2;
   nativeBodyCanvas.height = bigAtlas.nativeSize.h + stagePad.top + stagePad.bottom;
-  const nativeBodyCtx = nativeBodyCanvas.getContext('2d');
+  const nativeBodyCtx = nativeBodyCanvas.getContext('2d', { willReadFrequently: true });
   const deformedBodyCanvas = document.createElement('canvas');
   deformedBodyCanvas.width = nativeBodyCanvas.width + 1;
   deformedBodyCanvas.height = nativeBodyCanvas.height;
-  const deformedBodyCtx = deformedBodyCanvas.getContext('2d');
+  const deformedBodyCtx = deformedBodyCanvas.getContext('2d', { willReadFrequently: true });
+  const bigLightOut = new Uint8ClampedArray(nativeBodyCanvas.width * nativeBodyCanvas.height * 4);
 
-  const drawBigCat = (x: number, y: number, scale: number): void => {
+  let miniMinX = 0;
+  let miniMinY = 0;
+  let miniMaxX = miniAtlas.nativeSize.w;
+  let miniMaxY = miniAtlas.nativeSize.h;
+  for (const frame of Object.values(miniAtlas.frames)) {
+    const ox = frame.ox ?? 0;
+    const oy = frame.oy ?? 0;
+    miniMinX = Math.min(miniMinX, ox);
+    miniMinY = Math.min(miniMinY, oy);
+    miniMaxX = Math.max(miniMaxX, ox + frame.w);
+    miniMaxY = Math.max(miniMaxY, oy + frame.h);
+  }
+  const miniPadX = -miniMinX;
+  const miniPadY = -miniMinY;
+  const nativeMiniCanvas = document.createElement('canvas');
+  nativeMiniCanvas.width = miniMaxX - miniMinX;
+  nativeMiniCanvas.height = miniMaxY - miniMinY;
+  const nativeMiniCtx = nativeMiniCanvas.getContext('2d', { willReadFrequently: true });
+  const miniLightOut = new Uint8ClampedArray(nativeMiniCanvas.width * nativeMiniCanvas.height * 4);
+
+  const drawBigCat = (x: number, y: number, scale: number, light: LightState): void => {
     const player = activeBigMode === 'puppet' && bigPuppetPlayer ? bigPuppetPlayer : bigPlayer;
     const { squashRows, shearPerRow } = bodyDeform;
-    if (
-      (squashRows === 0 && shearPerRow === 0) ||
-      !nativeBodyCtx ||
-      !deformedBodyCtx ||
-      isReducedMotion()
-    ) {
+    const hasDeform = (squashRows !== 0 || shearPerRow !== 0) && !isReducedMotion();
+    const lightActive = isLightingActive(light);
+    if ((!hasDeform && !lightActive) || !nativeBodyCtx || !deformedBodyCtx) {
       player.draw(ctx, x, y, scale);
       return;
     }
@@ -1272,66 +1299,87 @@ async function boot(): Promise<void> {
     const height = nativeBodyCanvas.height;
     nativeBodyCtx.clearRect(0, 0, width, height);
     player.draw(nativeBodyCtx, stagePad.x, stagePad.top, 1);
-    deformedBodyCtx.clearRect(0, 0, width + 1, height);
-    deformedBodyCtx.imageSmoothingEnabled = false;
 
-    if (squashRows !== 0) {
-      // Keep the feet fixed and delete/duplicate whole rows around the torso.
-      const seam = stagePad.top + Math.round(bigAtlas.baseline * 0.62);
-      if (squashRows < 0) {
-        const removed = -squashRows;
-        deformedBodyCtx.drawImage(nativeBodyCanvas, 0, 0, width, seam - removed,
-          0, removed, width, seam - removed);
-      } else {
-        deformedBodyCtx.drawImage(nativeBodyCanvas, 0, squashRows, width, seam - squashRows,
-          0, 0, width, seam - squashRows);
-        deformedBodyCtx.drawImage(nativeBodyCanvas, 0, seam, width, 1,
-          0, seam - squashRows, width, squashRows);
-      }
-      deformedBodyCtx.drawImage(nativeBodyCanvas, 0, seam, width, height - seam,
-        0, seam, width, height - seam);
-    }
+    let targetCanvas = nativeBodyCanvas;
+    let targetCtx = nativeBodyCtx;
 
-    if (shearPerRow !== 0) {
+    if (hasDeform) {
+      deformedBodyCtx.clearRect(0, 0, width + 1, height);
+      deformedBodyCtx.imageSmoothingEnabled = false;
+
       if (squashRows !== 0) {
-        nativeBodyCtx.clearRect(0, 0, width, height);
-        nativeBodyCtx.imageSmoothingEnabled = false;
-        nativeBodyCtx.drawImage(deformedBodyCanvas, 0, 0, width, height, 0, 0, width, height);
-        deformedBodyCtx.clearRect(0, 0, width + 1, height);
+        // Keep the feet fixed and delete/duplicate whole rows around the torso.
+        const seam = stagePad.top + Math.round(bigAtlas.baseline * 0.62);
+        if (squashRows < 0) {
+          const removed = -squashRows;
+          deformedBodyCtx.drawImage(nativeBodyCanvas, 0, 0, width, seam - removed,
+            0, removed, width, seam - removed);
+        } else {
+          deformedBodyCtx.drawImage(nativeBodyCanvas, 0, squashRows, width, seam - squashRows,
+            0, 0, width, seam - squashRows);
+          deformedBodyCtx.drawImage(nativeBodyCanvas, 0, seam, width, 1,
+            0, seam - squashRows, width, squashRows);
+        }
+        deformedBodyCtx.drawImage(nativeBodyCanvas, 0, seam, width, height - seam,
+          0, seam, width, height - seam);
       }
-      let bandStart = 0;
-      let bandShift = rowShearOffset(-stagePad.top, bodyDeform);
-      for (let cy = 1; cy <= height; cy++) {
-        const nextShift = cy < height ? rowShearOffset(cy - stagePad.top, bodyDeform) : Number.NaN;
-        if (nextShift !== bandShift) {
-          const bandH = cy - bandStart;
-          deformedBodyCtx.drawImage(
-            nativeBodyCanvas,
-            0, bandStart, width, bandH,
-            bandShift, bandStart, width, bandH,
-          );
-          bandStart = cy;
-          bandShift = nextShift;
+
+      if (shearPerRow !== 0) {
+        if (squashRows !== 0) {
+          nativeBodyCtx.clearRect(0, 0, width, height);
+          nativeBodyCtx.imageSmoothingEnabled = false;
+          nativeBodyCtx.drawImage(deformedBodyCanvas, 0, 0, width, height, 0, 0, width, height);
+          deformedBodyCtx.clearRect(0, 0, width + 1, height);
+        }
+        let bandStart = 0;
+        let bandShift = rowShearOffset(-stagePad.top, bodyDeform);
+        for (let cy = 1; cy <= height; cy++) {
+          const nextShift = cy < height ? rowShearOffset(cy - stagePad.top, bodyDeform) : Number.NaN;
+          if (nextShift !== bandShift) {
+            const bandH = cy - bandStart;
+            deformedBodyCtx.drawImage(
+              nativeBodyCanvas,
+              0, bandStart, width, bandH,
+              bandShift, bandStart, width, bandH,
+            );
+            bandStart = cy;
+            bandShift = nextShift;
+          }
         }
       }
+
+      targetCanvas = deformedBodyCanvas;
+      targetCtx = deformedBodyCtx;
+    }
+
+    if (lightActive) {
+      const imgData = targetCtx.getImageData(0, 0, width, height);
+      applyLighting(imgData.data, width, height, bigLightOut, light, COMPILED_RAMPS);
+      imgData.data.set(bigLightOut);
+      targetCtx.putImageData(imgData, 0, 0);
     }
 
     const left = x - stagePad.x * scale;
     const top = y - stagePad.top * scale;
-    if (squashRows < 0) {
+    if (hasDeform && squashRows < 0) {
       const middle = Math.floor(width / 2);
-      ctx.drawImage(deformedBodyCanvas, 0, 0, middle + 1, height,
+      ctx.drawImage(targetCanvas, 0, 0, middle + 1, height,
         left, top, (middle + 1) * scale, height * scale);
-      ctx.drawImage(deformedBodyCanvas, middle, 0, width - middle, height,
+      ctx.drawImage(targetCanvas, middle, 0, width - middle, height,
         left + (middle + 1) * scale, top, (width - middle) * scale, height * scale);
     } else {
-      ctx.drawImage(deformedBodyCanvas, 0, 0, width, height,
+      ctx.drawImage(targetCanvas, 0, 0, width, height,
         left, top, width * scale, height * scale);
     }
   };
 
   const drawStage = (heightAboveGround = 0): void => {
     const scale = settings.scale;
+    const hour = new Date().getHours();
+    const bigLight = bigLightState(settings.lighting, hour, gazeCursor, stagePad);
+    const miniLight = miniLightState(settings.lighting, hour);
+    const miniLit = isLightingActive(miniLight) && nativeMiniCtx !== null;
+
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = false;
 
@@ -1345,14 +1393,33 @@ async function boot(): Promise<void> {
       scale,
       shadowRect(bigAtlas.nativeSize.w, heightAboveGround),
     );
-    drawBigCat(bigDrawX, bigDrawY, scale);
+    drawBigCat(bigDrawX, bigDrawY, scale, bigLight);
 
     const miniDrawY = Math.round(stageOffsetY + (groundY - miniAtlas.baseline) * scale);
+    const miniW = nativeMiniCanvas.width;
+    const miniH = nativeMiniCanvas.height;
     for (let i = 0; i < minis.length; i++) {
       const entry = minis[i];
       const baseX = lastLayoutXs[i] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
       const miniDrawX = Math.round((stagePad.x + baseX + entry.frame.dx) * scale);
-      entry.player.draw(ctx, miniDrawX, miniDrawY, scale);
+      if (miniLit && nativeMiniCtx) {
+        nativeMiniCtx.clearRect(0, 0, miniW, miniH);
+        entry.player.draw(nativeMiniCtx, miniPadX, miniPadY, 1);
+        const imgData = nativeMiniCtx.getImageData(0, 0, miniW, miniH);
+        applyLighting(imgData.data, miniW, miniH, miniLightOut, miniLight, COMPILED_RAMPS);
+        imgData.data.set(miniLightOut);
+        nativeMiniCtx.putImageData(imgData, 0, 0);
+        ctx.drawImage(
+          nativeMiniCanvas,
+          0, 0, miniW, miniH,
+          miniDrawX - miniPadX * scale,
+          miniDrawY - miniPadY * scale,
+          miniW * scale,
+          miniH * scale,
+        );
+      } else {
+        entry.player.draw(ctx, miniDrawX, miniDrawY, scale);
+      }
     }
   };
 
@@ -2265,6 +2332,7 @@ async function boot(): Promise<void> {
       scale: settings.scale,
       brainModel: settings.brainModel,
       screenWatch: settings.screenWatch,
+      lighting: settings.lighting,
     };
 
     if (window.pet?.getMenuState) {
@@ -2300,17 +2368,15 @@ async function boot(): Promise<void> {
     document.hidden || isUserInteracting() || inputBubble.isThinking ||
     sessionTray.isOpen || Boolean(devPreviewPanel?.isOpen);
 
-  if (gaze !== null) {
-    window.pet?.onCursor?.((cursor) => {
-      if (!document.hidden) gazeCursor = cursor;
-    });
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        gazeCursor = null;
-        gaze.update(performance.now(), null, { busyWithOtherAnim: true, overCat: false });
-      }
-    });
-  }
+  window.pet?.onCursor?.((cursor) => {
+    if (!document.hidden) gazeCursor = cursor;
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      gazeCursor = null;
+      gaze?.update(performance.now(), null, { busyWithOtherAnim: true, overCat: false });
+    }
+  });
 
   if (window.pet) {
     window.pet.onSettings(applySettings);
