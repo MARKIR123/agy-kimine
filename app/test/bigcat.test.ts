@@ -704,4 +704,221 @@ describe('BigCatBrain', () => {
       brain.rubEnd(1000);
     });
   });
+
+  describe('drag phases (float -> fall -> land)', () => {
+    function makeDragAtlas(puppetAnimNames: string[]): AtlasJson {
+      const puppetAnims: NonNullable<AtlasJson['puppet']>['anims'] = {};
+      for (const name of puppetAnimNames) {
+        puppetAnims[name] = {
+          base: 'idle',
+          loop: true,
+          durationMs: 400,
+          keys: [{ t: 0 }],
+        };
+      }
+      return {
+        image: 'big.png',
+        nativeSize: { w: 89, h: 130 },
+        baseline: 129,
+        frames: {
+          f0: { x: 0, y: 0, w: 10, h: 10 },
+          f1: { x: 10, y: 0, w: 10, h: 10 },
+        },
+        anims: {
+          idle: { frames: ['f0', 'f1'], ms: 650, loop: true },
+          doze: { frames: ['f0', 'f1'], ms: 900, loop: true },
+          pet_enjoy: { frames: ['f0', 'f1'], ms: 320, loop: true },
+          pet_annoyed: { frames: ['f0', 'f1'], ms: 220, loop: true },
+          hiss: { frames: ['f0', 'f1'], ms: 180, loop: false, next: 'sulk' },
+          sulk: { frames: ['f0', 'f1'], ms: 500, loop: true },
+          wave_oh: { frames: ['f0', 'f1'], ms: 200, loop: true },
+          cheer: { frames: ['f0', 'f1'], ms: 220, loop: true },
+          shocked: { frames: ['f0', 'f1'], ms: 120, loop: true },
+          cry: { frames: ['f0', 'f1'], ms: 220, loop: true },
+          listen: { frames: ['f0', 'f1'], ms: 650, loop: true },
+          think: { frames: ['f0', 'f1'], ms: 500, loop: true },
+          dragged: { frames: ['f0', 'f1'], ms: 140, loop: true },
+        },
+        puppet: {
+          rig: {
+            canvas: { w: 89, h: 130 },
+            base: { idle: { frames: ['f0'], ms: 650, headOffset: [[0, 0]] } },
+            layers: ['base'],
+            headSlots: [],
+            parts: {},
+            defaults: {},
+          },
+          anims: puppetAnims,
+        },
+      };
+    }
+
+    it('middle press during rub ends rub', () => {
+      const atlas = makeDragAtlas(['float_0', 'rub_head_l_0', 'rub_head_l_1']);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      brain.rubStart(0, 'head_l');
+      brain.rubStroke(100, 'head_l');
+      expect(brain.rubZone).toBe('head_l');
+      expect(brain.update(100)).toBe('rub_head_l_0');
+
+      // Middle press (even without explicit now) immediately ends rub and enters float
+      brain.setDragged(true);
+      expect(brain.rubZone).toBeNull();
+      expect(brain.dragPhase).toBe('float');
+      expect(brain.update(200)).toBe('float_0');
+
+      // Releasing middle press does not leave residual rub reaction
+      brain.setDragged(false, 300);
+      expect(brain.dragPhase).toBe('none');
+      expect(brain.update(300)).toBe('idle');
+
+      // Also falls back to 'dragged' when float_0 is absent
+      const fallbackBrain = new BigCatBrain({ now: 0, random: () => 0.99 });
+      fallbackBrain.rubStart(0, 'belly');
+      fallbackBrain.rubStroke(100, 'belly'); // free -> 10
+      fallbackBrain.rubStroke(200, 'belly'); // -2 -> 8
+      fallbackBrain.setDragged(true, 300);
+      expect(fallbackBrain.rubZone).toBeNull();
+      expect(fallbackBrain.dragPhase).toBe('float');
+      expect(fallbackBrain.update(300)).toBe('dragged');
+      fallbackBrain.setDragged(false, 400);
+      expect(fallbackBrain.update(400)).toBe('idle');
+      // Patience recovery starts from the drag-triggered rubEnd at 300ms (delay 1000ms -> 1300ms)
+      fallbackBrain.update(2300);
+      expect(fallbackBrain.patience).toBe(10);
+    });
+
+    it('fall then land timing', () => {
+      const atlas = makeDragAtlas(['float_0', 'fall_0', 'land_0']);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      expect(brain.dragPhase).toBe('none');
+      brain.setDragged(true, 1000);
+      expect(brain.dragPhase).toBe('float');
+      expect(brain.update(1000)).toBe('float_0');
+
+      brain.setDragged(false, 1000);
+      expect(brain.dragPhase).toBe('fall');
+      expect(brain.update(1000)).toBe('fall_0');
+      expect(brain.update(1529)).toBe('fall_0');
+      expect(brain.dragPhase).toBe('fall');
+
+      expect(brain.update(1530)).toBe('land_0');
+      expect(brain.dragPhase).toBe('land');
+      expect(brain.update(2399)).toBe('land_0');
+      expect(brain.dragPhase).toBe('land');
+
+      expect(brain.update(2400)).toBe('idle');
+      expect(brain.dragPhase).toBe('none');
+
+      // Custom fallMs and landMs options
+      const customBrain = new BigCatBrain({
+        now: 0,
+        atlas,
+        fallMs: 200,
+        landMs: 300,
+        random: () => 0.99,
+      });
+      customBrain.setDragged(true, 0);
+      customBrain.setDragged(false, 100);
+      expect(customBrain.update(299)).toBe('fall_0');
+      expect(customBrain.update(300)).toBe('land_0');
+      expect(customBrain.update(599)).toBe('land_0');
+      expect(customBrain.update(600)).toBe('idle');
+    });
+
+    it('rub ignored during fall', () => {
+      const atlas = makeDragAtlas(['float_0', 'fall_0', 'land_0', 'rub_head_l_0']);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      brain.setDragged(true, 0);
+      brain.setDragged(false, 100);
+      expect(brain.dragPhase).toBe('fall');
+      expect(brain.update(200)).toBe('fall_0');
+
+      // Attempting to rub during fall has no effect
+      brain.rubStart(300, 'belly');
+      brain.rubStroke(350, 'belly');
+      brain.rubStroke(400, 'belly');
+      expect(brain.rubZone).toBeNull();
+      expect(brain.dragPhase).toBe('fall');
+      expect(brain.patience).toBe(10);
+      expect(brain.update(400)).toBe('fall_0');
+    });
+
+    it('rub interrupts land', () => {
+      const atlas = makeDragAtlas(['float_0', 'fall_0', 'land_0', 'rub_head_l_0']);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      brain.setDragged(true, 0);
+      brain.setDragged(false, 100);
+      expect(brain.update(630)).toBe('land_0');
+      expect(brain.dragPhase).toBe('land');
+
+      brain.rubStart(700, 'head_l');
+      expect(brain.dragPhase).toBe('none');
+      expect(brain.rubZone).toBe('head_l');
+      expect(brain.update(700)).toBe('rub_head_l_0');
+
+      // Also works when rubStart arrives after fallMs elapsed without an intervening update()
+      brain.rubEnd(750);
+      brain.setDragged(true, 800);
+      brain.setDragged(false, 900);
+      // 900 + 530 = 1430 -> in land at 1500
+      brain.rubStart(1500, 'head_l');
+      expect(brain.dragPhase).toBe('none');
+      expect(brain.rubZone).toBe('head_l');
+      expect(brain.update(1500)).toBe('rub_head_l_0');
+    });
+
+    it('drag interrupts fall', () => {
+      const atlas = makeDragAtlas(['float_0', 'fall_0', 'land_0']);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      brain.setDragged(true, 0);
+      brain.setDragged(false, 100);
+      expect(brain.update(300)).toBe('fall_0');
+      expect(brain.dragPhase).toBe('fall');
+
+      // Re-grabbing mid-fall returns to float and stays floating
+      brain.setDragged(true, 350);
+      expect(brain.dragPhase).toBe('float');
+      expect(brain.update(350)).toBe('float_0');
+      expect(brain.update(2000)).toBe('float_0');
+      expect(brain.dragPhase).toBe('float');
+
+      // Also interrupts land back to float
+      brain.setDragged(false, 2100);
+      expect(brain.update(2630)).toBe('land_0');
+      expect(brain.dragPhase).toBe('land');
+      brain.setDragged(true, 2700);
+      expect(brain.dragPhase).toBe('float');
+      expect(brain.update(2700)).toBe('float_0');
+    });
+
+    it('missing fall art skips to idle', () => {
+      // No fall_0 (even if float_0 and land_0 exist) -> skips fall/land straight to idle
+      const atlasNoFall = makeDragAtlas(['float_0', 'land_0']);
+      const brain = new BigCatBrain({ now: 0, atlas: atlasNoFall, random: () => 0.99 });
+
+      brain.setDragged(true, 100);
+      expect(brain.dragPhase).toBe('float');
+      expect(brain.update(100)).toBe('float_0');
+
+      brain.setDragged(false, 200);
+      expect(brain.dragPhase).toBe('none');
+      expect(brain.update(200)).toBe('idle');
+
+      // fall_0 present but land_0 missing -> plays fall_0 then skips straight to idle
+      const atlasNoLand = makeDragAtlas(['float_0', 'fall_0']);
+      const brainNoLand = new BigCatBrain({ now: 0, atlas: atlasNoLand, random: () => 0.99 });
+      brainNoLand.setDragged(true, 0);
+      brainNoLand.setDragged(false, 100);
+      expect(brainNoLand.dragPhase).toBe('fall');
+      expect(brainNoLand.update(629)).toBe('fall_0');
+      expect(brainNoLand.update(630)).toBe('idle');
+      expect(brainNoLand.dragPhase).toBe('none');
+    });
+  });
 });
