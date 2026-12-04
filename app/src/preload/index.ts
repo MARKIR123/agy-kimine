@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  BigCatStageGeometry,
   ChatEntry,
+  CursorPosition,
   DndState,
   HeartbeatPayload,
   MenuAction,
@@ -82,8 +84,8 @@ const petApi: PetApi = {
   setFocusable(on: boolean): void {
     ipcRenderer.send('pet:set-focusable', on);
   },
-  setStageSize(width: number, height: number): void {
-    ipcRenderer.send('pet:set-stage-size', width, height);
+  setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void {
+    ipcRenderer.send('pet:set-stage-size', width, height, bigCat);
   },
   openContextMenu(): void {
     ipcRenderer.send('pet:open-context-menu');
@@ -128,6 +130,11 @@ const petApi: PetApi = {
   onDndState(cb: (state: DndState) => void): void {
     ipcRenderer.on('pet:dnd-state', (_event, state: DndState) => {
       cb(state);
+    });
+  },
+  onCursor(cb: (cursor: CursorPosition) => void): void {
+    ipcRenderer.on('pet:cursor', (_event, cursor: CursorPosition) => {
+      cb(cursor);
     });
   },
   onPerform(cb: (request: PerformRequest) => PerformResult): void {

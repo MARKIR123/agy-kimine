@@ -12,6 +12,7 @@ import {
   STALE_MS,
 } from '../shared/config.js';
 import type {
+  BigCatStageGeometry,
   ForegroundInfo,
   HeartbeatPayload,
   MenuAction,
@@ -397,9 +398,12 @@ if (!gotSingleInstanceLock) {
         petWindow?.setFocusable(Boolean(on));
       });
 
-      ipcMain.on('pet:set-stage-size', (_event, width: number, height: number) => {
-        petWindow?.setStageSize(width, height);
-      });
+      ipcMain.on(
+        'pet:set-stage-size',
+        (_event, width: number, height: number, bigCat?: BigCatStageGeometry) => {
+          petWindow?.setStageSize(width, height, bigCat);
+        },
+      );
 
       ipcMain.on('pet:open-context-menu', () => {
         petWindow?.openContextMenu();

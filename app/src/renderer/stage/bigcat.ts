@@ -4,6 +4,7 @@ import {
   hasAnyAnim,
   pickRandomVariant,
 } from '../sprites/variants.js';
+import type { GazeAnim } from './gaze.js';
 import type { Mood } from './mood.js';
 import {
   resolveRubAnim,
@@ -26,6 +27,7 @@ export type BigCatAnimId =
   | PuppetIdleVariantAnim
   | IdleActionAnim
   | WalkAnim
+  | GazeAnim
   | RubPoseAnim
   | DragPoseAnim;
 
@@ -287,6 +289,7 @@ export class BigCatBrain {
   private highBoredomSince: number | null = null;
   private roaming = false;
   private walkingDir: 'l' | 'r' | null = null;
+  private gazeAnim: GazeAnim | null = null;
   private lastNow: number;
 
   constructor(opts: BigCatOptions = {}) {
@@ -389,6 +392,14 @@ export class BigCatBrain {
 
   get dragPhase(): DragPhase {
     return this._dragPhase;
+  }
+
+  get busyWithOtherAnim(): boolean {
+    return this.isInteractingOrBusy() || this.activePerformance !== null || this.isDozing(this.lastNow);
+  }
+
+  setGaze(anim: GazeAnim | null): void {
+    this.gazeAnim = anim;
   }
 
   get wantsRoam(): boolean {
@@ -855,7 +866,12 @@ export class BigCatBrain {
     const idleElapsed = Math.max(0, now - this.lastActivityAt);
     const lowEnergyDoze =
       this.mood !== null && this.mood.energy < EARLY_DOZE_ENERGY_THRESHOLD;
-    if (lowEnergyDoze || idleElapsed >= this.dozeAfterMs) {
+    const shouldDoze = lowEnergyDoze || idleElapsed >= this.dozeAfterMs;
+    if (this.gazeAnim !== null && !shouldDoze) {
+      this.clearIdleState();
+      return this.gazeAnim;
+    }
+    if (shouldDoze) {
       this.clearIdleState();
       return 'doze';
     }

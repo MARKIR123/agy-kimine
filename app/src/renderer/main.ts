@@ -5,6 +5,7 @@ import {
 } from '../shared/config.js';
 import type {
   ChatEntry,
+  CursorPosition,
   DndState,
   HeartbeatReason,
   MenuState,
@@ -26,6 +27,7 @@ import {
 } from './sprites/variants.js';
 import type { DevPreviewPanel } from './ui/dev-preview.js';
 import { BigCatBrain, type ReportKind } from './stage/bigcat.js';
+import { GazeController, hasGazeAnims } from './stage/gaze.js';
 import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad, layoutMinis } from './stage/layout.js';
 import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
@@ -165,6 +167,8 @@ async function boot(): Promise<void> {
   let activeBigMode: PlaybackMode = 'sprite';
   const bootNow = performance.now();
   const bigCat = new BigCatBrain({ now: bootNow, atlas: bigAtlas });
+  const gaze = hasGazeAnims(bigAtlas) ? new GazeController(bigAtlas) : null;
+  let gazeCursor: CursorPosition | null = null;
   const mood = new MoodEngine({ now: bootNow });
   bigCat.setMood(mood.mood, bootNow);
 
@@ -280,6 +284,7 @@ async function boot(): Promise<void> {
   let lastReducedMotion = settings.reducedMotion || reducedMotionQuery.matches;
   let lastStageW = 0;
   let lastStageH = 0;
+  let lastStageScale = settings.scale;
   let stageOffsetY = 0;
   let interactive = false;
   let dragState: DragState | null = null;
@@ -1169,12 +1174,16 @@ async function boot(): Promise<void> {
       HOVER_BAR_SPACE;
 
     const scale = settings.scale;
-    stageOffsetY = Math.round(topPadNative * scale);
+    const nextOffsetY = Math.round(topPadNative * scale);
+    const geometryChanged = gaze !== null && (nextOffsetY !== stageOffsetY || scale !== lastStageScale);
+    stageOffsetY = nextOffsetY;
+    lastStageScale = scale;
 
     const pixelW = Math.max(1, Math.ceil(nativeW * scale));
     const pixelH = Math.max(1, Math.ceil(nativeH * scale));
 
-    if (pixelW !== lastStageW || pixelH !== lastStageH) {
+    const sizeChanged = pixelW !== lastStageW || pixelH !== lastStageH;
+    if (sizeChanged) {
       lastStageW = pixelW;
       lastStageH = pixelH;
       canvas.width = pixelW;
@@ -1184,7 +1193,12 @@ async function boot(): Promise<void> {
       uiRoot.style.width = `${pixelW}px`;
       uiRoot.style.height = `${pixelH}px`;
       drawStage();
-      window.pet?.setStageSize(pixelW, pixelH);
+    }
+    if (sizeChanged || geometryChanged) {
+      window.pet?.setStageSize(pixelW, pixelH, gaze === null ? undefined : {
+        scale,
+        pad: { x: stagePad.x, top: stagePad.top + stageOffsetY / scale },
+      });
     }
   };
 
@@ -1472,16 +1486,17 @@ async function boot(): Promise<void> {
     positionUiElements();
   };
 
+  const isOverBigCat = (x: number, y: number): boolean => {
+    const player = activeBigMode === 'puppet' && bigPuppetPlayer ? bigPuppetPlayer : bigPlayer;
+    return player.alphaAt(x, y) > 0;
+  };
+
   const hitTest = (clientX: number, clientY: number): 'big' | string | null => {
     const scale = settings.scale;
     const nx = clientX / scale;
     const ny = (clientY - stageOffsetY) / scale;
 
-    const bigX = stagePad.x;
-    const bigY = stagePad.top;
-    const activeBigPlayer =
-      activeBigMode === 'puppet' && bigPuppetPlayer ? bigPuppetPlayer : bigPlayer;
-    if (activeBigPlayer.alphaAt(nx - bigX, ny - bigY) > 0) {
+    if (isOverBigCat(nx - stagePad.x, ny - stagePad.top)) {
       return 'big';
     }
 
@@ -1921,6 +1936,18 @@ async function boot(): Promise<void> {
     document.hidden || isUserInteracting() || inputBubble.isThinking ||
     sessionTray.isOpen || Boolean(devPreviewPanel?.isOpen);
 
+  if (gaze !== null) {
+    window.pet?.onCursor?.((cursor) => {
+      if (!document.hidden) gazeCursor = cursor;
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        gazeCursor = null;
+        gaze.update(performance.now(), null, { busyWithOtherAnim: true, overCat: false });
+      }
+    });
+  }
+
   if (window.pet) {
     window.pet.onSettings(applySettings);
     window.pet.onSessions(applySessions);
@@ -2007,6 +2034,8 @@ async function boot(): Promise<void> {
   let lastCardSweepAt = 0;
   let dozeStartedAt: number | null = null;
   let lastPerformanceSequence = bigCat.performanceSequence;
+  let wasLooking = false;
+  let lastGazeRewardAt = -Infinity;
 
   const renderLoop = (now: number): void => {
     const reduced = isReducedMotion();
@@ -2069,7 +2098,19 @@ async function boot(): Promise<void> {
     });
 
     // Advance big cat
+    const gazeAnim = gaze?.update(now, gazeCursor, {
+      busyWithOtherAnim: document.hidden || devPreviewAnim !== null || bigCat.busyWithOtherAnim,
+      overCat: gazeCursor !== null && isOverBigCat(gazeCursor.x, gazeCursor.y),
+    }) ?? null;
+    bigCat.setGaze(gazeAnim);
     const rawBigAnim = devPreviewAnim ?? bigCat.update(now);
+    const looking = gazeAnim !== null && rawBigAnim === gazeAnim;
+    if (looking && !wasLooking && now - lastGazeRewardAt >= 60_000) {
+      lastGazeRewardAt = now;
+      mood.apply({ kind: 'delta', delta: { curiosity: 5 } }, now);
+      bigCat.setMood(mood.mood, now);
+    }
+    wasLooking = looking;
     if (devPreviewAnim === null) {
       if (rawBigAnim === 'doze') {
         if (dozeStartedAt === null) {

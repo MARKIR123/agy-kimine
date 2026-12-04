@@ -2,8 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   clampRoamTarget,
   clampToDisplays,
+  cursorToBigNative,
   isDrag,
 } from '../src/main/window-geometry.js';
+
+it('cursorToBigNative maps screen point into big-cat native space', () => {
+  const bounds = { x: -900, y: 200, width: 240, height: 400 };
+  const pad = { x: 24, top: 50 };
+  expect(cursorToBigNative({ x: -764, y: 380 }, bounds, 2, pad)).toEqual({ x: 44, y: 40 });
+  expect(cursorToBigNative({ x: -924, y: 140 }, bounds, 2, pad)).toEqual({ x: -36, y: -80 });
+});
 
 describe('clampToDisplays', () => {
   const primary = {

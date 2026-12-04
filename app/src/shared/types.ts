@@ -206,6 +206,17 @@ export interface DndState {
   busy: boolean;
 }
 
+export interface CursorPosition {
+  x: number;
+  y: number;
+}
+
+export interface BigCatStageGeometry {
+  scale: Settings['scale'];
+  /** Canvas offset from the window origin in native pixels, including space for UI above the cat. */
+  pad: { x: number; top: number };
+}
+
 export interface PetApi {
   onSessions(cb: (v: SessionsPayload) => void): void;
   onProposals(cb: (p: Proposal[]) => void): void;
@@ -225,7 +236,7 @@ export interface PetApi {
   readProgress?(id: string): Promise<ProgressView>;
   setInteractive(on: boolean): void;
   setFocusable(on: boolean): void;
-  setStageSize(width: number, height: number): void;
+  setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void;
   openContextMenu(): void;
   getMenuState(): Promise<MenuState>;
   menuAction(action: MenuAction): void;
@@ -239,6 +250,7 @@ export interface PetApi {
   getWalkState?(): Promise<WalkState>;
   onWalkState?(cb: (state: WalkState) => void): void;
   onDndState?(cb: (state: DndState) => void): void;
+  onCursor?(cb: (cursor: CursorPosition) => void): void;
   onPerform(cb: (request: PerformRequest) => PerformResult): void;
   onPerformRelease(cb: () => void): void;
   setPerformCatalog(catalog: PerformCatalog): void;

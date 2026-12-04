@@ -15,6 +15,19 @@ export interface SavedPoint extends Point {
   displayId?: number;
 }
 
+/** Convert screen DIPs to native pixels relative to the big cat canvas. */
+export function cursorToBigNative(
+  cursor: Point,
+  winBounds: Point,
+  scale: number,
+  stagePad: { x: number; top: number },
+): Point {
+  return {
+    x: (cursor.x - winBounds.x) / scale - stagePad.x,
+    y: (cursor.y - winBounds.y) / scale - stagePad.top,
+  };
+}
+
 function clampAxis(pos: number, size: number, min: number, span: number): number {
   if (size >= span) {
     return min;

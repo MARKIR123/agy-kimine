@@ -28,6 +28,7 @@ import {
   TOGGLE_SHORTCUT,
 } from '../shared/config.js';
 import type {
+  BigCatStageGeometry,
   DisplayWorkArea,
   MenuAction,
   MenuState,
@@ -50,7 +51,7 @@ import {
   DEFAULT_SCREEN_BLACKLIST,
   DEFAULT_SCREEN_WATCH,
 } from './screen-context.js';
-import { clampRoamTarget, clampToDisplays, isDrag } from './window-geometry.js';
+import { clampRoamTarget, clampToDisplays, cursorToBigNative, isDrag } from './window-geometry.js';
 
 export { clampRoamTarget, clampToDisplays, isDrag };
 
@@ -374,7 +375,7 @@ export interface PetWindowController {
   updateSettings(partial: Partial<Settings>): Settings;
   setInteractive(on: boolean): void;
   setFocusable(on: boolean): void;
-  setStageSize(width: number, height: number): void;
+  setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void;
   updateMiniCount(count: number): void;
   moveBy(dx: number, dy: number): void;
   dragEnd(): void;
@@ -503,6 +504,18 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       win.webContents.send(channel, ...args);
     }
   };
+
+  let bigCatGeometry: BigCatStageGeometry | undefined;
+  const cursorTimer = setInterval(() => {
+    if (!bigCatGeometry || !visible || win.isDestroyed() || !win.isVisible()) return;
+    send('pet:cursor', cursorToBigNative(
+      screen.getCursorScreenPoint(),
+      win.getBounds(),
+      bigCatGeometry.scale,
+      bigCatGeometry.pad,
+    ));
+  }, 100);
+  win.once('closed', () => clearInterval(cursorTimer));
 
   const applyBounds = (nextX: number, nextY: number, width: number, height: number): void => {
     const prevW = stageSize.width;
@@ -1045,7 +1058,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
         win.blur();
       }
     },
-    setStageSize(width: number, height: number): void {
+    setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void {
+      bigCatGeometry = bigCat;
       rendererControlledSize = true;
       setStageSize(width, height);
     },
@@ -1078,6 +1092,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     hide,
     send,
     dispose(): void {
+      clearInterval(cursorTimer);
       cancelWalk();
       screen.removeListener('display-removed', onDisplayChanged);
       screen.removeListener('display-metrics-changed', onDisplayChanged);

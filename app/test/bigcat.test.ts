@@ -7,6 +7,63 @@ import type { Mood } from '../src/renderer/stage/mood.js';
 const validBigAnims = new Set<string>(BIG_CAT_ANIMS);
 
 describe('BigCatBrain', () => {
+  describe('cursor gaze', () => {
+    const pose = { frames: ['f0'], ms: 2000, loop: true };
+    const atlas: AtlasJson = {
+      image: 'big.png',
+      nativeSize: { w: 89, h: 130 },
+      baseline: 129,
+      frames: { f0: { x: 0, y: 0, w: 10, h: 10 } },
+      anims: { idle: pose, gaze_l: pose, idle_act_look_up: pose, clap: pose },
+    };
+
+    it('gaze shows only while idle', () => {
+      const brain = new BigCatBrain({ now: 0, atlas });
+      expect(brain.update(0)).toBe('idle');
+      brain.setGaze('gaze_l');
+      expect(brain.update(1)).toBe('gaze_l');
+      brain.setListening(true, 2);
+      expect(brain.update(2)).toBe('listen');
+      brain.setThinking(true, 3);
+      expect(brain.update(3)).toBe('think');
+      brain.setThinking(false, 4);
+      brain.setListening(false, 4);
+      brain.setMenuOpen(true, 4);
+      expect(brain.update(4)).toBe('listen');
+      brain.setMenuOpen(false, 5);
+      brain.setWalking('l', 5);
+      expect(brain.update(5)).toBe('idle');
+      brain.setWalking(null, 6);
+      brain.report('done', 6);
+      expect(brain.update(6)).toBe('cheer');
+      brain.setDragged(true, 7);
+      expect(brain.update(7)).toBe('dragged');
+    });
+
+    it('gaze interrupts idle actions but not performances', () => {
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0 });
+      expect(brain.update(15_000)).toBe('idle_act_look_up');
+      brain.setGaze('gaze_l');
+      expect(brain.update(15_001)).toBe('gaze_l');
+      expect(brain.idleAction).toBeNull();
+      brain.playPerformance('clap', 1000, 15_002);
+      expect(brain.update(15_002)).toBe('clap');
+      expect(brain.update(16_002)).toBe('gaze_l');
+    });
+
+    it('no gaze while dozing or rubbing', () => {
+      const brain = new BigCatBrain({ now: 0, atlas, dozeAfterMs: 1000 });
+      brain.setGaze('gaze_l');
+      expect(brain.update(999)).toBe('gaze_l');
+      expect(brain.update(1000)).toBe('doze');
+      brain.rubStart(1001, 'head_m');
+      brain.rubStroke(1002, 'head_m');
+      expect(brain.update(1002)).toBe('pet_enjoy');
+      brain.rubEnd(1003);
+      expect(brain.update(1003)).toBe('pet_enjoy');
+    });
+  });
+
   describe('rubbing state machine and lenient patience', () => {
     it('chin and head never lower patience', () => {
       const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
