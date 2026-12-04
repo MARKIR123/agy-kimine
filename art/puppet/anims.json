@@ -967,5 +967,41 @@
         "dy": 0
       }
     ]
+  },
+  "walk_r": {
+    "base": "walk_r",
+    "loop": true,
+    "durationMs": 720,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
+  },
+  "walk_l": {
+    "base": "walk_l",
+    "loop": true,
+    "durationMs": 720,
+    "keys": [
+      {
+        "t": 0,
+        "eyes": null,
+        "mouth": null,
+        "blush": null,
+        "ears": null,
+        "tail": null,
+        "fx": null,
+        "dx": 0,
+        "dy": 0
+      }
+    ]
   }
 }
