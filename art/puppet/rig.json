@@ -199,6 +199,142 @@
           0
         ]
       ]
+    },
+    "idle_act_think": {
+      "frames": [
+        "idle_act_think_0"
+      ],
+      "ms": 1400,
+      "headOffset": [
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "idle_act_look_up": {
+      "frames": [
+        "idle_act_look_up_0",
+        "idle_act_look_up_1",
+        "idle_act_look_up_1",
+        "idle_act_look_up_1",
+        "idle_act_look_up_1",
+        "idle_act_look_up_1",
+        "idle_act_look_up_1",
+        "idle_act_look_up_1",
+        "idle_act_look_up_1",
+        "idle_act_look_up_1",
+        "idle_act_look_up_1",
+        "idle_act_look_up_1"
+      ],
+      "ms": 133,
+      "headOffset": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    "idle_act_look_back": {
+      "frames": [
+        "idle_act_look_back_0",
+        "idle_act_look_back_0",
+        "idle_act_look_back_0",
+        "idle_act_look_back_1",
+        "idle_act_look_back_1",
+        "idle_act_look_back_1",
+        "idle_act_look_back_1",
+        "idle_act_look_back_1",
+        "idle_act_look_back_1",
+        "idle_act_look_back_1"
+      ],
+      "ms": 233,
+      "headOffset": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     }
   },
   "layers": [

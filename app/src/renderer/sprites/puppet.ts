@@ -303,12 +303,17 @@ export class PuppetPlayer {
     if (anim === this._current && !opts?.restart && nextForceLoop === this.forceLoop) {
       return;
     }
+    // Pose sequences (base frames with their own timing) must start at frame 0;
+    // only anims sharing the same base keep the breathing clock running.
+    const prevBase = this.puppet.anims[this._current]?.base;
+    const nextBase = this.puppet.anims[anim]?.base;
+    const baseChanged = prevBase !== nextBase;
     this._current = anim;
     this.animStartTime = null;
     this.elapsedMs = 0;
     this.ended = false;
     this.forceLoop = nextForceLoop;
-    if (opts?.restart) {
+    if (opts?.restart || baseChanged) {
       this.breathStartTime = null;
       this.breathFrameIndex = 0;
     }
