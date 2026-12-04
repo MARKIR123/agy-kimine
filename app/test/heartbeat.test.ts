@@ -69,6 +69,38 @@ function makeScreenDeps(
   };
 }
 
+it.each([
+  ['Verification Required', 'Antigravity 需要验证账号'],
+  ['account is not eligible', 'Antigravity 需要验证账号'],
+  ['Credits balance is too low', 'Antigravity 额度用完了'],
+  ['stderr', 'Antigravity 额度用完了'],
+])('verification and credit errors show friendly hint and are not recorded in history (%s)', async (error, hint) => {
+  const onChatEntry = vi.fn();
+  const onBrainIssue = vi.fn();
+  const failTurn = (): never => {
+    if (error === 'stderr') runner.reportStderrIssue(hint);
+    throw new Error(error);
+  };
+  const runner = createBrainRunner({
+    getAcp: () => ({
+      ensureBrain: async () => 'brain',
+      askBrain: async () => failTurn(),
+      askBrainBlocks: async () => failTurn(),
+    }),
+    screen: new ScreenContext(makeScreenDeps()),
+    getSettings: () => makeSettings(),
+    getPersona: () => '喵',
+    onBrainChunk: vi.fn(),
+    onSpeech: vi.fn(),
+    onBrainIssue,
+    onChatEntry,
+  });
+  await runner.ask('在吗');
+  expect(await runner.heartbeat(makePayload())).toBe('error');
+  expect(onBrainIssue.mock.calls).toEqual([['ask', hint], ['heartbeat', hint]]);
+  expect(onChatEntry.mock.calls).toEqual([[expect.objectContaining({ role: 'user', text: '在吗' })]]);
+});
+
 describe('buildHeartbeatPrompt', () => {
   it('heartbeat prompt lists mood, screen and events', () => {
     const prompt = buildHeartbeatPrompt({

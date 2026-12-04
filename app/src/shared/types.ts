@@ -168,18 +168,50 @@ export type ChatEntry = {
   text: string;
 };
 
+export interface BrainRpcSummary {
+  direction: 'send' | 'receive';
+  method: string | null;
+  id: string | number | null;
+  error: boolean;
+  errorMessage?: string;
+}
+
+export type BrainLogEntry =
+  | { source: 'stdout' | 'stderr'; text: string; rpc?: never }
+  | { source: 'rpc'; text?: never; rpc: BrainRpcSummary };
+
+export type BrainLogLine = BrainLogEntry & { seq: number; ts: number };
+
+export interface BrainDebugInfo {
+  revision: number;
+  status: 'not-started' | 'running' | 'exited';
+  commandLine: string;
+  pid: number | null;
+  startedAt: number | null;
+  exitCode: number | null;
+  initializeResponse: unknown;
+  accountHint: string;
+  lastError: string | null;
+  logs: BrainLogLine[];
+}
+
+export type BrainIssueContext = 'ask' | 'heartbeat' | 'stderr';
+
 export type MenuAction =
   | 'hide'
   | `setScale:${1 | 2 | 3 | 4}`
   | `setBrainModel:${string}`
   | `setScreenWatch:${ScreenWatch}`
   | 'quit'
-  /** Renderer-only: toggles the chat history panel, never sent to main. */
+  /** Renderer-only panel actions. */
   | 'chatHistory'
+  | 'viewBrainStatus'
+  | 'restartBrain'
   /** Dev-only: handled in the renderer, never sent to main. */
   | 'devPreview'
   | 'debugRoam'
-  | 'debugTalk';
+  | 'debugTalk'
+  | 'debugBrainTerminal';
 
 export interface SessionsPayload {
   shown: SessionView[];
@@ -221,9 +253,14 @@ export interface PetApi {
   onSessions(cb: (v: SessionsPayload) => void): void;
   onProposals(cb: (p: Proposal[]) => void): void;
   onBrainChunk(cb: (s: string, done: boolean) => void): void;
+  onBrainIssue(cb: (context: BrainIssueContext, message: string) => void): void;
+  onBrainLog(cb: (update: BrainDebugInfo) => void): void;
   onSpeech(cb: (chunk: string, done: boolean) => void): void;
   onSettings(cb: (s: Settings) => void): void;
   getSessions(): Promise<SessionsPayload>;
+  getBrainDebug(): Promise<BrainDebugInfo>;
+  restartBrain(): Promise<void>;
+  copyBrainLogs(text: string): Promise<void>;
   askBrain(text: string): void;
   heartbeat(payload: HeartbeatPayload): void;
   send(id: string, text: string): Promise<void>;

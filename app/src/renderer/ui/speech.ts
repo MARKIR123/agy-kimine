@@ -1,5 +1,6 @@
 interface SpeechBubbleCallbacks {
   onClick(): void;
+  onViewBrainStatus?(): void;
   onIgnored(): void;
   onLayoutChange(): void;
 }
@@ -7,6 +8,7 @@ interface SpeechBubbleCallbacks {
 export class SpeechBubble {
   readonly element = document.createElement('button');
   private readonly textEl = document.createElement('span');
+  private readonly actionEl = document.createElement('span');
   private timer: number | null = null;
   private streaming = false;
   private dismissed = false;
@@ -28,11 +30,15 @@ export class SpeechBubble {
 
     const tail = document.createElement('span');
     tail.className = 'px-bubble-tail';
-    this.element.append(this.textEl, tail);
+    this.actionEl.className = 'px-btn px-brain-issue-action';
+    this.actionEl.hidden = true;
+    this.element.append(this.textEl, this.actionEl, tail);
     this.element.addEventListener('click', () => {
       if (!this.isVisible) return;
+      const showStatus = !this.actionEl.hidden;
       this.hide();
-      this.callbacks.onClick();
+      if (showStatus) this.callbacks.onViewBrainStatus?.();
+      else this.callbacks.onClick();
     });
   }
 
@@ -46,6 +52,15 @@ export class SpeechBubble {
     if (!text.trim()) return;
     this.render(text);
     this.startTimer();
+  }
+
+  showBrainIssue(message: string): void {
+    this.hide();
+    this.streaming = false;
+    this.actionEl.textContent = '查看大脑状态';
+    this.actionEl.hidden = false;
+    this.render(message);
+    this.startTimer(false);
   }
 
   appendChunk(chunk: string, done: boolean): void {
@@ -71,6 +86,8 @@ export class SpeechBubble {
       this.timer = null;
     }
     this.dismissed = this.streaming;
+    this.actionEl.textContent = '';
+    this.actionEl.hidden = true;
     if (!this.isVisible) return;
     this.element.hidden = true;
     this.callbacks.onLayoutChange();
@@ -83,12 +100,12 @@ export class SpeechBubble {
     this.callbacks.onLayoutChange();
   }
 
-  private startTimer(): void {
+  private startTimer(countIgnored = true): void {
     const charCount = Array.from((this.textEl.textContent ?? '').trim()).length;
     const durationMs = Math.min(8_000, 4_000 + 250 * charCount);
     this.timer = window.setTimeout(() => {
       this.hide();
-      this.callbacks.onIgnored();
+      if (countIgnored) this.callbacks.onIgnored();
     }, durationMs);
   }
 }

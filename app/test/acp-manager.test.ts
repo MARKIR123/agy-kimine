@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AcpManager, NotCommandableError } from '../src/main/acp/manager.js';
 import { SessionRegistry } from '../src/main/registry.js';
 import { MASCOT_DATA_DIR } from '../src/shared/config.js';
-import type { SessionView } from '../src/shared/types.js';
+import type { BrainDebugInfo, SessionView } from '../src/shared/types.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_AGENT_PATH = path.resolve(__dirname, 'fixtures/fake-agent.mjs');
@@ -43,6 +43,9 @@ function createManager(opts: {
   registry: SessionRegistry;
   homeDir?: string;
   logFile?: string;
+  env?: NodeJS.ProcessEnv;
+  onDebugUpdate?: (update: BrainDebugInfo) => void;
+  onStderrIssue?: (message: string) => void;
 }): AcpManager {
   if (opts.logFile) {
     process.env.FAKE_AGENT_LOG = opts.logFile;
@@ -59,6 +62,9 @@ function createManager(opts: {
       env: { AGY_MASCOT_PORT: '47900', AGY_MASCOT_TOKEN: 'secret' },
     },
     homeDir: opts.homeDir,
+    env: opts.env ? { ...process.env, ...opts.env } : undefined,
+    onDebugUpdate: opts.onDebugUpdate,
+    onStderrIssue: opts.onStderrIssue,
   });
   managers.push(manager);
   return manager;
@@ -86,6 +92,161 @@ afterEach(() => {
 });
 
 describe('AcpManager', () => {
+  it('collects non-json stdout and stderr lines into a 500-line ring', async () => {
+    const manager = createManager({
+      registry: new SessionRegistry(),
+      homeDir: makeTempDir('agy-acp-home-'),
+      env: { FAKE_AGENT_DEBUG_OUTPUT: '1' },
+    });
+    await manager.ensureBrain('喵');
+    const startupLogs = manager.getDebugInfo().logs;
+    expect(startupLogs).toContainEqual(expect.objectContaining({ source: 'stdout', text: 'debug stdout' }));
+    expect(startupLogs).toContainEqual(expect.objectContaining({ source: 'stdout', text: '{"diagnostic":true}' }));
+    await manager.askBrain('DEBUG_FILL_RING', () => {});
+    const logs = await waitFor(() => {
+      const entries = manager.getDebugInfo().logs;
+      return entries.some((line) => line.text === 'debug stderr 500') ? entries : undefined;
+    });
+    expect(logs).toHaveLength(500);
+    expect(logs[0]).toMatchObject({ ts: expect.any(Number) });
+    expect(logs).toContainEqual(expect.objectContaining({ source: 'stderr', text: 'debug stderr 500' }));
+    expect(logs.some((line) => line.text === 'debug stderr 0')).toBe(false);
+  });
+
+  it('rpc summary never includes prompt or reply text', async () => {
+    const manager = createManager({
+      registry: new SessionRegistry(),
+      homeDir: makeTempDir('agy-acp-home-'),
+    });
+    await manager.ensureBrain('喵');
+    await manager.askBrain('private prompt', () => {});
+    await expect(manager.askBrain('DEBUG_RPC_ERROR', () => {})).rejects.toThrow('Verification Required');
+    const { logs, lastError } = manager.getDebugInfo();
+    const entries = logs.flatMap((line) => line.rpc ? [line.rpc] : []);
+    expect(entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ direction: 'send', method: 'session/prompt', id: expect.any(Number), error: false }),
+      expect.objectContaining({ direction: 'receive', method: 'session/update', id: null, error: false }),
+      expect.objectContaining({ direction: 'receive', method: 'session/prompt', id: expect.any(Number), error: true, errorMessage: 'Verification Required' }),
+    ]));
+    expect(JSON.stringify(logs)).not.toMatch(/private prompt|part1:|part2/);
+    expect(lastError).toBe('Verification Required');
+  });
+
+  it('restart kills the child and respawns on next request', async () => {
+    const homeDir = makeTempDir('agy-acp-home-');
+    const logFile = path.join(homeDir, 'agent.log');
+    const manager = createManager({ registry: new SessionRegistry(), homeDir, logFile });
+    const id = await manager.ensureBrain('喵');
+    const oldPid = manager.getDebugInfo().pid!;
+    expect(readAgentLog(logFile)[0]?.pid).toBe(oldPid);
+    const restarted = manager.restart();
+    expect(manager.restart()).toBe(restarted);
+    await restarted;
+    expect(manager.getDebugInfo()).toMatchObject({ status: 'exited', pid: oldPid, exitCode: 0 });
+    expect(() => process.kill(oldPid, 0)).toThrow();
+    expect(readAgentLog(logFile).filter(({ method }) => method === 'initialize')).toHaveLength(1);
+    expect(await manager.ensureBrain('喵')).toBe(id);
+    const newPid = manager.getDebugInfo().pid;
+    expect(newPid).not.toBe(oldPid);
+    expect(readAgentLog(logFile)).toContainEqual(expect.objectContaining({
+      pid: newPid,
+      method: 'session/load',
+      params: expect.objectContaining({ sessionId: id }),
+    }));
+  });
+
+  it('debug info exposes pid, start time and initialize response', async () => {
+    const manager = createManager({
+      registry: new SessionRegistry(),
+      homeDir: makeTempDir('agy-acp-home-'),
+    });
+    expect(manager.getDebugInfo().status).toBe('not-started');
+    const before = Date.now();
+    await manager.ensureBrain('喵');
+    const info = manager.getDebugInfo();
+    expect(info).toMatchObject({
+      status: 'running',
+      commandLine: expect.stringContaining('fake-agent.mjs'),
+      pid: expect.any(Number),
+      exitCode: null,
+      initializeResponse: {
+        protocolVersion: 1,
+        agentInfo: { name: 'Fake ACP Server', version: '0.1.0' },
+        agentCapabilities: { loadSession: true },
+        authMethods: [{ id: 'example', name: 'Example auth' }],
+      },
+    });
+    expect(info.startedAt).toBeGreaterThanOrEqual(before);
+    expect(info.startedAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('account hint extracted from an email in stderr', async () => {
+    const manager = createManager({
+      registry: new SessionRegistry(),
+      homeDir: makeTempDir('agy-acp-home-'),
+      env: { FAKE_AGENT_ACCOUNT: 'cat+desk@example.test' },
+    });
+    await manager.ensureBrain('喵');
+    expect(await waitFor(() => {
+      const account = manager.getDebugInfo().accountHint;
+      return account === 'cat+desk@example.test' ? account : undefined;
+    })).toBe('cat+desk@example.test');
+  });
+
+  it('account hint unknown when none reported', async () => {
+    const manager = createManager({
+      registry: new SessionRegistry(),
+      homeDir: makeTempDir('agy-acp-home-'),
+    });
+    await manager.ensureBrain('喵');
+    expect(manager.getDebugInfo().accountHint).toBe('未知（agy 未报告）');
+  });
+
+  it('reports a stderr account issue split across writes', async () => {
+    const onStderrIssue = vi.fn();
+    const manager = createManager({
+      registry: new SessionRegistry(),
+      homeDir: makeTempDir('agy-acp-home-'),
+      onStderrIssue,
+    });
+    await manager.ensureBrain('喵');
+    await manager.askBrain('DEBUG_STDERR_ISSUE', () => {});
+    await waitFor(() => onStderrIssue.mock.calls.length ? true : undefined);
+    expect(onStderrIssue.mock.calls).toEqual([['Antigravity 额度用完了']]);
+    expect(manager.getDebugInfo().logs).toContainEqual(expect.objectContaining({
+      source: 'stderr', text: 'credits balance is too low',
+    }));
+  });
+
+  it('batches debug log additions at most once per 500 ms', async () => {
+    const updates: BrainDebugInfo[] = [];
+    const manager = createManager({
+      registry: new SessionRegistry(),
+      homeDir: makeTempDir('agy-acp-home-'),
+      onDebugUpdate: (update) => updates.push(update),
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await manager.ensureBrain('喵');
+      await manager.askBrain('hello', () => {});
+      vi.advanceTimersByTime(499);
+      expect(updates).toHaveLength(0);
+      vi.advanceTimersByTime(1);
+      expect(updates).toHaveLength(1);
+      expect(updates[0].logs).toEqual(manager.getDebugInfo().logs);
+
+      await manager.askBrain('again', () => {});
+      vi.advanceTimersByTime(499);
+      expect(updates).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(updates).toHaveLength(2);
+      expect(updates[1].logs.length).toBeGreaterThan(0);
+      expect(updates[1].logs[0].seq).toBeGreaterThan(updates[0].revision);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('newHosted registers hosted session, sends prompt, assembles chunks, and updates title', async () => {
     const registry = new SessionRegistry();
     const registerSpy = vi.spyOn(registry, 'registerHosted');

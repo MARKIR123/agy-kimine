@@ -1423,3 +1423,55 @@
   border-top: var(--px) solid #cfc2ed;
   background: var(--px-surface-alt);
 }
+
+.px-brain-debug-panel {
+  width: calc(216 * var(--px));
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  font-family: Consolas, 'Microsoft YaHei UI', monospace;
+}
+
+.px-brain-debug-status {
+  padding: calc(4 * var(--px));
+  background: var(--px-surface);
+}
+
+.px-brain-debug-status > div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.px-brain-debug-log {
+  height: calc(80 * var(--px));
+  margin: 0;
+  overflow: auto;
+  padding: calc(4 * var(--px));
+  border-block: var(--px) solid var(--px-outline);
+  background: var(--px-surface-alt);
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.px-brain-debug-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(4 * var(--px));
+  padding: calc(4 * var(--px));
+  background: var(--px-surface);
+}
+
+.px-brain-debug-message {
+  flex-basis: 100%;
+  color: var(--px-text-muted);
+}
+
+.px-brain-issue-action {
+  display: block;
+  width: fit-content;
+  margin-top: calc(2 * var(--px));
+}

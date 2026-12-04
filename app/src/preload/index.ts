@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   BigCatStageGeometry,
+  BrainDebugInfo,
+  BrainIssueContext,
   ChatEntry,
   CursorPosition,
   DndState,
@@ -35,6 +37,14 @@ const petApi: PetApi = {
       cb(chunk, done);
     });
   },
+  onBrainIssue(cb: (context: BrainIssueContext, message: string) => void): void {
+    ipcRenderer.on('pet:brain-issue', (_event, context: BrainIssueContext, message: string) => {
+      cb(context, message);
+    });
+  },
+  onBrainLog(cb: (update: BrainDebugInfo) => void): void {
+    ipcRenderer.on('pet:brain-log', (_event, update: BrainDebugInfo) => cb(update));
+  },
   onSpeech(cb: (chunk: string, done: boolean) => void): void {
     ipcRenderer.on('pet:speech', (_event, chunk: string, done: boolean) => {
       cb(chunk, done);
@@ -47,6 +57,15 @@ const petApi: PetApi = {
   },
   getSessions(): Promise<SessionsPayload> {
     return ipcRenderer.invoke('pet:get-sessions') as Promise<SessionsPayload>;
+  },
+  getBrainDebug(): Promise<BrainDebugInfo> {
+    return ipcRenderer.invoke('pet:get-brain-debug') as Promise<BrainDebugInfo>;
+  },
+  restartBrain(): Promise<void> {
+    return ipcRenderer.invoke('pet:restart-brain') as Promise<void>;
+  },
+  copyBrainLogs(text: string): Promise<void> {
+    return ipcRenderer.invoke('pet:copy-brain-logs', text) as Promise<void>;
   },
   askBrain(text: string): void {
     ipcRenderer.send('pet:ask-brain', text);

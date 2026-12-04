@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import type { ChatEntry, Proposal, SessionView } from '../src/shared/types.js';
+import type { BrainDebugInfo, ChatEntry, Proposal, SessionView } from '../src/shared/types.js';
+import { BrainDebugPanel } from '../src/renderer/ui/brain-debug.js';
 import { PixelToast, ProposalBubble } from '../src/renderer/ui/bubble.js';
 import { StatusCardView } from '../src/renderer/ui/card.js';
 import { buildContextMenuModel } from '../src/renderer/ui/context-menu.js';
@@ -9,6 +10,100 @@ import { HoverBar, OverflowBadge } from '../src/renderer/ui/hoverbar.js';
 import { InputBubble } from '../src/renderer/ui/input.js';
 import { SpeechBubble } from '../src/renderer/ui/speech.js';
 import { SessionTray } from '../src/renderer/ui/tray.js';
+
+function makeBrainDebugInfo(): BrainDebugInfo {
+  return {
+    revision: 1,
+    status: 'running',
+    commandLine: 'agy acp',
+    pid: 1234,
+    startedAt: 1796083200000,
+    exitCode: null,
+    initializeResponse: { protocolVersion: 1 },
+    accountHint: 'cat@example.test',
+    lastError: 'Verification Required',
+    logs: [{ seq: 1, ts: 1796083200000, source: 'stderr', text: 'first line' }],
+  };
+}
+
+describe('BrainDebugPanel', () => {
+  it('brain debug panel shows status and appends log lines', async () => {
+    const info = makeBrainDebugInfo();
+    const copy = vi.fn().mockResolvedValue(undefined);
+    const panel = new BrainDebugPanel({
+      getInfo: async () => info,
+      onRestart: vi.fn(),
+      copy,
+      onLayoutChange: vi.fn(),
+    });
+    await panel.open('neon-model');
+    expect(panel.element.textContent).toContain('运行中');
+    expect(panel.element.textContent).toContain('1234');
+    expect(panel.element.textContent).toContain('cat@example.test');
+    expect(panel.element.textContent).toContain('neon-model');
+    expect(panel.element.textContent).toContain('Verification Required');
+    panel.update({
+      ...info, revision: 2, status: 'exited', exitCode: 1,
+      logs: [...info.logs, { seq: 2, ts: 1796083200001, source: 'stdout', text: 'second line' }],
+    });
+    expect(panel.element.textContent).toContain('已退出');
+    expect(panel.logEl.textContent?.match(/first line/g)).toHaveLength(1);
+    expect(panel.logEl.textContent).toContain('second line');
+    expect(panel.logEl.scrollTop).toBe(panel.logEl.scrollHeight);
+    panel.copyBtn.click();
+    expect(copy).toHaveBeenCalledWith(expect.stringMatching(/first line[\s\S]*second line/));
+    panel.close();
+  });
+
+  it('reconnect needs confirmation', async () => {
+    const info = makeBrainDebugInfo();
+    const onRestart = vi.fn().mockResolvedValue(undefined);
+    const panel = new BrainDebugPanel({
+      getInfo: async () => info,
+      onRestart,
+      copy: vi.fn(),
+      onLayoutChange: vi.fn(),
+    });
+    await panel.open('neon-model');
+    panel.restartBtn.click();
+    expect(panel.restartBtn.textContent).toBe('确定重新连接？');
+    expect(onRestart).not.toHaveBeenCalled();
+    panel.restartBtn.click();
+    expect(onRestart).toHaveBeenCalledTimes(1);
+    panel.close();
+  });
+
+  it('brain issue actions open status from input and speech', () => {
+    const onViewBrainStatus = vi.fn();
+    const input = new InputBubble({
+      onSendDirect: vi.fn(),
+      onAskBrain: vi.fn(),
+      onOpenChange: vi.fn(),
+      onThinkingChange: vi.fn(),
+      onLayoutChange: vi.fn(),
+      onViewBrainStatus,
+    });
+    const onClick = vi.fn();
+    const speech = new SpeechBubble({
+      onClick, onViewBrainStatus, onIgnored: vi.fn(), onLayoutChange: vi.fn(),
+    });
+
+    input.showBrainIssue('Antigravity 需要验证账号');
+    const notice = input.element.querySelector('.px-input-notice');
+    expect(notice?.textContent).toContain('Antigravity 需要验证账号');
+    const button = notice?.querySelector('button');
+    expect(button?.textContent).toBe('查看大脑状态');
+    button?.click();
+    input.close();
+
+    speech.showBrainIssue('Antigravity 额度用完了');
+    expect(speech.element.textContent).toContain('Antigravity 额度用完了');
+    expect(speech.element.textContent).toContain('查看大脑状态');
+    speech.element.click();
+    expect(onViewBrainStatus).toHaveBeenCalledTimes(2);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+});
 
 function makeSession(overrides: Partial<SessionView> & { id: string }): SessionView {
   return {

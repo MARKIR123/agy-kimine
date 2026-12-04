@@ -27,6 +27,32 @@ import {
 } from '../src/renderer/ui/layout.js';
 
 describe('buildContextMenuModel', () => {
+  it('brain model submenu offers reconnect and status', () => {
+    const model = buildContextMenuModel({
+      visible: true, scale: 2, brainModel: BRAIN_MODEL_NEON, screenWatch: 'peek',
+    });
+    const brain = model.find((entry) => entry.id === 'brainModel');
+    expect(brain).toMatchObject({
+      kind: 'submenu',
+      children: expect.arrayContaining([
+        expect.objectContaining({ label: '重新连接大脑', action: 'restartBrain' }),
+        expect.objectContaining({ label: '查看大脑状态', action: 'viewBrainStatus' }),
+      ]),
+    });
+  });
+
+  it('debug brain terminal item only in dev', () => {
+    const state: MenuState = {
+      visible: true, scale: 2, brainModel: BRAIN_MODEL_NEON, screenWatch: 'peek',
+    };
+    expect(buildContextMenuModel(state).some((entry) => entry.id === 'debugBrainTerminal')).toBe(false);
+    expect(buildContextMenuModel(state, { devPreview: true })).toContainEqual(
+      expect.objectContaining({
+        id: 'debugBrainTerminal', label: '调试：大脑终端', action: 'debugBrainTerminal',
+      }),
+    );
+  });
+
   it('adds the dev preview item first only when devPreview is enabled', () => {
     const state: MenuState = {
       visible: true,
@@ -113,7 +139,7 @@ describe('buildContextMenuModel', () => {
     const brainItem = model[2] as ContextMenuSubmenuItem;
     expect(brainItem.kind).toBe('submenu');
     expect(brainItem.icon).toBe('brain');
-    expect(brainItem.children.map((c) => [c.label, c.action, c.checked])).toEqual([
+    expect(brainItem.children.slice(0, 2).map((c) => [c.label, c.action, c.checked])).toEqual([
       ['Hydrogen（快速）', `setBrainModel:${BRAIN_MODEL_HYDROGEN}`, false],
       ['Neon（强力）', `setBrainModel:${BRAIN_MODEL_NEON}`, true],
     ]);

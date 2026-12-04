@@ -41,6 +41,7 @@ import {
   PixelToast,
   ProposalBubble,
 } from './ui/bubble.js';
+import { BrainDebugPanel } from './ui/brain-debug.js';
 import { StatusCardView } from './ui/card.js';
 import { PixelContextMenu } from './ui/context-menu.js';
 import { ChatHistoryPanel } from './ui/history.js';
@@ -397,6 +398,7 @@ async function boot(): Promise<void> {
       bigCat.setMood(mood.mood, now);
       window.pet?.askBrain(text);
     },
+    onViewBrainStatus: () => openBrainDebug(),
     onOpenChange: (open) => {
       const now = performance.now();
       if (open) {
@@ -415,7 +417,7 @@ async function boot(): Promise<void> {
         window.pet?.setFocusable(true);
       } else {
         noteUserInteraction(now);
-        if (!contextMenu.isOpen) window.pet?.setFocusable(false);
+        if (!contextMenu.isOpen && !brainDebugPanel.isOpen) window.pet?.setFocusable(false);
       }
       bigCat.setListening(open, now);
       syncStatusCards(now);
@@ -434,6 +436,7 @@ async function boot(): Promise<void> {
       talkScheduler.onBubbleClicked(performance.now());
       inputBubble.open();
     },
+    onViewBrainStatus: () => openBrainDebug(),
     onIgnored: () => talkScheduler.onBubbleIgnored(),
     onLayoutChange: scheduleLayoutSync,
   });
@@ -525,6 +528,45 @@ async function boot(): Promise<void> {
     }
   };
 
+  const brainDebugPanel = new BrainDebugPanel({
+    getInfo: () => window.pet?.getBrainDebug() ?? Promise.reject(new Error('大脑状态不可用')),
+    onRestart: () => window.pet?.restartBrain(),
+    copy: (text) => window.pet?.copyBrainLogs(text),
+    onOpenChange: (open) => {
+      if (open) {
+        speechBubble.hide();
+        if (contextMenu.isVisible) {
+          contextMenuOpenSeq++;
+          contextMenu.close({ immediate: true });
+        }
+        historyOpenSeq++;
+        historyPanel.close();
+        sessionTray.close();
+        devPreviewPanel?.close();
+        closeAllStatusCards();
+        window.pet?.setFocusable(true);
+      } else if (!inputBubble.isOpen && !contextMenu.isOpen) {
+        window.pet?.setFocusable(false);
+      }
+      syncStatusCards(performance.now());
+    },
+    onLayoutChange: scheduleLayoutSync,
+  });
+
+  const openBrainDebug = (confirmRestart = false): void => {
+    void brainDebugPanel.open(settings.brainModel, confirmRestart);
+  };
+
+  const getRightSidePanel = () => {
+    if (brainDebugPanel.isOpen) {
+      return { element: brainDebugPanel.element, width: 216, height: 156 };
+    }
+    if (historyPanel.isOpen) {
+      return { element: historyPanel.element, width: 168, height: 136 };
+    }
+    return null;
+  };
+
   const hoverBar = new HoverBar({
     onChatClick: () => {
       if (inputBubble.isOpen) {
@@ -564,6 +606,7 @@ async function boot(): Promise<void> {
       sessionTray.close();
       historyOpenSeq++;
       historyPanel.close();
+      brainDebugPanel.close();
       if (devPreviewPanel?.isOpen) {
         devPreviewPanel.close();
       }
@@ -622,6 +665,10 @@ async function boot(): Promise<void> {
         }
         return;
       }
+      if (action === 'viewBrainStatus' || action === 'debugBrainTerminal' || action === 'restartBrain') {
+        openBrainDebug(action === 'restartBrain');
+        return;
+      }
       window.pet?.menuAction(action);
     },
     onSummonScreen: () => {
@@ -643,6 +690,7 @@ async function boot(): Promise<void> {
           historyOpenSeq++;
           historyPanel.close();
         }
+        brainDebugPanel.close();
         if (devPreviewPanel?.isOpen) {
           devPreviewPanel.close();
         }
@@ -651,7 +699,7 @@ async function boot(): Promise<void> {
         hoverOverBigFeet = false;
         hoverOverBar = false;
         window.pet?.setFocusable(true);
-      } else if (!inputBubble.isOpen) {
+      } else if (!inputBubble.isOpen && !brainDebugPanel.isOpen) {
         window.pet?.setFocusable(false);
       }
       syncStatusCards(now);
@@ -673,6 +721,7 @@ async function boot(): Promise<void> {
     speechBubble.element,
     proposalBubble.element,
     historyPanel.element,
+    brainDebugPanel.element,
     toast.element,
     contextMenu.element,
   );
@@ -854,7 +903,7 @@ async function boot(): Promise<void> {
       trayOpen: sessionTray.isOpen,
       hasProposals: proposalBubble.hasProposals,
       candidateCardId,
-      contextMenuOpen: contextMenu.isOpen,
+      contextMenuOpen: contextMenu.isOpen || brainDebugPanel.isOpen,
     });
 
     proposalBubble.setDisplayAllowed(visibility.showProposal);
@@ -1044,26 +1093,18 @@ async function boot(): Promise<void> {
       }
     }
 
-    // Chat History Panel anchored beside Big Cat's right edge (+3 native px)
-    if (historyPanel.isOpen) {
-      const HISTORY_GAP_NATIVE = 3;
+    const rightPanel = getRightSidePanel();
+    if (rightPanel) {
       const marginNative = 4;
-      const historyNativeW =
-        historyPanel.element.offsetWidth > 0
-          ? Math.ceil(historyPanel.element.offsetWidth / scale)
-          : 168;
-      const historyNativeH =
-        historyPanel.element.offsetHeight > 0
-          ? Math.ceil(historyPanel.element.offsetHeight / scale)
-          : 136;
-      const historyAnchorNativeX =
-        stagePad.x + bigAtlas.nativeSize.w + HISTORY_GAP_NATIVE;
+      const panelNativeW = Math.ceil(rightPanel.element.offsetWidth / scale) || rightPanel.width;
+      const panelNativeH = Math.ceil(rightPanel.element.offsetHeight / scale) || rightPanel.height;
+      const panelAnchorNativeX = stagePad.x + bigAtlas.nativeSize.w + 3;
       minTotalWidthNative = Math.max(
         minTotalWidthNative,
-        historyAnchorNativeX + historyNativeW + marginNative,
+        panelAnchorNativeX + panelNativeW + marginNative,
       );
 
-      const neededHistoryH = historyNativeH + marginNative * 2;
+      const neededPanelH = panelNativeH + marginNative * 2;
       const baseStageH =
         Math.max(
           bigAtlas.nativeSize.h,
@@ -1072,8 +1113,8 @@ async function boot(): Promise<void> {
         stagePad.top +
         stagePad.bottom +
         HOVER_BAR_SPACE;
-      if (neededHistoryH > baseStageH) {
-        topPadNative = Math.max(topPadNative, neededHistoryH - baseStageH);
+      if (neededPanelH > baseStageH) {
+        topPadNative = Math.max(topPadNative, neededPanelH - baseStageH);
       }
     }
 
@@ -1373,25 +1414,26 @@ async function boot(): Promise<void> {
       contextMenu.updateLayout(pointer, menuBounds, scale);
     }
 
-    // 8. Chat History Panel anchored beside Big Cat's right edge (+3 native px)
-    if (historyPanel.isOpen) {
-      const HISTORY_GAP_NATIVE = 3;
-      const historyW = historyPanel.element.offsetWidth || 168 * scale;
-      const historyH = historyPanel.element.offsetHeight || 136 * scale;
+    // History and brain status share the anchor beside Big Cat's right edge.
+    const rightPanel = getRightSidePanel();
+    if (rightPanel) {
+      const panelW = rightPanel.element.offsetWidth || rightPanel.width * scale;
+      const panelH = rightPanel.element.offsetHeight || rightPanel.height * scale;
       const desiredLeft = Math.round(
-        (stagePad.x + bigAtlas.nativeSize.w + HISTORY_GAP_NATIVE) * scale,
+        (stagePad.x + bigAtlas.nativeSize.w + 3) * scale,
       );
-      const desiredTop = Math.round(bigY + (bigH - historyH) / 2);
-      const maxTop = Math.max(margin, lastStageH - historyH - margin);
+      const desiredTop = Math.round(bigY + (bigH - panelH) / 2);
+      const maxTop = Math.max(margin, lastStageH - panelH - margin);
       const top = Math.round(Math.min(maxTop, Math.max(margin, desiredTop)));
-      historyPanel.element.style.left = `${clampLeft(desiredLeft, historyW, margin)}px`;
-      historyPanel.element.style.top = `${top}px`;
-      historyPanel.element.dataset.placement = 'right';
+      rightPanel.element.style.left = `${clampLeft(desiredLeft, panelW, margin)}px`;
+      rightPanel.element.style.top = `${top}px`;
+      rightPanel.element.dataset.placement = 'right';
     }
   };
 
   const applySettings = (next: Settings): void => {
     settings = next;
+    brainDebugPanel.setModel(next.brainModel);
     const rm = isReducedMotion();
     if (rm && !lastReducedMotion) {
       snapAllToFirstFrame();
@@ -1956,6 +1998,14 @@ async function boot(): Promise<void> {
     });
     window.pet.onBrainChunk((chunk: string, done: boolean) => {
       inputBubble.appendBrainChunk(chunk, done);
+    });
+    window.pet.onBrainLog((update) => brainDebugPanel.update(update));
+    window.pet.onBrainIssue((context, message) => {
+      if (context === 'ask' || inputBubble.isOpen) {
+        inputBubble.showBrainIssue(message, context === 'ask');
+      } else {
+        speechBubble.showBrainIssue(message);
+      }
     });
     window.pet.onChatAppended?.((entry: ChatEntry) => {
       historyPanel.appendEntry(entry);

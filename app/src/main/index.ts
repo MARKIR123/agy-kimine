@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, ipcMain, screen } from 'electron';
+import { app, clipboard, ipcMain, screen } from 'electron';
 import {
   APPROVAL_TOOLS,
   MASCOT_DATA_DIR,
@@ -140,6 +140,8 @@ if (!gotSingleInstanceLock) {
           acpManager = new AcpManager({
             registry,
             mcpServer,
+            onDebugUpdate: (update) => petWindow?.send('pet:brain-log', update),
+            onStderrIssue: (message) => brainRunner.reportStderrIssue(message),
           });
         }
         return acpManager;
@@ -306,6 +308,10 @@ if (!gotSingleInstanceLock) {
           petWindow?.send('pet:speech', chunk, done);
           if (chunk || done) releasePerformances();
         },
+        onBrainIssue: (context, message) => {
+          petWindow?.send('pet:brain-issue', context, message);
+          releasePerformances();
+        },
         onChatEntry: async (entry) => {
           try {
             await chatHistory.append(entry);
@@ -326,6 +332,9 @@ if (!gotSingleInstanceLock) {
 
       ipcMain.handle('pet:get-chat-history', () => chatHistory.list());
       ipcMain.handle('pet:clear-chat-history', () => chatHistory.clear());
+      ipcMain.handle('pet:get-brain-debug', () => getAcpManager().getDebugInfo());
+      ipcMain.handle('pet:restart-brain', () => getAcpManager().restart());
+      ipcMain.handle('pet:copy-brain-logs', (_event, text: string) => clipboard.writeText(text));
 
       ipcMain.handle('pet:get-sessions', () => buildSessionsPayload());
 

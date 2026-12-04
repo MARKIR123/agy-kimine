@@ -117,6 +117,13 @@ export function buildContextMenuModel(
           icon: 'chat',
           action: 'debugTalk',
         },
+        {
+          kind: 'action',
+          id: 'debugBrainTerminal',
+          label: '调试：大脑终端',
+          icon: 'brain',
+          action: 'debugBrainTerminal',
+        },
       ]
     : [];
   const summonEntry: ContextMenuLeafItem[] = state.screenWatch === 'summon'
@@ -163,6 +170,18 @@ export function buildContextMenuModel(
           label: 'Neon（强力）',
           action: `setBrainModel:${BRAIN_MODEL_NEON}`,
           checked: state.brainModel === BRAIN_MODEL_NEON,
+        },
+        {
+          kind: 'action',
+          id: 'viewBrainStatus',
+          label: '查看大脑状态',
+          action: 'viewBrainStatus',
+        },
+        {
+          kind: 'action',
+          id: 'restartBrain',
+          label: '重新连接大脑',
+          action: 'restartBrain',
         },
       ],
     },

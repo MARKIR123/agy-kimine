@@ -154,6 +154,7 @@ export function getMentionCandidates(
 export interface InputBubbleCallbacks {
   onSendDirect(targetId: string, body: string, slotLabel: string): Promise<void> | void;
   onAskBrain(text: string): void;
+  onViewBrainStatus?(): void;
   onOpenChange(open: boolean): void;
   onThinkingChange(thinking: boolean): void;
   onLayoutChange(): void;
@@ -347,6 +348,15 @@ export class InputBubble {
     this.callbacks.onLayoutChange();
   }
 
+  showBrainIssue(message: string, endReply = true): void {
+    if (!this._open) this.open();
+    if (endReply) {
+      this.replyBuffer = '';
+      this.appendBrainChunk('', true);
+    }
+    this.showNotice(message, 'error', this.callbacks.onViewBrainStatus);
+  }
+
   /** Helper for preview / testing to display a reply without calling askBrain. */
   setPreviewReply(text: string): void {
     this.replyBuffer = text;
@@ -362,12 +372,20 @@ export class InputBubble {
     this.callbacks.onThinkingChange(on);
   }
 
-  private showNotice(text: string, kind: 'error' | 'ok'): void {
+  private showNotice(text: string, kind: 'error' | 'ok', viewStatus?: () => void): void {
     if (this.noticeTimer !== null) {
       window.clearTimeout(this.noticeTimer);
       this.noticeTimer = null;
     }
     this.statusLine.textContent = text;
+    if (viewStatus) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'px-btn px-brain-issue-action';
+      button.textContent = '查看大脑状态';
+      button.addEventListener('click', viewStatus);
+      this.statusLine.append(button);
+    }
     this.statusLine.className = `px-input-notice px-input-notice--${kind}`;
     this.statusLine.hidden = false;
     this.callbacks.onLayoutChange();

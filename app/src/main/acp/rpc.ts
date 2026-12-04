@@ -1,5 +1,6 @@
 import type { Readable, Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
+import type { BrainRpcSummary } from '../../shared/types.js';
 
 export class JsonRpcError extends Error {
   readonly code: number;
@@ -14,6 +15,7 @@ export class JsonRpcError extends Error {
 }
 
 interface PendingRequest {
+  method: string;
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
 }
@@ -34,6 +36,11 @@ interface RawJsonRpcMessage {
   error?: { code?: number; message?: string; data?: unknown };
 }
 
+interface RpcObserver {
+  onStdout(line: string): void;
+  onMessage(summary: BrainRpcSummary): void;
+}
+
 export class JsonRpcPeer {
   private readonly stdin: Writable;
   private readonly stdout: Readable;
@@ -51,7 +58,7 @@ export class JsonRpcPeer {
   private readonly onStdoutError: (err: Error) => void;
   private readonly onStdinError: (err: Error) => void;
 
-  constructor(stdin: Writable, stdout: Readable) {
+  constructor(stdin: Writable, stdout: Readable, private readonly observer?: RpcObserver) {
     this.stdin = stdin;
     this.stdout = stdout;
 
@@ -71,6 +78,8 @@ export class JsonRpcPeer {
         this.handleLine(rest);
       }
       this.close(new Error('JSON-RPC stream ended'));
+      this.stdout.off('data', this.onData);
+      this.stdout.off('error', this.onStdoutError);
     };
 
     this.onStdoutError = (err: Error) => {
@@ -97,7 +106,7 @@ export class JsonRpcPeer {
     }
 
     const id = this.nextId++;
-    const payload: Record<string, unknown> = {
+    const payload: RawJsonRpcMessage = {
       jsonrpc: '2.0',
       id,
       method,
@@ -108,6 +117,7 @@ export class JsonRpcPeer {
 
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, {
+        method,
         resolve: resolve as (value: unknown) => void,
         reject,
       });
@@ -122,7 +132,7 @@ export class JsonRpcPeer {
 
   notify(method: string, params?: unknown): void {
     if (this.closedError) return;
-    const payload: Record<string, unknown> = {
+    const payload: RawJsonRpcMessage = {
       jsonrpc: '2.0',
       method,
     };
@@ -148,9 +158,11 @@ export class JsonRpcPeer {
     if (this.closedError) return;
     this.closedError = reason;
 
-    this.stdout.off('data', this.onData);
-    this.stdout.off('end', this.onEnd);
-    this.stdout.off('error', this.onStdoutError);
+    if (!this.observer) {
+      this.stdout.off('data', this.onData);
+      this.stdout.off('end', this.onEnd);
+      this.stdout.off('error', this.onStdoutError);
+    }
 
     const pendingEntries = Array.from(this.pending.values());
     this.pending.clear();
@@ -159,11 +171,26 @@ export class JsonRpcPeer {
     }
   }
 
-  private writeMessage(msg: unknown): void {
+  private writeMessage(msg: RawJsonRpcMessage, responseMethod?: string): void {
     if (this.closedError) {
       throw this.closedError;
     }
     this.stdin.write(JSON.stringify(msg) + '\n');
+    this.observeMessage('send', msg, responseMethod);
+  }
+
+  private observeMessage(
+    direction: BrainRpcSummary['direction'],
+    msg: RawJsonRpcMessage,
+    responseMethod?: string,
+  ): void {
+    this.observer?.onMessage({
+      direction,
+      method: msg.method ?? responseMethod ?? null,
+      id: msg.id ?? null,
+      error: msg.error != null,
+      ...(typeof msg.error?.message === 'string' ? { errorMessage: msg.error.message } : {}),
+    });
   }
 
   private drainBuffer(): void {
@@ -177,22 +204,27 @@ export class JsonRpcPeer {
 
   private handleLine(line: string): void {
     const trimmed = line.trim();
-    if (!trimmed) return;
-
     let parsed: unknown;
     try {
       parsed = JSON.parse(trimmed);
     } catch {
+      // Treat a non-RPC line as process output.
+    }
+    const msg = parsed && typeof parsed === 'object' ? parsed as RawJsonRpcMessage : null;
+    const hasMethod = typeof msg?.method === 'string';
+    const hasId = typeof msg?.id === 'string' || typeof msg?.id === 'number';
+    const isResponse = msg && !hasMethod && (hasId || msg.id === null) &&
+      ('result' in msg || 'error' in msg);
+    if (!msg || (msg.jsonrpc !== '2.0' && !hasMethod && !isResponse)) {
+      this.observer?.onStdout(line.replace(/\r$/, ''));
       return;
     }
-    if (!parsed || typeof parsed !== 'object') return;
 
-    const msg = parsed as RawJsonRpcMessage;
-    const hasMethod = typeof msg.method === 'string';
-    const hasId = msg.id !== undefined && msg.id !== null;
+    const entry = hasId && !hasMethod ? this.pending.get(msg.id!) : undefined;
+    this.observeMessage('receive', msg, entry?.method);
+    if (this.closedError) return;
 
-    if (!hasMethod && hasId && ('result' in msg || 'error' in msg)) {
-      const entry = this.pending.get(msg.id!);
+    if (isResponse) {
       if (!entry) return;
       this.pending.delete(msg.id!);
       if (msg.error !== undefined && msg.error !== null) {
@@ -219,19 +251,21 @@ export class JsonRpcPeer {
           jsonrpc: '2.0',
           id: reqId,
           error: { code: -32601, message: `Method not found: ${msg.method}` },
-        });
+        }, msg.method);
         return;
       }
 
       Promise.resolve()
-        .then(() => handler(msg.params, reqId))
+        .then(() => {
+          if (!this.closedError) return handler(msg.params, reqId);
+        })
         .then((result) => {
           if (this.closedError) return;
           this.safeWrite({
             jsonrpc: '2.0',
             id: reqId,
             result: result === undefined ? null : result,
-          });
+          }, msg.method);
         })
         .catch((err: unknown) => {
           if (this.closedError) return;
@@ -241,7 +275,7 @@ export class JsonRpcPeer {
             jsonrpc: '2.0',
             id: reqId,
             error: { code, message },
-          });
+          }, msg.method);
         });
       return;
     }
@@ -257,9 +291,9 @@ export class JsonRpcPeer {
     }
   }
 
-  private safeWrite(msg: unknown): void {
+  private safeWrite(msg: RawJsonRpcMessage, responseMethod?: string): void {
     try {
-      this.writeMessage(msg);
+      this.writeMessage(msg, responseMethod);
     } catch {
       // Ignore write failures if stream closed mid-flight
     }

@@ -45,6 +45,12 @@ async function handleRequest(msg) {
 
   switch (method) {
     case 'initialize': {
+      if (process.env.FAKE_AGENT_DEBUG_OUTPUT) {
+        process.stdout.write('debug stdout\n{"diagnostic":true}\n');
+      }
+      if (process.env.FAKE_AGENT_ACCOUNT) {
+        process.stderr.write(`Signed in as ${process.env.FAKE_AGENT_ACCOUNT}\n`);
+      }
       logEvent({
         kind: 'env_snapshot',
         env: Object.fromEntries(
@@ -80,6 +86,7 @@ async function handleRequest(msg) {
           name: 'Fake ACP Server',
           version: '0.1.0',
         },
+        authMethods: [{ id: 'example', name: 'Example auth' }],
       });
       return;
     }
@@ -159,6 +166,24 @@ async function handleRequest(msg) {
 
       if (text.includes('CRASH')) {
         process.exit(1);
+      }
+      if (text === 'DEBUG_RPC_ERROR') {
+        sendError(id, -32000, 'Verification Required');
+        return;
+      }
+      if (text === 'DEBUG_FILL_RING') {
+        process.stderr.write(
+          Array.from({ length: 501 }, (_, i) => `debug stderr ${i}\n`).join(''),
+        );
+        sendResult(id, { stopReason: 'end_turn' });
+        return;
+      }
+      if (text === 'DEBUG_STDERR_ISSUE') {
+        process.stderr.write('credits balance');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        process.stderr.write(' is too low\r\n');
+        sendResult(id, { stopReason: 'end_turn' });
+        return;
       }
 
       const titleMatch = text.match(/SET_TITLE:([^\n]+)/);

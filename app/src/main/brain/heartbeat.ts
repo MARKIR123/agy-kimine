@@ -1,4 +1,5 @@
 import type {
+  BrainIssueContext,
   ChatEntry,
   ForegroundInfo,
   HeartbeatPayload,
@@ -8,6 +9,7 @@ import type {
 } from '../../shared/types.js';
 import type { PromptBlock } from '../acp/manager.js';
 import type { ScreenContext } from '../screen-context.js';
+import { explainBrainIssue } from './issues.js';
 
 export type { HeartbeatPayload, PromptBlock };
 
@@ -37,6 +39,7 @@ export interface BrainRunnerDeps {
   getPersona: () => string;
   onBrainChunk: (chunk: string, done: boolean) => void;
   onSpeech: (chunk: string, done: boolean) => void;
+  onBrainIssue?: (context: BrainIssueContext, message: string) => void;
   onChatEntry?: (entry: ChatEntry) => void | Promise<void>;
   now?: () => Date;
   onError?: (kind: 'ask' | 'heartbeat', err: unknown) => void;
@@ -45,6 +48,12 @@ export interface BrainRunnerDeps {
 export interface BrainRunner {
   ask(text: string): Promise<void>;
   heartbeat(payload: HeartbeatPayload): Promise<'sent' | 'dropped' | 'error'>;
+  reportStderrIssue(message: string): void;
+}
+
+interface ActiveBrainTurn {
+  kind: 'ask' | 'heartbeat';
+  issue?: string;
 }
 
 const MAX_RECENT_EVENTS = 5;
@@ -127,6 +136,12 @@ export class BrainTurnQueue {
 
 export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
   const brainTurnChain = new BrainTurnQueue();
+  let activeTurn: ActiveBrainTurn | undefined;
+  const reportIssue = (message: string): void => {
+    if (activeTurn?.issue === message) return;
+    if (activeTurn) activeTurn.issue = message;
+    deps.onBrainIssue?.(activeTurn?.kind ?? 'stderr', message);
+  };
   const nowMs = (): number => (deps.now ? deps.now().getTime() : Date.now());
   const recordChat = async (
     role: ChatEntry['role'],
@@ -144,6 +159,8 @@ export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
   };
 
   return {
+    reportStderrIssue: reportIssue,
+
     ask(text: string): Promise<void> {
       if (typeof text !== 'string' || !text.trim()) {
         return Promise.resolve();
@@ -152,25 +169,36 @@ export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
         await recordChat('user', 'chat', text);
         const acp = deps.getAcp();
         const model = deps.getSettings()?.brainModel;
+        const turn: ActiveBrainTurn = { kind: 'ask' };
+        activeTurn = turn;
         let reply = '';
         try {
           await acp.ensureBrain(deps.getPersona(), model);
           await acp.askBrain(text, (chunk) => {
+            if (turn.issue) return;
             reply += chunk;
             deps.onBrainChunk(chunk, false);
           });
+          if (turn.issue) return;
           deps.onBrainChunk('', true);
           await recordChat('cat', 'chat', reply);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          const errorText = `（出错了：${msg}）`;
           deps.onError?.('ask', err);
+          const issue = explainBrainIssue(msg) ?? turn.issue;
+          if (issue) {
+            reportIssue(issue);
+            return;
+          }
+          const errorText = `（出错了：${msg}）`;
           deps.onBrainChunk(errorText, true);
           await recordChat(
             'cat',
             'chat',
             reply.trim() ? `${reply}${errorText}` : errorText,
           );
+        } finally {
+          activeTurn = undefined;
         }
       });
     },
@@ -227,24 +255,33 @@ export function createBrainRunner(deps: BrainRunnerDeps): BrainRunner {
         const acp = deps.getAcp();
         const entryKind: ChatEntry['kind'] =
           payload.reason === 'summon' ? 'summon' : 'heartbeat';
+        const turn: ActiveBrainTurn = { kind: 'heartbeat' };
+        activeTurn = turn;
         let emitted = false;
         let reply = '';
         try {
           await acp.ensureBrain(deps.getPersona(), settings.brainModel);
           await acp.askBrainBlocks(blocks, (chunk) => {
+            if (turn.issue) return;
             emitted = true;
             reply += chunk;
             deps.onSpeech(chunk, false);
           });
+          if (turn.issue) return 'error';
           deps.onSpeech('', true);
           await recordChat('cat', entryKind, reply);
           return 'sent';
         } catch (err) {
           deps.onError?.('heartbeat', err);
-          if (emitted) {
+          const issue = explainBrainIssue(err instanceof Error ? err.message : String(err)) ?? turn.issue;
+          if (issue) {
+            reportIssue(issue);
+          } else if (emitted) {
             deps.onSpeech('', true);
           }
           return 'error';
+        } finally {
+          activeTurn = undefined;
         }
       });
     },

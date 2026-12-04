@@ -7,6 +7,7 @@ export const STALE_MS = 1800000;
 export const BRAIN_MODEL_HYDROGEN = 'gemini-4-hydrogen-medium';
 export const BRAIN_MODEL_NEON = 'gemini-4-neon-high';
 export const BRAIN_MODEL = BRAIN_MODEL_HYDROGEN;
+export const BRAIN_DEBUG_LOG_LIMIT = 500;
 export const APPROVAL_TOOLS = ['run_command'];
 
 export const MASCOT_DATA_DIR = '.agy-mascot';

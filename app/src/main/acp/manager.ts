@@ -2,7 +2,9 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MASCOT_DATA_DIR } from '../../shared/config.js';
+import { BRAIN_DEBUG_LOG_LIMIT, MASCOT_DATA_DIR } from '../../shared/config.js';
+import type { BrainDebugInfo, BrainLogEntry, BrainLogLine } from '../../shared/types.js';
+import { explainBrainIssue } from '../brain/issues.js';
 import type { SessionRegistry } from '../registry.js';
 import { JsonRpcPeer } from './rpc.js';
 
@@ -34,6 +36,8 @@ export interface AcpManagerOptions {
   mcpServer?: AcpMcpServerConfig;
   homeDir?: string;
   env?: NodeJS.ProcessEnv;
+  onDebugUpdate?: (update: BrainDebugInfo) => void;
+  onStderrIssue?: (message: string) => void;
 }
 
 export interface AcpSessionSummary {
@@ -107,6 +111,8 @@ interface PendingPermission {
 
 const BRAIN_INFO_FILE = 'brain.json';
 const BRAIN_CWD_DIR = 'brain-cwd';
+const DEBUG_PUSH_INTERVAL_MS = 500;
+const ACCOUNT_EMAIL = /[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/i;
 const PET_TOOL_REGEX =
   /(?:^|[^a-zA-Z0-9]|_)(list_sessions|read_progress|propose_send|propose_new_session)(?:$|[^a-zA-Z0-9])/;
 
@@ -222,12 +228,21 @@ export class AcpManager {
   private readonly mcpServer?: AcpMcpServerConfig;
   private readonly homeDir: string;
   private readonly baseEnv?: NodeJS.ProcessEnv;
+  private readonly onDebugUpdate?: AcpManagerOptions['onDebugUpdate'];
+  private readonly onStderrIssue?: AcpManagerOptions['onStderrIssue'];
 
   private child: ChildProcess | null = null;
   private peer: JsonRpcPeer | null = null;
   private initPromise: Promise<JsonRpcPeer> | null = null;
-  private stderrTail = '';
+  private restartPromise: Promise<void> | null = null;
   private shuttingDown = false;
+
+  private readonly debug: Omit<BrainDebugInfo, 'logs'>;
+  private readonly debugLogs: BrainLogLine[] = [];
+  private oldestLogIndex = 0;
+  private debugChild: ChildProcess | null = null;
+  private debugTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastPushedRevision = 0;
 
   private brainId: string | null = null;
   private brainModel: string | null = null;
@@ -244,6 +259,53 @@ export class AcpManager {
     this.mcpServer = opts.mcpServer;
     this.homeDir = opts.homeDir ?? os.homedir();
     this.baseEnv = opts.env;
+    this.onDebugUpdate = opts.onDebugUpdate;
+    this.onStderrIssue = opts.onStderrIssue;
+    this.debug = {
+      revision: 0,
+      status: 'not-started',
+      commandLine: [this.command, ...this.args].map(quoteWinArg).join(' '),
+      pid: null,
+      startedAt: null,
+      exitCode: null,
+      initializeResponse: null,
+      accountHint: '未知（agy 未报告）',
+      lastError: null,
+    };
+  }
+
+  getDebugInfo(): BrainDebugInfo {
+    return {
+      ...this.debug,
+      logs: [
+        ...this.debugLogs.slice(this.oldestLogIndex),
+        ...this.debugLogs.slice(0, this.oldestLogIndex),
+      ],
+    };
+  }
+
+  private debugChanged(): void {
+    this.debug.revision++;
+    if (!this.onDebugUpdate || this.debugTimer || this.shuttingDown) return;
+    this.debugTimer = setTimeout(() => {
+      this.debugTimer = null;
+      const update = this.getDebugInfo();
+      update.logs = update.logs.filter(({ seq }) => seq > this.lastPushedRevision);
+      this.lastPushedRevision = update.revision;
+      this.onDebugUpdate?.(update);
+    }, DEBUG_PUSH_INTERVAL_MS);
+    this.debugTimer.unref();
+  }
+
+  private appendLog(entry: BrainLogEntry): void {
+    const line = { ...entry, seq: this.debug.revision + 1, ts: Date.now() };
+    if (this.debugLogs.length < BRAIN_DEBUG_LOG_LIMIT) {
+      this.debugLogs.push(line);
+    } else {
+      this.debugLogs[this.oldestLogIndex] = line;
+      this.oldestLogIndex = (this.oldestLogIndex + 1) % BRAIN_DEBUG_LOG_LIMIT;
+    }
+    this.debugChanged();
   }
 
   private getBrainInfoPath(): string {
@@ -280,34 +342,71 @@ export class AcpManager {
   }
 
   private ensurePeer(): Promise<JsonRpcPeer> {
+    if (this.restartPromise) {
+      return this.restartPromise.then(() => {
+        if (this.shuttingDown) throw new Error('AcpManager disposed');
+        return this.ensurePeer();
+      });
+    }
     if (this.peer && !this.peer.isClosed && this.initPromise) {
       return this.initPromise;
     }
+    if (this.debugChild) {
+      return this.restart().then(() => this.ensurePeer());
+    }
 
     this.shuttingDown = false;
-    this.stderrTail = '';
     this.loadedSessions.clear();
 
-    const commandLine = [this.command, ...this.args.map(quoteWinArg)].join(' ');
-    const child = spawn(commandLine, {
-      shell: true,
+    const child = spawn(this.command, this.args, {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: sanitizeAcpEnv(this.baseEnv ?? process.env),
     });
 
-    if (!child.stdin || !child.stdout) {
-      child.kill();
-      return Promise.reject(new Error('Failed to open stdio pipes for ACP process'));
-    }
+    this.debugChild = child;
+    this.debug.status = 'running';
+    this.debug.pid = child.pid ?? null;
+    this.debug.startedAt = Date.now();
+    this.debug.exitCode = null;
+    this.debug.accountHint = '未知（agy 未报告）';
+    this.debug.lastError = null;
+    this.debugChanged();
 
-    const peer = new JsonRpcPeer(child.stdin, child.stdout);
+    const peer = new JsonRpcPeer(child.stdin, child.stdout, {
+      onStdout: (text) => this.appendLog({ source: 'stdout', text }),
+      onMessage: (rpc) => {
+        if (this.debugChild === child && rpc.errorMessage) this.debug.lastError = rpc.errorMessage;
+        this.appendLog({ source: 'rpc', rpc });
+      },
+    });
     this.child = child;
     this.peer = peer;
 
-    child.stderr?.on('data', (chunk: Buffer | string) => {
-      const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-      this.stderrTail = (this.stderrTail + text).slice(-4096);
+    let stderrTail = '';
+    let stderrBuffer = '';
+    const logStderr = (line: string): void => {
+      const text = line.replace(/\r$/, '');
+      let issue: string | undefined;
+      if (this.debugChild === child) {
+        const account = text.match(ACCOUNT_EMAIL)?.[0];
+        if (account) this.debug.accountHint = account;
+        issue = explainBrainIssue(text);
+        if (issue) this.debug.lastError = text;
+      }
+      this.appendLog({ source: 'stderr', text });
+      if (issue && !this.shuttingDown && !this.restartPromise) {
+        this.onStderrIssue?.(issue);
+      }
+    };
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      stderrTail = (stderrTail + chunk).slice(-4096);
+      const lines = (stderrBuffer + chunk).split('\n');
+      stderrBuffer = lines.pop() ?? '';
+      for (const line of lines) logStderr(line);
+    });
+    child.stderr.once('end', () => {
+      if (stderrBuffer) logStderr(stderrBuffer);
     });
 
     peer.onNotification('session/update', (params) => {
@@ -319,7 +418,7 @@ export class AcpManager {
     });
 
     child.stdout.once('end', () => {
-      const detail = this.stderrTail.trim();
+      const detail = stderrTail.trim();
       const suffix = detail ? `: ${detail.slice(-300)}` : '';
       this.handleProcessDown(
         child,
@@ -333,12 +432,19 @@ export class AcpManager {
     });
 
     child.on('exit', (code, signal) => {
-      const detail = this.stderrTail.trim();
+      const detail = stderrTail.trim();
       const suffix = detail ? `: ${detail.slice(-300)}` : '';
       const err = new Error(
         `ACP process exited (code=${code ?? 'null'}, signal=${signal ?? 'null'})${suffix}`,
       );
       this.handleProcessDown(child, peer, err);
+    });
+    child.once('close', (code) => {
+      if (this.debugChild !== child) return;
+      this.debug.status = 'exited';
+      this.debug.exitCode = code;
+      this.debugChild = null;
+      this.debugChanged();
     });
 
     const init = peer
@@ -353,7 +459,15 @@ export class AcpManager {
           version: '0.1.0',
         },
       })
-      .then(() => peer)
+      .then((response) => {
+        if (this.debugChild === child) {
+          this.debug.initializeResponse = response;
+          const account = JSON.stringify(response)?.match(ACCOUNT_EMAIL)?.[0];
+          if (account) this.debug.accountHint = account;
+          this.debugChanged();
+        }
+        return peer;
+      })
       .catch((err: unknown) => {
         const error = err instanceof Error ? err : new Error(String(err));
         this.handleProcessDown(child, peer, error);
@@ -373,8 +487,14 @@ export class AcpManager {
     child: ChildProcess,
     peer: JsonRpcPeer,
     reason: Error,
+    recordError = true,
   ): void {
     if (this.child !== child) return;
+
+    if (recordError) {
+      this.debug.lastError = reason.message;
+      this.debugChanged();
+    }
 
     const affectedHosted = new Set<string>();
     for (const [sessionId, prompt] of this.activePrompts.entries()) {
@@ -525,11 +645,11 @@ export class AcpManager {
   }
 
   private async runPrompt(
+    peer: JsonRpcPeer,
     sessionId: string,
     blocks: PromptBlock[],
     onChunk?: (s: string) => void,
   ): Promise<void> {
-    const peer = await this.ensurePeer();
     const state: ActivePrompt = {
       chunks: [],
       onChunk,
@@ -701,7 +821,7 @@ export class AcpManager {
     this.loadedSessions.add(sessionId);
     this.registry.registerHosted(sessionId, 'hosted');
 
-    await this.runPrompt(sessionId, [{ type: 'text', text }], opts?.onChunk);
+    await this.runPrompt(peer, sessionId, [{ type: 'text', text }], opts?.onChunk);
     return sessionId;
   }
 
@@ -720,8 +840,8 @@ export class AcpManager {
       throw new NotCommandableError(id);
     }
 
-    await this.ensureSessionLoaded(id);
-    await this.runPrompt(id, [{ type: 'text', text }], opts?.onChunk);
+    const peer = await this.ensureSessionLoaded(id);
+    await this.runPrompt(peer, id, [{ type: 'text', text }], opts?.onChunk);
   }
 
   async askBrain(text: string, onChunk: (s: string) => void): Promise<void> {
@@ -732,11 +852,12 @@ export class AcpManager {
     blocks: PromptBlock[],
     onChunk: (s: string) => void,
   ): Promise<void> {
-    if (!this.brainId) {
+    const sessionId = this.brainId;
+    if (!sessionId) {
       throw new Error('Brain session is not initialized. Call ensureBrain() first.');
     }
-    await this.ensureSessionLoaded(this.brainId);
-    await this.runPrompt(this.brainId, blocks, onChunk);
+    const peer = await this.ensureSessionLoaded(sessionId);
+    await this.runPrompt(peer, sessionId, blocks, onChunk);
   }
 
   answerPermission(id: string, optionId: string | null): void {
@@ -769,11 +890,46 @@ export class AcpManager {
     return this.lastReplies.get(id) ?? '';
   }
 
+  restart(): Promise<void> {
+    if (this.restartPromise) return this.restartPromise;
+    const child = this.debugChild;
+    if (!child) return Promise.resolve();
+
+    const stopped = new Promise<void>((resolve, reject) => {
+      const onClose = (): void => {
+        clearTimeout(grace);
+        clearTimeout(deadline);
+        resolve();
+      };
+      const grace = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }, 750);
+      const deadline = setTimeout(() => {
+        child.off('close', onClose);
+        const error = new Error('等待大脑进程退出超时');
+        this.debug.lastError = error.message;
+        this.debugChanged();
+        reject(error);
+      }, 3_000);
+      child.once('close', onClose);
+    });
+    this.restartPromise = stopped.finally(() => {
+      this.restartPromise = null;
+    });
+    if (this.peer) {
+      this.handleProcessDown(child, this.peer, new Error('大脑正在重新连接'), false);
+    }
+    child.stdin?.end();
+    return this.restartPromise;
+  }
+
   dispose(): void {
     this.shuttingDown = true;
+    if (this.debugTimer) clearTimeout(this.debugTimer);
+    this.debugTimer = null;
     const reason = new Error('AcpManager disposed');
 
-    const child = this.child;
+    const child = this.debugChild;
     const peer = this.peer;
 
     this.child = null;
