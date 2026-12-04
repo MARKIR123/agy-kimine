@@ -537,4 +537,171 @@ describe('BigCatBrain', () => {
       expect(brain.update(560)).toBe('sulk');
     });
   });
+
+  describe('rub pose rhythm, side tracking, and fallbacks', () => {
+    function makeRubPoseAtlas(puppetAnimNames: string[]): AtlasJson {
+      const puppetAnims: NonNullable<AtlasJson['puppet']>['anims'] = {};
+      for (const name of puppetAnimNames) {
+        puppetAnims[name] = {
+          base: 'idle',
+          loop: true,
+          durationMs: 400,
+          keys: [{ t: 0 }],
+        };
+      }
+      return {
+        image: 'big.png',
+        nativeSize: { w: 89, h: 130 },
+        baseline: 129,
+        frames: {
+          f0: { x: 0, y: 0, w: 10, h: 10 },
+          f1: { x: 10, y: 0, w: 10, h: 10 },
+        },
+        anims: {
+          idle: { frames: ['f0', 'f1'], ms: 650, loop: true },
+          doze: { frames: ['f0', 'f1'], ms: 900, loop: true },
+          pet_enjoy: { frames: ['f0', 'f1'], ms: 320, loop: true },
+          pet_annoyed: { frames: ['f0', 'f1'], ms: 220, loop: true },
+          hiss: { frames: ['f0', 'f1'], ms: 180, loop: false, next: 'sulk' },
+          sulk: { frames: ['f0', 'f1'], ms: 500, loop: true },
+          wave_oh: { frames: ['f0', 'f1'], ms: 200, loop: true },
+          cheer: { frames: ['f0', 'f1'], ms: 220, loop: true },
+          shocked: { frames: ['f0', 'f1'], ms: 120, loop: true },
+          cry: { frames: ['f0', 'f1'], ms: 220, loop: true },
+          listen: { frames: ['f0', 'f1'], ms: 650, loop: true },
+          think: { frames: ['f0', 'f1'], ms: 500, loop: true },
+          dragged: { frames: ['f0', 'f1'], ms: 140, loop: true },
+        },
+        puppet: {
+          rig: {
+            canvas: { w: 89, h: 130 },
+            base: { idle: { frames: ['f0'], ms: 650, headOffset: [[0, 0]] } },
+            layers: ['base'],
+            headSlots: [],
+            parts: {},
+            defaults: {},
+          },
+          anims: puppetAnims,
+        },
+      };
+    }
+
+    it('pose flips per stroke', () => {
+      const atlas = makeRubPoseAtlas(['rub_head_l_0', 'rub_head_l_1']);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      brain.rubStart(0, 'head_l');
+      brain.rubStroke(0, 'head_l');
+      expect(brain.update(0)).toBe('rub_head_l_0');
+
+      brain.rubStroke(300, 'head_l');
+      expect(brain.update(300)).toBe('rub_head_l_1');
+
+      brain.rubStroke(600, 'head_l');
+      expect(brain.update(600)).toBe('rub_head_l_0');
+      brain.rubEnd(600);
+    });
+
+    it('rapid strokes respect min hold', () => {
+      const atlas = makeRubPoseAtlas(['rub_head_l_0', 'rub_head_l_1']);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      brain.rubStart(0, 'head_l');
+      let prevAnim = brain.update(0);
+      expect(prevAnim).toBe('rub_head_l_0');
+
+      const changeTimes: number[] = [];
+      for (let i = 1; i <= 10; i++) {
+        const t = i * 30;
+        brain.rubStroke(t, 'head_l');
+        const anim = brain.update(t);
+        if (anim !== prevAnim) {
+          changeTimes.push(t);
+          prevAnim = anim;
+        }
+      }
+
+      // 10 strokes at 30ms intervals cover 300ms -> at most 2 flips (at 150ms and 300ms)
+      expect(changeTimes).toEqual([150, 300]);
+      for (let i = 1; i < changeTimes.length; i++) {
+        expect(changeTimes[i] - changeTimes[i - 1]).toBeGreaterThanOrEqual(150);
+      }
+      brain.rubEnd(300);
+    });
+
+    it('relax after 800ms', () => {
+      const atlas = makeRubPoseAtlas(['rub_head_l_0', 'rub_head_l_1']);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      brain.rubStart(0, 'head_l');
+      brain.rubStroke(0, 'head_l');
+      expect(brain.update(0)).toBe('rub_head_l_0');
+
+      brain.rubStroke(300, 'head_l');
+      expect(brain.update(300)).toBe('rub_head_l_1');
+
+      // Still holding pose 1 before 800ms elapses
+      expect(brain.update(1099)).toBe('rub_head_l_1');
+
+      // At 800ms without a new stroke, relaxes back to pose 0
+      expect(brain.update(1100)).toBe('rub_head_l_0');
+      brain.rubEnd(1100);
+    });
+
+    it('face side follows pointer', () => {
+      const atlas = makeRubPoseAtlas([
+        'rub_face_l_0',
+        'rub_face_l_1',
+        'rub_face_r_0',
+        'rub_face_r_1',
+      ]);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      brain.rubStart(0, 'face');
+      brain.rubStroke(0, 'face', 'l');
+      expect(brain.update(0)).toBe('rub_face_l_0');
+
+      brain.rubStroke(300, 'face', 'r');
+      expect(brain.update(300)).toBe('rub_face_r_1');
+
+      brain.rubStroke(600, 'face', 'l');
+      expect(brain.update(600)).toBe('rub_face_l_0');
+      brain.rubEnd(600);
+    });
+
+    it('resolves zone fallback puppet anims when rub poses are absent', () => {
+      const atlas = makeRubPoseAtlas([
+        'pet_enjoy@head',
+        'pet_enjoy@face',
+        'pet_enjoy@body',
+        'idle_ear_twitch',
+      ]);
+      const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
+
+      // Head zones fall back to pet_enjoy@head during rub and brief release hold
+      brain.rubStart(0, 'head_m');
+      brain.rubStroke(0, 'head_m');
+      expect(brain.update(0)).toBe('pet_enjoy@head');
+      brain.rubEnd(0);
+      expect(brain.update(100)).toBe('pet_enjoy@head');
+
+      // Chin falls back to pet_enjoy@face
+      brain.rubStart(200, 'chin');
+      brain.rubStroke(200, 'chin');
+      expect(brain.update(200)).toBe('pet_enjoy@face');
+
+      // Body falls back to pet_enjoy@body
+      brain.rubStroke(400, 'body');
+      expect(brain.update(400)).toBe('pet_enjoy@body');
+
+      // Ear twitch falls back to idle_ear_twitch, then ear_shy falls back to pet_annoyed
+      brain.rubStroke(600, 'ear');
+      expect(brain.update(600)).toBe('idle_ear_twitch');
+      brain.rubStroke(800, 'ear');
+      expect(brain.update(800)).toBe('idle_ear_twitch');
+      brain.rubStroke(1000, 'ear');
+      expect(brain.update(1000)).toBe('pet_annoyed');
+      brain.rubEnd(1000);
+    });
+  });
 });

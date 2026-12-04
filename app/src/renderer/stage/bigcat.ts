@@ -3,6 +3,14 @@ import {
   getAnimDurationMs as computeAnimDurationMs,
   pickRandomVariant,
 } from '../sprites/variants.js';
+import {
+  resolveRubAnim,
+  rubAnimCandidates,
+  type DragPoseAnim,
+  type RubPose,
+  type RubPoseAnim,
+  type RubSide,
+} from './rub-anims.js';
 
 export type ReportKind = 'done' | 'error' | 'waiting';
 export type IdleVariant = 'none' | 'blink' | 'tail_flick' | 'ear_twitch';
@@ -10,7 +18,9 @@ export type PuppetIdleVariantAnim = 'idle_blink' | 'idle_tail_flick' | 'idle_ear
 export type BigCatAnimId =
   | BigCatAnimName
   | `${BigCatAnimName}@${string}`
-  | PuppetIdleVariantAnim;
+  | PuppetIdleVariantAnim
+  | RubPoseAnim
+  | DragPoseAnim;
 
 export type RubStage =
   | 'enjoy'
@@ -78,6 +88,10 @@ export interface BigCatOptions {
   annoyedThreshold?: number;
   /** Delay in ms after releasing rub before per-zone stroke counters reset (default 2000). */
   zoneCounterResetMs?: number;
+  /** Minimum ms to hold each rub pose (A/B) before flipping (default 150). */
+  poseMinHoldMs?: number;
+  /** Delay in ms without a new stroke before relaxing back to pose 0 (default 800). */
+  poseRelaxMs?: number;
   /** Duration in ms to hold pet_enjoy / pet_annoyed after releasing a rub (default 1200). */
   petReactionMs?: number;
   /** Duration in ms of hiss before turning away to sulk (default 800). */
@@ -125,6 +139,8 @@ export class BigCatBrain {
   private readonly recoverPerSec: number;
   private readonly annoyedThreshold: number;
   private readonly zoneCounterResetMs: number;
+  private readonly poseMinHoldMs: number;
+  private readonly poseRelaxMs: number;
   private readonly petReactionMs: number;
   private readonly hissMs: number;
   private readonly sulkMs: number;
@@ -144,6 +160,11 @@ export class BigCatBrain {
   private rubbing = false;
   private _rubZone: PetZone | null = null;
   private _zoneStage: RubStage = 'enjoy';
+  private rubPose: RubPose = 0;
+  private rubSide: RubSide = 'l';
+  private lastPoseSwitchAt: number;
+  private lastStrokeAt: number | null = null;
+  private activeRubAnim: BigCatAnimId = 'pet_enjoy';
   private rubEndedAt: number | null = null;
   private patienceSyncAt: number;
   private zoneCounts: Partial<Record<PetZone, number>> = {};
@@ -200,6 +221,8 @@ export class BigCatBrain {
     this.recoverPerSec = Math.max(0, opts.recoverPerSec ?? 2);
     this.annoyedThreshold = Math.max(0, opts.annoyedThreshold ?? 4);
     this.zoneCounterResetMs = Math.max(0, opts.zoneCounterResetMs ?? 2000);
+    this.poseMinHoldMs = Math.max(0, opts.poseMinHoldMs ?? 150);
+    this.poseRelaxMs = Math.max(0, opts.poseRelaxMs ?? 800);
     this.petReactionMs = Math.max(1, opts.petReactionMs ?? 1200);
     this.hissMs = Math.max(1, opts.hissMs ?? 800);
     this.sulkMs = Math.max(1, opts.sulkMs ?? 3000);
@@ -223,6 +246,7 @@ export class BigCatBrain {
 
     this._patience = this.patienceMax;
     this.patienceSyncAt = initialNow;
+    this.lastPoseSwitchAt = initialNow;
     this.petPhaseStartedAt = initialNow;
     this.activeHissDurationMs = this.hissMs;
     this.activeIdleVariantDurationMs = this.idleVariantDurationMs;
@@ -245,7 +269,7 @@ export class BigCatBrain {
     return this._zoneStage;
   }
 
-  rubStart(now: number, zone: PetZone): void {
+  rubStart(now: number, zone: PetZone, side?: RubSide): void {
     this.syncPatience(now);
     this.syncZoneCounters(now);
     this.advanceActiveReport(now);
@@ -256,14 +280,19 @@ export class BigCatBrain {
 
     this.rubbing = true;
     this._rubZone = zone;
+    this.rubPose = 0;
+    this.rubSide = side ?? 'l';
+    this.lastPoseSwitchAt = now;
+    this.lastStrokeAt = null;
     this.rubEndedAt = null;
     this.patienceSyncAt = now;
     this._zoneStage = this.computeZoneStage(zone);
   }
 
-  rubStroke(now: number, zone: PetZone): void {
+  rubStroke(now: number, zone: PetZone, side?: RubSide): void {
     this.syncPatience(now);
     this.syncZoneCounters(now);
+    this.syncRubPoseRelax(now);
     this.advanceActiveReport(now);
     this.advancePetPhase(now);
     this.lastActivityAt = Math.max(this.lastActivityAt, now);
@@ -275,6 +304,14 @@ export class BigCatBrain {
     } else {
       this.rubEndedAt = now;
     }
+    if (side !== undefined) {
+      this.rubSide = side;
+    }
+    if (now - this.lastPoseSwitchAt >= this.poseMinHoldMs) {
+      this.rubPose = this.rubPose === 0 ? 1 : 0;
+      this.lastPoseSwitchAt = now;
+    }
+    this.lastStrokeAt = now;
     this.patienceSyncAt = now;
 
     const nextCount = (this.zoneCounts[zone] ?? 0) + 1;
@@ -320,6 +357,10 @@ export class BigCatBrain {
 
     this.petPhase = stageToFallbackAnim(this._zoneStage);
     this.petPhaseStartedAt = now;
+    this.activeRubAnim = resolveRubAnim(
+      this.atlas,
+      rubAnimCandidates(zone, this._zoneStage, this.rubPose, this.rubSide),
+    ) as BigCatAnimId;
   }
 
   rubEnd(now: number): void {
@@ -442,16 +483,20 @@ export class BigCatBrain {
       return 'sulk';
     }
 
-    if (this.rubbing) {
+    if (this.rubbing && this._rubZone !== null) {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
       this.clearIdleVariant();
-      return stageToFallbackAnim(this._zoneStage);
+      this.syncRubPoseRelax(now);
+      return resolveRubAnim(
+        this.atlas,
+        rubAnimCandidates(this._rubZone, this._zoneStage, this.rubPose, this.rubSide),
+      ) as BigCatAnimId;
     }
 
     if (this.petPhase !== 'none') {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
       this.clearIdleVariant();
-      return this.petPhase;
+      return this.activeRubAnim;
     }
 
     if (this.menuListening) {
@@ -562,6 +607,21 @@ export class BigCatBrain {
       now >= this.rubEndedAt + this.zoneCounterResetMs
     ) {
       this.zoneCounts = {};
+    }
+  }
+
+  private syncRubPoseRelax(now: number): void {
+    if (
+      this.rubbing &&
+      this.rubPose !== 0 &&
+      this.lastStrokeAt !== null &&
+      now - this.lastStrokeAt >= this.poseRelaxMs
+    ) {
+      this.rubPose = 0;
+      this.lastPoseSwitchAt = Math.max(
+        this.lastPoseSwitchAt,
+        this.lastStrokeAt + this.poseRelaxMs,
+      );
     }
   }
 

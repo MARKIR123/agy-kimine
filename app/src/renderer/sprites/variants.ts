@@ -18,7 +18,7 @@ function hasPuppetAnim(atlas: AtlasJson, name: string): boolean {
   return Boolean(atlas.puppet?.anims && name in atlas.puppet.anims);
 }
 
-function hasAnyAnim(atlas: AtlasJson, name: string): boolean {
+export function hasAnyAnim(atlas: AtlasJson, name: string): boolean {
   return hasPuppetAnim(atlas, name) || name in atlas.anims;
 }
 
