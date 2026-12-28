@@ -1200,8 +1200,11 @@ describe('actor3d Step 3 moves (new 8 faces and full action coverage)', () => {
     const earAxis0 = (turns: readonly [string, number, number, ...unknown[]][], bone: string) =>
       turns.find((t) => t[0] === bone && t[1] === 0)?.[2] ?? 0;
     const hissPeak = evaluateActorMove('hiss', { elapsedMs: 350, idleClock: 0, reducedMotion: false });
-    expect(earAxis0(hissPeak.output.turns, 'earL')).toBeLessThanOrEqual(-50);
-    expect(earAxis0(hissPeak.output.turns, 'earR')).toBeGreaterThanOrEqual(50);
+    // Level, like the old drawing: past about 50 degrees the tips droop and hide the pink
+    expect(earAxis0(hissPeak.output.turns, 'earL')).toBeLessThanOrEqual(-40);
+    expect(earAxis0(hissPeak.output.turns, 'earL')).toBeGreaterThan(-50);
+    expect(earAxis0(hissPeak.output.turns, 'earR')).toBeGreaterThanOrEqual(40);
+    expect(earAxis0(hissPeak.output.turns, 'earR')).toBeLessThan(50);
 
     const annoyedHold = evaluateActorMove('pet_annoyed', { elapsedMs: 520, idleClock: 0, reducedMotion: false });
     expect(earAxis0(annoyedHold.output.turns, 'earL')).toBeLessThanOrEqual(-25);

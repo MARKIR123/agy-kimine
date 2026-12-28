@@ -1411,7 +1411,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     },
   },
 
-  /** Rub belly (shy): shy face, hands touching at belly midline, body visibly twisted away + side-glance. */
+  /** Rub belly (shy): shy face, forearms crossed horizontally across belly (L over R, side of sleeves facing viewer), body twisted away. */
   rub_belly_shy_0: {
     name: 'rub_belly_shy_0',
     durationMs: 1000,
@@ -1430,22 +1430,22 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
         ['head', 0, (6 + fidget * 0.5) * headK, 0, 0],
         ['earL', 0, -14 * headK, 0, 0],
         ['earR', 0, 14 * headK, 0, 0],
-        ['earL', 1, -10 * headK, 0, 0],
-        ['earR', 1, -10 * headK, 0, 0],
-        ['chest', 1, 6 * k, 0, 0],
-        // Grid-searched front-belly clasp (hand centroid gap ~3.5 dots, cy ~96.9 between bow and skirt waist)
-        ['armL', 0, 10 * armK, 0, 0],
-        ['armL', 1, -10 * armK, 0, 0],
-        ['armL', 2, -40 * armK, 0, 0],
-        ['foreL', 0, -20 * armK, 0, 0],
-        ['foreL', 1, -20 * armK, 0, 0],
-        ['foreL', 2, -60 * armK, 0, 0],
-        ['armR', 0, -10 * armK, 0, 0],
-        ['armR', 1, -10 * armK, 0, 0],
-        ['armR', 2, 40 * armK, 0, 0],
-        ['foreR', 0, 20 * armK, 0, 0],
-        ['foreR', 1, -20 * armK, 0, 0],
-        ['foreR', 2, 60 * armK, 0, 0],
+        ['earL', 1, -8 * headK, 0, 0],
+        ['earR', 1, -8 * headK, 0, 0],
+        ['chest', 1, 5 * k, 0, 0],
+        // Horizontal crossed forearms (L slightly over R) so camera sees white sleeves + dark cuff bands sideways, never cuff holes
+        ['armL', 0, 6 * armK, 0, 0],
+        ['armL', 1, -28 * armK, 0, 0],
+        ['armL', 2, -10 * armK, 0, 0],
+        ['foreL', 0, -82 * armK, 0, 0],
+        ['foreL', 1, -10 * armK, 0, 0],
+        ['foreL', 2, -8 * armK, 0, 0],
+        ['armR', 0, -4 * armK, 0, 0],
+        ['armR', 1, -18 * armK, 0, 0],
+        ['armR', 2, 10 * armK, 0, 0],
+        ['foreR', 0, 86 * armK, 0, 0],
+        ['foreR', 1, -6 * armK, 0, 0],
+        ['foreR', 2, 8 * armK, 0, 0],
         // Slight shy tail tuck
         ['tail1', 2, (12 + fidget) * k, 0, 0],
         ['tail2', 2, (14 + fidget) * k, 0, 0],
@@ -1658,10 +1658,10 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
           air: 0,
           crouch: 0,
           turns: [
-            ['head', 1, -18, 0, 0],
-            ['earL', 1, -10, 0, 0],
-            ['earR', 1, -10, 0, 0],
-            ['chest', 1, -6, 0, 0],
+            ['head', 1, -8, 0, 0],
+            ['earL', 1, -8, 0, 0],
+            ['earR', 1, -8, 0, 0],
+            ['chest', 1, -4, 0, 0],
             ['armL', 0, 14, 0, 0],
             ['armL', 1, -166, 0, 0],
             ['foreL', 0, 8, 0, 0],
@@ -1693,16 +1693,16 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
       }
 
       const chestLiftDots = stretch > 0.55 ? 1 : 0;
-      // Pitch head back -19° at peak so the vertical oval yawn mouth reads clearly and prominently
+      // Keep head pitch modest (-8°, chest -4°) so coral yawn mouth stays >=97% intact on every open frame
       const headPitch =
         t < 1550
-          ? -19 * stretch
+          ? -8 * stretch
           : 4 * clamp01(smoothstep(1550, 1800, t) - smoothstep(1950, 2250, t));
       const turns: ActorTurn[] = [
         ['head', 1, headPitch, 0, 0],
-        ['earL', 1, -11 * stretch, 0, 0],
-        ['earR', 1, -11 * stretch, 0, 0],
-        ['chest', 1, -6 * stretch, dotsToMeters(chestLiftDots, px), 0],
+        ['earL', 1, -8 * stretch, 0, 0],
+        ['earR', 1, -8 * stretch, 0, 0],
+        ['chest', 1, -4 * stretch, dotsToMeters(chestLiftDots, px), 0],
         // Front-arc raise & descent: upper arms swing forward-up via Y (-166°) with elbows bent inward through mid-arc
         // so arms NEVER extend horizontally sideways (T-pose). Max wrist horizontal offset <= ~29 dots throughout.
         ['armL', 0, 14 * armU * armU, 0, 0],
@@ -1807,7 +1807,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     },
   },
 
-  /** Scheming emote: scheme face + airplane ears + forward lean + both hands meeting at bow/chest midline. */
+  /** Scheming emote: scheme face + horizontal airplane ears + slight forward lean + natural hanging arms with subtle 0-5° motion. */
   face_scheme: {
     name: 'face_scheme',
     durationMs: 1200,
@@ -1816,35 +1816,25 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     fadeInMs: 180,
     fadeOutMs: 0,
     evaluate(k, ctx) {
-      const px = ctx.px ?? DEFAULT_ACTOR_PX;
       const headK = ctx.reducedMotion ? 1 : k;
-      const armK = staged(ctx.elapsedMs, 40, 140, ctx.reducedMotion) * k;
-      const tap = ctx.reducedMotion
+      const sway = ctx.reducedMotion
         ? 0
-        : Math.sin((ctx.elapsedMs / 600) * Math.PI * 2);
+        : Math.sin((ctx.elapsedMs / 1200) * Math.PI * 2);
       const turns: ActorTurn[] = [
         ['head', 1, 5 * headK, 0, 0],
-        ['head', 0, -3 * headK, 0, 0],
-        // Sly flattened airplane ears matching legacy 2D face_scheme (axis 0 outward tilt + axis 1 back + -2px root seat)
-        ['earL', 0, -46 * headK, dotsToMeters(-2 * headK, px), 0],
-        ['earR', 0, 46 * headK, dotsToMeters(-2 * headK, px), 0],
-        ['earL', 1, -10 * headK, 0, 0],
-        ['earR', 1, -10 * headK, 0, 0],
+        ['head', 0, (-3 + 1.5 * sway) * headK, 0, 0],
+        // Horizontal airplane ears matching legacy 2D face_scheme (same horizontal axis-0 posture as hiss, slightly smaller)
+        ['earL', 0, -36 * headK, 0, 0],
+        ['earR', 0, 36 * headK, 0, 0],
+        ['earL', 1, -6 * headK, 0, 0],
+        ['earR', 1, -6 * headK, 0, 0],
         ['chest', 1, 8 * k, 0, 0],
-        // Grid-searched chest/bow-height midline clasp (hand centroid gap ~3.5 dots, cy ~89.3) with subtle tap
-        ['armL', 0, 10 * armK, 0, 0],
-        ['armL', 1, -20 * armK, 0, 0],
-        ['armL', 2, -20 * armK, 0, 0],
-        ['foreL', 0, (-60 - 4 * tap) * armK, 0, 0],
-        ['foreL', 1, -50 * armK, 0, 0],
-        ['foreL', 2, -45 * armK, 0, 0],
-        ['armR', 0, -10 * armK, 0, 0],
-        ['armR', 1, -20 * armK, 0, 0],
-        ['armR', 2, 20 * armK, 0, 0],
-        ['foreR', 0, (60 + 4 * tap) * armK, 0, 0],
-        ['foreR', 1, -50 * armK, 0, 0],
-        ['foreR', 2, 45 * armK, 0, 0],
-        ...evalSlowTailTurns(k, ctx, 1200, 1.0),
+        // Arms hang naturally at sides (matching 2D face_scheme) with subtle 0-5° motion
+        ['armL', 0, 4 * k, 0, 0],
+        ['armR', 0, -4 * k, 0, 0],
+        ['armL', 1, (-3 + 2 * sway) * k, 0, 0],
+        ['armR', 1, (-3 - 2 * sway) * k, 0, 0],
+        ...evalSlowTailTurns(k, ctx, 1200, 1.15),
       ];
       return {
         moodName: 'scheme',
@@ -1860,7 +1850,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     },
   },
 
-  /** Moved/touched emote: moved face + both hands cupped tightly at bow/heart midline + whole-dot quiver. */
+  /** Moved/touched emote: moved face + natural hanging arms (0-5° quiver) + whole-dot chest tremble + ear quiver. */
   face_moved: {
     name: 'face_moved',
     durationMs: 1200,
@@ -1871,30 +1861,26 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     evaluate(k, ctx) {
       const px = ctx.px ?? DEFAULT_ACTOR_PX;
       const headK = ctx.reducedMotion ? 1 : k;
-      const armK = staged(ctx.elapsedMs, 40, 140, ctx.reducedMotion) * k;
       // Whole-dot gentle chest tremble synced to 400ms pulse
       const trembleDots =
         !ctx.reducedMotion && Math.sin((ctx.elapsedMs / 400) * Math.PI * 2) > 0.35 ? 1 : 0;
       const earQuiver = ctx.reducedMotion
         ? 0
         : 3 * Math.sin((ctx.elapsedMs / 600) * Math.PI * 2);
+      const armQuiver = ctx.reducedMotion
+        ? 0
+        : 2 * Math.sin((ctx.elapsedMs / 400) * Math.PI * 2);
       const turns: ActorTurn[] = [
         ['head', 0, 4 * headK, 0, 0],
         ['head', 1, -2 * headK, 0, 0],
         ['earL', 1, (-4 + earQuiver) * headK, 0, 0],
         ['earR', 1, (-4 - earQuiver) * headK, 0, 0],
         ['chest', 1, 3 * k, dotsToMeters(trembleDots, px), 0],
-        // Grid-searched bow-height heart clasp (hand centroid gap ~3.5 dots, cy ~86.3 right over bow)
-        ['armL', 1, -20 * armK, 0, 0],
-        ['armL', 2, -20 * armK, 0, 0],
-        ['foreL', 0, -40 * armK, 0, 0],
-        ['foreL', 1, -50 * armK, 0, 0],
-        ['foreL', 2, -60 * armK, 0, 0],
-        ['armR', 1, -20 * armK, 0, 0],
-        ['armR', 2, 20 * armK, 0, 0],
-        ['foreR', 0, 40 * armK, 0, 0],
-        ['foreR', 1, -50 * armK, 0, 0],
-        ['foreR', 2, 60 * armK, 0, 0],
+        // Arms hang naturally at sides (matching 2D face_moved) with subtle 0-5° emotional quiver
+        ['armL', 0, (3 + armQuiver) * k, 0, 0],
+        ['armR', 0, (-3 - armQuiver) * k, 0, 0],
+        ['foreL', 1, -4 * k, 0, 0],
+        ['foreR', 1, -4 * k, 0, 0],
       ];
       return {
         moodName: 'moved',
@@ -2307,31 +2293,31 @@ function evalBellyGuardPose(
   ctx: ActorMoveContext,
   angry: boolean,
 ): ActorMoveOutput {
-  const px = ctx.px ?? DEFAULT_ACTOR_PX;
   const headK = ctx.reducedMotion ? 1 : k;
   const armK = staged(ctx.elapsedMs, 25, 110, ctx.reducedMotion) * k;
-  const earPlane = angry ? 34 : 22;
+  const earPlane = angry ? 36 : 24;
   const turns: ActorTurn[] = [
     ['head', 1, (angry ? 6 : 4) * headK, 0, 0],
     ['head', 0, (angry ? -4 : -2) * headK, 0, 0],
-    ['earL', 0, -earPlane * headK, dotsToMeters(-1 * headK, px), 0],
-    ['earR', 0, earPlane * headK, dotsToMeters(-1 * headK, px), 0],
-    ['earL', 1, (angry ? -14 : -10) * headK, 0, 0],
-    ['earR', 1, (angry ? -14 : -10) * headK, 0, 0],
-    // Pull upper body back defensively while both hands block tightly across belly midline (gap ~3.7 dots, cy ~97.6)
+    ['earL', 0, -earPlane * headK, 0, 0],
+    ['earR', 0, earPlane * headK, 0, 0],
+    ['earL', 1, (angry ? -8 : -6) * headK, 0, 0],
+    ['earR', 1, (angry ? -8 : -6) * headK, 0, 0],
+    // Pull upper body back defensively while forearms cross horizontally (L cleanly above R, compensating for chest lean-back)
+    // so the dark cuff edge clearly separates the two hands (maxCC <= 40 across 0°, ±15°, ±30°)
     ['chest', 1, (angry ? -8 : -6) * k, 0, 0],
-    ['armL', 0, 20 * armK, 0, 0],
-    ['armL', 1, -20 * armK, 0, 0],
-    ['armL', 2, -40 * armK, 0, 0],
-    ['foreL', 0, -60 * armK, 0, 0],
-    ['foreL', 1, -20 * armK, 0, 0],
-    ['foreL', 2, -15 * armK, 0, 0],
-    ['armR', 0, -20 * armK, 0, 0],
+    ['armL', 0, 8 * armK, 0, 0],
+    ['armL', 1, -38 * armK, 0, 0],
+    ['armL', 2, -10 * armK, 0, 0],
+    ['foreL', 0, -86 * armK, 0, 0],
+    ['foreL', 1, -10 * armK, 0, 0],
+    ['foreL', 2, -8 * armK, 0, 0],
+    ['armR', 0, -4 * armK, 0, 0],
     ['armR', 1, -20 * armK, 0, 0],
-    ['armR', 2, 40 * armK, 0, 0],
-    ['foreR', 0, 60 * armK, 0, 0],
-    ['foreR', 1, -20 * armK, 0, 0],
-    ['foreR', 2, 15 * armK, 0, 0],
+    ['armR', 2, 10 * armK, 0, 0],
+    ['foreR', 0, 88 * armK, 0, 0],
+    ['foreR', 1, -6 * armK, 0, 0],
+    ['foreR', 2, 8 * armK, 0, 0],
     ...evalFastTailWhipTurns(k, ctx, angry ? 300 : 520, angry ? 15 : 8),
   ];
   return {
@@ -2390,11 +2376,11 @@ function evalHissPose(
     // Head glares forward while chest arches/presses forward
     ['head', 1, -8 * headK * peak, 0, 0],
     ['head', 0, (ctx.reducedMotion ? 0 : 2 * shiver) * headK, 0, 0],
-    // Full airplane ears: axis 0 outward flatten (-64° / +64°) + axis 1 back (-10°) + -3px root seat so tips flatten below crown with no gap
-    ['earL', 0, -64 * headK * peak, dotsToMeters(-3 * headK * peak, px), 0],
-    ['earR', 0, 64 * headK * peak, dotsToMeters(-3 * headK * peak, px), 0],
-    ['earL', 1, -10 * headK * peak, 0, 0],
-    ['earR', 1, -10 * headK * peak, 0, 0],
+    // Horizontal fierce airplane ears: axis 0 ±44°, axis 1 -6°, dz 0 -> tips stick out horizontally (+9.1 dots beyond head) with forward-facing pink inner ear
+    ['earL', 0, -44 * headK * peak, 0, 0],
+    ['earR', 0, 44 * headK * peak, 0, 0],
+    ['earL', 1, -6 * headK * peak, 0, 0],
+    ['earR', 1, -6 * headK * peak, 0, 0],
     ['ahoge', 1, -18 * headK * peak, 0, 0],
     // Arched/pressed-forward upper body
     ['chest', 1, opts.archDeg * peak * k, dotsToMeters(huffDots, px), 0],
