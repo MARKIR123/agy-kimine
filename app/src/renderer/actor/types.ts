@@ -81,7 +81,13 @@ export interface LiveModelInstance {
   B: { o: { f: WebGLFramebuffer | null } };
 }
 
+export interface ActorMesh {
+  raw: ArrayBuffer;
+  morph: Int16Array | null;
+}
+
 export interface ActorFrameInstance {
+  dispose?(): void;
   readonly yaw?: number;
   readonly W: number;
   readonly H: number;
@@ -105,7 +111,8 @@ declare global {
       prog: unknown,
       tex: unknown,
     ) => Promise<LiveModelInstance>;
-    ActorFrame?: (actor: ActorData, size?: { width: number; height: number }) => Promise<ActorFrameInstance>;
+    ActorFrame?: (actor: ActorData, size?: { width: number; height: number },
+      options?: {signal: AbortSignal; mesh?: ActorMesh}) => Promise<ActorFrameInstance>;
     ActorMoves?: ActorMovesMap;
   }
 }

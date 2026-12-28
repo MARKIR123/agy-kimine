@@ -21,7 +21,7 @@ async function decode(file: string) {
   const skin=document.createElement('canvas');
   skin.width=white.width;
   skin.height=white.height;
-  const ctx=skin.getContext('2d')!;
+  const ctx=skin.getContext('2d',{willReadFrequently:true})!;
   ctx.drawImage(white,0,0);
   const image=ctx.getImageData(0,0,skin.width,skin.height), d=image.data;
   for(let i=0;i<d.length;i+=4){

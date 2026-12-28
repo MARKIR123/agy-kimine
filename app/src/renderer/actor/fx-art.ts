@@ -24,7 +24,7 @@ export function loadFx(){
       if(image.width!==w || image.height!==h)return;
       const canvas=document.createElement('canvas');
       canvas.width=w;canvas.height=h;
-      const ctx=canvas.getContext('2d');
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
       if(!ctx)return;
       ctx.drawImage(image,0,0);
       frames.set(file,{image,pixels:ctx.getImageData(0,0,w,h).data});

@@ -197,7 +197,10 @@ async function boot(): Promise<void> {
   if (!canvas) {
     throw new Error('Missing #stage canvas element');
   }
-  const ctx = canvas.getContext('2d');
+  // Keep the small sprite stage CPU-backed. Otherwise Chromium can block
+  // the next 2D canvas flush behind the WebGL driver's first draw, even
+  // while all JavaScript waits for shaders and GPU fences asynchronously.
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
     throw new Error('Failed to acquire 2D canvas context');
   }
@@ -1528,10 +1531,11 @@ async function boot(): Promise<void> {
   const miniLightOut = new Uint8ClampedArray(nativeMiniCanvas.width * nativeMiniCanvas.height * 4);
 
   const actor3d = new Actor3dRuntime();
+  window.addEventListener('beforeunload', () => actor3d.dispose());
   let rubPoint: RubPoint | undefined;
   const interruptHands = bindHandRecovery(canvas,actor3d.hands,
     () => dragState?.pointerId ?? rubSession.activePointerId ?? rubPress?.pointerId,
-    () => { rubPoint = undefined; actor3d.fx.clear(); });
+    () => { rubPoint = undefined; actor3d.fx?.clear(); });
   // Reserve the expanded locks and brush tip at maximum swing.
   const margin = { x:144, y:128 };
   let grabStage = false;
@@ -1552,13 +1556,14 @@ async function boot(): Promise<void> {
   let bigRenderedWithActor3d = false;
 
   const drawBigCat = (x: number, y: number, scale: number, light: LightState): void => {
-    if (settings.actor3d) {
+    if (settings.actor3d && actor3d.isReady) {
       const drawn3d = actor3d.draw({
         ctx,
         x,
         y,
         scale,
         alignment: actorAlignment,
+        interacting: isUserInteracting() || !!dragState || speechBubble.isVisible || proposalBubble.isVisible,
         impatience: bigCat.isRubbing ? bigCat.impatience : undefined,
         rubPoint: rubSession.isActive && bigCat.isRubbing ? rubPoint : undefined,
         grabPoint: dragState ? {
@@ -1650,6 +1655,8 @@ async function boot(): Promise<void> {
       shadowRect(bigAtlas.nativeSize.w, effectiveShadowHeight),
     );
     drawBigCat(bigDrawX, bigDrawY, scale, bigLight);
+    // On startup let the atlas draw first, including when 3D was saved on.
+    if (settings.actor3d && actor3d.state === 'idle') actor3d.ensureLoaded();
 
     const miniDrawY = Math.round(stageOffsetY + (groundY - miniAtlas.baseline) * scale);
     const miniW = nativeMiniCanvas.width;
@@ -2047,14 +2054,11 @@ async function boot(): Promise<void> {
     if (next.actor3d) {
       if (grabStage) stagePad = { x:stagePad.x+margin.x, top:stagePad.top+margin.y,
         bottom:stagePad.bottom+margin.y };
-      actor3d.ensureLoaded();
     } else if (prevActor3d) {
       interruptHands();
-      actor3d.endGrab();
+      actor3d.dispose();
       grabStage = false;
       bigRenderedWithActor3d = false;
-      actor3d.fx.clear();
-      actor3d.controller.invalidateCache();
     }
     sfx.setVolume(next.soundVolume);
     sfx.setMuted(next.soundMuted);

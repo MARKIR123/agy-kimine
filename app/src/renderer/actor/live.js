@@ -5,7 +5,7 @@ import { composeBone, mul, scaleLayers, thickenSegment, transformNormal } from '
    lets the samples vote for one palette colour, draws the outlines, and hands the room the same three pictures it always lit: colour, facing, material + depth. */
 window.LiveModel=async(gl,O,prog,tex)=>{
 const L=O.live,N_=L.lines,FC=L.face,CW=L.width||128,CH=L.height||144,SS=4,NB=L.names.length,DIRS=16,G=L.G,HX=L.hex,ci=h=>HX.indexOf(h),PX=L.px,TOP=L.top;
-const raw=await new Response(new Blob([Uint8Array.from(atob(L.blob),c=>c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+const raw=O.mesh?.raw??await new Response(new Blob([Uint8Array.from(atob(L.blob),c=>c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
 // ---- programs
 const arr=(a,t='float')=>`${t}[${a.length}](${a.map(v=>t==='float'?(+v).toFixed(4):v|0).join(',')})`,HAIR=['back','front','bun','side','ear','ahoge'].map(k=>G[k]);
 const H=`#version 300 es
@@ -60,11 +60,12 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
  vec3 n=vec3(0);for(int y=-2;y<3;y++)for(int x=-2;x<3;x++){ivec2 q=P+ivec2(x,y);if(g(q).y==p&&g(q).x>0)n+=texelFetch(uN,q,0).xyz*exp(-float(x*x+y*y)/2.42);}n=normalize(n+vec3(0,0,1e-4));if(face)n=normalize(n*.62+vec3(0,.05,.55));
  int m=${isin('p',HAIR.filter(k=>k!==G.ear))}?1:p==${G.ear}?2:(face||p==${G.hand})?3:${isin('p',[G.pin,G.gem,G.star])}?4:p==${G.tail}?7:0;if(eye&&${isin('c',N_.iris.map(ci))})m=5;if(eye&&uOver>.5&&${isin('c',N_.skin.map(ci))})m=3;if(${isin('p',[G.top,G.skirt,G.cuff])}&&${isin('c',N_.gold.map(ci))})m=6;if(c==${ci(N_.ink)}&&!face)m=0;
  oC=vec4(vec3(float(c+1)/255.),1);oN=vec4(n*.5+.5,1);oM=vec4(float(255-m)/255.,out_||e||eh?0.:texelFetch(uA,P,0).b,clamp((d/${PX}*2.+128.)/255.,.004,1.),float(p)/255.);}`)};
+await prog.ready?.();
 // ---- the body
 const vao=gl.createVertexArray();gl.bindVertexArray(vao);const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(raw,0,L.nv*24),gl.STATIC_DRAW);for(let i=0;i<6;i++)gl.enableVertexAttribArray(i);
 gl.vertexAttribPointer(0,3,gl.SHORT,true,24,0);gl.vertexAttribPointer(1,1,gl.UNSIGNED_SHORT,false,24,6);gl.vertexAttribPointer(2,3,gl.BYTE,true,24,8);gl.vertexAttribPointer(3,2,gl.UNSIGNED_SHORT,true,24,12);gl.vertexAttribIPointer(4,4,gl.UNSIGNED_BYTE,24,16);gl.vertexAttribPointer(5,4,gl.UNSIGNED_BYTE,true,24,20);
 const morphStart=performance.now();
-const morph=bristleTarget(L,raw);
+const morph=O.mesh?O.mesh.morph:bristleTarget(L,raw);
 if(morph){
   gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER,morph,gl.STATIC_DRAW);
@@ -73,6 +74,7 @@ if(morph){
 }
 const bristleMs=performance.now()-morphStart;
 const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint8Array(raw,L.nv*24,(L.nf+L.ns)*12),gl.STATIC_DRAW);gl.bindVertexArray(null);
+if(O.pause)await O.pause();
 const skin=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D_ARRAY,skin);gl.texStorage3D(gl.TEXTURE_2D_ARRAY,1,gl.R8,L.tex,L.tex,L.layers);gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,0,L.tex,L.tex,L.layers,gl.RED,gl.UNSIGNED_BYTE,new Uint8Array(raw,L.nv*24+(L.nf+L.ns)*12));for(const p of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D_ARRAY,p,gl.NEAREST);
 const STM=L.stamps||[],stT=STM.length?tex(null):null,stB=new Uint8Array(STM.length?CW*CH*4:0);if(stT)gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,CW,CH);
 const target=(w,h,f,depth)=>{const b=gl.createFramebuffer(),t=[];gl.bindFramebuffer(gl.FRAMEBUFFER,b);f.forEach((k,i)=>{const x=tex(null);gl.texStorage2D(gl.TEXTURE_2D,1,k,w,h);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0+i,gl.TEXTURE_2D,x,0);t.push(x)});if(depth){const r=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,r);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,w,h);gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,r)}gl.drawBuffers(f.map((_,i)=>gl.COLOR_ATTACHMENT0+i));return{f:b,t,w,h}};

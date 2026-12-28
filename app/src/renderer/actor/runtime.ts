@@ -1,6 +1,5 @@
-import { FxLayer, fxInput, loadFx } from './fx-art.js';
+import { prepareActor } from './prepare.js';
 import { HandMotion, HeadPress, type RubPoint } from './hands.js';
-import { loadHands, drawHands, DEFAULT_HAND_COLOR } from './hand-art.js';
 import { GrabPlayer, type GrabImage } from './grab.js';
 import { pick, GRAB_SIZE, type Anchor } from './pickup.js';
 import type { Point } from './pendulum.js';
@@ -31,24 +30,14 @@ export interface Actor3dRuntimeDrawParams extends Actor3dFrameInput {
   bodyDeform: BodyDeform;
   grabPoint?: Point;
   rubPoint?: RubPoint;
+  interacting?: boolean;
 }
-
-const actorJsonLoaders = import.meta.glob<ActorData>('./actor.json', {
-  import: 'default',
-});
 
 export interface Actor3dRuntimeDeps {
   loadScripts?: () => Promise<void>;
   loadActorData?: () => Promise<ActorData | null>;
 }
 
-/**
- * Lazy-loaded runtime wrapper around `live.js` + `frame.js` + `moves.js` + `actor.json`.
- * Never loads the 3.1 MB actor data until `ensureLoaded()` is triggered by turning
- * the experimental 3D setting on. Uses `import.meta.glob` so missing gitignored
- * `actor.json` never breaks typecheck or build; on any WebGL2 / EXT_color_buffer_float /
- * missing asset / draw failure, logs once and gracefully falls back to the 2D atlas.
- */
 export class Actor3dRuntime {
   readonly controller: Actor3dController;
   private readonly deps: Actor3dRuntimeDeps;
@@ -58,10 +47,13 @@ export class Actor3dRuntime {
   private data?: ActorData;
   private wide?: ActorFrameInstance;
   private player?: GrabPlayer;
-  readonly fx = new FxLayer();
+  private session?: AbortController;
+  private active = false;
+  private handArt?: typeof import('./hand-art.js');
+  private fxInput?: typeof import('./fx-art.js').fxInput;
+  fx?: import('./fx-art.js').FxLayer;
   readonly hands = new HandMotion();
   private readonly headPress = new HeadPress();
-  private artReady = false;
   private hanging?: GrabImage;
   private actorPx = DEFAULT_ACTOR_PX;
   private loadPromise: Promise<void> | null = null;
@@ -110,7 +102,7 @@ export class Actor3dRuntime {
   get grabBounds() { return this.hanging?.bounds; }
 
   capture(point: Point, alignment: ActorAlignment): Anchor | null {
-    if (!this.frame || !this.data || !this.wide) return null;
+    if (!this.active || !this.frame || !this.data || !this.wide) return null;
     const dx = this.hanging?.dx ?? 0, dy = this.hanging?.dy ?? 0;
     const a = pick(this.data,this.hanging ? this.wide : this.frame,{
       x:point.x-alignment.offsetX-dx, y:point.y-alignment.offsetY-dy,
@@ -137,7 +129,10 @@ export class Actor3dRuntime {
   ensureLoaded(): void {
     if (this.status !== 'idle') return;
     this.status = 'loading';
-    this.loadPromise = this.load().catch((err: unknown) => {
+    this.session = new AbortController();
+    const { signal } = this.session;
+    this.loadPromise = this.load(signal).catch((err: unknown) => {
+      if (signal.aborted) return;
       this.fail('Failed to initialize 3D actor renderer', err);
     });
   }
@@ -148,7 +143,8 @@ export class Actor3dRuntime {
     if (!this.loadPromise) {
       this.ensureLoaded();
     }
-    return (this.loadPromise ?? Promise.resolve()).then(() => this.isReady);
+    const session = this.session;
+    return this.loadPromise!.then(() => this.session === session && this.isReady);
   }
 
   /**
@@ -157,7 +153,7 @@ export class Actor3dRuntime {
    */
   draw(params: Actor3dRuntimeDrawParams): boolean {
     if (!this.player && !isActor3dSupportedAnim(params.anim)) {
-      this.fx.clear();
+      this.fx?.clear();
       this.hands.clear();
       this.headPress.clear();
       return false;
@@ -170,7 +166,15 @@ export class Actor3dRuntime {
       return false;
     }
 
-    if (this.artReady && DEFAULT_HAND_COLOR !== 'off') {
+    if (!this.active) {
+      const idle = params.anim === 'idle' || params.anim.startsWith('gaze_');
+      if (!idle || params.interacting || params.grabPoint || params.rubPoint || params.impatience !== undefined) {
+        return false;
+      }
+      this.active = true;
+    }
+
+    if (this.handArt && this.handArt.DEFAULT_HAND_COLOR !== 'off') {
       this.hands.update(params.now,this.player && !this.released ? this.player.anchor.kind : undefined,
         params.reducedMotion);
     }
@@ -243,11 +247,11 @@ export class Actor3dRuntime {
     ctx.imageSmoothingEnabled = false;
     const stamps=this.hands.layout(this.hanging?.contacts);
     const ox=Math.round(x+alignment.offsetX*scale), oy=Math.round(y+alignment.offsetY*scale);
-    drawHands(ctx,stamps,'back',ox,oy,scale);
+    this.handArt?.drawHands(ctx,stamps,'back',ox,oy,scale);
     ctx.drawImage(sourceCanvas, 0, 0, w, h, dstX, dstY, dstW, dstH);
-    drawHands(ctx,stamps,'front',ox,oy,scale);
-    if(this.data)this.fx.draw(ctx,this.data,target,shiftedDeform ? this.deformImageData! : rendered.image,{
-      ...fxInput(params.now,this.controller,this.player),reduced:reducedMotion,
+    this.handArt?.drawHands(ctx,stamps,'front',ox,oy,scale);
+    if(this.data && this.fx && this.fxInput)this.fx.draw(ctx,this.data,target,shiftedDeform ? this.deformImageData! : rendered.image,{
+      ...this.fxInput(params.now,this.controller,this.player),reduced:reducedMotion,
       rubbing:params.impatience!==undefined,impatience:params.impatience,
     },stamps,ox,oy,scale,this.hanging?.dx,this.hanging?.dy,shiftedDeform);
     return true;
@@ -266,64 +270,81 @@ export class Actor3dRuntime {
     return this.frame.has(x, y);
   }
 
-  private async load(): Promise<void> {
-    const actorData = this.deps.loadActorData
-      ? await this.deps.loadActorData()
-      : await this.loadBundledActorData();
-    if (!actorData || typeof actorData !== 'object') {
+  private async load(signal: AbortSignal): Promise<void> {
+    const prepared = this.deps.loadActorData
+      ? this.deps.loadActorData().then(actor => ({ actor, mesh: undefined }))
+      : prepareActor(signal);
+    const [{ actor, mesh }] = await Promise.all([
+      prepared,
+      this.deps.loadScripts ? this.deps.loadScripts() : Promise.all([
+        import('./live.js'), import('./frame.js'), import('./moves.js'),
+      ]),
+    ]);
+    signal.throwIfAborted();
+    if (!actor || typeof actor !== 'object') {
       throw new Error('Actor asset missing: app/src/renderer/actor/actor.json');
     }
+    if (!window.ActorFrame) throw new Error('window.ActorFrame was not registered by frame.js');
 
-    // Load classic global scripts in order (CSP script-src 'self', zero eval/CDN).
-    if (this.deps.loadScripts) {
-      await this.deps.loadScripts();
-    } else {
-      await import('./live.js');
-      await import('./frame.js');
-      await import('./moves.js');
-    }
+    // Even a small canvas readback can block on cold GPU initialization.
+    if (!this.deps.loadScripts) await this.loadArt(signal);
+    signal.throwIfAborted();
+    const options = { signal, mesh };
+    const frame = await window.ActorFrame(actor, undefined, options);
+    if (signal.aborted) return frame.dispose?.();
+    this.frame = frame;
+    this.data = actor;
+    this.actorPx = Number.isFinite(actor.px) && actor.px > 0 ? actor.px : DEFAULT_ACTOR_PX;
 
-    if (typeof window.ActorFrame !== 'function') {
-      throw new Error('window.ActorFrame was not registered by frame.js');
-    }
-
-    const instance = await window.ActorFrame(actorData);
-    this.actorPx =
-      typeof actorData.px === 'number' && Number.isFinite(actorData.px) && actorData.px > 0
-        ? actorData.px
-        : DEFAULT_ACTOR_PX;
-    this.frame = instance;
-    this.data = actorData;
-    // Warm the independent swing surface only in 3D mode. A missing second
-    // WebGL context should never disable the regular actor.
-    if (instance.sample) {
+    // The first wide draw shares the GPU queue with the small readback.
+    // Keep the atlas interactive until that draw has drained as well.
+    if (frame.sample) {
       try {
-        this.wide = await window.ActorFrame(actorData,GRAB_SIZE);
+        const wide = await window.ActorFrame(actor, GRAB_SIZE, options);
+        if (signal.aborted) return wide.dispose?.();
+        this.wide = wide;
       } catch (error) {
-        console.warn('[actor3d] Large grab surface unavailable',error);
-      }
-    }
-    if (instance.sample) {
-      try {
-        void loadFx();
-        await loadHands();
-        this.artReady = true;
-      } catch (error) {
-        console.warn('[actor3d] Hand sprites unavailable',error);
+        signal.throwIfAborted();
+        console.warn('[actor3d] Large grab surface unavailable', error);
       }
     }
     this.status = 'ready';
-    console.info(
-      `[actor3d] Ready (${instance.W}x${instance.H}, moods: ${instance.moods.join(', ')})`,
-    );
   }
 
-  private async loadBundledActorData(): Promise<ActorData | null> {
-    const loader = actorJsonLoaders['./actor.json'];
-    if (!loader) {
-      return null;
+  private async loadArt(signal: AbortSignal) {
+    try {
+      const [hands, effects] = await Promise.all([import('./hand-art.js'), import('./fx-art.js')]);
+      if (signal.aborted) return;
+      await Promise.all([hands.loadHands(), effects.loadFx()]);
+      if (signal.aborted) return;
+      this.handArt = hands;
+      this.fx = new effects.FxLayer();
+      this.fxInput = effects.fxInput;
+    } catch (error) {
+      if (!signal.aborted) console.warn('[actor3d] Optional sprites unavailable', error);
     }
-    return loader();
+  }
+
+  dispose(): void {
+    this.session?.abort();
+    this.session = undefined;
+    this.loadPromise = null;
+    this.status = 'idle';
+    this.lastError = null;
+    this.active = false;
+    this.frame?.dispose?.();
+    this.wide?.dispose?.();
+    this.frame = null;
+    this.wide = undefined;
+    this.data = undefined;
+    this.player = this.hanging = undefined;
+    this.hands.clear();
+    this.headPress.clear();
+    this.fx?.clear();
+    this.fx = undefined;
+    this.fxInput = undefined;
+    this.handArt = undefined;
+    this.controller.reset();
   }
 
   private ensureCanvases(w: number, h: number): void {
@@ -361,12 +382,9 @@ export class Actor3dRuntime {
 
   private fail(context: string, err: unknown): void {
     const detail = err instanceof Error ? err.message : err ? String(err) : '';
+    this.dispose();
     this.lastError = detail ? `${context}: ${detail}` : context;
-    this.fx.clear();
-    this.hands.clear();
     this.status = 'failed';
-    this.frame = null;
-    this.controller.invalidateCache();
     console.error(`[actor3d] ${this.lastError}; falling back to 2D atlas.`, err ?? '');
   }
 }
