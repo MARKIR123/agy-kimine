@@ -50,6 +50,10 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
   const waist = isLift(kind);
   const settled = waist ? ease((seconds-3.65)/.45) : 0;
   const shoulder = ease(seconds/.22);
+  // Bring the cuffs up before the gloves arrive. Hold the startled V,
+  // then tuck the elbows out to the sides through the two kicking phrases.
+  const raised = ease(seconds/.09);
+  const startle = 1-ease((seconds-.33)/.27);
   const glance = settled*pulse((seconds-4)%4.6,1.35,.94);
   const side = kind.endsWith('L') ? 1 : -1;
   const reach = intro*(.62+.38*beat);
@@ -108,9 +112,12 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
       lift = 134*intro;
       elbow = 10*intro;
     } else if (waist) {
-      lift = 83*shoulder + 6*flinch;
-      forward = 12*shoulder;
-      elbow = -33*shoulder;
+      const brace = (1-startle)*(1-settled)*pulse(elapsed%2.72,s>0 ? .035 : .22,.51);
+      lift = raised*(78+24*startle+4*brace+10*settled);
+      forward = 12*raised;
+      elbow = raised*(31-2*startle+5*brace-61*settled)
+        + settled*(2*wave(.54*seconds+.12*s)+3*glance);
+      if (startle) scales.push(['arm'+suffix,[1,1.13,1],raised*startle]);
       turns.push(['arm'+suffix,0,0,.023*shoulder]);
     } else if (kind === 'tail') {
       const protest = s*wave(2.3*t)*energy*(.2+.8*pulse(t,0,2.4));

@@ -45,10 +45,31 @@ describe('two-handed lift',()=>{
       expect(h.map(p=>p.mirror)).toEqual([false,true]);
       for(const [index,p] of h.entries()){
         const side=index ? 1 : -1;
-        expect(Math.hypot(p.x-anchor.x-side*21.8*c,p.y-anchor.y+side*21.8*s)).toBeLessThanOrEqual(2);
+        expect(Math.hypot(p.x-anchor.x-side*23.3*c,p.y-anchor.y+side*23.3*s)).toBeLessThanOrEqual(2);
         const rect=handRect(p),[ax,ay]=manifest.lift.anchor;
         expect(rect.x+(index ? rect.w-1-ax : ax)).toBe(p.x);
         expect(rect.y+ay).toBe(p.y);
+      }
+    }
+  });
+
+  it('throws both arms up, bends the elbows for the kicks and drapes the forearms on settling',()=>{
+    for(const kind of ['leg','waist'] as const){
+      for(const side of [1,-1]){
+        const armAt=(t:number)=>{
+          const {turns}=performancePose(kind,t,.36,false);
+          const angle=(bone:string)=>side*turns.find(([n,axis,d])=>
+            n===bone+(side>0?'L':'R') && axis===0 && d!==0)![2];
+          return {lift:angle('arm'),elbow:angle('fore')};
+        };
+        const shock=armAt(.19),shy=armAt(.65),rest=armAt(4.3);
+        expect(shock.lift).toBeGreaterThan(95);
+        expect(shock.elbow).toBeGreaterThan(20);
+        expect(shy.lift).toBeLessThan(shock.lift-15);
+        expect(shy.elbow).toBeGreaterThan(25);
+        expect(rest.lift).toBeGreaterThan(80);
+        expect(rest.elbow).toBeLessThan(-25);
+        expect(armAt(5.1).elbow).not.toBe(rest.elbow);
       }
     }
   });

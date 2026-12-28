@@ -47,7 +47,7 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
       const p=r.contacts[j];
       stats.handError=Math.max(stats.handError,Math.hypot(p.x-h.x,p.y-h.y));
     });
-    if(kind==='waist' && i>=2){
+    if(hands.length===2 && i>=2){
       // Measure laterally in the tilted chest frame. No front glove pixel
       // should reach the central strip containing the bow.
       const a=(r.pose.turns.find(([n])=>n==='hips')?.[2]??0)*Math.PI/180;
@@ -56,6 +56,13 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
         const x=h.x+u-(l.x+right.x)/2, y=h.y+v-(l.y+right.y)/2;
         const gap=(h.mirror?1:-1)*(x*Math.cos(a)-y*Math.sin(a));
         stats.thumbClearance=Math.min(stats.thumbClearance??Infinity,gap);
+        const part=wide.sample(h.x+u-r.dx,h.y+v-r.dy)?.part;
+        if(part===data.G.bow || part===data.G.gem || part===data.G.hand)
+          throw Error('Lift covers bow or fingers '+[kind,i,h.mirror,part]);
+        // The cuff fades diagonally towards the outer corner of the sprite.
+        // In anchor-relative coordinates its dotted edge starts at v-u=40.
+        if(part===data.G.skirt && v-(h.mirror?-u:u)>=40)
+          throw Error('Wrist fade on skirt '+[kind,i,h.mirror,u,v]);
       }
     }
     if(kind==='waist'){

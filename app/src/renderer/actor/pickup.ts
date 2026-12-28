@@ -43,7 +43,7 @@ export function project(data: ActorData, frame: ActorFrameInstance, a: Pick<Anch
 
 // Chest-local contacts stay at the armpits as the shoulders rise and roll.
 export function liftPoint(data: ActorData, frame: ActorFrameInstance, side = 0) {
-  return project(data, frame, { joint:data.names.indexOf('chest'), bind:[.075,side*.218,.272] });
+  return project(data, frame, { joint:data.names.indexOf('chest'), bind:[.075,side*.233,.272] });
 }
 
 export function pick(data: ActorData, frame: ActorFrameInstance, at: Point): Anchor | null {

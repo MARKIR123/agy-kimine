@@ -149,10 +149,12 @@ async function capture(oldFrame, withHands) {
     }
     stats.maxSwing[kind]=peak;
     // Continue shaking until dizzy, independent of the GIF's single impulse.
-    for(let i=113;i<=154;i++) samples[4]=player.render(wide,i*62.5,{x:56*Math.sin((i/16-6.25)*Math.PI*4),y:0},false,light);
+    for(let i=113;i<=154;i++){
+      samples[4]=player.render(wide,i*62.5,{x:56*Math.sin((i/16-6.25)*Math.PI*4),y:0},false,light);
+      hands?.sample(kind,i,samples[4],player);
+    }
     if (!player.swing.dizzy) throw Error('shake threshold '+kind);
     poses.set(154,samples[4].pose);
-    hands?.sample(kind,154,samples[4],player);
     if(!hands && row<8)samples.forEach((r,col)=>{
       const x0=col*W, y0=row*H, b=r.bounds;
       const left=Math.round(x0+W/2-(b.x+b.w/2)*3), top=Math.round(y0+H/2+18-(b.y+b.h/2)*3);
