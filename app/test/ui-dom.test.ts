@@ -301,6 +301,7 @@ describe('SpeechBubble DOM & streaming flow', () => {
       lighting: 'time' as const,
       soundVolume: 0.5,
       soundMuted: false,
+      actor3d: false,
     };
     expect(buildContextMenuModel({ ...state, screenWatch: 'summon' })).toContainEqual(
       expect.objectContaining({ kind: 'action', label: '帮我看看', action: 'summonScreen' }),
@@ -673,6 +674,7 @@ describe('ChatHistoryPanel DOM & context menu entry', () => {
       lighting: 'time',
       soundVolume: 0.5,
       soundMuted: false,
+      actor3d: false,
     });
     expect(model).toContainEqual(
       expect.objectContaining({

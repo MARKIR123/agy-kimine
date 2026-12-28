@@ -98,6 +98,7 @@ interface StoredSettings {
   lighting?: LightingMode;
   soundVolume?: number;
   soundMuted?: boolean;
+  actor3d?: boolean;
   screenBlacklist?: string[];
   meetingApps?: string[];
   position?: WindowPosition;
@@ -157,6 +158,9 @@ function readStoredSettings(): StoredSettings {
     }
     if (typeof obj.soundMuted === 'boolean') {
       out.soundMuted = obj.soundMuted;
+    }
+    if (typeof obj.actor3d === 'boolean') {
+      out.actor3d = obj.actor3d;
     }
     const blacklist = sanitizeStringList(obj.screenBlacklist);
     if (blacklist !== undefined) {
@@ -456,6 +460,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     lighting: stored.lighting ?? 'time',
     soundVolume: stored.soundVolume ?? 0.5,
     soundMuted: stored.soundMuted ?? false,
+    actor3d: stored.actor3d ?? false,
     screenBlacklist: stored.screenBlacklist
       ? [...stored.screenBlacklist]
       : [...DEFAULT_SCREEN_BLACKLIST],
@@ -897,6 +902,9 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     if (typeof partial.soundMuted === 'boolean') {
       stored.soundMuted = partial.soundMuted;
     }
+    if (typeof partial.actor3d === 'boolean') {
+      stored.actor3d = partial.actor3d;
+    }
     if (partial.screenBlacklist !== undefined) {
       const list = sanitizeStringList(partial.screenBlacklist);
       if (list !== undefined) {
@@ -977,6 +985,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       lighting: cfg.lighting,
       soundVolume: cfg.soundVolume,
       soundMuted: cfg.soundMuted,
+      actor3d: cfg.actor3d,
     };
   };
 
@@ -1069,6 +1078,14 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
         checked: state.soundMuted,
         click: () => {
           handleMenuAction(state.soundMuted ? 'setSoundMuted:false' : 'setSoundMuted:true');
+        },
+      },
+      {
+        label: '3D 实时渲染（试验）',
+        type: 'checkbox',
+        checked: state.actor3d,
+        click: () => {
+          handleMenuAction(state.actor3d ? 'setActor3d:false' : 'setActor3d:true');
         },
       },
       { type: 'separator' },

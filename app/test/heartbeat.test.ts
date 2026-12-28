@@ -35,6 +35,7 @@ function makeSettings(overrides: Partial<Settings> = {}): Settings {
     lighting: 'time',
     soundVolume: 0.5,
     soundMuted: false,
+    actor3d: false,
     screenBlacklist: [...DEFAULT_SCREEN_BLACKLIST],
     meetingApps: [...DEFAULT_MEETING_APPS],
     ...overrides,

@@ -50,6 +50,7 @@ export type ParsedMenuAction =
   | { kind: 'setLighting'; mode: LightingMode }
   | { kind: 'setSoundMuted'; muted: boolean }
   | { kind: 'setSoundVolume'; volume: number }
+  | { kind: 'setActor3d'; enabled: boolean }
   | { kind: 'quit' };
 
 export function parseMenuAction(action: string): ParsedMenuAction | null {
@@ -106,6 +107,13 @@ export function parseMenuAction(action: string): ParsedMenuAction | null {
     }
     return null;
   }
+  if (action.startsWith('setActor3d:')) {
+    const raw = action.slice('setActor3d:'.length);
+    if (raw === 'true' || raw === 'false') {
+      return { kind: 'setActor3d', enabled: raw === 'true' };
+    }
+    return null;
+  }
   return null;
 }
 
@@ -144,6 +152,9 @@ export function dispatchMenuAction(
       return true;
     case 'setSoundVolume':
       handlers.updateSettings({ soundVolume: parsed.volume });
+      return true;
+    case 'setActor3d':
+      handlers.updateSettings({ actor3d: parsed.enabled });
       return true;
     case 'quit':
       handlers.quit();

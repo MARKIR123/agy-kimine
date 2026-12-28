@@ -171,6 +171,7 @@ export interface Settings {
   lighting: LightingMode;
   soundVolume: number;
   soundMuted: boolean;
+  actor3d: boolean;
   screenBlacklist: string[];
   meetingApps: string[];
   position?: WindowPosition;
@@ -184,6 +185,7 @@ export interface MenuState {
   lighting: LightingMode;
   soundVolume: number;
   soundMuted: boolean;
+  actor3d: boolean;
 }
 
 export type ChatEntryRole = 'user' | 'cat';
@@ -239,6 +241,7 @@ export type MenuAction =
   | `setLighting:${LightingMode}`
   | `setSoundMuted:${'true' | 'false'}`
   | `setSoundVolume:${number}`
+  | `setActor3d:${'true' | 'false'}`
   | 'quit'
   /** Renderer-only panel actions. */
   | 'chatHistory'
