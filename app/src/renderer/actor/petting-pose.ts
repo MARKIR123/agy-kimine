@@ -48,6 +48,7 @@ export class PetMotion {
   private active = false;
   private leavingAt?:number;
   private amount = 0;
+  private heldComfort = 0;
 
   private expression(want:ActorMoodName, now:number, reduced:boolean):ActorMoodName {
     if (want===this.face) this.blink = undefined;
@@ -89,9 +90,12 @@ export class PetMotion {
     this.vy += (Math.tanh((point.y-this.y)/Math.max(.1,dt*125))-this.vy)*response;
     this.x = point.x;
     this.y = point.y;
-    const c = p?.comfort ?? 0;
+    // The session ends immediately at the limit. Let the ears lift over
+    // the first shake instead of snapping upright on that same frame.
+    if (p?.rubbing || p?.phase==='release') this.heldComfort = p.comfort;
+    const c = p?.phase==='shake' ? this.heldComfort*(1-smooth(p.age/260)) : p?.comfort ?? 0;
     const release = p?.release ?? 0;
-    const hold = 1-smooth((release-.15)/.48);
+    const hold = touching ? 1-smooth((release-.15)/.48) : 0;
     const glance = smooth((release-.44)/.12)*(1-smooth((release-.64)/.1));
     const huff = p && p.releaseMs>2500 ? smooth((release-.65)/.11)*(1-smooth((release-.83)/.17)) : 0;
     const away = p?.away ?? 1;
@@ -99,7 +103,7 @@ export class PetMotion {
     const shake = p?.phase==='shake' ? unit(p.age/PET.shake) : 0;
     const toss = reduced ? 0 : Math.sin(shake*Math.PI)*wave(shake*2);
     const target = petTarget(this.x,this.y,this.vx,this.vy,c);
-    const resist = p?.resisting ? 1 : 0;
+    const resist = p?.resisting && !p.annoyed ? 1 : 0;
     const dodge = Math.max(warn,p?.tail ?? 0,(p?.belly ?? 0)*.55,resist*.5)*hold;
     const lean = hold*(1-dodge)*(1-smooth(shake*3));
     const peek = Math.tanh((this.x-64)/25)*glance;
@@ -121,7 +125,8 @@ export class PetMotion {
       const h = dt/steps;
       for (const key of channels) {
         const v = this.vel[key] += ((target[key]-a[key])*260-this.vel[key]*24)*h;
-        a[key] += v*h;
+        const rate = key==='yaw' ? 250 : key==='look' ? 130 : Infinity;
+        a[key] += Math.max(-rate,Math.min(rate,v))*h;
       }
     }
     this.amount = reduced ? 1 : 1-(1-this.amount)*Math.exp(-dt*10);
@@ -129,7 +134,7 @@ export class PetMotion {
     if (!reduced) this.tailClock += dt/(1.8+c*2.6);
     const tick = reduced ? 0 : now/1000;
     const twitch = Math.max(0,wave(tick*.74))**8*warn;
-    const ears = weight*(c*19+warn*9);
+    const ears = weight*(c*19*(1-smooth((release-.38)/.55))+warn*9);
     const turns:ActorTurn[] = [
       ['earL',0,-ears-weight*(a.leftEar*25+twitch*14)],
       ['earR',0,ears+weight*(a.rightEar*25+twitch*7)],
@@ -145,7 +150,7 @@ export class PetMotion {
     const face:ActorMoodName = release>.9 ? 'open' : huff>.18 ? 'smug' : release>.47 ? 'open'
       : shake || warn>.45 || dodge>.75 ? 'annoyed'
       : (p?.belly??0)>.35 ? 'shy' : warn || resist ? 'sulk'
-      : c>=PET.smile/PET.melt ? 'happy' : c>=PET.relax/PET.melt ? 'calm' : 'smile';
+      : c>=PET.smile/PET.melt ? 'happy' : c>=PET.relax/PET.melt ? 'calm' : 'open';
     return {
       yawDeg:a.yaw*(1-exit)+base.yawDeg*exit,
       lookDeg:(a.look+18*toss)*(1-exit)+base.lookDeg*exit,
@@ -154,7 +159,7 @@ export class PetMotion {
       brush:{left:a.left*weight,right:a.right*weight,tuft:a.tuft*weight},
       face:this.expression(touching ? face : 'open',now,reduced),
       turns, scales:guard.scales,
-      moving:!reduced && (!touching || p.phase!=='touch' || p.progress || p.age<900 || warn>0),
+      moving:!reduced && (!touching || p.phase!=='touch' || p.moving || p.age<900 || warn>0),
     };
   }
 }

@@ -2,11 +2,11 @@ import type { PetZone } from '../sprites/atlas.js';
 
 // Durations in ms. Only the contact clock is accelerated by preview's ×5.
 export const PET = {
-  motion: 400, relax: 2000, smile: 8000, melt: 20000,
+  motion: 400, moodEvery: 2000, relax: 2000, smile: 8000, melt: 20000,
   limit: 45000, variation: 15000, warning: 10000, minWarning: 3000,
   recover: 40000, newSession: 20000, resist: 650,
   releaseMin: 1500, releaseMax: 5000, shake: 700, rest: 3200,
-  chase: 8000, insist: 2000, cooldown: 20000, hiss: 1650,
+  chase: 8000, insist: 2000, cooldown: 20000, hiss: 1750,
   faceHold: 500, blink: 110, sideHold: 600, zoneHold: 100,
   rate: { head_l:1, head_m:1, head_r:1, chin:1, face:1.3, body:1.3, ear:2, belly:4, tail:5 },
 };
@@ -68,6 +68,7 @@ export class Petting {
   private hissMs = PET.hiss;
   private opened = false;
   private releaseComfort = 0;
+  private releasedAnnoyed = false;
 
   constructor(private random = Math.random, private hissDuration = () => PET.hiss) {}
 
@@ -80,8 +81,9 @@ export class Petting {
   get warningInMs() {
     return Math.max(0,this.remainingMs-Math.max(PET.minWarning,PET.warning/this.rate));
   }
+  get settlingFromWarning() { return this.phase==='release' && this.releasedAnnoyed; }
   get annoyed() { return this.pursuing || this.warning>0 || this.belly+this.tail>.5; }
-  get progress() { return this.rubbing && this.last<this.motionUntil; }
+  get moving() { return this.rubbing && this.last<this.motionUntil; }
 
   private enter(phase:PetPhase, now:number) {
     this.phase = phase;
@@ -101,9 +103,11 @@ export class Petting {
       this.opened = false;
     }
     this.pursuing = now<this.chaseUntil || now<this.quietUntil;
+    if (!this.pursuing) this.chaseMs = 0;
     this.sensitiveMs = 0;
     this.motionUntil = now;
     this.switched = this.candidate = undefined;
+    this.releaseMs = 0;
     this.enter('touch',now);
     this.locate(zone,point,true);
     this.away = this.point.x>=64 ? -1 : 1;
@@ -112,9 +116,10 @@ export class Petting {
 
   move(now:number, zone:PetZone, point?:Point) {
     this.update(now);
-    if (!this.rubbing) return;
+    if (!this.rubbing || (point && point.x===this.point.x && point.y===this.point.y)) return;
     this.locate(zone,point,false);
     this.motionUntil = now+PET.motion;
+    this.updateWarning();
   }
 
   private locate(zone:PetZone, point:Point|undefined, initial:boolean) {
@@ -144,7 +149,9 @@ export class Petting {
     this.opened = true;
     this.released = now;
     this.releaseComfort = this.comfort;
-    this.releaseMs = PET.releaseMin+(PET.releaseMax-PET.releaseMin)*this.comfort*(this.annoyed ? 0 : 1);
+    this.releasedAnnoyed = this.annoyed;
+    this.releaseMs = this.releasedAnnoyed ? PET.releaseMin
+      : PET.releaseMin+(PET.releaseMax-PET.releaseMin)*this.comfort;
     this.enter('release',now);
   }
 
@@ -175,9 +182,11 @@ export class Petting {
       this.spent = Math.min(this.limit,this.spent+dt*this.rate);
       if (this.pursuing) this.chaseMs += dt;
       if (this.warning && sensitive>.5) this.sensitiveMs += dt;
+      else this.sensitiveMs = 0;
       this.updateWarning();
       const provoked = this.chaseMs>=PET.insist || this.sensitiveMs>=PET.insist;
-      if (dt && (provoked || (this.pursuing ? now<this.quietUntil : !this.remainingMs))) {
+      const atLimit = this.pursuing ? now<this.quietUntil : this.remainingMs<=0;
+      if (dt && (provoked || atLimit)) {
         const hiss = provoked && now>=this.quietUntil;
         if (hiss) {
           this.hissMs = this.hissDuration();
@@ -186,6 +195,7 @@ export class Petting {
         this.opened = true;
         this.released = now;
         this.releaseComfort = this.comfort = 0;
+        this.activeMs = 0;
         this.enter(hiss ? 'hiss' : 'shake',now);
       }
       return;

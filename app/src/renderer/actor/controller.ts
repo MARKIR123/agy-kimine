@@ -520,6 +520,7 @@ export class Actor3dController {
   private readonly petAngleStep: number;
   private pet?: Petting;
   private resting = false;
+  private petWalk = false;
   private turnUntil = 0;
   private fur = new BristleResponse();
   private readonly springs = new BoneSprings();
@@ -581,7 +582,7 @@ export class Actor3dController {
   reset(fur = new BristleResponse()): void {
     this.fur = fur;
     this.petMotion = new PetMotion();
-    this.resting = false;
+    this.resting = this.petWalk = false;
     this.turnUntil = 0;
     this.pet = undefined;
     this.lastStepAt = null;
@@ -741,6 +742,7 @@ export class Actor3dController {
 
       if (motion && pet?.phase==='hiss') {
         output.turns = [...motion.turns,...output.turns];
+        if (motion.scales.length) output.scales = [...motion.scales,...(output.scales ?? [])];
         output.lookDeg += motion.lookDeg;
         output.yawDeg += motion.yawDeg;
       }
@@ -785,6 +787,11 @@ export class Actor3dController {
       return quantized;
     }
 
+    if (walking && (motion || now<this.turnUntil)) this.petWalk = true;
+    if (!walking && this.petWalk) {
+      this.turnUntil = now+850;
+      this.petWalk = false;
+    }
     const turning = rest || now<this.turnUntil;
     const nextTargetYaw = rest ? input.restSide!*126 : anim === 'walk_r' ? 90 : anim === 'walk_l' ? -90 : 0;
     this.targetYawDeg = nextTargetYaw;
@@ -837,7 +844,8 @@ export class Actor3dController {
       targetFps: walking || motion || now<this.turnUntil ? 16 : 8,
     });
 
-    this.applyDynamics(quantized, {...input,anim}, elapsed / 1000);
+    this.applyDynamics(quantized, rest ? {...input,anim} : input, elapsed / 1000);
+    if (motion || turning) quantized.urgentKey = 'pet';
     this.lastQuantized = quantized;
     return quantized;
   }
@@ -900,7 +908,7 @@ export class Actor3dController {
       q.key += '|dynamics' + extra.key;
     }
     // A resting head tilt keeps the quiet 8 fps cadence.
-    if (springTurns.length && !this.tiltDeg) q.targetFps = 16;
+    if (springTurns.length && !this.tiltDeg && !brush) q.targetFps = 16;
   }
 
   /** Decide whether `her.draw()` should run on this tick given throttle & pose cache. */

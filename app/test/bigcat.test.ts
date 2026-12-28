@@ -600,8 +600,8 @@ describe('BigCatBrain', () => {
       const fallbackBrain = new BigCatBrain({ now: 0, random: () => 0.99 });
       fallbackBrain.rubStart(0, 'belly');
       const initialPatience = fallbackBrain.patience;
-      fallbackBrain.rubStroke(100, 'belly'); // free -> 10
-      fallbackBrain.rubStroke(200, 'belly'); // -2 -> 8
+      fallbackBrain.rubStroke(100, 'belly');
+      fallbackBrain.rubStroke(200, 'belly');
       fallbackBrain.setDragged(true, 300);
       expect(fallbackBrain.rubZone).toBeNull();
       expect(fallbackBrain.dragPhase).toBe('float');

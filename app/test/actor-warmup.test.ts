@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Actor3dRuntime, type Actor3dRuntimeDrawParams } from '../src/renderer/actor/runtime.js';
 import { computeActorAlignment } from '../src/renderer/actor/controller.js';
+import { Petting } from '../src/renderer/stage/petting.js';
 import { prepareActor } from '../src/renderer/actor/prepare.js';
 import type { ActorData, ActorFrameInstance } from '../src/renderer/actor/types.js';
 
@@ -57,6 +58,11 @@ describe('3D cold start', () => {
     expect(draw({ anim: 'pet_enjoy' })).toBe(false);
     expect(draw({ impatience: 0 })).toBe(false);
     expect(draw({ interacting: true })).toBe(false);
+    const pet = new Petting();
+    pet.start(0, 'chin');
+    pet.end(50);
+    expect(draw({ pet })).toBe(false);
+    expect(draw({ restSide: -1 })).toBe(false);
     expect(draw({ grabPoint: { x: 0, y: 1 } })).toBe(false);
     expect(runtime.has(40, 40, alignment)).toBeNull();
     expect(ctx.drawImage).not.toHaveBeenCalled();

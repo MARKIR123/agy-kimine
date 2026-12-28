@@ -22,7 +22,7 @@ import {
   computeActorAlignment,
   computeActorStagePad,
 } from './actor/controller.js';
-import { bindHandRecovery, handCursor, type RubPoint } from './actor/hands.js';
+import { bindHandRecovery, handCursor } from './actor/hands.js';
 import { Actor3dRuntime } from './actor/runtime.js';
 import { isDrag } from '../main/window-geometry.js';
 import { Sfx } from './audio/sfx.js';
@@ -66,6 +66,7 @@ import { bigStagePad, layoutMinis } from './stage/layout.js';
 import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
 import { MoodEngine } from './stage/mood.js';
 import { buildPerformCatalog, executePerform } from './stage/perform.js';
+import { PET } from './stage/petting.js';
 import { RoamController } from './stage/roam.js';
 import type { RubSide } from './stage/rub-anims.js';
 import { TalkScheduler } from './stage/talk-scheduler.js';
@@ -1521,7 +1522,7 @@ async function boot(): Promise<void> {
 
   const actor3d = new Actor3dRuntime();
   window.addEventListener('beforeunload', () => actor3d.dispose());
-  let rubPoint: RubPoint | undefined;
+  let rubPoint: { x:number; y:number } | undefined;
   const interruptHands = bindHandRecovery(canvas,actor3d.hands,
     () => dragState?.pointerId ?? rubSession.activePointerId ?? rubPress?.pointerId,
     () => { rubPoint = undefined; actor3d.fx?.clear(); });
@@ -2347,7 +2348,7 @@ async function boot(): Promise<void> {
       if (!isDrag(e.screenX - rubPress.screenX, e.screenY - rubPress.screenY)) return;
       const start = rubPress;
       rubPress = null;
-      rubPoint = {x:start.x-actorAlignment.offsetX,y:start.y-actorAlignment.offsetY,zone:'head_m'};
+      rubPoint = {x:start.x-actorAlignment.offsetX,y:start.y-actorAlignment.offsetY};
       const zone = rubSession.start(e.pointerId, performance.now(), start.x, start.y, start.screenX, start.screenY);
       canvas.dataset.lastPetZone = zone;
     }
@@ -2368,10 +2369,11 @@ async function boot(): Promise<void> {
       }
 
       const { x, y } = toBigNative(e.clientX, e.clientY);
+      if (!isOverBigCat(x,y)) return;
       const point = { x:x-actorAlignment.offsetX, y:y-actorAlignment.offsetY };
-      rubPoint = { ...point, zone:rubSession.currentZone ?? 'body' };
+      rubPoint = point;
       const res = rubSession.move(e.pointerId, now, x, y, e.screenX, e.screenY);
-      if (res && !res.stroked && (e.movementX || e.movementY)) {
+      if (res && !res.stroked) {
         bigCat.petting.move(now,res.zone,point);
       }
       if (res?.stroked) {
@@ -2943,10 +2945,10 @@ async function boot(): Promise<void> {
     const pet = bigCat.petting;
     roam.updatePet(now,pet,dndActive || reduced);
     if (!pet.rubbing && rubSession.isActive) cancelActiveRub(now);
-    if (pet.progress && now>=nextPetMoodAt) {
+    if (pet.moving && now>=nextPetMoodAt) {
       mood.apply({kind:pet.annoyed ? 'pet_annoyed' : 'pet_enjoy'},now);
       bigCat.setMood(mood.mood,now);
-      nextPetMoodAt = now+2000;
+      nextPetMoodAt = now+PET.moodEvery;
     }
 
     // Advance roaming state before big cat updates its animation

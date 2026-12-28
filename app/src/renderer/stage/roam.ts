@@ -80,7 +80,7 @@ export class RoamController {
     this.inPlace = true;
     this.lastOutDir = side<0 ? 'l' : 'r';
     if (!blocked && workArea.width>winWidth) {
-      const step = 80*scale;
+      const step = MIN_ROAM_STEP_PX*scale;
       for (const sign of [side,-side]) {
         const target = clampRoamTarget(homeX,currentX+step*sign,workArea,winWidth);
         if ((target-currentX)*sign < step*.75) continue;
@@ -96,7 +96,7 @@ export class RoamController {
   // A new press can catch her. Stop the old walk before sampling hand motion,
   // and preserve her home so the normal return trip can still finish.
   catchUp(now:number) {
-    if (!this.isRoaming || this.dragSuspended) return;
+    if (!this.retreat || this.dragSuspended) return;
     if (this._phase!=='lingering') {
       ++this.walkSeq;
       this.deps.cancelWalk();
@@ -126,7 +126,6 @@ export class RoamController {
       pet.cancel(now);
     } else if (pet.rubbing || pet.rejecting) this.catchUp(now);
   }
-
 
   constructor(deps: RoamDeps) {
     this.deps = deps;

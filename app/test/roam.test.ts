@@ -381,3 +381,47 @@ describe('BigCatBrain walking animation', () => {
     expect(walkBrain.update(500)).toBe('idle');
   });
 });
+
+describe('petting retreat',()=>{
+  const busy={wantsRoam:false,dnd:false,interacting:true};
+  it('leaves on the free side despite the original press, rests, then returns home',async()=>{
+    const {controller:c,geometry:g,walkCalls}=makeHarness({geometry:{currentX:1710,homeX:1710}});
+    c.leaveAfterPet(100,1);
+    c.update(200,busy);
+    expect(c.phase).toBe('walking_out');
+    expect(walkCalls[0].targetX).toBe(1550);
+    g.currentX=1550;
+    walkCalls[0].deferred.resolve('arrived');
+    await flushMicrotasks();
+    expect(c.restSide).toBe(-1);
+    c.update(3401,busy);
+    expect(c.phase).toBe('walking_home');
+    expect(walkCalls[1].targetX).toBe(1710);
+    walkCalls[1].deferred.resolve('arrived');
+    await flushMicrotasks();
+    expect(c.phase).toBe('home');
+  });
+
+  it.each([true,false])('turns in place with blocked motion or no room (%s)',blocked=>{
+    const {controller:c,walkCalls}=makeHarness({geometry:blocked?{}:{winWidth:1920}});
+    c.leaveAfterPet(0,1,blocked);
+    expect(c.restSide).toBe(1);
+    c.update(1000,{...busy,dnd:true});
+    expect(c.restSide).toBe(1);
+    c.update(3300,busy);
+    expect(c.restSide).toBe(0);
+    expect(walkCalls).toHaveLength(0);
+  });
+
+  it('cancels the outbound trip if picked up and ignores stale arrival',async()=>{
+    const {controller:c,deps,walkCalls}=makeHarness();
+    c.leaveAfterPet(0,-1);
+    c.onDragStarted();
+    c.onDragDropped();
+    await flushMicrotasks();
+    expect(deps.cancelWalk).toHaveBeenCalledOnce();
+    expect(c.phase).toBe('home');
+    expect(c.restSide).toBe(0);
+    expect(walkCalls).toHaveLength(1);
+  });
+});

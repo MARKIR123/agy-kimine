@@ -124,9 +124,9 @@ export interface BigCatOptions {
   dizzyMs?: number;
   /** Duration in ms of pet_annoyed after dizzy before returning to idle (default 1200). */
   dizzyAnnoyedMs?: number;
-  /** Duration in ms of hiss before turning away to sulk (default 800). */
+  /** Fallback duration in ms before walking away if no hiss clip exists. */
   hissMs?: number;
-  /** Duration in ms of sulk before turning back to idle (default 3000). */
+  /** Duration in ms of sulking after a tail grab (default 3000). */
   sulkMs?: number;
   /** Duration in ms of wave_oh for a waiting report (default 2000). */
   waveOhMs?: number;

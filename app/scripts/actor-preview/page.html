@@ -229,7 +229,7 @@ view.onpointercancel=view.onlostpointercapture=interrupt;
 view.onpointerleave=()=>{if(!S.down)S.mx=S.my=null};
 
 function rubbing(){
-  if(S.mode!=='pet' || (!S.down && !petDemo))return;
+  if(S.mode!=='pet')return;
   if(petDemo){
     const zone=S.anim.includes('ear')?'ear':S.anim.includes('chin')?'chin':S.anim.includes('face')?'face':S.anim.includes('belly')?'belly':'head_m';
     const x=zone==='ear'?85:S.anim.includes('_l_')?51:zone==='chin'||zone==='belly'?64:77;
@@ -256,7 +256,7 @@ function advance(dt){
     hold(S.sample.anim);
     if(!stage.pet.rubbing)S.down=false;
   }
-    else if(dur&&age>=dur&&!S.down){if(S.mode==='drag'){play(S.after||'idle');S.after=null}else if(!S.loop)play('idle');else if(!spec?.loop)play(S.anim)}
+  else if(dur&&age>=dur&&!S.down){if(S.mode==='drag'){play(S.after||'idle');S.after=null}else if(!S.loop)play('idle');else if(!spec?.loop)play(S.anim)}
   let anim=S.anim;if(anim==='idle'&&S.mode==='look'&&S.mx!==null)anim='gaze_l';
   const walking=anim.startsWith('walk'),delta=walking?17*dt/1000:0;
   if(S.mode==='pet')$('pet-info').textContent=petDemo?'单动作演示':stage.status;

@@ -42,7 +42,7 @@ export function shouldPlayWalkStep(
 }
 
 export function shouldPurr(pet: Petting): boolean {
-  return (pet.rubbing || pet.phase==='release') && !pet.annoyed &&
+  return (pet.rubbing || pet.phase==='release') && !pet.annoyed && !pet.settlingFromWarning &&
     pet.activeMs>=PET.relax && pet.comfort>0;
 }
 

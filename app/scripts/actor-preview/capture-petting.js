@@ -1,6 +1,27 @@
 // Runs in the self-contained preview, using the same petting and stage adapters.
 async function capturePetting() {
   const frames=[], stats={maxSkin:0,steps:[],phases:[]};
+  // Exercise the actual preview controls, including the distinction between
+  // gesture timing and animation time. No desktop IPC in this window.
+  document.querySelector('[data-mode="pet"]').click();
+  $('fast-pet').checked=true;
+  advance(0);
+  const mouse=(type,x,y)=>{
+    const g=geo();
+    view.dispatchEvent(new PointerEvent(type,{clientX:g.r.left+g.x+x*g.z,clientY:g.r.top+g.y+y*g.z,pointerId:12}));
+  };
+  mouse('pointerdown',64,36);
+  for(let i=0;i<40;i++){
+    mouse('pointermove',64+7*Math.sin(i*.3),36);
+    advance(62.5);
+  }
+  if (!stage.pet.rubbing || stage.pet.comfort<.55 || stage.pet.comfort>.65)throw Error('Preview gesture failed '+stage.status);
+  stats.preview=$('pet-info').textContent;
+  mouse('pointerup',64,36);
+  if(stage.pet.phase!=='release')throw Error('Preview missed release');
+  S.pause=true;
+  resetGrip();
+
   const sheet=(cols,rows,w=134)=>make(cols*w*2,rows*310);
   const zones=sheet(8,8),release=sheet(9,9),leave=sheet(6,8,220);
   const src=make(128,144), movie=sheet(1,1,256);
@@ -78,6 +99,8 @@ async function capturePetting() {
     cell(release,i,9,(i/16).toFixed(2)+' s');
   }
   console.log('Captured zones and release');
+  if(stats.maxSkin>4)throw Error('Visible skin in guard '+stats.maxSkin);
+
   init();
   timeline.start(0,60,34);
   let index=0;
@@ -95,5 +118,7 @@ async function capturePetting() {
       frames.push(movie.canvas.toDataURL());
     }
   }
+  if(stats.phases.map(p=>p[1]).join(',')!=='touch,shake,walking_out,lingering,walking_home,home')
+    throw Error(JSON.stringify(stats.phases));
   return {stats,frames,zones:zones.canvas.toDataURL(),release:release.canvas.toDataURL(),leave:leave.canvas.toDataURL()};
 }
