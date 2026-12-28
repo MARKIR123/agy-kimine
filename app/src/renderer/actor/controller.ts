@@ -1,3 +1,6 @@
+import { isHiss, moveAccents } from './accents.js';
+import { BoneSprings } from './physics.js';
+import type { ActorMoveOutput } from './moves-ext.js';
 import type { CursorPosition } from '../../shared/types.js';
 import type { LightState } from '../pixelfx/lighting.js';
 import type { StagePad } from '../stage/layout.js';
@@ -8,7 +11,7 @@ import {
   isStep2Move,
   resolveMoodIndex,
 } from './moves-ext.js';
-import type { ActorFrameInstance, ActorLight, ActorPose, ActorTurn } from './types.js';
+import type { ActorFrameInstance, ActorLight, ActorPose, ActorScale, ActorTurn } from './types.js';
 
 export const ACTOR_NATIVE_W = 128;
 export const ACTOR_NATIVE_H = 144;
@@ -69,6 +72,8 @@ export interface QuantizedActorFrame {
   air: number;
   crouch: number;
   extraTurns: ActorTurn[];
+  scales?: ActorScale[];
+  tailWidth?: number;
   eye: 0 | 1 | 2;
   mood: number;
   side: number;
@@ -79,7 +84,7 @@ export interface QuantizedActorFrame {
   targetFps: 8 | 16;
   /** Full cache key: if identical to last rendered frame, skip her.draw(). */
   key: string;
-  /** Urgent key (yaw, look, pitch, walk, eye, mood, light): triggers faster 28ms redraw. */
+  /** Urgent key (look, pitch, walk, eye, mood, light): triggers faster 28ms redraw. */
   urgentKey: string;
 }
 
@@ -93,6 +98,8 @@ export interface Actor3dFrameInput {
   bigLightPad: { x: number; top: number };
   /** Horizontal distance walked in native pixels since last frame. */
   walkDeltaNative?: number;
+  windowPosition?: [number, number];
+  bodyShear?: number;
   /** Runtime mood table from `her.moods` (defaults to DEFAULT_ACTOR_MOODS). */
   moods?: readonly string[];
   /** Meters per native pixel from actor.json (defaults to DEFAULT_ACTOR_PX). */
@@ -103,11 +110,6 @@ export interface Actor3dFrameInput {
 
 export interface Actor3dControllerOptions {
   random?: () => number;
-}
-
-interface SpringState {
-  value: number;
-  velocity: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -123,7 +125,7 @@ function roundTo(v: number, decimals: number): number {
 
 /**
  * Supported animations for the 3D live actor (Step 1 + Step 2).
- * Unlisted animations (pet_enjoy, pet_annoyed, rub_*, hiss*, idle_act_yawn,
+ * Unlisted animations (pet_enjoy, pet_annoyed, rub_*, idle_act_yawn,
  * idle_act_scratch, face_scheme, face_moved, etc.) fall back to the 2D atlas/puppet.
  */
 export function isActor3dSupportedAnim(anim: string): boolean {
@@ -135,6 +137,7 @@ export function isActor3dSupportedAnim(anim: string): boolean {
     anim === 'walk_l' ||
     anim === 'walk_r' ||
     anim.startsWith('gaze_') ||
+    isHiss(anim) ||
     isStep2Move(anim)
   );
 }
@@ -413,8 +416,8 @@ export function quantizeActorPose(params: {
     : 'none';
 
   // Keep tiltDeg & smooth motion channels out of urgentKey so easing obeys 8/16 fps throttle (no outline boil).
-  const urgentKey = `${yawDeg}|${lookDeg}|${pitchDeg}|${walk}|${params.eye}|${params.mood}|${lightStr}`;
-  const key = `${urgentKey}|${t}|${stride}|${wave ?? 'n'}|${air}|${crouch}|${tiltDeg}|${qTurns.key}|${side}|${back}|${flare}`;
+  const urgentKey = `${lookDeg}|${pitchDeg}|${walk}|${params.eye}|${params.mood}|${lightStr}`;
+  const key = `${urgentKey}|${yawDeg}|${t}|${stride}|${wave ?? 'n'}|${air}|${crouch}|${tiltDeg}|${qTurns.key}|${side}|${back}|${flare}`;
 
   return {
     t,
@@ -451,6 +454,8 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
     eye: q.eye,
     mood: q.mood,
   };
+  if (q.scales?.length) pose.scales = q.scales;
+  if (q.tailWidth) pose.tailWidth = q.tailWidth;
   if (q.wave !== null) pose.wave = q.wave;
   if (q.air !== 0) pose.air = q.air;
   if (q.crouch !== 0) pose.crouch = q.crouch;
@@ -471,27 +476,10 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
   return pose;
 }
 
-function stepSpring(
-  spring: SpringState,
-  target: number,
-  stiffness: number,
-  damping: number,
-  dtSec: number,
-  limit: number,
-): void {
-  const force = (target - spring.value) * stiffness - spring.velocity * damping;
-  spring.velocity += force * dtSec;
-  spring.value = clamp(spring.value + spring.velocity * dtSec, -limit, limit);
-  if (Math.abs(spring.value - target) < 0.05 && Math.abs(spring.velocity) < 0.05) {
-    spring.value = target;
-    spring.velocity = 0;
-  }
-}
-
 /**
  * Stateful motion + throttle + pose-cache controller for the 3D live actor.
  * Updates smooth internal clocks/springs every frame, while throttling `her.draw()`
- * to 8 fps idle / 16 fps walking (or 28ms on urgent heading/gaze/blink/light changes)
+ * to 8 fps idle / 16 fps walking (or 28ms on urgent gaze/blink/light changes)
  * and skipping redraws entirely whenever quantized pose parameters are unchanged.
  */
 export class Actor3dController {
@@ -503,9 +491,9 @@ export class Actor3dController {
   private yawDeg = 0;
   private targetYawDeg = 0;
 
-  private sideSpring: SpringState = { value: 0, velocity: 0 };
-  private backSpring: SpringState = { value: 0, velocity: 0 };
-  private flareSpring: SpringState = { value: 0, velocity: 0 };
+  private readonly springs = new BoneSprings();
+  private lastPosition?: [number, number];
+  private lastHeight = 0;
 
   private nextBlinkAt: number | null = null;
   private blinkUntil = 0;
@@ -556,9 +544,9 @@ export class Actor3dController {
     this.stride = 0;
     this.yawDeg = 0;
     this.targetYawDeg = 0;
-    this.sideSpring = { value: 0, velocity: 0 };
-    this.backSpring = { value: 0, velocity: 0 };
-    this.flareSpring = { value: 0, velocity: 0 };
+    this.springs.reset();
+    this.lastPosition = undefined;
+    this.lastHeight = 0;
     this.nextBlinkAt = null;
     this.blinkUntil = 0;
     this.tiltDeg = 0;
@@ -589,16 +577,17 @@ export class Actor3dController {
     }
 
     const firstStep = this.lastStepAt === null;
-    const dtMs = firstStep ? 0 : Math.max(0, Math.min(100, now - this.lastStepAt!));
+    const elapsed = firstStep ? 0 : Math.max(0, now - this.lastStepAt!);
+    const dtMs = Math.min(125, elapsed);
     const dtSec = dtMs / 1000;
     this.lastStepAt = now;
 
     if (reducedMotion) {
       this.idleClock = 0;
       this.stride = 0;
-      this.sideSpring = { value: 0, velocity: 0 };
-      this.backSpring = { value: 0, velocity: 0 };
-      this.flareSpring = { value: 0, velocity: 0 };
+      this.springs.reset();
+      this.lastPosition = undefined;
+      this.lastHeight = 0;
       this.blinkUntil = 0;
       this.nextBlinkAt = null;
       this.tiltDeg = 0;
@@ -635,21 +624,11 @@ export class Actor3dController {
         seed: this.moveSeed,
       });
 
-      const prevYaw = this.yawDeg;
       this.targetYawDeg = output.yawDeg;
       this.yawDeg = output.yawDeg;
 
       if (!reducedMotion) {
         this.updateTilt(now, true);
-        if (dtSec > 0) {
-          const yawVel = (this.yawDeg - prevYaw) / dtSec;
-          const sideTarget = clamp(output.side ?? -yawVel * 0.03, -26, 26);
-          const backTarget = clamp(output.back ?? 0, -20, 20);
-          const flareTarget = clamp(output.flare ?? Math.abs(yawVel) * 0.02, -16, 16);
-          stepSpring(this.sideSpring, sideTarget, 120, 11, dtSec, 26);
-          stepSpring(this.backSpring, backTarget, 90, 10, dtSec, 20);
-          stepSpring(this.flareSpring, flareTarget, 120, 11, dtSec, 16);
-        }
       }
 
       const eye: 0 | 1 | 2 =
@@ -675,25 +654,25 @@ export class Actor3dController {
         px,
         eye,
         mood,
-        side: this.sideSpring.value,
-        back: this.backSpring.value,
-        flare: this.flareSpring.value,
+        side: 0, back: 0, flare: 0,
         light,
         shadowHeightDots: output.shadowHeightDots,
         targetFps: spec.fps,
       });
 
+      this.applyDynamics(quantized, input, elapsed / 1000, output);
       this.lastQuantized = quantized;
       return quantized;
     }
 
-    const nextTargetYaw = anim === 'walk_r' ? 90 : anim === 'walk_l' ? -90 : 0;
+    // Standalone hiss until an authored move handles it above.
+    const hiss = isHiss(anim);
+    const nextTargetYaw = hiss ? -30 : anim === 'walk_r' ? 90 : anim === 'walk_l' ? -90 : 0;
     this.targetYawDeg = nextTargetYaw;
 
     if (reducedMotion) {
       this.yawDeg = nextTargetYaw;
     } else {
-      const prevYaw = this.yawDeg;
       if (firstStep || dtSec <= 0) {
         this.yawDeg = nextTargetYaw;
       } else {
@@ -709,17 +688,6 @@ export class Actor3dController {
         this.stride = (this.stride + walkDelta / ACTOR_STRIDE_DOTS) % 1;
       }
 
-      if (dtSec > 0) {
-        const yawVel = (this.yawDeg - prevYaw) / dtSec;
-        const walkSpeed = dtSec > 0 ? walkDelta / dtSec : 0;
-        const sideTarget = clamp(-yawVel * 0.04, -26, 26);
-        const backTarget = walking ? clamp(walkSpeed * 0.35, 0, 12) : 0;
-        const flareTarget = clamp(Math.abs(yawVel) * 0.025, 0, 16);
-        stepSpring(this.sideSpring, sideTarget, 120, 11, dtSec, 26);
-        stepSpring(this.backSpring, backTarget, 90, 10, dtSec, 20);
-        stepSpring(this.flareSpring, flareTarget, 120, 11, dtSec, 16);
-      }
-
       this.updateTilt(now, walking);
     }
 
@@ -731,7 +699,7 @@ export class Actor3dController {
       : { lookDeg: 0, pitchDeg: 0 };
 
     const quantized = quantizeActorPose({
-      t: this.idleClock,
+      t: walking ? 0 : this.idleClock,
       yawDeg: this.yawDeg,
       lookDeg: gazeAngles.lookDeg,
       pitchDeg: gazeAngles.pitchDeg,
@@ -740,17 +708,68 @@ export class Actor3dController {
       stride: this.stride,
       px,
       eye,
-      mood: 0,
-      side: this.sideSpring.value,
-      back: this.backSpring.value,
-      flare: this.flareSpring.value,
+      mood: hiss ? resolveMoodIndex(moods, 'sulk') : 0,
+      extraTurns: hiss ? [['earL', 0, -25], ['earR', 0, 25], ['chest', 1, 8]] : [],
+      side: 0, back: 0, flare: 0,
       light,
       shadowHeightDots: 0,
-      targetFps: walking ? 16 : 8,
+      targetFps: walking || hiss ? 16 : 8,
     });
 
+    this.applyDynamics(quantized, input, elapsed / 1000);
     this.lastQuantized = quantized;
     return quantized;
+  }
+
+  private applyDynamics(q: QuantizedActorFrame, input: Actor3dFrameInput, dt: number,
+    move?: ActorMoveOutput): void {
+    if (input.reducedMotion) {
+      if (move?.scales?.length) {
+        q.scales = move.scales;
+        q.key += '|scale' + JSON.stringify(q.scales);
+      }
+      return;
+    }
+    const px = input.px ?? DEFAULT_ACTOR_PX;
+    const accents = moveAccents(input.anim, input.now - this.moveStartedAt, px,
+      move?.crouch ?? 0, move?.air ?? 0, move?.shadowHeightDots);
+    const scales = [...(move?.scales ?? []), ...accents.scales];
+    if (scales.length) {
+      q.scales = scales;
+      q.key += '|scale' + JSON.stringify(scales);
+    }
+    if (accents.tailWidth !== 1) {
+      q.tailWidth = accents.tailWidth;
+      q.key += '|width' + q.tailWidth;
+    }
+
+    const pos = input.windowPosition;
+    const prev = this.lastPosition;
+    const height = (move?.shadowHeightDots ?? 0) - (move?.crouch ?? 0) * 6;
+    const walk = (input.anim === 'walk_l' ? -1 : 1) * Math.abs(input.walkDeltaNative ?? 0);
+    let roll = q.tiltDeg + Math.atan(input.bodyShear ?? 0) * 180 / Math.PI;
+    let pitch = q.pitchDeg;
+    for (const [name, axis, degrees] of q.extraTurns) {
+      if (name !== 'head' && name !== 'chest' && name !== 'hips') continue;
+      if (axis === 0) roll += degrees;
+      if (axis === 1) pitch += degrees;
+    }
+    const springTurns = this.springs.step(dt, {
+      x: pos && prev ? pos[0] - prev[0] : q.walk ? walk : 0,
+      up: (pos && prev ? prev[1] - pos[1] : 0) + height - this.lastHeight,
+      yaw: this.yawDeg,
+      roll, pitch,
+      side: move?.side, back: move?.back, flare: move?.flare,
+    });
+    this.lastPosition = pos;
+    this.lastHeight = height;
+    const extra = quantizeTurns([...accents.turns, ...springTurns], q.yawDeg, px);
+    if (extra.turns.length) {
+      q.extraTurns.push(...extra.turns);
+      q.key += '|dynamics' + extra.key;
+    }
+    // A resting head tilt keeps the quiet 8 fps cadence.
+    if (springTurns.length && !this.tiltDeg) q.targetFps = 16;
   }
 
   /** Decide whether `her.draw()` should run on this tick given throttle & pose cache. */

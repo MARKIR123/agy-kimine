@@ -6,7 +6,13 @@ export type ActorTurn = [
   forward?: number,
 ];
 
+/** Local scale factors along X/Y/Z and optional 0..1 layer weight. */
+export type ActorScale = [bone: string, factors: [number, number, number], weight?: number];
+
 export interface ActorPose {
+  scales?: ActorScale[];
+  /** Radial multiplier per tail section, independent of chain length. */
+  tailWidth?: number;
   /** Idle clock 0..1 (~3.2s per cycle: breath, ear twitch, tail & hair sway). */
   t?: number;
   /** Step cycle phase 0..1 (driven by distance covered: 84 native dots per cycle). */

@@ -1,4 +1,4 @@
-import type { ActorTurn } from './types.js';
+import type { ActorScale, ActorTurn } from './types.js';
 
 /** Default pixel scale in meters from actor.json (used when runtime px is unavailable in tests). */
 export const DEFAULT_ACTOR_PX = 0.010308477237048664;
@@ -93,6 +93,7 @@ export interface ActorMoveOutput {
   crouch: number;
   /** Bone turns [bone, axis, degrees, upMeters?, forwardMeters?]. */
   turns: ActorTurn[];
+  scales?: ActorScale[];
   /** Optional secondary spring impulses. */
   side?: number;
   back?: number;

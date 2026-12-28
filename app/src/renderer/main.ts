@@ -1532,6 +1532,11 @@ async function boot(): Promise<void> {
         bigNativeSize: bigAtlas.nativeSize,
         bigLightPad,
         walkDeltaNative: lastWalkDeltaNative,
+        // Sample actual window motion in native dots, including the throw after release.
+        windowPosition: dragState?.dragging || bodyRun?.movesWindow
+          ? [window.screenX / scale, window.screenY / scale]
+          : undefined,
+        bodyShear: bodyDeform.shearPerRow,
         restart: pendingActor3dRestart,
       });
       pendingActor3dRestart = false;

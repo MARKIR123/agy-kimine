@@ -98,6 +98,8 @@ describe('actor3d toggle and fallback behavior', () => {
       'gaze_d',
       'gaze_ul',
       'gaze_dr',
+      'hiss',
+      'hiss@1',
       ...STEP2_MOVE_NAMES,
     ];
     for (const anim of supported) {
@@ -112,8 +114,6 @@ describe('actor3d toggle and fallback behavior', () => {
       'pet_enjoy',
       'pet_enjoy@head',
       'pet_annoyed',
-      'hiss',
-      'hiss@1',
       'face_scheme',
       'face_moved',
       'clap',
