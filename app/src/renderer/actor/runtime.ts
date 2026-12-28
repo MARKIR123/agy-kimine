@@ -127,8 +127,8 @@ export class Actor3dRuntime {
 
   endGrab() {
     if (!this.player) return;
+    this.controller.reset(this.player.fur);
     this.player = this.hanging = undefined;
-    this.controller.reset();
   }
 
   ensureLoaded(): void {

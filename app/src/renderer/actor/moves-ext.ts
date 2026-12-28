@@ -2365,21 +2365,20 @@ function evalHissPose(
   const compDots = crouchFloorCompDots(crouchAmt);
   const huffDots = !ctx.reducedMotion && t >= 180 && t < 960 && shiver > 0.35 ? 1 : 0;
 
-  // Vertical upright J-curve tail: swing base out past hair/skirt silhouette (-Z, +Y), then curl sharply upward (+X)
-  // with rapid bristle tremor layered over the tail-width accent.
+  // Keep the brush tip below the flared hair, with a short upward hook.
   const tailTurns: ActorTurn[] = [
-    ['tail1', 2, -45 * peak * k, 0, 0],
-    ['tail1', 1, 20 * peak * k, 0, 0],
-    ['tail3', 0, 10 * peak * k, 0, 0],
-    ['tail4', 0, 16 * peak * k, 0, 0],
-    ['tail5', 0, 22 * peak * k, 0, 0],
-    ['tail6', 0, 22 * peak * k, 0, 0],
+    ['tail1', 2, -23 * peak * k, 0, 0],
+    ['tail1', 1, 8 * peak * k, 0, 0],
+    ['tail3', 0, 2 * peak * k, 0, 0],
+    ['tail4', 0, 3 * peak * k, 0, 0],
+    ['tail5', 0, 5 * peak * k, 0, 0],
+    ['tail6', 0, 5 * peak * k, 0, 0],
   ];
   if (!ctx.reducedMotion) {
     for (let i = 2; i <= 7; i++) {
       const sign = i % 2 === 0 ? 1 : -1;
       tailTurns.push([`tail${i}`, 2, sign * (6 + i * 1.2) * shiver * peak * k, 0, 0]);
-      tailTurns.push([`tail${i}`, 0, sign * 5 * shiver * peak * k, 0, 0]);
+      tailTurns.push([`tail${i}`, 0, sign * 2 * shiver * peak * k, 0, 0]);
     }
   }
 

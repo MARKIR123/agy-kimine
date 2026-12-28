@@ -1,4 +1,3 @@
-import { isHissMove } from './moves-ext.js';
 import type { ActorScale, ActorTurn } from './types.js';
 
 /** Stretch one local axis while preserving volume (sx * sy * sz = 1). */
@@ -17,7 +16,6 @@ export function moveAccents(
 ) {
   const scales: ActorScale[] = [];
   const turns: ActorTurn[] = [];
-  let tailWidth = 1;
   let vertical = 1;
   if (anim === 'dragged' || anim === 'float_0') {
     const pickedUp = Math.min(1, elapsed / 120);
@@ -53,9 +51,7 @@ export function moveAccents(
       const perk = Math.min(1, t / 75, (300 - t) / 160);
       for (const ear of ['earL', 'earR']) scales.push([ear, [1, 1, 1.2], perk]);
     }
-  } else if (isHissMove(anim)) {
-    tailWidth += .4 * Math.min(1, elapsed / 95);
   }
   if (vertical !== 1) scales.push(['hips', stretch(vertical)]);
-  return { scales, turns, tailWidth };
+  return { scales, turns };
 }

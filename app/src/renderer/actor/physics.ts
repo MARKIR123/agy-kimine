@@ -31,6 +31,7 @@ type Joint = {
 };
 
 export interface Motion {
+  bristle?: number; tailBristle?: number;
   yaw: number;             // continuous heading in degrees
   x: number; up: number;   // displacement since previous sample, native dots
   roll?: number; pitch?: number;
@@ -42,10 +43,10 @@ const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v))
 const cfg = PHYSICS;
 const dt = 1 / cfg.hz;
 
-function advance(j: Joint, target: number) {
+function advance(j: Joint, target: number, tension = 1) {
   const { stiffness, damping } = j.tuning;
   const goal = Math.max(j.min, Math.min(j.max, target));
-  j.velocity += ((goal - j.value) * stiffness - j.velocity * damping) * dt;
+  j.velocity += ((goal - j.value) * stiffness * tension - j.velocity * damping * Math.sqrt(tension)) * dt;
   j.value += j.velocity * dt;
   if (j.value < j.min || j.value > j.max) {
     j.value = Math.max(j.min, Math.min(j.max, j.value));
@@ -161,22 +162,24 @@ export class BoneSprings {
     const gravity = -.65 * (m.roll ?? 0);
     const down = -Math.sin((m.bodyRoll ?? 0) * Math.PI / 180);
     const pitch = -.5 * (m.pitch ?? 0);
+    const hair = 1 + 1.4*(m.bristle ?? 0);
+    const tail = 1 + 1.6*(m.tailBristle ?? m.bristle ?? 0);
     for (const h of this.hair) {
       // Hair hangs behind the pivot. A positive turn sweeps its base
       // toward -Y, so inertia deflects the hanging section toward +Y.
-      const root = advance(h.root, rear * .55 + gravity);
-      advance(h.tip, root * .95);
-      const bend = advance(h.back, back * .55 + pitch + lift * .55);
-      advance(h.end, bend);
+      const root = advance(h.root, rear * .55 + gravity, hair);
+      advance(h.tip, root * .95, hair);
+      const bend = advance(h.back, back * .55 + pitch + lift * .55, hair);
+      advance(h.end, bend, hair);
     }
     for (const s of this.sides) {
-      advance(s.lock, side * .32 + gravity);
+      advance(s.lock, side * .32 + gravity, hair);
       advance(s.ear, -side * .16 + s.sign * lift * .25);
       advance(s.skirt, s.sign * flare + side * .24 + down * 12);
     }
     advance(this.front, -flare + back * .3);
     advance(this.back, flare + back * .6);
-    advance(this.ahoge, -side * .7 - gravity);
+    advance(this.ahoge, -side * .7 - gravity, hair);
     advance(this.bow, side * .55 + lift * .5);
 
     // Only the base gets the full impulse. A slower joint follows the
@@ -184,8 +187,8 @@ export class BoneSprings {
     let twist = side * .42 - down * 6;
     let rise = lift * .55 + back * .25;
     for (const segment of this.tail) {
-      twist = advance(segment.yaw, twist) * cfg.tail.follow;
-      rise = advance(segment.lift, rise) * cfg.tail.follow;
+      twist = advance(segment.yaw, twist, tail) * cfg.tail.follow;
+      rise = advance(segment.lift, rise, tail) * cfg.tail.follow;
     }
   }
 }

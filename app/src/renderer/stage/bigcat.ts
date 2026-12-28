@@ -403,6 +403,10 @@ export class BigCatBrain {
     this.lastNow = initialNow;
   }
 
+  get impatience(): number {
+    return 1 - this._patience / this.patienceMax;
+  }
+
   get patience(): number {
     return this._patience;
   }

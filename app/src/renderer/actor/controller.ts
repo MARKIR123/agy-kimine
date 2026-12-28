@@ -1,3 +1,4 @@
+import { BristleResponse } from './bristle-response.js';
 import { touchPose, type Touch } from './hands.js';
 import { moveAccents } from './accents.js';
 import { BoneSprings } from './physics.js';
@@ -78,7 +79,8 @@ export interface QuantizedActorFrame {
   crouch: number;
   extraTurns: ActorTurn[];
   scales?: ActorScale[];
-  tailWidth?: number;
+  bristle?: number;
+  tailBristle?: number;
   eye: 0 | 1 | 2;
   mood: number;
   side: number;
@@ -95,6 +97,7 @@ export interface QuantizedActorFrame {
 
 export interface Actor3dFrameInput {
   touch?: Touch;
+  impatience?: number;
   now: number;
   anim: string;
   reducedMotion: boolean;
@@ -468,7 +471,10 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
     mood: q.mood,
   };
   if (q.scales?.length) pose.scales = q.scales;
-  if (q.tailWidth) pose.tailWidth = q.tailWidth;
+  if (q.bristle !== undefined) {
+    pose.bristle = q.bristle;
+    pose.tailBristle = q.tailBristle;
+  }
   if (q.wave !== null) pose.wave = q.wave;
   if (q.air !== 0) pose.air = q.air;
   if (q.crouch !== 0) pose.crouch = q.crouch;
@@ -504,6 +510,7 @@ export class Actor3dController {
   private yawDeg = 0;
   private targetYawDeg = 0;
 
+  private fur = new BristleResponse();
   private readonly springs = new BoneSprings();
   private lastPosition?: [number, number];
   private lastHeight = 0;
@@ -554,7 +561,8 @@ export class Actor3dController {
     this.cachedImage = null;
   }
 
-  reset(): void {
+  reset(fur = new BristleResponse()): void {
+    this.fur = fur;
     this.lastStepAt = null;
     this.idleClock = 0;
     this.stride = 0;
@@ -775,6 +783,19 @@ export class Actor3dController {
 
   private applyDynamics(q: QuantizedActorFrame, input: Actor3dFrameInput, dt: number,
     move?: ActorMoveOutput): void {
+    const age = input.now - this.moveStartedAt;
+    const pressure = input.impatience ?? (input.anim === 'pet_annoyed' ? .9 : 0);
+    const fur = this.fur.step(input.now, input.anim, age, input.reducedMotion, pressure);
+    if (fur.bristle || fur.tailBristle) {
+      Object.assign(q, fur);
+      q.key += '|fur' + fur.bristle + ',' + fur.tailBristle;
+      if (!input.reducedMotion && isHissMove(input.anim)) {
+        if (age < 125) q.targetFps = 16;
+        const tremor = (Math.floor(age/125)%2 ? -1 : 1)*Math.round(fur.bristle*6);
+        q.extraTurns.push(['ahoge', 0, tremor]);
+        q.key += '|tuft' + tremor;
+      }
+    }
     if (input.reducedMotion) {
       if (move?.scales?.length) {
         q.scales = move.scales;
@@ -790,10 +811,6 @@ export class Actor3dController {
       q.scales = scales;
       q.key += '|scale' + JSON.stringify(scales);
     }
-    if (accents.tailWidth !== 1) {
-      q.tailWidth = accents.tailWidth;
-      q.key += '|width' + q.tailWidth;
-    }
 
     const pos = input.windowPosition;
     const prev = this.lastPosition;
@@ -807,6 +824,7 @@ export class Actor3dController {
       if (axis === 1) pitch += degrees;
     }
     const springTurns = this.springs.step(dt, {
+      ...fur,
       x: pos && prev ? pos[0] - prev[0] : q.walk ? walk : 0,
       up: (pos && prev ? prev[1] - pos[1] : 0) + height - this.lastHeight,
       yaw: this.yawDeg,
