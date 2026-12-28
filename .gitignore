@@ -4,5 +4,6 @@ dist/
 .superpowers/
 art/source/
 app/src/renderer/sprites/neon/
+app/src/renderer/actor/actor.json
 __pycache__/
 .venv-depth/

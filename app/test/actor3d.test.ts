@@ -136,6 +136,64 @@ describe('actor3d toggle and fallback behavior', () => {
     expect(runtime.has(44, 100, align)).toBeNull();
   });
 
+  it('logs an error and falls back to 2D atlas when actor.json is missing', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const runtime = new Actor3dRuntime(undefined, {
+        loadActorData: async () => null,
+      });
+      const fakeCtx = {} as CanvasRenderingContext2D;
+      const align = computeActorAlignment(NEON_SIZE, NEON_BASELINE);
+
+      // First draw triggers async load and falls back to 2D while loading
+      const firstDrawn = runtime.draw({
+        ctx: fakeCtx,
+        x: 0,
+        y: 0,
+        scale: 2,
+        alignment: align,
+        bodyDeform: { squashRows: 0, shearPerRow: 0, pivotRow: 0 },
+        now: 100,
+        anim: 'idle',
+        reducedMotion: false,
+        cursor: null,
+        light: OFF_LIGHT,
+        bigNativeSize: NEON_SIZE,
+        bigLightPad: { x: 20, top: 0 },
+      });
+      expect(firstDrawn).toBe(false);
+
+      const ready = await runtime.whenReady();
+      expect(ready).toBe(false);
+      expect(runtime.state).toBe('failed');
+      expect(runtime.errorMessage).toContain('actor.json');
+      expect(errSpy).toHaveBeenCalledTimes(1);
+      expect(String(errSpy.mock.calls[0]?.[0] ?? '')).toContain('falling back to 2D atlas');
+
+      // Subsequent draws keep falling back cleanly without throwing or re-logging
+      const secondDrawn = runtime.draw({
+        ctx: fakeCtx,
+        x: 0,
+        y: 0,
+        scale: 2,
+        alignment: align,
+        bodyDeform: { squashRows: 0, shearPerRow: 0, pivotRow: 0 },
+        now: 200,
+        anim: 'idle',
+        reducedMotion: false,
+        cursor: null,
+        light: OFF_LIGHT,
+        bigNativeSize: NEON_SIZE,
+        bigLightPad: { x: 20, top: 0 },
+      });
+      expect(secondDrawn).toBe(false);
+      expect(runtime.has(44, 100, align)).toBeNull();
+      expect(errSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
   it('context menu shows 3D 实时渲染（试验） unchecked when off and checked when on', () => {
     const offModel = buildContextMenuModel({
       visible: true,

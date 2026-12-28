@@ -23,14 +23,25 @@ export interface Actor3dRuntimeDrawParams extends Actor3dFrameInput {
   bodyDeform: BodyDeform;
 }
 
+const actorJsonLoaders = import.meta.glob<ActorData>('./actor.json', {
+  import: 'default',
+});
+
+export interface Actor3dRuntimeDeps {
+  loadScripts?: () => Promise<void>;
+  loadActorData?: () => Promise<ActorData | null>;
+}
+
 /**
  * Lazy-loaded runtime wrapper around `live.js` + `frame.js` + `moves.js` + `actor.json`.
  * Never loads the 3.1 MB actor data until `ensureLoaded()` is triggered by turning
- * the experimental 3D setting on. On any WebGL2 / EXT_color_buffer_float / load / draw
- * failure, logs once and gracefully falls back to the 2D atlas.
+ * the experimental 3D setting on. Uses `import.meta.glob` so missing gitignored
+ * `actor.json` never breaks typecheck or build; on any WebGL2 / EXT_color_buffer_float /
+ * missing asset / draw failure, logs once and gracefully falls back to the 2D atlas.
  */
 export class Actor3dRuntime {
   readonly controller: Actor3dController;
+  private readonly deps: Actor3dRuntimeDeps;
 
   private status: Actor3dStatus = 'idle';
   private frame: ActorFrameInstance | null = null;
@@ -45,8 +56,12 @@ export class Actor3dRuntime {
   private deformTemp = new Uint8ClampedArray(0);
   private outlineScratch = new Uint8Array(0);
 
-  constructor(controller = new Actor3dController()) {
+  constructor(
+    controller = new Actor3dController(),
+    deps: Actor3dRuntimeDeps = {},
+  ) {
     this.controller = controller;
+    this.deps = deps;
   }
 
   get state(): Actor3dStatus {
@@ -167,19 +182,24 @@ export class Actor3dRuntime {
   }
 
   private async load(): Promise<void> {
+    const actorData = this.deps.loadActorData
+      ? await this.deps.loadActorData()
+      : await this.loadBundledActorData();
+    if (!actorData || typeof actorData !== 'object') {
+      throw new Error('Actor asset missing: app/src/renderer/actor/actor.json');
+    }
+
     // Load classic global scripts in order (CSP script-src 'self', zero eval/CDN).
-    await import('./live.js');
-    await import('./frame.js');
-    await import('./moves.js');
+    if (this.deps.loadScripts) {
+      await this.deps.loadScripts();
+    } else {
+      await import('./live.js');
+      await import('./frame.js');
+      await import('./moves.js');
+    }
 
     if (typeof window.ActorFrame !== 'function') {
       throw new Error('window.ActorFrame was not registered by frame.js');
-    }
-
-    const actorMod = (await import('./actor.json')) as unknown as { default: ActorData };
-    const actorData = actorMod.default;
-    if (!actorData || typeof actorData !== 'object') {
-      throw new Error('Failed to load actor.json data');
     }
 
     const instance = await window.ActorFrame(actorData);
@@ -188,6 +208,14 @@ export class Actor3dRuntime {
     console.info(
       `[actor3d] Ready (${instance.W}x${instance.H}, moods: ${instance.moods.join(', ')})`,
     );
+  }
+
+  private async loadBundledActorData(): Promise<ActorData | null> {
+    const loader = actorJsonLoaders['./actor.json'];
+    if (!loader) {
+      return null;
+    }
+    return loader();
   }
 
   private ensureCanvases(w: number, h: number): void {
