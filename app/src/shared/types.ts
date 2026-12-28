@@ -297,6 +297,8 @@ export interface CursorPosition {
 }
 
 export interface BigCatStageGeometry {
+  /** Temporary transparent grab margin in DIPs, excluded from throw physics. */
+  grabInset?: { x: number; y: number };
   scale: Settings['scale'];
   /** Canvas offset from the window origin in native pixels, including space for UI above the cat. */
   pad: { x: number; top: number };

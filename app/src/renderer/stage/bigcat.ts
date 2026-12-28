@@ -786,7 +786,8 @@ export class BigCatBrain {
     this.markWakeEvent(now);
   }
 
-  setBodyMotion(airborne: boolean, landed: boolean, now: number, landedSpeed?: number): void {
+  setBodyMotion(airborne: boolean, landed: boolean, now: number, landedSpeed?: number,
+    grab?: { shaken: boolean; tail: boolean }): void {
     this.lastNow = Math.max(this.lastNow, now);
     if (airborne) {
       if (this.physicalFall) return;
@@ -801,7 +802,11 @@ export class BigCatBrain {
     }
 
     if (landed) {
-      const hard = isDizzyLanding(landedSpeed, this.dizzyLandingSpeed);
+      if (grab?.tail) {
+        this.petPhase = 'sulk';
+        this.petPhaseStartedAt = now;
+      }
+      const hard = grab?.shaken || isDizzyLanding(landedSpeed, this.dizzyLandingSpeed);
       const postLandPhase = hard ? this.nextDizzyPhase('land') : 'none';
       this.pendingDizzy = postLandPhase !== 'none';
       if (this.resolveDragAnim('land') !== null) {

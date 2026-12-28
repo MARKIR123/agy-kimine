@@ -1,3 +1,6 @@
+import { GrabPlayer, type GrabImage } from './grab.js';
+import { pick, GRAB_SIZE, type Anchor } from './pickup.js';
+import type { Point } from './pendulum.js';
 import { applyBodyDeform, type BodyDeform } from '../pixelfx/pipeline.js';
 import {
   ACTOR_BASELINE,
@@ -6,6 +9,7 @@ import {
   Actor3dController,
   bigNativeToActor,
   isActor3dSupportedAnim,
+  mapLightStateToActorLight,
   type Actor3dFrameInput,
   type ActorAlignment,
 } from './controller.js';
@@ -22,6 +26,7 @@ export interface Actor3dRuntimeDrawParams extends Actor3dFrameInput {
   scale: number;
   alignment: ActorAlignment;
   bodyDeform: BodyDeform;
+  grabPoint?: Point;
 }
 
 const actorJsonLoaders = import.meta.glob<ActorData>('./actor.json', {
@@ -46,6 +51,10 @@ export class Actor3dRuntime {
 
   private status: Actor3dStatus = 'idle';
   private frame: ActorFrameInstance | null = null;
+  private data?: ActorData;
+  private wide?: ActorFrameInstance;
+  private player?: GrabPlayer;
+  private hanging?: GrabImage;
   private actorPx = DEFAULT_ACTOR_PX;
   private loadPromise: Promise<void> | null = null;
   private lastError: string | null = null;
@@ -86,6 +95,33 @@ export class Actor3dRuntime {
     return this.controller.currentQuantized?.shadowHeightDots ?? 0;
   }
 
+  get grabbing() { return !!this.player; }
+  get released() { return this.player?.released ?? false; }
+  get shaken() { return this.player?.swing.dizzy ?? false; }
+  get grabbedTail() { return this.player?.anchor.kind === 'tail'; }
+  get grabBounds() { return this.hanging?.bounds; }
+
+  capture(point: Point, alignment: ActorAlignment): Anchor | null {
+    if (!this.frame || !this.data || !this.wide) return null;
+    const dx = this.hanging?.dx ?? 0, dy = this.hanging?.dy ?? 0;
+    const a = pick(this.data,this.hanging ? this.wide : this.frame,{
+      x:point.x-alignment.offsetX-dx, y:point.y-alignment.offsetY-dy,
+    });
+    return a && { ...a, x:a.x+dx, y:a.y+dy };
+  }
+
+  beginGrab(a: Anchor, now: number, cursor: Point) {
+    if (this.data && this.wide) this.player = new GrabPlayer(this.data,a,now,cursor);
+  }
+
+  releaseGrab(now: number) { return this.player?.release(now); }
+
+  endGrab() {
+    if (!this.player) return;
+    this.player = this.hanging = undefined;
+    this.controller.reset();
+  }
+
   ensureLoaded(): void {
     if (this.status !== 'idle') return;
     this.status = 'loading';
@@ -108,7 +144,7 @@ export class Actor3dRuntime {
    * Returns `true` if drawn by 3D renderer, or `false` if caller should fall back to 2D atlas.
    */
   draw(params: Actor3dRuntimeDrawParams): boolean {
-    if (!isActor3dSupportedAnim(params.anim)) {
+    if (!this.player && !isActor3dSupportedAnim(params.anim)) {
       return false;
     }
     if (this.status === 'idle') {
@@ -119,8 +155,9 @@ export class Actor3dRuntime {
       return false;
     }
 
-    const w = this.frame.W || ACTOR_NATIVE_W;
-    const h = this.frame.H || ACTOR_NATIVE_H;
+    const target = this.player && this.wide ? this.wide : this.frame;
+    const w = target.W || ACTOR_NATIVE_W;
+    const h = target.H || ACTOR_NATIVE_H;
     this.ensureCanvases(w, h);
     if (!this.offscreenCanvas || !this.offscreenCtx) {
       this.fail('Failed to acquire 2D canvas for 3D actor blit', null);
@@ -129,11 +166,16 @@ export class Actor3dRuntime {
 
     let rendered: { image: ImageData; redrawn: boolean };
     try {
-      rendered = this.controller.render(this.frame, {
-        ...params,
-        moods: this.frame.moods,
-        px: this.actorPx,
-      });
+      if (this.player) {
+        const light = mapLightStateToActorLight(params.light,params.bigNativeSize,params.bigLightPad);
+        this.hanging = this.player.render(target,params.now,params.grabPoint ?? { x:0, y:0 },
+          params.reducedMotion,light);
+        rendered = this.hanging;
+      } else {
+        rendered = this.controller.render(this.frame, {
+          ...params, moods: this.frame.moods, px: this.actorPx,
+        });
+      }
     } catch (err: unknown) {
       this.fail('3D actor draw failed at runtime', err);
       return false;
@@ -144,12 +186,12 @@ export class Actor3dRuntime {
     }
 
     const { ctx, x, y, scale, alignment, bodyDeform, reducedMotion } = params;
-    const dstX = Math.round(x + alignment.offsetX * scale);
-    const dstY = Math.round(y + alignment.offsetY * scale);
+    const dstX = Math.round(x + (alignment.offsetX + (this.hanging?.dx ?? 0)) * scale);
+    const dstY = Math.round(y + (alignment.offsetY + (this.hanging?.dy ?? 0)) * scale);
     const dstW = w * scale;
     const dstH = h * scale;
 
-    const hasDeform =
+    const hasDeform = !this.player &&
       !reducedMotion &&
       (bodyDeform.squashRows !== 0 || bodyDeform.shearPerRow !== 0);
 
@@ -184,6 +226,10 @@ export class Actor3dRuntime {
 
   /** Pixel-accurate hit test in Big Cat native coordinates using `her.has(x, y)`. */
   has(bigNativeX: number, bigNativeY: number, alignment: ActorAlignment): boolean | null {
+    if (this.hanging && this.wide) {
+      return this.wide.has(Math.floor(bigNativeX-alignment.offsetX-this.hanging.dx),
+        Math.floor(bigNativeY-alignment.offsetY-this.hanging.dy));
+    }
     if (!this.isReady || !this.frame || !this.controller.currentImage) {
       return null;
     }
@@ -218,6 +264,16 @@ export class Actor3dRuntime {
         ? actorData.px
         : DEFAULT_ACTOR_PX;
     this.frame = instance;
+    this.data = actorData;
+    // Warm the independent swing surface only in 3D mode. A missing second
+    // WebGL context should never disable the regular actor.
+    if (instance.sample) {
+      try {
+        this.wide = await window.ActorFrame(actorData,GRAB_SIZE);
+      } catch (error) {
+        console.warn('[actor3d] Large grab surface unavailable',error);
+      }
+    }
     this.status = 'ready';
     console.info(
       `[actor3d] Ready (${instance.W}x${instance.H}, moods: ${instance.moods.join(', ')})`,

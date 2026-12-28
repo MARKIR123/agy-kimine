@@ -34,6 +34,7 @@ export interface Motion {
   yaw: number;             // continuous heading in degrees
   x: number; up: number;   // displacement since previous sample, native dots
   roll?: number; pitch?: number;
+  bodyRoll?: number; // hanging only: project gravity onto skirt and tail, too
   side?: number; back?: number; flare?: number;  // optional authored impulses
 }
 
@@ -158,6 +159,7 @@ export class BoneSprings {
     const flare = (m.flare ?? 0) + Math.abs(yawRate) * .018 + lift;
     // Gravity in the tilted head frame pulls hanging locks back to vertical.
     const gravity = -.65 * (m.roll ?? 0);
+    const down = -Math.sin((m.bodyRoll ?? 0) * Math.PI / 180);
     const pitch = -.5 * (m.pitch ?? 0);
     for (const h of this.hair) {
       // Hair hangs behind the pivot. A positive turn sweeps its base
@@ -170,7 +172,7 @@ export class BoneSprings {
     for (const s of this.sides) {
       advance(s.lock, side * .32 + gravity);
       advance(s.ear, -side * .16 + s.sign * lift * .25);
-      advance(s.skirt, s.sign * flare + side * .24);
+      advance(s.skirt, s.sign * flare + side * .24 + down * 12);
     }
     advance(this.front, -flare + back * .3);
     advance(this.back, flare + back * .6);
@@ -179,7 +181,7 @@ export class BoneSprings {
 
     // Only the base gets the full impulse. A slower joint follows the
     // preceding joint's actual angle, not its target, down the tail.
-    let twist = side * .42;
+    let twist = side * .42 - down * 6;
     let rise = lift * .55 + back * .25;
     for (const segment of this.tail) {
       twist = advance(segment.yaw, twist) * cfg.tail.follow;

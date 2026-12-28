@@ -87,3 +87,9 @@ export function clampRoamTarget(
 export function isDrag(dx: number, dy: number): boolean {
   return Math.hypot(dx, dy) > DRAG_THRESHOLD_PX;
 }
+
+/** Keep the screen-space foot and horizontal anchor fixed across grab resizes. */
+export function anchorGrabResize(pos: Point, oldFoot: number, newFoot: number,
+  oldInset = 0, newInset = 0): Point {
+  return { x: pos.x + oldInset - newInset, y: pos.y + oldFoot - newFoot };
+}

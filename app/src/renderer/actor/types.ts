@@ -10,6 +10,7 @@ export type ActorTurn = [
 export type ActorScale = [bone: string, factors: [number, number, number], weight?: number];
 
 export interface ActorPose {
+  hanging?: boolean;
   scales?: ActorScale[];
   /** Radial multiplier per tail section, independent of chain length. */
   tailWidth?: number;
@@ -69,6 +70,7 @@ export interface ActorData {
 
 export interface LiveModelInstance {
   CW: number;
+  bone?: Float32Array;
   MOODS: string[];
   render(pose: ActorPose, view: number): void;
   poll(): void;
@@ -84,6 +86,7 @@ export interface ActorFrameInstance {
   readonly LM: LiveModelInstance;
   draw(pose: ActorPose, light?: ActorLight): ImageData;
   has(x: number, y: number): boolean;
+  sample?(x: number, y: number): { part: number; depth: number; yaw: number } | null;
 }
 
 export interface ActorMovesMap {
@@ -98,7 +101,7 @@ declare global {
       prog: unknown,
       tex: unknown,
     ) => Promise<LiveModelInstance>;
-    ActorFrame?: (actor: ActorData) => Promise<ActorFrameInstance>;
+    ActorFrame?: (actor: ActorData, size?: { width: number; height: number }) => Promise<ActorFrameInstance>;
     ActorMoves?: ActorMovesMap;
   }
 }
