@@ -27,6 +27,21 @@ import {
   roundTiltDeg,
   snapAngleDeg,
 } from '../src/renderer/actor/controller.js';
+import {
+  computeMoveStrength,
+  computeSitDropDots,
+  DEFAULT_ACTOR_MOODS,
+  DEFAULT_ACTOR_PX,
+  evaluateStep2Move,
+  getStep2MoveSpec,
+  isStep2Move,
+  resolveMoodIndex,
+  SIT_FLOOR_DROP_DOTS,
+  SIT_THIGH_HEIGHT_M,
+  SIT_VIEW_YAW_DEG,
+  sitThighHeightDots,
+  STEP2_MOVE_NAMES,
+} from '../src/renderer/actor/moves-ext.js';
 import { Actor3dRuntime } from '../src/renderer/actor/runtime.js';
 import type { ActorFrameInstance, ActorLight, ActorPose } from '../src/renderer/actor/types.js';
 import type { LightState } from '../src/renderer/pixelfx/lighting.js';
@@ -69,7 +84,7 @@ describe('actor3d toggle and fallback behavior', () => {
     expect(offPad).toBe(basePad);
   });
 
-  it('only accepts Step 1 supported animations and falls back for all others', () => {
+  it('only accepts Step 1 + Step 2 supported animations and falls back for deferred/unknown ones', () => {
     const supported = [
       'idle',
       'idle_blink',
@@ -83,15 +98,15 @@ describe('actor3d toggle and fallback behavior', () => {
       'gaze_d',
       'gaze_ul',
       'gaze_dr',
+      ...STEP2_MOVE_NAMES,
     ];
     for (const anim of supported) {
       expect(isActor3dSupportedAnim(anim), anim).toBe(true);
     }
 
     const fallback = [
-      'idle_act_sit',
-      'idle_act_look_back',
       'idle_act_yawn',
+      'idle_act_scratch',
       'rub_head_m_0',
       'rub_chin_1',
       'pet_enjoy',
@@ -99,19 +114,10 @@ describe('actor3d toggle and fallback behavior', () => {
       'pet_annoyed',
       'hiss',
       'hiss@1',
-      'sulk',
-      'dragged',
-      'float_0',
-      'fall_0',
-      'land_0',
-      'dizzy',
-      'doze',
-      'wave_oh',
-      'cheer',
-      'shocked',
-      'cry',
-      'listen',
-      'think',
+      'face_scheme',
+      'face_moved',
+      'clap',
+      'unknown_custom_anim',
     ];
     for (const anim of fallback) {
       expect(isActor3dSupportedAnim(anim), anim).toBe(false);
@@ -131,7 +137,7 @@ describe('actor3d toggle and fallback behavior', () => {
       alignment: align,
       bodyDeform: { squashRows: 0, shearPerRow: 0, pivotRow: 0 },
       now: 100,
-      anim: 'idle_act_sit',
+      anim: 'pet_enjoy',
       reducedMotion: false,
       cursor: null,
       light: OFF_LIGHT,
@@ -734,5 +740,140 @@ describe('actor3d random idle head tilt', () => {
       expect(res.redrawn).toBe(false);
     }
     expect(ctrl.totalDrawCalls).toBe(drawsAtHold);
+  });
+});
+
+describe('actor3d Step 2 moves (moves-ext)', () => {
+  it('maps every Step 2 action name to a valid 3D pose via dynamic mood lookup', () => {
+    const customMoods = ['open', 'shut', 'happy', 'calm', 'sulk', 'dizzy', 'sleepy', 'cry', 'shock', 'laugh'];
+    expect(resolveMoodIndex(customMoods, 'laugh')).toBe(9);
+    expect(resolveMoodIndex(customMoods, 'sulk')).toBe(4);
+    expect(resolveMoodIndex(customMoods, 'open')).toBe(0);
+    expect(resolveMoodIndex(['open', 'shut'], 'dizzy')).toBe(0);
+
+    for (const name of STEP2_MOVE_NAMES) {
+      expect(isStep2Move(name), name).toBe(true);
+      const spec = getStep2MoveSpec(name);
+      expect(spec, name).not.toBeNull();
+
+      const ctrl = new Actor3dController({ random: () => 0.25 });
+      const { frame, calls } = makeMockFrame();
+      const midNow = Math.round(spec!.durationMs * 0.45);
+      ctrl.render(frame, {
+        now: 0,
+        anim: name,
+        reducedMotion: false,
+        cursor: null,
+        light: OFF_LIGHT,
+        bigNativeSize: NEON_SIZE,
+        bigLightPad: { x: 20, top: 0 },
+        moods: DEFAULT_ACTOR_MOODS,
+        px: DEFAULT_ACTOR_PX,
+      });
+      ctrl.render(frame, {
+        now: midNow,
+        anim: name,
+        reducedMotion: false,
+        cursor: null,
+        light: OFF_LIGHT,
+        bigNativeSize: NEON_SIZE,
+        bigLightPad: { x: 20, top: 0 },
+        moods: DEFAULT_ACTOR_MOODS,
+        px: DEFAULT_ACTOR_PX,
+      });
+      expect(calls.length, name).toBeGreaterThanOrEqual(1);
+      const lastPose = calls[calls.length - 1].pose;
+      expect(Number.isFinite(lastPose.yaw ?? 0), name).toBe(true);
+      expect(lastPose.mood, name).toBeGreaterThanOrEqual(0);
+      expect(lastPose.mood, name).toBeLessThan(DEFAULT_ACTOR_MOODS.length);
+    }
+  });
+
+  it('fades move strength smoothly in and out for non-looping moves and holds 1 for reducedMotion', () => {
+    const lookUp = getStep2MoveSpec('idle_act_look_up')!;
+    expect(computeMoveStrength(lookUp, 0, false)).toBe(0);
+    expect(computeMoveStrength(lookUp, lookUp.fadeInMs / 2, false)).toBeCloseTo(0.5, 2);
+    expect(computeMoveStrength(lookUp, lookUp.durationMs / 2, false)).toBe(1);
+    expect(computeMoveStrength(lookUp, lookUp.durationMs - lookUp.fadeOutMs / 2, false)).toBeCloseTo(0.5, 2);
+    expect(computeMoveStrength(lookUp, lookUp.durationMs, false)).toBe(0);
+    // reducedMotion stays static at full strength 1
+    expect(computeMoveStrength(lookUp, 0, true)).toBe(1);
+    expect(computeMoveStrength(lookUp, lookUp.durationMs, true)).toBe(1);
+
+    // Looping moves fade in and stay at 1
+    const cheer = getStep2MoveSpec('cheer')!;
+    expect(computeMoveStrength(cheer, 0, false)).toBe(0);
+    expect(computeMoveStrength(cheer, cheer.fadeInMs, false)).toBe(1);
+    expect(computeMoveStrength(cheer, cheer.durationMs * 3, false)).toBe(1);
+  });
+
+  it('matches canonical durations from BigCatBrain and big.json', () => {
+    const expectedDurations: Record<string, { durationMs: number; loop: boolean }> = {
+      wave_oh: { durationMs: 2000, loop: true },
+      sulk: { durationMs: 3000, loop: false },
+      idle_act_look_back: { durationMs: 2330, loop: false },
+      idle_act_look_up: { durationMs: 1596, loop: false },
+      idle_act_think: { durationMs: 1400, loop: false },
+      idle_act_sit: { durationMs: 3000, loop: false },
+      cheer: { durationMs: 2500, loop: true },
+      float_0: { durationMs: 1200, loop: true },
+      fall_0: { durationMs: 530, loop: false },
+      land_0: { durationMs: 870, loop: false },
+      shocked: { durationMs: 1200, loop: true },
+      cry: { durationMs: 1800, loop: true },
+      dizzy: { durationMs: 2200, loop: true },
+      listen: { durationMs: 1200, loop: true },
+      think: { durationMs: 1400, loop: true },
+    };
+    for (const [name, exp] of Object.entries(expectedDurations)) {
+      const spec = getStep2MoveSpec(name);
+      expect(spec?.durationMs, `${name} durationMs`).toBe(exp.durationMs);
+      expect(spec?.loop, `${name} loop`).toBe(exp.loop);
+    }
+  });
+
+  it('computes sit drop height accurately and lowers hips on ground line with 30-45° yaw', () => {
+    // 0.47 m / 0.010308... = 45.59 -> 46 dots seat underside
+    expect(sitThighHeightDots(DEFAULT_ACTOR_PX)).toBe(Math.round(SIT_THIGH_HEIGHT_M / DEFAULT_ACTOR_PX));
+    expect(sitThighHeightDots(DEFAULT_ACTOR_PX)).toBe(46);
+
+    // Floor-seated hips drop inside 128x144 canvas: 0 at k=0, 11 dots at k=1
+    expect(computeSitDropDots(0)).toBe(0);
+    expect(computeSitDropDots(1)).toBe(SIT_FLOOR_DROP_DOTS);
+    expect(SIT_FLOOR_DROP_DOTS).toBe(11);
+
+    const midSit = evaluateStep2Move('idle_act_sit', {
+      elapsedMs: 1500,
+      idleClock: 0,
+      reducedMotion: false,
+      px: DEFAULT_ACTOR_PX,
+    });
+    expect(midSit.output.yawDeg).toBe(SIT_VIEW_YAW_DEG);
+    expect(midSit.output.yawDeg).toBeGreaterThanOrEqual(30);
+    expect(midSit.output.yawDeg).toBeLessThanOrEqual(45);
+    const hipsTurn = midSit.output.turns.find((t) => t[0] === 'hips');
+    expect(hipsTurn).toBeDefined();
+    expect(Math.round((hipsTurn![3] ?? 0) / DEFAULT_ACTOR_PX)).toBe(-SIT_FLOOR_DROP_DOTS);
+  });
+
+  it('keeps Step 2 moves static with 1 cached draw call under reducedMotion', () => {
+    for (const name of ['cheer', 'dizzy', 'doze', 'cry', 'idle_act_sit', 'sulk'] as const) {
+      const ctrl = new Actor3dController({ random: () => 0.5 });
+      const { frame } = makeMockFrame();
+      for (let t = 0; t <= 2000; t += 100) {
+        ctrl.render(frame, {
+          now: t,
+          anim: name,
+          reducedMotion: true,
+          cursor: null,
+          light: OFF_LIGHT,
+          bigNativeSize: NEON_SIZE,
+          bigLightPad: { x: 20, top: 0 },
+          moods: DEFAULT_ACTOR_MOODS,
+          px: DEFAULT_ACTOR_PX,
+        });
+      }
+      expect(ctrl.totalDrawCalls, `${name} reducedMotion draw calls`).toBe(1);
+    }
   });
 });

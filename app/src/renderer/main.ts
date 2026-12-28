@@ -1512,6 +1512,7 @@ async function boot(): Promise<void> {
   let lastBigAnimName = 'idle';
   let lastRenderNow = bootNow;
   let lastWalkDeltaNative = 0;
+  let pendingActor3dRestart = false;
   let bigRenderedWithActor3d = false;
 
   const drawBigCat = (x: number, y: number, scale: number, light: LightState): void => {
@@ -1531,12 +1532,16 @@ async function boot(): Promise<void> {
         bigNativeSize: bigAtlas.nativeSize,
         bigLightPad,
         walkDeltaNative: lastWalkDeltaNative,
+        restart: pendingActor3dRestart,
       });
+      pendingActor3dRestart = false;
       if (drawn3d) {
         bigRenderedWithActor3d = true;
         canvas.dataset.bigMode = 'actor3d';
         return;
       }
+    } else {
+      pendingActor3dRestart = false;
     }
     bigRenderedWithActor3d = false;
 
@@ -1586,12 +1591,16 @@ async function boot(): Promise<void> {
     const bigDrawX = Math.round(stagePad.x * scale);
     const bigDrawY = Math.round(stageOffsetY + stagePad.top * scale);
     const groundY = stagePad.top + bigAtlas.baseline;
-    if (heightAboveGround >= 0) drawShadow(
+    const effectiveShadowHeight =
+      heightAboveGround >= 0 && settings.actor3d && bigRenderedWithActor3d
+        ? heightAboveGround + actor3d.shadowHeightDots
+        : heightAboveGround;
+    if (effectiveShadowHeight >= 0) drawShadow(
       ctx,
       bigDrawX + (bigAtlas.nativeSize.w * scale) / 2,
       Math.round(stageOffsetY + groundY * scale),
       scale,
-      shadowRect(bigAtlas.nativeSize.w, heightAboveGround),
+      shadowRect(bigAtlas.nativeSize.w, effectiveShadowHeight),
     );
     drawBigCat(bigDrawX, bigDrawY, scale, bigLight);
 
@@ -2902,6 +2911,7 @@ async function boot(): Promise<void> {
     const sel = selectBigPlayback(bigAtlas, rawBigAnim);
     const restart = lastPerformanceSequence !== bigCat.performanceSequence;
     lastPerformanceSequence = bigCat.performanceSequence;
+    if (restart) pendingActor3dRestart = true;
     let activeFrameIndex = 0;
     if (sel.mode === 'puppet' && bigPuppetPlayer) {
       activeBigMode = 'puppet';

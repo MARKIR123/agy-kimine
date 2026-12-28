@@ -1,6 +1,13 @@
 import type { CursorPosition } from '../../shared/types.js';
 import type { LightState } from '../pixelfx/lighting.js';
 import type { StagePad } from '../stage/layout.js';
+import {
+  DEFAULT_ACTOR_MOODS,
+  DEFAULT_ACTOR_PX,
+  evaluateStep2Move,
+  isStep2Move,
+  resolveMoodIndex,
+} from './moves-ext.js';
 import type { ActorFrameInstance, ActorLight, ActorPose, ActorTurn } from './types.js';
 
 export const ACTOR_NATIVE_W = 128;
@@ -58,12 +65,18 @@ export interface QuantizedActorFrame {
   tiltDeg: number;
   walk: 0 | 1;
   stride: number;
+  wave: number | null;
+  air: number;
+  crouch: number;
+  extraTurns: ActorTurn[];
   eye: 0 | 1 | 2;
   mood: number;
   side: number;
   back: number;
   flare: number;
   light: ActorLight | undefined;
+  shadowHeightDots: number;
+  targetFps: 8 | 16;
   /** Full cache key: if identical to last rendered frame, skip her.draw(). */
   key: string;
   /** Urgent key (yaw, look, pitch, walk, eye, mood, light): triggers faster 28ms redraw. */
@@ -80,6 +93,12 @@ export interface Actor3dFrameInput {
   bigLightPad: { x: number; top: number };
   /** Horizontal distance walked in native pixels since last frame. */
   walkDeltaNative?: number;
+  /** Runtime mood table from `her.moods` (defaults to DEFAULT_ACTOR_MOODS). */
+  moods?: readonly string[];
+  /** Meters per native pixel from actor.json (defaults to DEFAULT_ACTOR_PX). */
+  px?: number;
+  /** Force restarting the current move clock (e.g. repeated brain performance cue). */
+  restart?: boolean;
 }
 
 export interface Actor3dControllerOptions {
@@ -103,9 +122,9 @@ function roundTo(v: number, decimals: number): number {
 }
 
 /**
- * Step 1 supported animations for the 3D live actor.
- * All other animations (sit, rub, drag, expressions, reports, doze, etc.)
- * fall back to the existing 2D atlas/puppet renderer.
+ * Supported animations for the 3D live actor (Step 1 + Step 2).
+ * Unlisted animations (pet_enjoy, pet_annoyed, rub_*, hiss*, idle_act_yawn,
+ * idle_act_scratch, face_scheme, face_moved, etc.) fall back to the 2D atlas/puppet.
  */
 export function isActor3dSupportedAnim(anim: string): boolean {
   return (
@@ -115,7 +134,8 @@ export function isActor3dSupportedAnim(anim: string): boolean {
     anim === 'idle_tail_flick' ||
     anim === 'walk_l' ||
     anim === 'walk_r' ||
-    anim.startsWith('gaze_')
+    anim.startsWith('gaze_') ||
+    isStep2Move(anim)
   );
 }
 
@@ -313,6 +333,33 @@ export function mapLightStateToActorLight(
   };
 }
 
+function quantizeTurns(
+  turns: readonly ActorTurn[] | undefined,
+  yawDeg: number,
+  px: number,
+): { turns: ActorTurn[]; key: string } {
+  if (!turns || turns.length === 0) {
+    return { turns: [], key: '' };
+  }
+  const safePx = Number.isFinite(px) && px > 0 ? px : DEFAULT_ACTOR_PX;
+  const out: ActorTurn[] = [];
+  const parts: string[] = [];
+  for (const [bone, axis, rawDeg, rawUp, rawFwd] of turns) {
+    const deg =
+      bone === 'head' && axis === 0
+        ? applyYawSignToTilt(rawDeg, yawDeg)
+        : roundTiltDeg(rawDeg);
+    const upDots = rawUp ? Math.round(rawUp / safePx) : 0;
+    const fwdDots = rawFwd ? Math.round(rawFwd / safePx) : 0;
+    if (deg === 0 && upDots === 0 && fwdDots === 0) continue;
+    const up = upDots === 0 ? 0 : upDots * safePx;
+    const fwd = fwdDots === 0 ? 0 : fwdDots * safePx;
+    out.push([bone, axis, deg, up, fwd]);
+    parts.push(`${bone}:${axis}:${deg}:${upDots}:${fwdDots}`);
+  }
+  return { turns: out, key: parts.join(',') };
+}
+
 export function quantizeActorPose(params: {
   t: number;
   yawDeg: number;
@@ -321,12 +368,19 @@ export function quantizeActorPose(params: {
   tiltDeg?: number;
   walk: 0 | 1;
   stride: number;
+  wave?: number | null;
+  air?: number;
+  crouch?: number;
+  extraTurns?: readonly ActorTurn[];
+  px?: number;
   eye: 0 | 1 | 2;
   mood: number;
   side: number;
   back: number;
   flare: number;
   light: ActorLight | undefined;
+  shadowHeightDots?: number;
+  targetFps?: 8 | 16;
 }): QuantizedActorFrame {
   const tWrapped = ((params.t % 1) + 1) % 1;
   const t = roundTo(Math.floor(tWrapped * 32) / 32, 5);
@@ -339,17 +393,28 @@ export function quantizeActorPose(params: {
   const walk: 0 | 1 = params.walk ? 1 : 0;
   const strideWrapped = ((params.stride % 1) + 1) % 1;
   const stride = walk ? roundTo((Math.round(strideWrapped * 32) % 32) / 32, 5) : 0;
+  const wave =
+    params.wave !== undefined && params.wave !== null && Number.isFinite(params.wave)
+      ? roundTo((Math.round((((params.wave % 1) + 1) % 1) * 32) % 32) / 32, 5)
+      : null;
+  const rawAir = params.air ?? 0;
+  const air = Math.abs(rawAir) < 0.03 ? 0 : roundTo(Math.round(clamp(rawAir, -1, 1) * 16) / 16, 4);
+  const rawCrouch = params.crouch ?? 0;
+  const crouch = rawCrouch < 0.03 ? 0 : roundTo(Math.round(clamp(rawCrouch, 0, 1) * 16) / 16, 4);
+  const qTurns = quantizeTurns(params.extraTurns, yawDeg, params.px ?? DEFAULT_ACTOR_PX);
   const side = Math.abs(params.side) < 0.75 ? 0 : Math.round(clamp(params.side, -26, 26));
   const back = Math.abs(params.back) < 0.75 ? 0 : Math.round(clamp(params.back, -20, 20));
   const flare = Math.abs(params.flare) < 0.75 ? 0 : Math.round(clamp(params.flare, -16, 16));
+  const shadowHeightDots = Math.max(0, Math.round(params.shadowHeightDots ?? 0));
+  const targetFps: 8 | 16 = params.targetFps ?? (walk ? 16 : 8);
 
   const lightStr = params.light
     ? `${roundTo(params.light.ambient, 2)},${roundTo(params.light.key, 2)},${roundTo(params.light.dir[0], 2)},${roundTo(params.light.dir[1], 2)},${roundTo(params.light.dir[2], 2)}`
     : 'none';
 
-  // Keep tiltDeg out of urgentKey so easing strictly obeys the 8 fps idle throttle (no outline boil).
+  // Keep tiltDeg & smooth motion channels out of urgentKey so easing obeys 8/16 fps throttle (no outline boil).
   const urgentKey = `${yawDeg}|${lookDeg}|${pitchDeg}|${walk}|${params.eye}|${params.mood}|${lightStr}`;
-  const key = `${urgentKey}|${t}|${stride}|${tiltDeg}|${side}|${back}|${flare}`;
+  const key = `${urgentKey}|${t}|${stride}|${wave ?? 'n'}|${air}|${crouch}|${tiltDeg}|${qTurns.key}|${side}|${back}|${flare}`;
 
   return {
     t,
@@ -359,12 +424,18 @@ export function quantizeActorPose(params: {
     tiltDeg,
     walk,
     stride,
+    wave,
+    air,
+    crouch,
+    extraTurns: qTurns.turns,
     eye: params.eye,
     mood: params.mood,
     side,
     back,
     flare,
     light: params.light,
+    shadowHeightDots,
+    targetFps,
     key,
     urgentKey,
   };
@@ -380,6 +451,9 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
     eye: q.eye,
     mood: q.mood,
   };
+  if (q.wave !== null) pose.wave = q.wave;
+  if (q.air !== 0) pose.air = q.air;
+  if (q.crouch !== 0) pose.crouch = q.crouch;
   if (q.side !== 0) pose.side = q.side;
   if (q.back !== 0) pose.back = q.back;
   if (q.flare !== 0) pose.flare = q.flare;
@@ -389,6 +463,9 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
   }
   if (q.pitchDeg !== 0) {
     turns.push(['head', 1, q.pitchDeg, 0, 0]);
+  }
+  if (q.extraTurns.length > 0) {
+    turns.push(...q.extraTurns);
   }
   if (turns.length > 0) pose.turns = turns;
   return pose;
@@ -439,6 +516,10 @@ export class Actor3dController {
   private tiltEaseStartAt: number | null = null;
   private nextTiltAt: number | null = null;
 
+  private activeMoveAnim: string | null = null;
+  private moveStartedAt = 0;
+  private moveSeed = 0.25;
+
   private lastDrawAt = -Infinity;
   private lastPoseKey: string | null = null;
   private lastUrgentKey: string | null = null;
@@ -485,15 +566,27 @@ export class Actor3dController {
     this.tiltTargetDeg = 0;
     this.tiltEaseStartAt = null;
     this.nextTiltAt = null;
+    this.activeMoveAnim = null;
+    this.moveStartedAt = 0;
+    this.moveSeed = 0.25;
     this.invalidateCache();
   }
 
   /** Advance smooth internal state and compute quantized pose for this frame. */
   step(input: Actor3dFrameInput): QuantizedActorFrame {
     const { now, anim, reducedMotion } = input;
+    const moods = input.moods ?? DEFAULT_ACTOR_MOODS;
+    const px = input.px ?? DEFAULT_ACTOR_PX;
+    const isMove = isStep2Move(anim);
     const walking = anim === 'walk_l' || anim === 'walk_r';
-    const nextTargetYaw = anim === 'walk_r' ? 90 : anim === 'walk_l' ? -90 : 0;
-    this.targetYawDeg = nextTargetYaw;
+
+    if (anim !== this.activeMoveAnim || input.restart) {
+      this.activeMoveAnim = anim;
+      this.moveStartedAt = now;
+      if (isMove) {
+        this.moveSeed = clamp(this.random(), 0, 0.999999);
+      }
+    }
 
     const firstStep = this.lastStepAt === null;
     const dtMs = firstStep ? 0 : Math.max(0, Math.min(100, now - this.lastStepAt!));
@@ -502,7 +595,6 @@ export class Actor3dController {
 
     if (reducedMotion) {
       this.idleClock = 0;
-      this.yawDeg = nextTargetYaw;
       this.stride = 0;
       this.sideSpring = { value: 0, velocity: 0 };
       this.backSpring = { value: 0, velocity: 0 };
@@ -519,6 +611,88 @@ export class Actor3dController {
         this.idleClock = (this.idleClock + dtSec / ACTOR_IDLE_CYCLE_SEC) % 1;
       }
 
+      if (this.nextBlinkAt === null) {
+        this.nextBlinkAt = now + this.nextBlinkDelayMs();
+      } else if (now >= this.nextBlinkAt) {
+        this.blinkUntil = now + ACTOR_BLINK_DURATION_MS;
+        this.nextBlinkAt = this.blinkUntil + this.nextBlinkDelayMs();
+      }
+    }
+
+    const light = mapLightStateToActorLight(
+      input.light,
+      input.bigNativeSize,
+      input.bigLightPad,
+    );
+
+    if (isMove) {
+      const elapsedMs = Math.max(0, now - this.moveStartedAt);
+      const { spec, output } = evaluateStep2Move(anim, {
+        elapsedMs,
+        idleClock: this.idleClock,
+        reducedMotion,
+        px,
+        seed: this.moveSeed,
+      });
+
+      const prevYaw = this.yawDeg;
+      this.targetYawDeg = output.yawDeg;
+      this.yawDeg = output.yawDeg;
+
+      if (!reducedMotion) {
+        this.updateTilt(now, true);
+        if (dtSec > 0) {
+          const yawVel = (this.yawDeg - prevYaw) / dtSec;
+          const sideTarget = clamp(output.side ?? -yawVel * 0.03, -26, 26);
+          const backTarget = clamp(output.back ?? 0, -20, 20);
+          const flareTarget = clamp(output.flare ?? Math.abs(yawVel) * 0.02, -16, 16);
+          stepSpring(this.sideSpring, sideTarget, 120, 11, dtSec, 26);
+          stepSpring(this.backSpring, backTarget, 90, 10, dtSec, 20);
+          stepSpring(this.flareSpring, flareTarget, 120, 11, dtSec, 16);
+        }
+      }
+
+      const eye: 0 | 1 | 2 =
+        output.eye !== undefined
+          ? output.eye
+          : output.allowBlink && !reducedMotion && now < this.blinkUntil
+            ? 1
+            : 0;
+      const mood = resolveMoodIndex(moods, output.moodName);
+
+      const quantized = quantizeActorPose({
+        t: this.idleClock,
+        yawDeg: this.yawDeg,
+        lookDeg: output.lookDeg,
+        pitchDeg: 0,
+        tiltDeg: 0,
+        walk: 0,
+        stride: 0,
+        wave: output.wave,
+        air: output.air,
+        crouch: output.crouch,
+        extraTurns: output.turns,
+        px,
+        eye,
+        mood,
+        side: this.sideSpring.value,
+        back: this.backSpring.value,
+        flare: this.flareSpring.value,
+        light,
+        shadowHeightDots: output.shadowHeightDots,
+        targetFps: spec.fps,
+      });
+
+      this.lastQuantized = quantized;
+      return quantized;
+    }
+
+    const nextTargetYaw = anim === 'walk_r' ? 90 : anim === 'walk_l' ? -90 : 0;
+    this.targetYawDeg = nextTargetYaw;
+
+    if (reducedMotion) {
+      this.yawDeg = nextTargetYaw;
+    } else {
       const prevYaw = this.yawDeg;
       if (firstStep || dtSec <= 0) {
         this.yawDeg = nextTargetYaw;
@@ -546,13 +720,6 @@ export class Actor3dController {
         stepSpring(this.flareSpring, flareTarget, 120, 11, dtSec, 16);
       }
 
-      if (this.nextBlinkAt === null) {
-        this.nextBlinkAt = now + this.nextBlinkDelayMs();
-      } else if (now >= this.nextBlinkAt) {
-        this.blinkUntil = now + ACTOR_BLINK_DURATION_MS;
-        this.nextBlinkAt = this.blinkUntil + this.nextBlinkDelayMs();
-      }
-
       this.updateTilt(now, walking);
     }
 
@@ -563,12 +730,6 @@ export class Actor3dController {
       ? computeActorGazeAngles(input.cursor, anim)
       : { lookDeg: 0, pitchDeg: 0 };
 
-    const light = mapLightStateToActorLight(
-      input.light,
-      input.bigNativeSize,
-      input.bigLightPad,
-    );
-
     const quantized = quantizeActorPose({
       t: this.idleClock,
       yawDeg: this.yawDeg,
@@ -577,12 +738,15 @@ export class Actor3dController {
       tiltDeg: this.tiltDeg,
       walk: walking ? 1 : 0,
       stride: this.stride,
+      px,
       eye,
       mood: 0,
       side: this.sideSpring.value,
       back: this.backSpring.value,
       flare: this.flareSpring.value,
       light,
+      shadowHeightDots: 0,
+      targetFps: walking ? 16 : 8,
     });
 
     this.lastQuantized = quantized;
@@ -606,6 +770,7 @@ export class Actor3dController {
       return elapsed >= ACTOR_URGENT_INTERVAL_MS;
     }
     const isMoving =
+      q.targetFps === 16 ||
       q.walk > 0 ||
       Math.abs(this.yawDeg - this.targetYawDeg) > 0.5 ||
       q.side !== 0 ||

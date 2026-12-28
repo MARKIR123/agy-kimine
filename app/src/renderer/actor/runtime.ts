@@ -9,6 +9,7 @@ import {
   type Actor3dFrameInput,
   type ActorAlignment,
 } from './controller.js';
+import { DEFAULT_ACTOR_PX } from './moves-ext.js';
 import type { ActorData, ActorFrameInstance } from './types.js';
 
 export type Actor3dStatus = 'idle' | 'loading' | 'ready' | 'failed';
@@ -45,6 +46,7 @@ export class Actor3dRuntime {
 
   private status: Actor3dStatus = 'idle';
   private frame: ActorFrameInstance | null = null;
+  private actorPx = DEFAULT_ACTOR_PX;
   private loadPromise: Promise<void> | null = null;
   private lastError: string | null = null;
 
@@ -78,6 +80,10 @@ export class Actor3dRuntime {
 
   get frameInstance(): ActorFrameInstance | null {
     return this.frame;
+  }
+
+  get shadowHeightDots(): number {
+    return this.controller.currentQuantized?.shadowHeightDots ?? 0;
   }
 
   ensureLoaded(): void {
@@ -123,7 +129,11 @@ export class Actor3dRuntime {
 
     let rendered: { image: ImageData; redrawn: boolean };
     try {
-      rendered = this.controller.render(this.frame, params);
+      rendered = this.controller.render(this.frame, {
+        ...params,
+        moods: this.frame.moods,
+        px: this.actorPx,
+      });
     } catch (err: unknown) {
       this.fail('3D actor draw failed at runtime', err);
       return false;
@@ -203,6 +213,10 @@ export class Actor3dRuntime {
     }
 
     const instance = await window.ActorFrame(actorData);
+    this.actorPx =
+      typeof actorData.px === 'number' && Number.isFinite(actorData.px) && actorData.px > 0
+        ? actorData.px
+        : DEFAULT_ACTOR_PX;
     this.frame = instance;
     this.status = 'ready';
     console.info(
