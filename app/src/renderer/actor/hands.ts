@@ -6,7 +6,6 @@ export interface RubPoint extends Point { zone: string }
 export type HandPose = 'pat' | 'rub' | 'chin' | 'scruff' | 'hold' | 'pinch' | 'lift' | 'startled';
 export interface HandStamp extends Point { pose: HandPose; mirror: boolean; frame: number; cheek?: boolean }
 export interface Touch { zone: string; side: number; pressure: number; frame: number }
-export const petAnimation = (anim: string) => /^(rub_|pet_enjoy|pet_annoyed)/.test(anim);
 export const slideMs = 100;
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo,Math.min(n,hi));
 const smooth = (n: number) => { const t=clamp(n,0,1); return t*t*(3-2*t); };
@@ -25,11 +24,20 @@ export function surfacePoint(data: ActorData, frame: ActorFrameInstance, rub: Ru
     // Keep the fingertips beside the lower bow, including strokes that
     // continue down the skirt. The palm stays outside on the right.
     const center=Math.floor(frame.W/2);
-    const u=center+clamp(Math.round(13+(x-center)*.28),12,16);
-    for(let v=80;v<=108;v++){
-      if(frame.sample?.(center,v)?.part===g.skirt)return {x:u,y:clamp(y,v-4,v-2)};
+    // Crossed sleeves can hide the central waistband. Track the highest
+    // skirt pixel beneath the bow and stop at the outside of her sleeve.
+    let waist=91;
+    for(let v=80;v<91;v++){
+      if([-6,0,6].some(dx=>frame.sample?.(center+dx,v)?.part===g.skirt)){waist=v;break;}
     }
-    return {x:u,y:clamp(y,87,89)};
+    const row=clamp(y,waist-4,waist-2);
+    const u=center+clamp(Math.round(13+(x-center)*.28),12,16);
+    if(g.top!==undefined){
+      for(let edge=center+30;edge>u;edge--){
+        if(frame.sample?.(edge,row)?.part===g.top)return {x:edge+3,y:row};
+      }
+    }
+    return {x:u,y:row};
   }
   if(rub.zone==='face'){
     // Follow the outer cheek over the full height of the middle fingertip.
@@ -59,19 +67,9 @@ export function surfacePoint(data: ActorData, frame: ActorFrameInstance, rub: Ru
   return point;
 }
 
-// Keep the press additive so an authored petting animation can supply the
-// expression and body language. Older rigs only have idle for this interaction.
-export function touchPose(pose: ActorPose, touch: Touch, px: number, moods: readonly string[],
-  anim: string, fallback: boolean) {
-  const {zone,side,pressure,frame}=touch;
+// Layer pressure onto the authored petting pose without replacing its expression.
+export function touchPose(pose: ActorPose, {pressure}: Touch, px: number) {
   const turns=[...(pose.turns??[])];
-  if(fallback){
-    const mood=anim.includes('annoyed') || anim.includes('angry') ? 'annoyed'
-      : zone==='belly' || zone==='ear' ? 'shy' : 'happy';
-    pose.mood=Math.max(0,moods.indexOf(mood));
-    pose.look=zone==='belly' ? -17 : side*6;
-    turns.push(['head',0,-side*(4+frame*2)],['head',1,zone==='chin' ? -12 : 3]);
-  }
   if(pressure)turns.push(['head',0,0,-pressure*px],['ahoge',0,pressure*28]);
   pose.turns=turns;
   return pose;

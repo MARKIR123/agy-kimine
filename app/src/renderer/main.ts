@@ -3017,7 +3017,9 @@ async function boot(): Promise<void> {
     syncPurr();
     canvas.dataset.bigAnim = sel.anim;
     canvas.dataset.bigMode = activeBigMode;
-    lastBigAnimName = rawBigAnim;
+    // Keep the atlas player primed with its own fallback if the 3D draw fails.
+    lastBigAnimName = settings.actor3d && devPreviewAnim === null
+      ? bigCat.preferredRubPose ?? rawBigAnim : rawBigAnim;
     lastRenderNow = now;
     if (rawBigAnim === 'walk_l' || rawBigAnim === 'walk_r') {
       const currScreenX =

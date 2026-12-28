@@ -1,4 +1,4 @@
-async function capture(oldFrame, withHands) {
+async function capture(oldFrame, withHands, reference) {
   // Executed in the isolated preview. Use the same API as the mouse and buttons.
   S.pause = true;
   const version = VERSIONS[0].api;
@@ -193,6 +193,7 @@ async function capture(oldFrame, withHands) {
   if(Object.values(stats.checks).some(v=>v.skin>40 || v.kick<6) ||
     stats.pixelDiff || stats.maxError>2 || !Number.isFinite(stats.minHeadRise) || stats.minHeadRise<=0 || stats.clips.length || stats.missed || stats.handMisses)
     throw Error('Grab regression: '+JSON.stringify(stats));
+  if(reference)return captureMerged({version,small,wide,stats,make,chestPatch},reference);
   if(hands)return hands.finish();
   const reviews=[1,2].map(scale=>{
     const c=make(5*W*scale/3,8*H*scale/3);

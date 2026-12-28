@@ -18,3 +18,6 @@ export const Controller = controller.Actor3dController;
 export const supports = controller.isActor3dSupportedAnim;
 const table = moves;
 export const getSpec = (anim) => (table['getActorMoveSpec'] || table['getStep2MoveSpec'])(anim);
+
+export { evalPuppet } from '../../src/renderer/sprites/puppet.ts';
+export const thirdMoves = table['STEP3_MOVE_NAMES'] ?? [];

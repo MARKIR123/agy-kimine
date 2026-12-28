@@ -270,6 +270,13 @@ export class BigCatBrain {
   private lastPoseSwitchAt: number;
   private lastStrokeAt: number | null = null;
   private activeRubAnim: BigCatAnimId = 'pet_enjoy';
+  private activeRubPose = 'pet_enjoy';
+  private selectedRubPose: string | null = null;
+
+  /** Preferred pose for this frame, before the 2D atlas substitutes a fallback. */
+  get preferredRubPose(): string | null {
+    return this.selectedRubPose;
+  }
   private rubEndedAt: number | null = null;
   private patienceSyncAt: number;
   private zoneCounts: Partial<Record<PetZone, number>> = {};
@@ -671,10 +678,9 @@ export class BigCatBrain {
 
     this.petPhase = stageToFallbackAnim(this._zoneStage);
     this.petPhaseStartedAt = now;
-    this.activeRubAnim = resolveRubAnim(
-      this.atlas,
-      rubAnimCandidates(zone, this._zoneStage, this.rubPose, this.rubSide),
-    ) as BigCatAnimId;
+    const choices = rubAnimCandidates(zone, this._zoneStage, this.rubPose, this.rubSide);
+    this.activeRubPose = choices[0];
+    this.activeRubAnim = resolveRubAnim(this.atlas, choices) as BigCatAnimId;
   }
 
   rubEnd(now: number): void {
@@ -831,6 +837,7 @@ export class BigCatBrain {
   }
 
   update(now: number): BigCatAnimId {
+    this.selectedRubPose = null;
     this.lastNow = Math.max(this.lastNow, now);
     this.syncHighBoredom(now);
     if (this.pendingActivityReset) {
@@ -902,15 +909,15 @@ export class BigCatBrain {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
       this.clearIdleState();
       this.syncRubPoseRelax(now);
-      return resolveRubAnim(
-        this.atlas,
-        rubAnimCandidates(this._rubZone, this._zoneStage, this.rubPose, this.rubSide),
-      ) as BigCatAnimId;
+      const choices = rubAnimCandidates(this._rubZone, this._zoneStage, this.rubPose, this.rubSide);
+      this.selectedRubPose = choices[0];
+      return resolveRubAnim(this.atlas, choices) as BigCatAnimId;
     }
 
     if (this.petPhase !== 'none') {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
       this.clearIdleState();
+      this.selectedRubPose = this.activeRubPose;
       return this.activeRubAnim;
     }
 

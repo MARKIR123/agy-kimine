@@ -1,3 +1,4 @@
+import { isHissMove } from './moves-ext.js';
 import type { ActorScale, ActorTurn } from './types.js';
 
 /** Stretch one local axis while preserving volume (sx * sy * sz = 1). */
@@ -8,8 +9,6 @@ export function stretch(s: number, axis: 0 | 1 | 2 = 2): [number, number, number
   factors[axis] = s;
   return factors;
 }
-
-export const isHiss = (anim: string) => /^hiss(?:@\d+)?$/.test(anim);
 
 // Keep the authored turns intact. Apply these layers before pose quantization
 // so the shadow, planted feet and squash use the same hop phase.
@@ -54,7 +53,7 @@ export function moveAccents(
       const perk = Math.min(1, t / 75, (300 - t) / 160);
       for (const ear of ['earL', 'earR']) scales.push([ear, [1, 1, 1.2], perk]);
     }
-  } else if (isHiss(anim)) {
+  } else if (isHissMove(anim)) {
     tailWidth += .4 * Math.min(1, elapsed / 95);
   }
   if (vertical !== 1) scales.push(['hips', stretch(vertical)]);

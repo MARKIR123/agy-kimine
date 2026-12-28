@@ -120,7 +120,10 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
     if(rub && now>=100){
       const [hand]=hands;
       if(hand.cheek || hand.pose==='chin')checkFace(hand);
-      else if(!small.has(hand.x,hand.y))throw Error('Lost contact '+rub.zone);
+      else if(rub.zone==='belly'){
+        if(!frontPixels(hand).some(([u,v])=>Math.abs(v)<8 && small.sample(hand.x+u,hand.y+v)?.part===data.G.top))
+          throw Error('Lost sleeve contact');
+      }else if(!small.has(hand.x,hand.y))throw Error('Lost contact '+rub.zone);
     }
     return [r,hands];
   }
@@ -130,7 +133,8 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
       ['head_l','揉头左',51,26],['head_r','揉头右',77,26],['chin','托下巴',64,72],
       ['face','揉脸',83,60],['belly','揉肚子',64,97],
     ].entries()){
-      const m=new HandMotion(),ctl=new version.Controller(),anim='rub_'+zone+'_0';
+      const m=new HandMotion(),ctl=new version.Controller({random:()=>.42});
+      const anim=zone==='belly'?'rub_belly_shy_0':zone==='face'?'rub_face_r_0':'rub_'+zone+'_0';
       pet(ctl,m,0,{zone,x,y},anim);
       for(let j=0;j<2;j++){
         const [r,h]=pet(ctl,m,200+130*j,{zone,x:x+(j?3:-3),y},anim);
@@ -145,7 +149,7 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
     for(const zone of ['face','chin']){
       const controller=new version.Controller(),motion=new HandMotion();
       for(const [i,x] of [45,48,57,63,67,74,80,84,79,65,55,41].entries()){
-        pet(controller,motion,i*125,{x,y:55+i,zone},'rub_'+zone+'_0');
+        pet(controller,motion,i*125,{x,y:55+i,zone},zone==='face'?'rub_face_'+(x<64?'l':'r')+'_0':'rub_chin_0');
       }
     }
     const ctl=new version.Controller(),m=new HandMotion();

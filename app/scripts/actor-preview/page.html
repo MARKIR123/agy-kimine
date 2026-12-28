@@ -48,7 +48,7 @@ input[type=range]{width:100%;accent-color:var(--hot)}output{color:var(--dim);tex
 const $=id=>document.getElementById(id);
 const GROUPS=[
  ['平时',[['idle','站立'],['walk_l','往左走'],['walk_r','往右走'],['listen','倾听'],['think','思考'],['idle_act_look_up','抬头'],['idle_act_look_back','回头'],['idle_act_yawn','打哈欠'],['idle_act_scratch','挠痒'],['idle_act_sit','坐下'],['doze','打瞌睡']]],
- ['撸猫',[['pet_enjoy','享受'],['pet_enjoy@smug','得意'],['rub_head_l_0','揉头左'],['rub_head_r_0','揉头右'],['rub_chin_0','揉下巴'],['rub_face_r_0','揉脸'],['rub_belly_shy_0','肚子：害羞'],['rub_belly_guard_0','肚子：防备'],['pet_annoyed','不耐烦']]],
+ ['撸猫',[['pet_enjoy','享受'],['pet_enjoy@smug','得意'],['rub_head_l_0','揉头左'],['rub_head_r_0','揉头右'],['rub_chin_0','揉下巴'],['rub_face_l_0','揉左脸'],['rub_face_r_0','揉右脸'],['rub_ear_twitch_0','揉耳朵'],['rub_ear_shy_0','耳朵害羞'],['rub_belly_shy_0','肚子：害羞'],['rub_belly_guard_0','肚子：防备'],['rub_belly_angry_0','肚子：生气'],['pet_annoyed','不耐烦']]],
  ['情绪',[['wave_oh','招手'],['cheer','欢呼'],['sulk','生闷气'],['shocked','吃惊'],['cry','哭'],['dizzy','头晕'],['hiss','哈气'],['face_scheme','使坏'],['face_moved','感动']]],
  ['拖拽',[['dragged','被拎起'],['float_0','浮空'],['fall_0','下落'],['land_0','落地']]],
 ];
@@ -66,7 +66,7 @@ function clearHands(){
   hands?.clear();stamps=[];petDemo=false;
   view.classList.remove('actor-hand');
 }
-function supports(a){return api.supports(a)||api.hands?.petAnimation(a)}
+function supports(a){return api.supports(a)}
 for(const [key,name] of [['white','白手套'],['skin','肤色'],['off','不显示']]){
   button($('hand-colors'),name,'color',key,()=>{
     color=key;
@@ -141,7 +141,7 @@ function sync(){
 function button(parent,text,attr,value,fn){const b=document.createElement('button');b.textContent=text;b.dataset[attr]=value;b.onclick=fn;parent.append(b)}
 VERSIONS.forEach((v,i)=>button($('versions'),v.label,'ver',i,()=>choose(i).catch(fail)));
 for(const k in MODES)button($('modes'),MODES[k][0],'mode',k,()=>{resetGrip();S.mode=k;play('idle')});
-for(const[title,list]of GROUPS){const h=document.createElement('h2'),r=document.createElement('div');h.textContent=title;r.className='row';$('groups').append(h,r);for(const[a,n]of list)button(r,n,'anim',a,()=>{resetGrip();petDemo=api.hands?.petAnimation(a);if(petDemo){S.mode='pet';S.pause=false;}play(a)})}
+for(const[title,list]of GROUPS){const h=document.createElement('h2'),r=document.createElement('div');h.textContent=title;r.className='row';$('groups').append(h,r);for(const[a,n]of list)button(r,n,'anim',a,()=>{resetGrip();petDemo=!!api.hands && /^(pet_|rub_)/.test(a);if(petDemo){S.mode='pet';S.pause=false;}play(a)})}
 for(const k of['loop','pause','light'])$(k).onclick=()=>{S[k]=!S[k];sync()};
 $('step').onclick=()=>{S.pause=true;sync();advance(62.5)};
 for(const k of['speed','yaw','zoom']){const show=()=>{S[k]=+$(k).value;$(k).nextElementSibling.textContent=k==='speed'?S[k].toFixed(1)+'×':k==='yaw'?S[k]+'°':S[k]+'×';if(k==='yaw')ctl?.invalidateCache()};$(k).oninput=show;show()}
@@ -180,10 +180,11 @@ view.onpointermove=e=>{
     const y=S.my,side=S.mx<64?'l':'r';
     if(S.rub>900)hold('hiss');
     else if(S.rub>700)hold('pet_annoyed');
+    else if(y<40 && Math.abs(S.mx-64)>16)hold(S.rub>250?'rub_ear_shy_0':'rub_ear_twitch_0');
     else if(y<46)hold(`rub_head_${side}_${S.rubDir}`);
     else if(y<65)hold('rub_face_'+side+'_'+S.rubDir);
     else if(y<80)hold(`rub_chin_${S.rubDir}`);
-    else if(y<116)hold(S.rub>500?'rub_belly_guard_0':'rub_belly_shy_0');
+    else if(y<116)hold(S.rub>620?'rub_belly_angry_0':S.rub>500?'rub_belly_guard_0':'rub_belly_shy_0');
     else hold('pet_enjoy');
   }};
 view.onpointerup=()=>{if(!auto){releaseGrip();S.down=false;view.classList.remove('actor-hand')}};
@@ -197,11 +198,11 @@ view.onpointerleave=()=>{if(!S.down)S.mx=S.my=null};
 function rubbing(){
   if(S.mode!=='pet' || (!S.down && !petDemo))return;
   if(petDemo){
-    const zone=S.anim.includes('chin')?'chin':S.anim.includes('face')?'face':S.anim.includes('belly')?'belly':'head_m';
-    const x=S.anim.includes('_l_')?51:zone==='chin'||zone==='belly'?64:77;
+    const zone=S.anim.includes('ear')?'ear':S.anim.includes('chin')?'chin':S.anim.includes('face')?'face':S.anim.includes('belly')?'belly':'head_m';
+    const x=zone==='ear'?85:S.anim.includes('_l_')?51:zone==='chin'||zone==='belly'?64:77;
     return {zone,x:x+7*Math.sin(S.clock/190),y:zone==='belly'?94:zone==='face'?57:zone==='chin'?72:27};
   }
-  return {x:S.mx,y:S.my,zone:S.my<46?'head_m':S.my<65?'face':S.my<80?'chin':S.my<116?'belly':'body'};
+  return {x:S.mx,y:S.my,zone:S.anim.startsWith('rub_ear')?'ear':S.my<46?'head_m':S.my<65?'face':S.my<80?'chin':S.my<116?'belly':'body'};
 }
 let walked=0;
 function advance(dt){

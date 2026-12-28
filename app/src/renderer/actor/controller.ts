@@ -1,5 +1,5 @@
 import { touchPose, type Touch } from './hands.js';
-import { isHiss, moveAccents } from './accents.js';
+import { moveAccents } from './accents.js';
 import { BoneSprings } from './physics.js';
 import type { ActorMoveOutput } from './moves-ext.js';
 import type { CursorPosition } from '../../shared/types.js';
@@ -8,8 +8,10 @@ import type { StagePad } from '../stage/layout.js';
 import {
   DEFAULT_ACTOR_MOODS,
   DEFAULT_ACTOR_PX,
-  evaluateStep2Move,
-  isStep2Move,
+  evaluateActorMove,
+  isActorMove,
+  isEnjoyPetMove,
+  isHissMove,
   resolveMoodIndex,
 } from './moves-ext.js';
 import type { ActorFrameInstance, ActorLight, ActorPose, ActorScale, ActorTurn } from './types.js';
@@ -40,6 +42,8 @@ export const ACTOR_TILT_MAX_DEG = 6;
 export const ACTOR_TILT_EASE_MS = 300;
 export const ACTOR_TILT_HOLD_MIN_MS = 3000;
 export const ACTOR_TILT_HOLD_MAX_MS = 8000;
+/** Grace window (ms) to keep continuous petting session alive across brief interruptions like idle_ear_twitch. */
+export const ACTOR_PET_SESSION_GRACE_MS = 2500;
 
 const HEAD_CENTER = { x: 44, y: 40 };
 const GAZE_DEPTH_NATIVE = 90;
@@ -125,10 +129,18 @@ function roundTo(v: number, decimals: number): number {
   return Object.is(r, -0) ? 0 : r;
 }
 
+function isNegativePetAnim(anim: string): boolean {
+  return (
+    anim === 'pet_annoyed' ||
+    anim === 'sulk' ||
+    isHissMove(anim) ||
+    anim === 'rub_belly_angry_0'
+  );
+}
+
 /**
- * Supported animations for the 3D live actor (Step 1 + Step 2).
- * Unlisted animations (pet_enjoy, pet_annoyed, rub_*, idle_act_yawn,
- * idle_act_scratch, face_scheme, face_moved, etc.) fall back to the 2D atlas/puppet.
+ * Supported animations for the 3D live actor (Step 1 + Step 2 + Step 3).
+ * Covers all animations in neon `big.json` so no action falls back to the 2D atlas when 3D is on.
  */
 export function isActor3dSupportedAnim(anim: string): boolean {
   return (
@@ -139,8 +151,7 @@ export function isActor3dSupportedAnim(anim: string): boolean {
     anim === 'walk_l' ||
     anim === 'walk_r' ||
     anim.startsWith('gaze_') ||
-    isHiss(anim) ||
-    isStep2Move(anim)
+    isActorMove(anim)
   );
 }
 
@@ -509,6 +520,9 @@ export class Actor3dController {
   private activeMoveAnim: string | null = null;
   private moveStartedAt = 0;
   private moveSeed = 0.25;
+  private petSessionStartedAt: number | null = null;
+  private petSessionLastSeenAt: number | null = null;
+  private petSessionSeed = 0.6;
 
   private lastDrawAt = -Infinity;
   private lastPoseKey: string | null = null;
@@ -559,6 +573,9 @@ export class Actor3dController {
     this.activeMoveAnim = null;
     this.moveStartedAt = 0;
     this.moveSeed = 0.25;
+    this.petSessionStartedAt = null;
+    this.petSessionLastSeenAt = null;
+    this.petSessionSeed = 0.6;
     this.invalidateCache();
   }
 
@@ -567,8 +584,33 @@ export class Actor3dController {
     const { now, anim, reducedMotion } = input;
     const moods = input.moods ?? DEFAULT_ACTOR_MOODS;
     const px = input.px ?? DEFAULT_ACTOR_PX;
-    const isMove = isStep2Move(anim);
+    const isMove = isActorMove(anim);
     const walking = anim === 'walk_l' || anim === 'walk_r';
+
+    const isEnjoyPet = isEnjoyPetMove(anim);
+    if (isNegativePetAnim(anim)) {
+      // Negative reactions (pet_annoyed, hiss, sulk) reset the petting session immediately
+      this.petSessionStartedAt = null;
+      this.petSessionLastSeenAt = null;
+    } else if (isEnjoyPet) {
+      const withinGrace =
+        this.petSessionStartedAt !== null &&
+        this.petSessionLastSeenAt !== null &&
+        !input.restart &&
+        now >= this.petSessionStartedAt &&
+        now - this.petSessionLastSeenAt <= ACTOR_PET_SESSION_GRACE_MS;
+      if (!withinGrace) {
+        this.petSessionStartedAt = now;
+        this.petSessionSeed = clamp(this.random(), 0, 0.999999);
+      }
+      this.petSessionLastSeenAt = now;
+    } else if (
+      this.petSessionLastSeenAt !== null &&
+      now - this.petSessionLastSeenAt > ACTOR_PET_SESSION_GRACE_MS
+    ) {
+      this.petSessionStartedAt = null;
+      this.petSessionLastSeenAt = null;
+    }
 
     if (anim !== this.activeMoveAnim || input.restart) {
       this.activeMoveAnim = anim;
@@ -618,12 +660,23 @@ export class Actor3dController {
 
     if (isMove) {
       const elapsedMs = Math.max(0, now - this.moveStartedAt);
-      const { spec, output } = evaluateStep2Move(anim, {
+      const petElapsedMs =
+        isEnjoyPet && this.petSessionStartedAt !== null
+          ? Math.max(0, now - this.petSessionStartedAt)
+          : elapsedMs;
+      const cursorOffsetX =
+        input.cursor && Number.isFinite(input.cursor.x)
+          ? input.cursor.x - input.bigNativeSize.w * 0.5
+          : undefined;
+      const { spec, output } = evaluateActorMove(anim, {
         elapsedMs,
         idleClock: this.idleClock,
         reducedMotion,
         px,
         seed: this.moveSeed,
+        cursorOffsetX,
+        petElapsedMs,
+        petSeed: isEnjoyPet ? this.petSessionSeed : this.moveSeed,
       });
 
       this.targetYawDeg = output.yawDeg;
@@ -667,9 +720,7 @@ export class Actor3dController {
       return quantized;
     }
 
-    // Standalone hiss until an authored move handles it above.
-    const hiss = isHiss(anim);
-    const nextTargetYaw = hiss ? -30 : anim === 'walk_r' ? 90 : anim === 'walk_l' ? -90 : 0;
+    const nextTargetYaw = anim === 'walk_r' ? 90 : anim === 'walk_l' ? -90 : 0;
     this.targetYawDeg = nextTargetYaw;
 
     if (reducedMotion) {
@@ -710,12 +761,11 @@ export class Actor3dController {
       stride: this.stride,
       px,
       eye,
-      mood: hiss ? resolveMoodIndex(moods, 'sulk') : 0,
-      extraTurns: hiss ? [['earL', 0, -25], ['earR', 0, 25], ['chest', 1, 8]] : [],
+      mood: 0,
       side: 0, back: 0, flare: 0,
       light,
       shadowHeightDots: 0,
-      targetFps: walking || hiss ? 16 : 8,
+      targetFps: walking ? 16 : 8,
     });
 
     this.applyDynamics(quantized, input, elapsed / 1000);
@@ -817,8 +867,7 @@ export class Actor3dController {
     }
     if (this.shouldRedraw(input.now, q)) {
       const pose = buildActorPose(q);
-      if (input.touch) touchPose(pose,input.touch,input.px??DEFAULT_ACTOR_PX,
-        input.moods??DEFAULT_ACTOR_MOODS,input.anim,!isActor3dSupportedAnim(input.anim));
+      if (input.touch) touchPose(pose,input.touch,input.px??DEFAULT_ACTOR_PX);
       const image = frame.draw(pose, q.light);
       this.cachedImage = image;
       this.lastPoseKey = q.key;

@@ -116,7 +116,7 @@ describe('glove overlays',()=>{
     expect(m.layout(data,face)[0].y).toBeLessThan(25);
     const touch=m.update(110,{...finger,x:58},undefined,false,false)!;
     expect(m.layout(data,face)[0]).toMatchObject({x:58,y:25,frame:1});
-    const pose=touchPose({},touch,.01,[],'idle',false);
+    const pose=touchPose({},touch,.01);
     expect(pose.turns).toContainEqual(['head',0,0,-.02]);
     expect(pose.turns).toContainEqual(['ahoge',0,56]);
     m.update(150,finger,undefined,false,false);
@@ -167,6 +167,14 @@ describe('glove overlays',()=>{
         expect(p.x).toBeLessThanOrEqual(80);
       }
     }
+  });
+
+  it('keeps a stroke above the waistband even when her crossed sleeves hide its centre',()=>{
+    const rig={...data,G:{skirt:10,top:9}};
+    const torso={...face,sample:(x:number,y:number)=>({
+      part:x===58 && y>=90 || y>99 ? 10 : x<=85 ? 9 : 1,depth:0,yaw:0,
+    })};
+    expect(surfacePoint(rig,torso,{x:64,y:110,zone:'belly'})).toEqual({x:88,y:88});
   });
 
   it('recoils once on hiss and restores the cursor when the hand leaves',()=>{

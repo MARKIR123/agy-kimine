@@ -1,5 +1,4 @@
-import { isHiss } from './accents.js';
-import { HandMotion, petAnimation, type RubPoint } from './hands.js';
+import { HandMotion, type RubPoint } from './hands.js';
 import { loadHands, drawHands, DEFAULT_HAND_COLOR } from './hand-art.js';
 import { GrabPlayer, type GrabImage } from './grab.js';
 import { pick, GRAB_SIZE, type Anchor } from './pickup.js';
@@ -16,7 +15,7 @@ import {
   type Actor3dFrameInput,
   type ActorAlignment,
 } from './controller.js';
-import { DEFAULT_ACTOR_PX } from './moves-ext.js';
+import { DEFAULT_ACTOR_PX, isHissMove } from './moves-ext.js';
 import type { ActorData, ActorFrameInstance } from './types.js';
 
 export type Actor3dStatus = 'idle' | 'loading' | 'ready' | 'failed';
@@ -60,8 +59,6 @@ export class Actor3dRuntime {
   private player?: GrabPlayer;
   readonly hands = new HandMotion();
   private artReady = false;
-  // The brain can keep a pet animation playing for a short time after release.
-  private petReaction = false;
   private hanging?: GrabImage;
   private actorPx = DEFAULT_ACTOR_PX;
   private loadPromise: Promise<void> | null = null;
@@ -157,9 +154,7 @@ export class Actor3dRuntime {
    */
   draw(params: Actor3dRuntimeDrawParams): boolean {
     const rub = params.rubPoint;
-    this.petReaction = !!rub || (this.petReaction && petAnimation(params.anim));
-    if (!this.player && !isActor3dSupportedAnim(params.anim) &&
-        !(petAnimation(params.anim) && this.petReaction)) {
+    if (!this.player && !isActor3dSupportedAnim(params.anim)) {
       this.hands.clear();
       return false;
     }
@@ -173,7 +168,7 @@ export class Actor3dRuntime {
 
     const touch = this.artReady && DEFAULT_HAND_COLOR !== 'off'
       ? this.hands.update(params.now,rub,this.player && !this.released ? this.player.anchor.kind : undefined,
-          isHiss(params.anim),params.reducedMotion)
+          isHissMove(params.anim),params.reducedMotion)
       : undefined;
     const target = this.player && this.wide ? this.wide : this.frame;
     const w = target.W || ACTOR_NATIVE_W;
