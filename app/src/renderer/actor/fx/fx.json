@@ -1,0 +1,202 @@
+{
+  "addedColors": {
+    "red": [
+      {
+        "hex": "#ff6484",
+        "role": "anger / heart bright coral-rose main"
+      },
+      {
+        "hex": "#e03e68",
+        "role": "anger / heart deep coral-rose shade"
+      }
+    ],
+    "yellow": [
+      {
+        "hex": "#fff4b0",
+        "role": "exclaim / star / flower pale butter-yellow highlight"
+      },
+      {
+        "hex": "#ffe67a",
+        "role": "exclaim / star soft sunny yellow mid"
+      }
+    ],
+    "blue": [
+      {
+        "hex": "#beeeff",
+        "role": "sweat soft pastel aqua-blue main"
+      },
+      {
+        "hex": "#5896e8",
+        "role": "sweat crisp cornflower blue shade"
+      }
+    ]
+  },
+  "symbols": {
+    "anger": {
+      "w": 21,
+      "h": 21,
+      "anchor": [
+        10,
+        10
+      ],
+      "frames": [
+        "anger-0.png",
+        "anger-1.png",
+        "anger-2.png"
+      ],
+      "place": "head_side"
+    },
+    "exclaim": {
+      "w": 9,
+      "h": 17,
+      "anchor": [
+        4,
+        16
+      ],
+      "frames": [
+        "exclaim-0.png",
+        "exclaim-1.png",
+        "exclaim-2.png"
+      ],
+      "place": "head_top"
+    },
+    "question": {
+      "w": 15,
+      "h": 20,
+      "anchor": [
+        7,
+        19
+      ],
+      "frames": [
+        "question-0.png",
+        "question-1.png",
+        "question-2.png"
+      ],
+      "place": "head_top"
+    },
+    "sweat": {
+      "w": 8,
+      "h": 15,
+      "anchor": [
+        4,
+        2
+      ],
+      "frames": [
+        "sweat-0.png",
+        "sweat-1.png",
+        "sweat-2.png"
+      ],
+      "place": "head_side"
+    },
+    "blush": {
+      "w": 12,
+      "h": 6,
+      "anchor": [
+        6,
+        3
+      ],
+      "frames": [
+        "blush-0.png",
+        "blush-1.png"
+      ],
+      "place": "cheek",
+      "clip": "face"
+    },
+    "star": {
+      "w": 11,
+      "h": 11,
+      "anchor": [
+        5,
+        5
+      ],
+      "frames": [
+        "star-0.png",
+        "star-1.png",
+        "star-2.png",
+        "star-3.png"
+      ],
+      "place": "orbit"
+    },
+    "flower": {
+      "w": 13,
+      "h": 13,
+      "anchor": [
+        6,
+        6
+      ],
+      "frames": [
+        "flower-0.png",
+        "flower-1.png",
+        "flower-2.png"
+      ],
+      "place": "head_side"
+    },
+    "heart": {
+      "w": 11,
+      "h": 10,
+      "anchor": [
+        5,
+        5
+      ],
+      "frames": [
+        "heart-0.png",
+        "heart-1.png"
+      ],
+      "place": "head_side"
+    },
+    "puff": {
+      "w": 16,
+      "h": 12,
+      "anchor": [
+        15,
+        6
+      ],
+      "frames": [
+        "puff-0.png",
+        "puff-1.png",
+        "puff-2.png"
+      ],
+      "place": "mouth"
+    },
+    "shock": {
+      "w": 34,
+      "h": 16,
+      "anchor": [
+        17,
+        15
+      ],
+      "frames": [
+        "shock-0.png",
+        "shock-1.png"
+      ],
+      "place": "head_top"
+    },
+    "gloom": {
+      "w": 16,
+      "h": 14,
+      "anchor": [
+        15,
+        2
+      ],
+      "frames": [
+        "gloom-0.png",
+        "gloom-1.png"
+      ],
+      "place": "head_side"
+    },
+    "zzz": {
+      "w": 19,
+      "h": 20,
+      "anchor": [
+        2,
+        18
+      ],
+      "frames": [
+        "zzz-0.png",
+        "zzz-1.png",
+        "zzz-2.png"
+      ],
+      "place": "head_side"
+    }
+  }
+}

@@ -30,6 +30,7 @@ input[type=range]{width:100%;accent-color:var(--hot)}output{color:var(--dim);tex
 <aside>
   <h2>版本</h2><div class="row" id="versions"></div>
   <h2>鼠标</h2><div class="row" id="modes"></div>
+  <section id="fx-panel" hidden><h2>符号</h2><div class="row" id="symbols"></div></section>
   <div id="hand-panel" hidden><h2>手</h2><div class="row" id="hand-colors"></div></div>
   <section id="grab-panel" hidden><h2>直接试抓点</h2>
     <div class="row" id="grabs"></div>
@@ -62,6 +63,7 @@ const cell=document.createElement('canvas');cell.width=128;cell.height=144;const
 const S={ver:0,anim:'idle',mode:'look',loop:true,pause:false,light:false,speed:1,yaw:0,zoom:4,clock:0,start:0,restart:true,down:false,mx:null,my:null,px:0,py:0,vy:0,air:false,rub:0,rubAt:-1e9,rubDir:0};
 const loaded=[];let her,api,ctl,last=0,wide,player,shown,auto;
 const wides=[];
+let fx,fxMode='auto',actorImage;
 let hands,press,stamps=[],color='white',petDemo=false;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 function clearHands(){
@@ -77,6 +79,7 @@ for(const [key,name] of [['white','白手套'],['skin','肤色'],['off','不显�
   });
 }
 function resetGrip(){
+  fx?.clear();
   clearHands();
   player=shown=auto=null;
   S.air=S.down=false;S.after=null;S.rubAt=-1e9;
@@ -113,6 +116,18 @@ async function choose(i){
   if(v.api.grab && !wides[i]) wides[i]=await v.api.createFrame(data,v.api.grab.size);
   resetGrip();
   wide=wides[i];
+  fxMode='auto';actorImage=null;
+  fx=v.api.fx && new v.api.fx.FxLayer();
+  $('fx-panel').hidden=!fx;
+  $('symbols').replaceChildren();
+  if(fx){
+    await v.api.fx.loadFx();
+    for(const [mode,label] of Object.entries({auto:'自动',off:'关闭',...v.api.fx.FX_NAMES})){
+      button($('symbols'),label,'fx',mode,()=>{
+        fxMode=mode;fx.preview(mode,S.clock);sync();
+      });
+    }
+  }
   $('hand-panel').hidden=!v.api.hands;
   if(v.api.hands)await v.api.hands.loadHands();
   hands=v.api.hands && new v.api.hands.HandMotion();
@@ -130,6 +145,7 @@ async function choose(i){
 function play(a){if(!supports(a))a='idle';S.anim=a;S.start=S.clock;S.restart=true;sync()}
 function hold(a){if(a!==S.anim&&supports(a)){S.anim=a;S.start=S.clock;sync()}}
 function sync(){
+  document.querySelectorAll('[data-fx]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.fx===fxMode));
   document.querySelectorAll('[data-anim]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.anim===S.anim));
   document.querySelectorAll('[data-ver]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.ver===S.ver));
   document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===S.mode));
@@ -204,6 +220,7 @@ view.onpointermove=e=>{
   }};
 view.onpointerup=()=>{if(!auto){releaseGrip();S.down=false;view.classList.remove('actor-hand')}};
 function interrupt(){
+  fx?.clear();
   if(!auto && S.down){releaseGrip();S.down=false;clearHands();}
 }
 window.addEventListener('blur',interrupt);
@@ -243,6 +260,7 @@ function advance(dt){
     shown=player.render(wide,S.clock,{x:S.px,y:S.py},reduced.matches,S.light&&cursor
       ?api.lightFor({mode:'mouse',mouse:cursor},big,{x:0,top:0}):undefined,S.bristle);
     if(S.bristle==null)$('bristle').value=shown.pose.bristle??0;
+    actorImage=shown.image;
     if(shown.redrawn){
       if(cell.width!==wide.W){cell.width=wide.W;cell.height=wide.H}
       cellCtx.putImageData(shown.image,0,0);
@@ -255,6 +273,7 @@ function advance(dt){
   const proxy={draw:(p,l)=>her.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180},l)};
   const out=ctl.render(proxy,{now:S.clock,anim,touch,impatience:S.down&&S.mode==='pet'?Math.min(1,S.rub/900):undefined,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px+walked,S.py],bodyShear:0});
   if(S.bristle==null)$('bristle').value=out.quantized.bristle??0;
+  actorImage=out.image;
   S.restart=false;if(out.redrawn)cellCtx.putImageData(out.image,0,0);
   stamps=hands?.layout()??[];
   paint(out.quantized.shadowHeightDots||0);
@@ -272,6 +291,10 @@ function paint(height){
   api.hands?.drawHands(ctx,stamps,'back',g.x,g.y,g.z,color);
   ctx.drawImage(cell,g.x+(shown?.dx??0)*g.z,g.y+(shown?.dy??0)*g.z,cell.width*g.z,cell.height*g.z);
   api.hands?.drawHands(ctx,stamps,'front',g.x,g.y,g.z,color);
+  if(fx&&actorImage)fx.draw(ctx,data,shown?wide:her,actorImage,{
+    ...api.fx.fxInput(S.clock,ctl,player),reduced:reduced.matches,
+    rubbing:S.mode==='pet'&&(S.down||petDemo),impatience:S.down&&S.mode==='pet'?Math.min(1,S.rub/900):0,
+  },color==='off'?[]:stamps,g.x,g.y,g.z,shown?.dx,shown?.dy);
   if(player&&!player.released&&(!hands||color==='off')){
     const a=shown?.contacts?.length===2?{x:(shown.contacts[0].x+shown.contacts[1].x)/2,y:(shown.contacts[0].y+shown.contacts[1].y)/2}:player.anchor;
     ctx.beginPath();ctx.arc(g.x+a.x*g.z,g.y+a.y*g.z,6,0,Math.PI*2);

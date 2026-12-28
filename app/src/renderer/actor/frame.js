@@ -37,4 +37,4 @@ function sample(x,y) {
   }
   return { part:M[i+3], depth:(M[i+2]-128)*.5, yaw };
 }
-return{W,H,draw,LM,sample,moods:LM.MOODS,names:L.names,has:(x,y)=>x>=0&&y>=0&&x<W&&y<H&&C[(y*W+x)*4]>0}};
+return{W,H,draw,LM,get yaw(){return yaw},sample,moods:LM.MOODS,names:L.names,has:(x,y)=>x>=0&&y>=0&&x<W&&y<H&&C[(y*W+x)*4]>0}};

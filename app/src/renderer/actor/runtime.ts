@@ -1,3 +1,4 @@
+import { FxLayer, fxInput, loadFx } from './fx-art.js';
 import { HandMotion, HeadPress, type RubPoint } from './hands.js';
 import { loadHands, drawHands, DEFAULT_HAND_COLOR } from './hand-art.js';
 import { GrabPlayer, type GrabImage } from './grab.js';
@@ -57,6 +58,7 @@ export class Actor3dRuntime {
   private data?: ActorData;
   private wide?: ActorFrameInstance;
   private player?: GrabPlayer;
+  readonly fx = new FxLayer();
   readonly hands = new HandMotion();
   private readonly headPress = new HeadPress();
   private artReady = false;
@@ -155,6 +157,7 @@ export class Actor3dRuntime {
    */
   draw(params: Actor3dRuntimeDrawParams): boolean {
     if (!this.player && !isActor3dSupportedAnim(params.anim)) {
+      this.fx.clear();
       this.hands.clear();
       this.headPress.clear();
       return false;
@@ -212,9 +215,10 @@ export class Actor3dRuntime {
       !reducedMotion &&
       (bodyDeform.squashRows !== 0 || bodyDeform.shearPerRow !== 0);
 
+    let shiftedDeform: BodyDeform | undefined;
     let sourceCanvas: HTMLCanvasElement = this.offscreenCanvas;
     if (hasDeform && this.deformCanvas && this.deformCtx && this.deformImageData) {
-      const shiftedDeform: BodyDeform = {
+      shiftedDeform = {
         squashRows: bodyDeform.squashRows,
         shearPerRow: bodyDeform.shearPerRow,
         pivotRow: bodyDeform.pivotRow - alignment.offsetY,
@@ -242,6 +246,10 @@ export class Actor3dRuntime {
     drawHands(ctx,stamps,'back',ox,oy,scale);
     ctx.drawImage(sourceCanvas, 0, 0, w, h, dstX, dstY, dstW, dstH);
     drawHands(ctx,stamps,'front',ox,oy,scale);
+    if(this.data)this.fx.draw(ctx,this.data,target,shiftedDeform ? this.deformImageData! : rendered.image,{
+      ...fxInput(params.now,this.controller,this.player),reduced:reducedMotion,
+      rubbing:params.impatience!==undefined,impatience:params.impatience,
+    },stamps,ox,oy,scale,this.hanging?.dx,this.hanging?.dy,shiftedDeform);
     return true;
   }
 
@@ -297,6 +305,7 @@ export class Actor3dRuntime {
     }
     if (instance.sample) {
       try {
+        void loadFx();
         await loadHands();
         this.artReady = true;
       } catch (error) {
@@ -353,6 +362,7 @@ export class Actor3dRuntime {
   private fail(context: string, err: unknown): void {
     const detail = err instanceof Error ? err.message : err ? String(err) : '';
     this.lastError = detail ? `${context}: ${detail}` : context;
+    this.fx.clear();
     this.hands.clear();
     this.status = 'failed';
     this.frame = null;

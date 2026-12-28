@@ -1531,7 +1531,7 @@ async function boot(): Promise<void> {
   let rubPoint: RubPoint | undefined;
   const interruptHands = bindHandRecovery(canvas,actor3d.hands,
     () => dragState?.pointerId ?? rubSession.activePointerId ?? rubPress?.pointerId,
-    () => { rubPoint = undefined; });
+    () => { rubPoint = undefined; actor3d.fx.clear(); });
   // Reserve the expanded locks and brush tip at maximum swing.
   const margin = { x:144, y:128 };
   let grabStage = false;
@@ -2053,6 +2053,7 @@ async function boot(): Promise<void> {
       actor3d.endGrab();
       grabStage = false;
       bigRenderedWithActor3d = false;
+      actor3d.fx.clear();
       actor3d.controller.invalidateCache();
     }
     sfx.setVolume(next.soundVolume);
