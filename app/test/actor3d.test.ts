@@ -6,6 +6,7 @@ import {
   ACTOR_IDLE_INTERVAL_MS,
   ACTOR_NATIVE_H,
   ACTOR_NATIVE_W,
+  ACTOR_PET_SESSION_GRACE_MS,
   ACTOR_STRIDE_DOTS,
   ACTOR_TILT_EASE_MS,
   ACTOR_TILT_HOLD_MAX_MS,
@@ -1194,7 +1195,201 @@ describe('actor3d Step 3 moves (new 8 faces and full action coverage)', () => {
     expect(bellyShy.output.yawDeg).toBe(-15);
     const bellyGuard = evaluateActorMove('rub_belly_guard_0', { elapsedMs: 400, idleClock: 0, reducedMotion: true });
     expect(bellyGuard.output.moodName).toBe('annoyed');
+
+    // 7. Airplane ears use axis-0 outward rotation (negative on earL, positive on earR) for hiss, pet_annoyed, face_scheme
+    const earAxis0 = (turns: readonly [string, number, number, ...unknown[]][], bone: string) =>
+      turns.find((t) => t[0] === bone && t[1] === 0)?.[2] ?? 0;
+    const hissPeak = evaluateActorMove('hiss', { elapsedMs: 350, idleClock: 0, reducedMotion: false });
+    expect(earAxis0(hissPeak.output.turns, 'earL')).toBeLessThanOrEqual(-50);
+    expect(earAxis0(hissPeak.output.turns, 'earR')).toBeGreaterThanOrEqual(50);
+
+    const annoyedHold = evaluateActorMove('pet_annoyed', { elapsedMs: 520, idleClock: 0, reducedMotion: false });
+    expect(earAxis0(annoyedHold.output.turns, 'earL')).toBeLessThanOrEqual(-25);
+    expect(earAxis0(annoyedHold.output.turns, 'earR')).toBeGreaterThanOrEqual(25);
+
+    const schemeHold = evaluateActorMove('face_scheme', { elapsedMs: 400, idleClock: 0, reducedMotion: false });
+    expect(earAxis0(schemeHold.output.turns, 'earL')).toBeLessThanOrEqual(-35);
+    expect(earAxis0(schemeHold.output.turns, 'earR')).toBeGreaterThanOrEqual(35);
     expect(frame).toBeDefined();
+  });
+
+  it('keeps petting session alive across brief ear_twitch (<=2.5s grace), resets after >2.5s or negative reactions', () => {
+    const baseInput = {
+      reducedMotion: false,
+      cursor: { x: 20, y: 20 },
+      light: OFF_LIGHT,
+      bigNativeSize: NEON_SIZE,
+      bigLightPad: { x: 20, top: 0 },
+      moods: DEFAULT_ACTOR_MOODS,
+    };
+
+    // 1. Brief idle_ear_twitch interruption (680ms <= 2500ms grace) resumes smug enjoyment without replaying resist
+    const ctrl = new Actor3dController({ random: () => 0.7 });
+    ctrl.step({ ...baseInput, now: 0, anim: 'rub_head_l_0' });
+    const melted = ctrl.step({ ...baseInput, now: 1000, anim: 'rub_head_l_0' });
+    expect(melted.mood).toBe(DEFAULT_ACTOR_MOODS.indexOf('smug'));
+
+    // Interrupt with idle_ear_twitch for 680ms
+    ctrl.step({ ...baseInput, now: 1100, anim: 'idle_ear_twitch' });
+    ctrl.step({ ...baseInput, now: 1700, anim: 'idle_ear_twitch' });
+
+    // Return to rub_head_l_0 within grace (1750 - 1000 = 750ms <= 2500ms) -> stays smug!
+    const resumed = ctrl.step({ ...baseInput, now: 1750, anim: 'rub_head_l_0' });
+    expect(resumed.mood).toBe(DEFAULT_ACTOR_MOODS.indexOf('smug'));
+
+    // 2. Gap exceeding ACTOR_PET_SESSION_GRACE_MS (2500ms) resets the session -> replays delay/resist
+    ctrl.step({ ...baseInput, now: 2000, anim: 'idle' });
+    ctrl.step({ ...baseInput, now: 2000 + ACTOR_PET_SESSION_GRACE_MS + 100, anim: 'idle' });
+    const afterTimeout = ctrl.step({
+      ...baseInput,
+      now: 2000 + ACTOR_PET_SESSION_GRACE_MS + 200,
+      anim: 'rub_head_l_0',
+    });
+    expect(afterTimeout.mood).toBe(DEFAULT_ACTOR_MOODS.indexOf('open')); // fresh half-beat delay
+    const afterTimeoutResist = ctrl.step({
+      ...baseInput,
+      now: 2000 + ACTOR_PET_SESSION_GRACE_MS + 650,
+      anim: 'rub_head_l_0',
+    });
+    expect([
+      DEFAULT_ACTOR_MOODS.indexOf('annoyed'),
+      DEFAULT_ACTOR_MOODS.indexOf('sulk'),
+    ]).toContain(afterTimeoutResist.mood);
+
+    // 3. Negative reactions (pet_annoyed, hiss, sulk) reset the session IMMEDIATELY even within 100ms
+    for (const negAnim of ['pet_annoyed', 'hiss', 'hiss@1', 'sulk'] as const) {
+      const c2 = new Actor3dController({ random: () => 0.7 });
+      c2.step({ ...baseInput, now: 0, anim: 'rub_head_l_0' });
+      expect(c2.step({ ...baseInput, now: 1000, anim: 'rub_head_l_0' }).mood).toBe(
+        DEFAULT_ACTOR_MOODS.indexOf('smug'),
+      );
+      c2.step({ ...baseInput, now: 1050, anim: negAnim });
+      const back = c2.step({ ...baseInput, now: 1120, anim: 'rub_head_l_0' });
+      expect(back.mood, `reset after ${negAnim}`).toBe(DEFAULT_ACTOR_MOODS.indexOf('open'));
+    }
+  });
+
+  it('keeps idle_act_yawn and idle_act_scratch wrists within idle cuff outer edge + 8 dots throughout (no T-pose)', () => {
+    // Exact arm-chain bone heads & rest wrist/cuff offset from actor.json (independent of gitignored asset)
+    const PX = DEFAULT_ACTOR_PX;
+    const TOP = 1.0400796703296704;
+    const BONES = {
+      hips: { parent: null, head: [0.07, 0.0, 0.1] },
+      chest: { parent: 'hips', head: [0.07, 0.0, 0.22] },
+      armL: { parent: 'chest', head: [0.075, 0.125, 0.335] },
+      foreL: { parent: 'armL', head: [0.075, 0.27, 0.315] },
+      armR: { parent: 'chest', head: [0.075, -0.125, 0.335] },
+      foreR: { parent: 'armR', head: [0.075, -0.27, 0.315] },
+    } as const;
+    type BoneKey = keyof typeof BONES;
+    const ORDER: BoneKey[] = ['hips', 'chest', 'armL', 'foreL', 'armR', 'foreR'];
+    // Rest-pose cuff outer tip positions in model space (extends ~0.12m past fore head along ±Y)
+    const CUFF_L_REST: [number, number, number] = [0.075, 0.39, 0.315];
+    const CUFF_R_REST: [number, number, number] = [0.075, -0.39, 0.315];
+    const I3 = () => [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const mul = (a: number[], b: number[]) => {
+      const o = new Array<number>(9);
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          o[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[c + 3] + a[r * 3 + 2] * b[c + 6];
+        }
+      }
+      return o;
+    };
+    const axis = (k: 0 | 1 | 2, d: number) => {
+      const rad = (d * Math.PI) / 180;
+      const c = Math.cos(rad);
+      const s = Math.sin(rad);
+      return k === 0
+        ? [1, 0, 0, 0, c, -s, 0, s, c]
+        : k === 1
+          ? [c, 0, s, 0, 1, 0, -s, 0, c]
+          : [c, -s, 0, s, c, 0, 0, 0, 1];
+    };
+    const evalWrists = (turns: readonly [string, 0 | 1 | 2, number, number?, number?][]) => {
+      const rot: Record<BoneKey, number[]> = {
+        hips: I3(),
+        chest: I3(),
+        armL: I3(),
+        foreL: I3(),
+        armR: I3(),
+        foreR: I3(),
+      };
+      const mv: Record<BoneKey, [number, number, number]> = {
+        hips: [0, 0, 0],
+        chest: [0, 0, 0],
+        armL: [0, 0, 0],
+        foreL: [0, 0, 0],
+        armR: [0, 0, 0],
+        foreR: [0, 0, 0],
+      };
+      const turn = (b: string, k: 0 | 1 | 2, d: number, z = 0, x = 0) => {
+        if (!(b in rot)) return;
+        const bk = b as BoneKey;
+        if (d) rot[bk] = mul(axis(k, d), rot[bk]);
+        mv[bk][0] += x;
+        mv[bk][2] += z;
+      };
+      // Mirror live.js stand()
+      turn('foreL', 0, -7);
+      turn('armL', 0, -63);
+      turn('foreR', 0, 7);
+      turn('armR', 0, 63);
+      turn('armL', 1, -7);
+      turn('armR', 1, -7);
+      for (const [b, k, d, z, x] of turns) turn(b, k, d, z ?? 0, x ?? 0);
+
+      const M = {} as Record<BoneKey, { r: number[]; t: number[] }>;
+      for (const bk of ORDER) {
+        const { parent, head } = BONES[bk];
+        const R = rot[bk];
+        const v = mv[bk];
+        let r = R;
+        let t = [0, 1, 2].map((i) => head[i] + v[i] - (R[i * 3] * head[0] + R[i * 3 + 1] * head[1] + R[i * 3 + 2] * head[2]));
+        if (parent) {
+          const q = M[parent];
+          t = [0, 1, 2].map((i) => q.r[i * 3] * t[0] + q.r[i * 3 + 1] * t[1] + q.r[i * 3 + 2] * t[2] + q.t[i]);
+          r = mul(q.r, R);
+        }
+        M[bk] = { r, t };
+      }
+      const xform = (bk: BoneKey, p: readonly [number, number, number]) => {
+        const m = M[bk];
+        const y = m.r[3] * p[0] + m.r[4] * p[1] + m.r[5] * p[2] + m.t[1];
+        const z = m.r[6] * p[0] + m.r[7] * p[1] + m.r[8] * p[2] + m.t[2];
+        return { distFromMidlineDots: Math.abs(y) / PX, sy: (TOP - z) / PX + 11 };
+      };
+      return { left: xform('foreL', CUFF_L_REST), right: xform('foreR', CUFF_R_REST) };
+    };
+
+    // Idle cuff outer edge in actor.json mesh is maxSx=92.2 -> 28.2 dots from midline (64);
+    // threshold is idle cuff outer edge + 8 dots = 36.2 dots (catches any horizontal T-pose >= ~40 dots).
+    const idleWrists = evalWrists([]);
+    const CUFF_HALF_WIDTH_DOTS = 7.3;
+    const idleCuffOuterDots =
+      Math.max(idleWrists.left.distFromMidlineDots, idleWrists.right.distFromMidlineDots) +
+      CUFF_HALF_WIDTH_DOTS;
+    const maxAllowedDots = idleCuffOuterDots + 8;
+
+    for (const anim of ['idle_act_yawn', 'idle_act_scratch'] as const) {
+      const spec = getActorMoveSpec(anim)!;
+      for (let t = 0; t <= spec.durationMs; t += 25) {
+        const { output } = evaluateActorMove(anim, {
+          elapsedMs: t,
+          idleClock: (t / 3200) % 1,
+          reducedMotion: false,
+          px: PX,
+        });
+        const w = evalWrists(output.turns);
+        // Whenever wrist is not raised overhead (sy > 52), horizontal distance must stay <= idle cuff outer edge + 8 dots
+        if (w.left.sy > 52) {
+          expect(w.left.distFromMidlineDots, `${anim} L @${t}ms`).toBeLessThanOrEqual(maxAllowedDots);
+        }
+        if (w.right.sy > 52) {
+          expect(w.right.distFromMidlineDots, `${anim} R @${t}ms`).toBeLessThanOrEqual(maxAllowedDots);
+        }
+      }
+    }
   });
 
   it('keeps Batch 3 moves static with 1 cached draw call under reducedMotion', () => {

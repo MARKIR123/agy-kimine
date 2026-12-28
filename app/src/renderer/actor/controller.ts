@@ -37,6 +37,8 @@ export const ACTOR_TILT_MAX_DEG = 6;
 export const ACTOR_TILT_EASE_MS = 300;
 export const ACTOR_TILT_HOLD_MIN_MS = 3000;
 export const ACTOR_TILT_HOLD_MAX_MS = 8000;
+/** Grace window (ms) to keep continuous petting session alive across brief interruptions like idle_ear_twitch. */
+export const ACTOR_PET_SESSION_GRACE_MS = 2500;
 
 const HEAD_CENTER = { x: 44, y: 40 };
 const GAZE_DEPTH_NATIVE = 90;
@@ -120,6 +122,16 @@ function roundTo(v: number, decimals: number): number {
   const f = 10 ** decimals;
   const r = Math.round(v * f) / f;
   return Object.is(r, -0) ? 0 : r;
+}
+
+function isNegativePetAnim(anim: string): boolean {
+  return (
+    anim === 'pet_annoyed' ||
+    anim === 'sulk' ||
+    anim === 'hiss' ||
+    anim.startsWith('hiss@') ||
+    anim === 'rub_belly_angry_0'
+  );
 }
 
 /**
@@ -520,6 +532,7 @@ export class Actor3dController {
   private moveStartedAt = 0;
   private moveSeed = 0.25;
   private petSessionStartedAt: number | null = null;
+  private petSessionLastSeenAt: number | null = null;
   private petSessionSeed = 0.6;
 
   private lastDrawAt = -Infinity;
@@ -572,6 +585,7 @@ export class Actor3dController {
     this.moveStartedAt = 0;
     this.moveSeed = 0.25;
     this.petSessionStartedAt = null;
+    this.petSessionLastSeenAt = null;
     this.petSessionSeed = 0.6;
     this.invalidateCache();
   }
@@ -585,13 +599,28 @@ export class Actor3dController {
     const walking = anim === 'walk_l' || anim === 'walk_r';
 
     const isEnjoyPet = isEnjoyPetMove(anim);
-    if (isEnjoyPet) {
-      if (this.petSessionStartedAt === null || input.restart) {
+    if (isNegativePetAnim(anim)) {
+      // Negative reactions (pet_annoyed, hiss, sulk) reset the petting session immediately
+      this.petSessionStartedAt = null;
+      this.petSessionLastSeenAt = null;
+    } else if (isEnjoyPet) {
+      const withinGrace =
+        this.petSessionStartedAt !== null &&
+        this.petSessionLastSeenAt !== null &&
+        !input.restart &&
+        now >= this.petSessionStartedAt &&
+        now - this.petSessionLastSeenAt <= ACTOR_PET_SESSION_GRACE_MS;
+      if (!withinGrace) {
         this.petSessionStartedAt = now;
         this.petSessionSeed = clamp(this.random(), 0, 0.999999);
       }
-    } else {
+      this.petSessionLastSeenAt = now;
+    } else if (
+      this.petSessionLastSeenAt !== null &&
+      now - this.petSessionLastSeenAt > ACTOR_PET_SESSION_GRACE_MS
+    ) {
       this.petSessionStartedAt = null;
+      this.petSessionLastSeenAt = null;
     }
 
     if (anim !== this.activeMoveAnim || input.restart) {
