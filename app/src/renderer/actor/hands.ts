@@ -33,8 +33,12 @@ export function surfacePoint(data: ActorData, frame: ActorFrameInstance, rub: Ru
     const row=clamp(y,waist-4,waist-2);
     const u=center+clamp(Math.round(13+(x-center)*.28),12,16);
     if(g.top!==undefined){
-      for(let edge=center+30;edge>u;edge--){
-        if(frame.sample?.(edge,row)?.part===g.top)return {x:edge+3,y:row};
+      // As she turns away, the outside of the sleeve moves inside the
+      // resting hand position. Follow its edge over the fingertip height.
+      for(let edge=center+30;edge>center+4;edge--){
+        for(let v=row;v>=row-2;v--){
+          if(frame.sample?.(edge,v)?.part===g.top)return {x:edge+3,y:row};
+        }
       }
     }
     return {x:u,y:row};

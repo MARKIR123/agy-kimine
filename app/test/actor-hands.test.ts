@@ -177,6 +177,14 @@ describe('glove overlays',()=>{
     expect(surfacePoint(rig,torso,{x:64,y:110,zone:'belly'})).toEqual({x:88,y:88});
   });
 
+  it('follows the sleeve inward when she twists away from the glove',()=>{
+    const rig={...data,G:{skirt:10,top:9}};
+    const turned={...face,sample:(x:number,y:number)=>({
+      part:y>=91 ? 10 : x<=71-Math.max(0,y-87) ? 9 : 1,depth:0,yaw:0,
+    })};
+    expect(surfacePoint(rig,turned,{x:77,y:101,zone:'belly'})).toEqual({x:74,y:89});
+  });
+
   it('recoils once on hiss and restores the cursor when the hand leaves',()=>{
     const m=new HandMotion();
     m.update(0,finger,undefined,false,true);

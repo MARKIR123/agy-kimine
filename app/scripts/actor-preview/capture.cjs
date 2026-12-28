@@ -43,9 +43,12 @@ if (!process.versions.electron) {
     })()`);
     const save = (file,png)=>fs.writeFileSync(file,Buffer.from(png.split(',')[1],'base64'));
     save(path.join(dest,merged ? 'merged-sheet.png' : hands ? 'hands-sheet.png' : 'grab-sheet.png'),result.sheet);
+    if(merged) save(path.join(dest,'belly-sheet.png'),result.belly);
     result.reviews.forEach((png,i)=>save(path.join(tmp,'review'+(i+1)+'.png'),png));
     result.frames.forEach((png,i)=>save(path.join(tmp,'f'+i+'.png'),png));
     console.log(JSON.stringify(result.stats));
+    if(merged && Object.values(result.stats.belly).some(byYaw=>Object.values(byYaw).some(([n])=>n>4)))
+      throw Error('Belly centre exceeds four skin pixels '+JSON.stringify(result.stats.belly));
     if(merged && (result.stats.contactErrors || Object.values(result.stats.torso).some(([n])=>n>40)))
       throw Error('Merged contact or torso regression');
     app.exit(0);

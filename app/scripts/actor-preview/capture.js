@@ -27,13 +27,29 @@ async function capture(oldFrame, withHands, reference) {
   const skin=new Set(data.lines.skin.flatMap(h=>[
     parseInt(h,16), ...data.tones.map(t=>rgb(...t[data.hex.indexOf(h)])),
   ]));
-  function chestPatch(img,yaw,frame=wide) {
+  function chestProjection(frame,yaw) {
     const m=frame.LM.bone, i=12*data.names.indexOf('chest');
-    const project=(y,z)=>{
+    return (y,z)=>{
       const a=k=>m[i+k]*.18+m[i+k+1]*y+m[i+k+2]*z+m[i+k+3];
       return [frame.W/2+(Math.cos(yaw)*a(4)+Math.sin(yaw)*a(0))/data.px,
         (frame.H-144)/2+11+(data.top-a(8))/data.px];
     };
+  }
+  function bellySkin(img,yaw,frame) {
+    // Include the whole bow-to-waist band plus a few rows on either side.
+    // Count every skin-coloured dot, including disconnected cuff highlights.
+    const project=chestProjection(frame,yaw);
+    const cx=Math.round(project(0,.23)[0]);
+    const top=Math.round(project(0,.31)[1]),bottom=Math.round(project(0,.15)[1]);
+    let n=0;
+    for(let y=top;y<=bottom;y++)for(let x=cx-6;x<=cx+6;x++){
+      const k=(y*frame.W+x)*4,d=img.data;
+      if(d[k+3] && skin.has(rgb(d[k],d[k+1],d[k+2])))n++;
+    }
+    return n;
+  }
+  function chestPatch(img,yaw,frame=wide) {
+    const project=chestProjection(frame,yaw);
     const [x0,y0]=project(0,.28);
     const [x1,y1]=project(.135,.28), [x2,y2]=project(0,.36);
     const u=x1-x0,v=y1-y0,w=x2-x0,h=y2-y0, area=Math.abs(u*h-v*w);
@@ -193,7 +209,7 @@ async function capture(oldFrame, withHands, reference) {
   if(Object.values(stats.checks).some(v=>v.skin>40 || v.kick<6) ||
     stats.pixelDiff || stats.maxError>2 || !Number.isFinite(stats.minHeadRise) || stats.minHeadRise<=0 || stats.clips.length || stats.missed || stats.handMisses)
     throw Error('Grab regression: '+JSON.stringify(stats));
-  if(reference)return captureMerged({version,small,wide,stats,make,chestPatch},reference);
+  if(reference)return captureMerged({version,small,wide,stats,make,chestPatch,bellySkin},reference);
   if(hands)return hands.finish();
   const reviews=[1,2].map(scale=>{
     const c=make(5*W*scale/3,8*H*scale/3);

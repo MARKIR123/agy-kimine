@@ -1,9 +1,10 @@
 // Run capture.cjs --merged after building the preview. Keep the atlas local.
-async function captureMerged({version,small,wide,stats,make,chestPatch},reference) {
+async function captureMerged({version,small,wide,stats,make,chestPatch,bellySkin},reference) {
   const {HandMotion,drawHands,loadHands,handRect}=version.hands;
   const {GrabPlayer,findGrab}=version.grab;
   await loadHands();
-  const W=150,H=178,cols=6,rows=7;
+  const W=150,H=178,cols=6,rows=8;
+  const belly=make(3*W*6,3*H*6);
   const sheet=make(cols*W*3,rows*H*3);
   const src=make(wide.W,wide.H);
   let index=0;
@@ -35,6 +36,7 @@ async function captureMerged({version,small,wide,stats,make,chestPatch},referenc
   }
   const seen=new Set();
   stats.torso={};
+  stats.belly={};
   const errors=[];
   const masks=new Map();
   function inspect(hand,anim,t){
@@ -64,7 +66,7 @@ async function captureMerged({version,small,wide,stats,make,chestPatch},referenc
     if(gap>2 || overlap>2)errors.push([anim,t,gap,overlap,hand.x,hand.y]);
     stats.gap=Math.max(stats.gap??0,gap);
   }
-  function sample(anim,zone,x,y,time,dir=1){
+  function sample(anim,zone,x,y,time,dir=1,bellyIndex=-1){
     if(!version.getSpec(anim))throw Error('Missing '+anim);
     seen.add(anim);
     console.log('Pose '+anim);
@@ -72,9 +74,17 @@ async function captureMerged({version,small,wide,stats,make,chestPatch},referenc
     const check=/^(rub_belly|face_scheme|face_moved)/.test(anim);
     const end=check?1400:zone?1800:time;
     const ticks=Array.from({length:Math.floor(end/62.5)+1},(_,i)=>i*62.5);
+    // Exercise every millisecond through the short fold, then the full loop
+    // at the fastest supported belly frame rate. Bypass the redraw throttle.
+    const scan=bellyIndex>=0 && bellyIndex%3===2;
+    if(scan){
+      stats.belly[anim]={};
+      for(let t=0;t<=170;t++)ticks.push(t);
+    }
     for(const now of [...new Set([...ticks,time])].sort((a,b)=>a-b)){
       const px=x+dir*(4-8*Math.abs(1-now/1000));
       const touch=m.update(now,zone?{zone,x:px,y}:undefined,undefined,false,false);
+      if(scan)ctl.invalidateCache();
       let pose;
       const r=ctl.render({draw:(p,l)=>{pose=p;return small.draw(p,l);}},{
         now,anim,touch,moods:small.moods,px:data.px,cursor:zone?{x:px-20,y:y-12}:null,
@@ -83,7 +93,13 @@ async function captureMerged({version,small,wide,stats,make,chestPatch},referenc
       const stamps=m.layout(data,small);
       if(now===time){
         if(zone && stamps[0]?.frame!==Number(dir>0))throw Error('Wrong stroke frame '+anim);
+        const col=index%cols,row=Math.floor(index/cols);
         cell(anim+' · '+now+' ms',r.image,stamps);
+        if(bellyIndex>=0){
+          belly.drawImage(sheet.canvas,col*W*3,row*H*3,W*3,H*3,
+            (bellyIndex%3)*W*6,Math.floor(bellyIndex/3)*H*6,W*6,H*6);
+          if(scan)cell(anim+' · 无手套',r.image);
+        }
       }
       if(now>=125 && (zone==='face'||zone==='chin'||zone==='belly'))inspect(stamps[0],anim,now);
       if(!pose)continue;
@@ -92,7 +108,14 @@ async function captureMerged({version,small,wide,stats,make,chestPatch},referenc
         if(n>(stats.torso[anim]?.[0]??-1))stats.torso[anim]=[n,now,Math.round(yaw*180/Math.PI)];
       };
       inspectChest(r.image,pose.yaw,small);
-      if(check)for(const deg of [-30,-15,0,15,30]){
+      if(scan)for(const deg of [-30,0,30,'live']){
+        const yaw=deg==='live'?pose.yaw:deg*Math.PI/180;
+        const image=deg==='live'?r.image:wide.draw({...pose,yaw});
+        const n=bellySkin(image,yaw,deg==='live'?small:wide);
+        const byYaw=stats.belly[anim];
+        if(n>(byYaw[deg]?.[0]??-1))byYaw[deg]=[n,now];
+      }
+      if(check && (!scan || now%62.5===0))for(const deg of [-30,-15,0,15,30]){
         const yaw=deg*Math.PI/180;
         inspectChest(wide.draw({...pose,yaw}),yaw,wide);
       }
@@ -107,8 +130,9 @@ async function captureMerged({version,small,wide,stats,make,chestPatch},referenc
   for(const side of ['l','r'])for(let i=0;i<2;i++)
     sample('rub_face_'+side+'_'+i,'face',side==='l'?48:80,i?64:58,i?1000:375,i?1:-1);
   for(let i=0;i<2;i++)sample('rub_chin_'+i,'chin',64,73,i?1000:375,i?1:-1);
-  for(const style of ['shy','guard','angry'])for(let i=0;i<2;i++)
-    sample('rub_belly_'+style+'_0','belly',i?77:61,i?101:85,i?750:250,i?1:-1);
+  for(const [row,style] of ['shy','guard','angry'].entries())
+    for(const [i,t] of [125,250,750].entries())
+      sample('rub_belly_'+style+'_0','belly',i===2?77:61,i===2?101:85,t,i===2?1:-1,row*3+i);
   for(const name of ['rub_ear_twitch_0','rub_ear_shy_0'])sample(name,'ear',85,30,375);
   for(const [name,t] of [['idle_act_yawn',875],['idle_act_scratch',1125],['face_scheme',625],['face_moved',750]])sample(name,null,64,64,t);
   for(const t of [375,1000]){classic(t);sample('hiss',null,64,64,t);}
@@ -131,5 +155,5 @@ async function captureMerged({version,small,wide,stats,make,chestPatch},referenc
   });
   console.log('Contact errors '+JSON.stringify(errors.slice(0,12)));
   stats.contactErrors=errors.length;
-  return {stats,sheet:sheet.canvas.toDataURL(),reviews,frames:[]};
+  return {stats,belly:belly.canvas.toDataURL(),sheet:sheet.canvas.toDataURL(),reviews,frames:[]};
 }

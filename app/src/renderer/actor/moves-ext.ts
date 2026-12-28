@@ -1426,7 +1426,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     fadeOutMs: 0,
     evaluate(k, ctx) {
       const headK = ctx.reducedMotion ? 1 : k;
-      const armK = staged(ctx.elapsedMs, 35, 130, ctx.reducedMotion) * k;
+      const fold = bellyFold(k, ctx, true);
       const fidget = ctx.reducedMotion
         ? 0
         : 2 * Math.sin((ctx.elapsedMs / 1000) * Math.PI * 2);
@@ -1438,19 +1438,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
         ['earL', 1, -8 * headK, 0, 0],
         ['earR', 1, -8 * headK, 0, 0],
         ['chest', 1, 5 * k, 0, 0],
-        // Horizontal crossed forearms (L slightly over R) so camera sees white sleeves + dark cuff bands sideways, never cuff holes
-        ['armL', 0, 6 * armK, 0, 0],
-        ['armL', 1, -28 * armK, 0, 0],
-        ['armL', 2, -10 * armK, 0, 0],
-        ['foreL', 0, -82 * armK, 0, 0],
-        ['foreL', 1, -10 * armK, 0, 0],
-        ['foreL', 2, -8 * armK, 0, 0],
-        ['armR', 0, -4 * armK, 0, 0],
-        ['armR', 1, -18 * armK, 0, 0],
-        ['armR', 2, 10 * armK, 0, 0],
-        ['foreR', 0, 86 * armK, 0, 0],
-        ['foreR', 1, -6 * armK, 0, 0],
-        ['foreR', 2, 8 * armK, 0, 0],
+        ...fold.turns,
         // Slight shy tail tuck
         ['tail1', 2, (12 + fidget) * k, 0, 0],
         ['tail2', 2, (14 + fidget) * k, 0, 0],
@@ -1463,6 +1451,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
         air: 0,
         crouch: 0,
         turns,
+        scales: fold.scales,
         shadowHeightDots: 0,
         allowBlink: true,
       };
@@ -2293,13 +2282,41 @@ function evalRubChinPose(k: number, ctx: ActorMoveContext, pose: 0 | 1): ActorMo
   };
 }
 
+// Cross low, then settle the left sleeve in front of the right palm.
+// Pitch the left wrist before folding the elbow so the cuff faces inward.
+function bellyFold(k: number, ctx: ActorMoveContext, shy: boolean) {
+  const px = ctx.px ?? DEFAULT_ACTOR_PX;
+  const fold = staged(ctx.elapsedMs, shy ? 35 : 25, shy ? 130 : 110, ctx.reducedMotion) * k;
+  const sweep = 4 * fold * (1 - fold);
+  const up = ((shy ? fold : 0) - 3 * sweep) * px;
+  const turns: ActorTurn[] = [['foreL', 1, (shy ? -60 : -65) * fold]];
+  for (const front of [true, false]) {
+    const arm = front ? 'armL' : 'armR';
+    const fore = front ? 'foreL' : 'foreR';
+    const side = front ? 1 : -1;
+    const lift = front ? 35 : shy ? -9 : -15;
+    const reach = front ? (shy ? 98 : 97) : (shy ? 99 : 100);
+    const bend = shy ? (front ? 108 : 106) : 109;
+    turns.push(
+      [arm, 0, (lift + 6 * sweep) * fold, up, (front ? 6 : 2) * px * fold],
+      [arm, 2, -side * reach * fold],
+      [arm, 1, ((shy ? 21 : 24) + 106 * sweep) * fold],
+      [fore, 0, (front ? 7 : -27) * fold],
+      [fore, 2, -side * (bend + 38 * sweep) * fold],
+    );
+  }
+  const scales: ActorScale[] = [['foreL', [1, 1.1, 1], fold]];
+  return { turns, scales };
+}
+
 function evalBellyGuardPose(
   k: number,
   ctx: ActorMoveContext,
   angry: boolean,
 ): ActorMoveOutput {
   const headK = ctx.reducedMotion ? 1 : k;
-  const armK = staged(ctx.elapsedMs, 25, 110, ctx.reducedMotion) * k;
+  const fold = bellyFold(k, ctx, false);
+  const twist = angry ? staged(ctx.elapsedMs, 170, 270, ctx.reducedMotion) : 0;
   const earPlane = angry ? 36 : 24;
   const turns: ActorTurn[] = [
     ['head', 1, (angry ? 6 : 4) * headK, 0, 0],
@@ -2308,32 +2325,20 @@ function evalBellyGuardPose(
     ['earR', 0, earPlane * headK, 0, 0],
     ['earL', 1, (angry ? -8 : -6) * headK, 0, 0],
     ['earR', 1, (angry ? -8 : -6) * headK, 0, 0],
-    // Pull upper body back defensively while forearms cross horizontally (L cleanly above R, compensating for chest lean-back)
-    // so the dark cuff edge clearly separates the two hands (maxCC <= 40 across 0°, ±15°, ±30°)
     ['chest', 1, (angry ? -8 : -6) * k, 0, 0],
-    ['armL', 0, 8 * armK, 0, 0],
-    ['armL', 1, -25 * armK, 0, 0],
-    ['armL', 2, -10 * armK, 0, 0],
-    ['foreL', 0, -99 * armK, 0, 0],
-    ['foreL', 1, -10 * armK, 0, 0],
-    ['foreL', 2, -8 * armK, 0, 0],
-    ['armR', 0, -4 * armK, 0, 0],
-    ['armR', 1, -20 * armK, 0, 0],
-    ['armR', 2, 10 * armK, 0, 0],
-    ['foreR', 0, 80 * armK, 0, 0],
-    ['foreR', 1, -6 * armK, 0, 0],
-    ['foreR', 2, 8 * armK, 0, 0],
+    ...fold.turns,
     ...evalFastTailWhipTurns(k, ctx, angry ? 300 : 520, angry ? 15 : 8),
   ];
   return {
     moodName: 'annoyed',
     eye: 0,
-    yawDeg: 7.5 * k,
+    yawDeg: (7.5 - 37.5 * twist) * k,
     lookDeg: -15 * headK,
     wave: null,
     air: 0,
     crouch: 0,
     turns,
+    scales: fold.scales,
     shadowHeightDots: 0,
     allowBlink: false,
   };

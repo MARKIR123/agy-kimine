@@ -1213,6 +1213,16 @@ describe('actor3d Step 3 moves (new 8 faces and full action coverage)', () => {
     expect(bellyShy.output.yawDeg).toBe(-15);
     const bellyGuard = evaluateActorMove('rub_belly_guard_0', { elapsedMs: 400, idleClock: 0, reducedMotion: true });
     expect(bellyGuard.output.moodName).toBe('annoyed');
+    // Angry folds both sleeves first and only then twists away from the glove.
+    const angryAt = (elapsedMs: number) =>
+      evaluateActorMove('rub_belly_angry_0', { elapsedMs, idleClock: 0, reducedMotion: false }).output;
+    const folded = angryAt(160);
+    const turned = angryAt(750);
+    expect(folded.yawDeg).toBe(bellyGuard.output.yawDeg);
+    expect(turned.yawDeg).toBe(-30);
+    const sleeves = (pose: typeof folded) => pose.turns.filter(([bone]) => /^(arm|fore)/.test(bone));
+    expect(sleeves(folded)).toEqual(sleeves(bellyGuard.output));
+    expect(sleeves(turned)).toEqual(sleeves(folded));
 
     // 7. Airplane ears use axis-0 outward rotation (negative on earL, positive on earR) for hiss, pet_annoyed, face_scheme
     const earAxis0 = (turns: readonly [string, number, number, ...unknown[]][], bone: string) =>
