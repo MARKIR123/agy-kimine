@@ -17,6 +17,11 @@ import type {
   Settings,
   WalkState,
 } from '../shared/types.js';
+import {
+  computeActorAlignment,
+  computeActorStagePad,
+} from './actor/controller.js';
+import { Actor3dRuntime } from './actor/runtime.js';
 import { isDrag } from '../main/window-geometry.js';
 import { Sfx } from './audio/sfx.js';
 import {
@@ -92,7 +97,9 @@ const bigAtlas = spritePack.big.atlas;
 const bigPngUrl = spritePack.big.imageUrl;
 const miniAtlas = spritePack.mini.atlas;
 const miniPngUrl = spritePack.mini.imageUrl;
-const stagePad = bigStagePad(bigAtlas);
+const baseStagePad = bigStagePad(bigAtlas);
+const actorAlignment = computeActorAlignment(bigAtlas.nativeSize, bigAtlas.baseline);
+let stagePad = baseStagePad;
 
 // Native-pixel space reserved below Big Cat's feet so the hoverbar never shifts the stage.
 const HOVER_BAR_SPACE = 18;
@@ -381,6 +388,7 @@ async function boot(): Promise<void> {
     lighting: 'time',
     soundVolume: 0.5,
     soundMuted: false,
+    actor3d: false,
     screenBlacklist: [],
     meetingApps: [],
   };
@@ -408,6 +416,8 @@ async function boot(): Promise<void> {
   let lastStageW = 0;
   let lastStageH = 0;
   let lastStageScale = settings.scale;
+  let lastStagePadX = stagePad.x;
+  let lastStagePadTop = stagePad.top;
   let stageOffsetY = 0;
   const footOffsetY = (): number =>
     stageOffsetY + (stagePad.top + bigAtlas.baseline + 1) * settings.scale;
@@ -464,10 +474,10 @@ async function boot(): Promise<void> {
     settings.reducedMotion || reducedMotionQuery.matches;
 
   const puppetPad = bigAtlas.puppet?.rig.pad;
-  const bigPadL = bigAtlas.puppet ? Math.max(0, Math.trunc(puppetPad?.l ?? 0)) : stagePad.x;
-  const bigPadT = bigAtlas.puppet ? Math.max(0, Math.trunc(puppetPad?.t ?? 0)) : stagePad.top;
-  const bigPadR = bigAtlas.puppet ? Math.max(0, Math.trunc(puppetPad?.r ?? 0)) : stagePad.x;
-  const bigPadB = bigAtlas.puppet ? Math.max(0, Math.trunc(puppetPad?.b ?? 0)) : stagePad.bottom;
+  const bigPadL = bigAtlas.puppet ? Math.max(0, Math.trunc(puppetPad?.l ?? 0)) : baseStagePad.x;
+  const bigPadT = bigAtlas.puppet ? Math.max(0, Math.trunc(puppetPad?.t ?? 0)) : baseStagePad.top;
+  const bigPadR = bigAtlas.puppet ? Math.max(0, Math.trunc(puppetPad?.r ?? 0)) : baseStagePad.x;
+  const bigPadB = bigAtlas.puppet ? Math.max(0, Math.trunc(puppetPad?.b ?? 0)) : baseStagePad.bottom;
   const bigLightPad = { x: bigPadL, top: bigPadT };
   const bigPipeline = new PixelPipeline({
     ramps: COMPILED_RAMPS,
@@ -1498,7 +1508,38 @@ async function boot(): Promise<void> {
   const nativeMiniCtx = nativeMiniCanvas.getContext('2d', { willReadFrequently: true });
   const miniLightOut = new Uint8ClampedArray(nativeMiniCanvas.width * nativeMiniCanvas.height * 4);
 
+  const actor3d = new Actor3dRuntime();
+  let lastBigAnimName = 'idle';
+  let lastRenderNow = bootNow;
+  let lastWalkDeltaNative = 0;
+  let bigRenderedWithActor3d = false;
+
   const drawBigCat = (x: number, y: number, scale: number, light: LightState): void => {
+    if (settings.actor3d) {
+      const drawn3d = actor3d.draw({
+        ctx,
+        x,
+        y,
+        scale,
+        alignment: actorAlignment,
+        bodyDeform,
+        now: lastRenderNow,
+        anim: lastBigAnimName,
+        reducedMotion: isReducedMotion(),
+        cursor: gazeCursor,
+        light,
+        bigNativeSize: bigAtlas.nativeSize,
+        bigLightPad,
+        walkDeltaNative: lastWalkDeltaNative,
+      });
+      if (drawn3d) {
+        bigRenderedWithActor3d = true;
+        canvas.dataset.bigMode = 'actor3d';
+        return;
+      }
+    }
+    bigRenderedWithActor3d = false;
+
     bigPipeline.setBodyDeform(bodyDeform);
     bigPipeline.setLight(light);
 
@@ -1609,9 +1650,15 @@ async function boot(): Promise<void> {
 
     const scale = settings.scale;
     const nextOffsetY = Math.round(topPadNative * scale);
-    const geometryChanged = nextOffsetY !== stageOffsetY || scale !== lastStageScale;
+    const geometryChanged =
+      nextOffsetY !== stageOffsetY ||
+      scale !== lastStageScale ||
+      stagePad.x !== lastStagePadX ||
+      stagePad.top !== lastStagePadTop;
     stageOffsetY = nextOffsetY;
     lastStageScale = scale;
+    lastStagePadX = stagePad.x;
+    lastStagePadTop = stagePad.top;
 
     const pixelW = Math.max(1, Math.ceil(nativeW * scale));
     const pixelH = Math.max(1, Math.ceil(nativeH * scale));
@@ -1929,7 +1976,20 @@ async function boot(): Promise<void> {
   };
 
   const applySettings = (next: Settings): void => {
+    const prevActor3d = settings.actor3d;
     settings = next;
+    stagePad = computeActorStagePad(
+      baseStagePad,
+      bigAtlas.nativeSize,
+      bigAtlas.baseline,
+      Boolean(next.actor3d),
+    );
+    if (next.actor3d) {
+      actor3d.ensureLoaded();
+    } else if (prevActor3d) {
+      bigRenderedWithActor3d = false;
+      actor3d.controller.invalidateCache();
+    }
     sfx.setVolume(next.soundVolume);
     sfx.setMuted(next.soundMuted);
     brainDebugPanel.setModel(next.brainModel);
@@ -2028,6 +2088,12 @@ async function boot(): Promise<void> {
   };
 
   const isOverBigCat = (x: number, y: number): boolean => {
+    if (settings.actor3d && bigRenderedWithActor3d) {
+      const hit3d = actor3d.has(x, y, actorAlignment);
+      if (hit3d !== null) {
+        return hit3d;
+      }
+    }
     const player = activeBigMode === 'puppet' && bigPuppetPlayer ? bigPuppetPlayer : bigPlayer;
     return player.alphaAt(x, y) > 0;
   };
@@ -2537,6 +2603,7 @@ async function boot(): Promise<void> {
       lighting: settings.lighting,
       soundVolume: settings.soundVolume,
       soundMuted: settings.soundMuted,
+      actor3d: settings.actor3d,
     };
 
     if (window.pet?.getMenuState) {
@@ -2710,6 +2777,7 @@ async function boot(): Promise<void> {
   let wasLooking = false;
   let lastGazeRewardAt = -Infinity;
   let lastWalkSample: WalkAnimSample | null = null;
+  let lastWalkScreenX: number | null = null;
   let wasDizzy = false;
   let wasInDizzySequence = false;
 
@@ -2858,6 +2926,28 @@ async function boot(): Promise<void> {
     syncPurr();
     canvas.dataset.bigAnim = sel.anim;
     canvas.dataset.bigMode = activeBigMode;
+    lastBigAnimName = rawBigAnim;
+    lastRenderNow = now;
+    if (rawBigAnim === 'walk_l' || rawBigAnim === 'walk_r') {
+      const currScreenX =
+        typeof window.screenX === 'number' && Number.isFinite(window.screenX)
+          ? window.screenX
+          : null;
+      if (walkState?.walking && currScreenX !== null) {
+        lastWalkDeltaNative =
+          lastWalkScreenX !== null
+            ? Math.abs(currScreenX - lastWalkScreenX) / Math.max(1, settings.scale)
+            : 0;
+        lastWalkScreenX = currScreenX;
+      } else {
+        lastWalkScreenX = null;
+        // Stationary preview walk (e.g. devPreviewAnim): match RoamController's 17 native px/s.
+        lastWalkDeltaNative = 17 * (Math.min(dtMs, 100) / 1000);
+      }
+    } else {
+      lastWalkScreenX = null;
+      lastWalkDeltaNative = 0;
+    }
 
     // Draw stage
     const hideShadow =
@@ -2866,6 +2956,7 @@ async function boot(): Promise<void> {
       dragPhase === 'fall' ||
       dragPhase === 'land';
     drawStage(hideShadow ? -1 : 0);
+    lastWalkDeltaNative = 0;
 
     requestAnimationFrame(renderLoop);
   };

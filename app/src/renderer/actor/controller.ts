@@ -1,0 +1,585 @@
+import type { CursorPosition } from '../../shared/types.js';
+import type { LightState } from '../pixelfx/lighting.js';
+import type { StagePad } from '../stage/layout.js';
+import type { ActorFrameInstance, ActorLight, ActorPose } from './types.js';
+
+export const ACTOR_NATIVE_W = 128;
+export const ACTOR_NATIVE_H = 144;
+export const ACTOR_BASELINE = 141;
+export const ACTOR_CENTER_X = 64;
+
+export const ACTOR_IDLE_FPS = 8;
+export const ACTOR_WALK_FPS = 16;
+export const ACTOR_IDLE_INTERVAL_MS = 1000 / ACTOR_IDLE_FPS; // 125 ms
+export const ACTOR_WALK_INTERVAL_MS = 1000 / ACTOR_WALK_FPS; // 62.5 ms
+export const ACTOR_URGENT_INTERVAL_MS = 28;
+
+export const ACTOR_ANGLE_STEP_DEG = 7.5;
+export const ACTOR_MAX_LOOK_DEG = 38;
+export const ACTOR_MAX_PITCH_DEG = 15;
+export const ACTOR_STRIDE_DOTS = 84;
+export const ACTOR_IDLE_CYCLE_SEC = 3.2;
+
+export const ACTOR_BLINK_MIN_MS = 2000;
+export const ACTOR_BLINK_MAX_MS = 6000;
+export const ACTOR_BLINK_DURATION_MS = 130;
+
+const HEAD_CENTER = { x: 44, y: 40 };
+const GAZE_DEPTH_NATIVE = 90;
+const GAZE_PITCH_DEPTH_NATIVE = 120;
+const YAW_EASE_SEC = 0.09;
+
+export interface ActorAlignment {
+  actorW: number;
+  actorH: number;
+  actorBaseline: number;
+  /** Offset from Big Cat native origin (0, 0) to 3D actor canvas top-left, in native pixels. */
+  offsetX: number;
+  offsetY: number;
+  /** Minimum stage padding needed around Big Cat nativeSize so 128x144 never clips. */
+  padLeft: number;
+  padRight: number;
+  padTop: number;
+  padBottom: number;
+}
+
+export interface QuantizedActorFrame {
+  t: number;
+  yawDeg: number;
+  lookDeg: number;
+  pitchDeg: number;
+  walk: 0 | 1;
+  stride: number;
+  eye: 0 | 1 | 2;
+  mood: number;
+  side: number;
+  back: number;
+  flare: number;
+  light: ActorLight | undefined;
+  /** Full cache key: if identical to last rendered frame, skip her.draw(). */
+  key: string;
+  /** Urgent key (yaw, look, pitch, walk, eye, mood, light): triggers faster 28ms redraw. */
+  urgentKey: string;
+}
+
+export interface Actor3dFrameInput {
+  now: number;
+  anim: string;
+  reducedMotion: boolean;
+  cursor: CursorPosition | null;
+  light: LightState;
+  bigNativeSize: { w: number; h: number };
+  bigLightPad: { x: number; top: number };
+  /** Horizontal distance walked in native pixels since last frame. */
+  walkDeltaNative?: number;
+}
+
+export interface Actor3dControllerOptions {
+  random?: () => number;
+}
+
+interface SpringState {
+  value: number;
+  velocity: number;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  if (!Number.isFinite(v)) return min;
+  return Math.min(max, Math.max(min, v));
+}
+
+function roundTo(v: number, decimals: number): number {
+  const f = 10 ** decimals;
+  const r = Math.round(v * f) / f;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+/**
+ * Step 1 supported animations for the 3D live actor.
+ * All other animations (sit, rub, drag, expressions, reports, doze, etc.)
+ * fall back to the existing 2D atlas/puppet renderer.
+ */
+export function isActor3dSupportedAnim(anim: string): boolean {
+  return (
+    anim === 'idle' ||
+    anim === 'idle_blink' ||
+    anim === 'idle_ear_twitch' ||
+    anim === 'idle_tail_flick' ||
+    anim === 'walk_l' ||
+    anim === 'walk_r' ||
+    anim.startsWith('gaze_')
+  );
+}
+
+/** Snap an angle in degrees to the nearest step (default 7.5°). */
+export function snapAngleDeg(deg: number, stepDeg = ACTOR_ANGLE_STEP_DEG): number {
+  if (!Number.isFinite(deg) || !Number.isFinite(stepDeg) || stepDeg <= 0) return 0;
+  const snapped = Math.round(deg / stepDeg) * stepDeg;
+  return Object.is(snapped, -0) ? 0 : snapped;
+}
+
+export function degToRad(deg: number): number {
+  return (deg * Math.PI) / 180;
+}
+
+/**
+ * Compute integer native-pixel offsets that align the 3D actor (128x144, feet on row 141)
+ * onto the existing Big Cat native coordinate frame so feet sit on the exact same screen row
+ * and body center aligns over the ground shadow.
+ */
+export function computeActorAlignment(
+  bigNativeSize: { w: number; h: number },
+  bigBaseline: number,
+  actorW = ACTOR_NATIVE_W,
+  actorH = ACTOR_NATIVE_H,
+  actorBaseline = ACTOR_BASELINE,
+): ActorAlignment {
+  const offsetX = Math.floor(bigNativeSize.w / 2) - Math.floor(actorW / 2);
+  const offsetY = bigBaseline - actorBaseline;
+  return {
+    actorW,
+    actorH,
+    actorBaseline,
+    offsetX,
+    offsetY,
+    padLeft: Math.max(0, -offsetX),
+    padRight: Math.max(0, offsetX + actorW - bigNativeSize.w),
+    padTop: Math.max(0, -offsetY),
+    padBottom: Math.max(0, offsetY + actorH - bigNativeSize.h),
+  };
+}
+
+/**
+ * Compute stage padding. Returns `basePad` untouched when 3D mode is off;
+ * expands just enough to contain the 128x144 actor canvas without clipping when on.
+ */
+export function computeActorStagePad(
+  basePad: StagePad,
+  bigNativeSize: { w: number; h: number },
+  bigBaseline: number,
+  actor3dEnabled: boolean,
+): StagePad {
+  if (!actor3dEnabled) {
+    return basePad;
+  }
+  const align = computeActorAlignment(bigNativeSize, bigBaseline);
+  return {
+    x: Math.max(basePad.x, align.padLeft, align.padRight),
+    top: Math.max(basePad.top, align.padTop),
+    bottom: Math.max(basePad.bottom, align.padBottom),
+  };
+}
+
+/** Convert Big Cat native coordinates to 3D actor canvas coordinates (for `her.has(x, y)`). */
+export function bigNativeToActor(
+  bigNativeX: number,
+  bigNativeY: number,
+  alignment: ActorAlignment,
+): { x: number; y: number } {
+  return {
+    x: Math.floor(bigNativeX) - alignment.offsetX,
+    y: Math.floor(bigNativeY) - alignment.offsetY,
+  };
+}
+
+const FALLBACK_GAZE_ANGLES: Readonly<Record<string, { lookDeg: number; pitchDeg: number }>> = {
+  gaze_l: { lookDeg: -30, pitchDeg: 0 },
+  gaze_ul: { lookDeg: -22.5, pitchDeg: -7.5 },
+  gaze_u: { lookDeg: 0, pitchDeg: -15 },
+  gaze_ur: { lookDeg: 22.5, pitchDeg: -7.5 },
+  gaze_r: { lookDeg: 30, pitchDeg: 0 },
+  gaze_dr: { lookDeg: 22.5, pitchDeg: 7.5 },
+  gaze_d: { lookDeg: 0, pitchDeg: 15 },
+  gaze_dl: { lookDeg: -22.5, pitchDeg: 7.5 },
+};
+
+/**
+ * Derive snapped horizontal (`look`, ±38°) and vertical (`head` pitch, ±15°) angles
+ * from `gazeCursor` (in Big Cat native coordinates), falling back to gaze anim direction.
+ */
+export function computeActorGazeAngles(
+  cursor: CursorPosition | null,
+  anim: string,
+  headCenter: { x: number; y: number } = HEAD_CENTER,
+): { lookDeg: number; pitchDeg: number } {
+  if (cursor && Number.isFinite(cursor.x) && Number.isFinite(cursor.y)) {
+    const dx = cursor.x - headCenter.x;
+    const dy = cursor.y - headCenter.y;
+    const rawLook = clamp(
+      (Math.atan2(dx, GAZE_DEPTH_NATIVE) * 180) / Math.PI,
+      -ACTOR_MAX_LOOK_DEG,
+      ACTOR_MAX_LOOK_DEG,
+    );
+    const rawPitch = clamp(
+      (Math.atan2(dy, GAZE_PITCH_DEPTH_NATIVE) * 180) / Math.PI,
+      -ACTOR_MAX_PITCH_DEG,
+      ACTOR_MAX_PITCH_DEG,
+    );
+    const lookSnapped = clamp(
+      snapAngleDeg(rawLook),
+      -ACTOR_MAX_LOOK_DEG,
+      ACTOR_MAX_LOOK_DEG,
+    );
+    // Keep snapped value strictly within ±ACTOR_MAX_LOOK_DEG (37.5° max at 7.5° steps)
+    const lookDeg =
+      Math.abs(lookSnapped) > ACTOR_MAX_LOOK_DEG
+        ? Math.sign(lookSnapped) *
+          Math.floor(ACTOR_MAX_LOOK_DEG / ACTOR_ANGLE_STEP_DEG) *
+          ACTOR_ANGLE_STEP_DEG
+        : lookSnapped;
+    const pitchDeg = clamp(
+      snapAngleDeg(rawPitch),
+      -ACTOR_MAX_PITCH_DEG,
+      ACTOR_MAX_PITCH_DEG,
+    );
+    return {
+      lookDeg: Object.is(lookDeg, -0) ? 0 : lookDeg,
+      pitchDeg: Object.is(pitchDeg, -0) ? 0 : pitchDeg,
+    };
+  }
+
+  return FALLBACK_GAZE_ANGLES[anim] ?? { lookDeg: 0, pitchDeg: 0 };
+}
+
+/**
+ * Map existing LightState to ActorFrame's `light` argument (`{ ambient, key, dir: [right, up, towardViewer] }`).
+ * Returns `undefined` when lighting is off or inactive (daytime in 'time' mode).
+ */
+export function mapLightStateToActorLight(
+  light: LightState,
+  bigNativeSize: { w: number; h: number },
+  bigLightPad: { x: number; top: number } = { x: 0, top: 0 },
+): ActorLight | undefined {
+  if (light.mode === 'off') {
+    return undefined;
+  }
+
+  if (light.mode === 'time') {
+    if (light.hour >= 6 && light.hour < 17) {
+      return undefined;
+    }
+    if (light.hour >= 17 && light.hour < 19) {
+      // Dusk: warm low side key from viewer's right-above-front
+      return { ambient: 0.6, key: 0.9, dir: [0.84, 0.28, 0.46] };
+    }
+    // Night: cooler dim moonlight from above-right
+    return { ambient: 0.72, key: 0.35, dir: [0.28, 0.78, 0.56] };
+  }
+
+  if (!light.mouse || !Number.isFinite(light.mouse.x) || !Number.isFinite(light.mouse.y)) {
+    return undefined;
+  }
+
+  const mouseBigX = light.mouse.x - bigLightPad.x;
+  const mouseBigY = light.mouse.y - bigLightPad.top;
+  const cx = bigNativeSize.w * 0.5;
+  const cy = bigNativeSize.h * 0.45;
+  const dx = mouseBigX - cx;
+  const dy = -(mouseBigY - cy); // screen +Y is down; actor dir[1] is +up
+  const dz = 55;
+  const len = Math.hypot(dx, dy, dz) || 1;
+  return {
+    ambient: 0.6,
+    key: 0.9,
+    dir: [roundTo(dx / len, 2), roundTo(dy / len, 2), roundTo(dz / len, 2)],
+  };
+}
+
+export function quantizeActorPose(params: {
+  t: number;
+  yawDeg: number;
+  lookDeg: number;
+  pitchDeg: number;
+  walk: 0 | 1;
+  stride: number;
+  eye: 0 | 1 | 2;
+  mood: number;
+  side: number;
+  back: number;
+  flare: number;
+  light: ActorLight | undefined;
+}): QuantizedActorFrame {
+  const tWrapped = ((params.t % 1) + 1) % 1;
+  const t = roundTo(Math.floor(tWrapped * 32) / 32, 5);
+  const yawDeg = snapAngleDeg(params.yawDeg);
+  const maxSnappedLook =
+    Math.floor(ACTOR_MAX_LOOK_DEG / ACTOR_ANGLE_STEP_DEG) * ACTOR_ANGLE_STEP_DEG;
+  const lookDeg = clamp(snapAngleDeg(params.lookDeg), -maxSnappedLook, maxSnappedLook);
+  const pitchDeg = clamp(snapAngleDeg(params.pitchDeg), -ACTOR_MAX_PITCH_DEG, ACTOR_MAX_PITCH_DEG);
+  const walk: 0 | 1 = params.walk ? 1 : 0;
+  const strideWrapped = ((params.stride % 1) + 1) % 1;
+  const stride = walk ? roundTo((Math.round(strideWrapped * 32) % 32) / 32, 5) : 0;
+  const side = Math.abs(params.side) < 0.75 ? 0 : Math.round(clamp(params.side, -26, 26));
+  const back = Math.abs(params.back) < 0.75 ? 0 : Math.round(clamp(params.back, -20, 20));
+  const flare = Math.abs(params.flare) < 0.75 ? 0 : Math.round(clamp(params.flare, -16, 16));
+
+  const lightStr = params.light
+    ? `${roundTo(params.light.ambient, 2)},${roundTo(params.light.key, 2)},${roundTo(params.light.dir[0], 2)},${roundTo(params.light.dir[1], 2)},${roundTo(params.light.dir[2], 2)}`
+    : 'none';
+
+  const urgentKey = `${yawDeg}|${lookDeg}|${pitchDeg}|${walk}|${params.eye}|${params.mood}|${lightStr}`;
+  const key = `${urgentKey}|${t}|${stride}|${side}|${back}|${flare}`;
+
+  return {
+    t,
+    yawDeg: Object.is(yawDeg, -0) ? 0 : yawDeg,
+    lookDeg: Object.is(lookDeg, -0) ? 0 : lookDeg,
+    pitchDeg: Object.is(pitchDeg, -0) ? 0 : pitchDeg,
+    walk,
+    stride,
+    eye: params.eye,
+    mood: params.mood,
+    side,
+    back,
+    flare,
+    light: params.light,
+    key,
+    urgentKey,
+  };
+}
+
+export function buildActorPose(q: QuantizedActorFrame): ActorPose {
+  const pose: ActorPose = {
+    t: q.t,
+    yaw: degToRad(q.yawDeg),
+    look: q.lookDeg,
+    walk: q.walk,
+    stride: q.stride,
+    eye: q.eye,
+    mood: q.mood,
+  };
+  if (q.side !== 0) pose.side = q.side;
+  if (q.back !== 0) pose.back = q.back;
+  if (q.flare !== 0) pose.flare = q.flare;
+  if (q.pitchDeg !== 0) pose.turns = [['head', 1, q.pitchDeg]];
+  return pose;
+}
+
+function stepSpring(
+  spring: SpringState,
+  target: number,
+  stiffness: number,
+  damping: number,
+  dtSec: number,
+  limit: number,
+): void {
+  const force = (target - spring.value) * stiffness - spring.velocity * damping;
+  spring.velocity += force * dtSec;
+  spring.value = clamp(spring.value + spring.velocity * dtSec, -limit, limit);
+  if (Math.abs(spring.value - target) < 0.05 && Math.abs(spring.velocity) < 0.05) {
+    spring.value = target;
+    spring.velocity = 0;
+  }
+}
+
+/**
+ * Stateful motion + throttle + pose-cache controller for the 3D live actor.
+ * Updates smooth internal clocks/springs every frame, while throttling `her.draw()`
+ * to 8 fps idle / 16 fps walking (or 28ms on urgent heading/gaze/blink/light changes)
+ * and skipping redraws entirely whenever quantized pose parameters are unchanged.
+ */
+export class Actor3dController {
+  private readonly random: () => number;
+
+  private lastStepAt: number | null = null;
+  private idleClock = 0;
+  private stride = 0;
+  private yawDeg = 0;
+  private targetYawDeg = 0;
+
+  private sideSpring: SpringState = { value: 0, velocity: 0 };
+  private backSpring: SpringState = { value: 0, velocity: 0 };
+  private flareSpring: SpringState = { value: 0, velocity: 0 };
+
+  private nextBlinkAt: number | null = null;
+  private blinkUntil = 0;
+
+  private lastDrawAt = -Infinity;
+  private lastPoseKey: string | null = null;
+  private lastUrgentKey: string | null = null;
+  private lastQuantized: QuantizedActorFrame | null = null;
+  private cachedImage: ImageData | null = null;
+  private drawCalls = 0;
+
+  constructor(opts: Actor3dControllerOptions = {}) {
+    this.random = opts.random ?? Math.random;
+  }
+
+  get totalDrawCalls(): number {
+    return this.drawCalls;
+  }
+
+  get currentImage(): ImageData | null {
+    return this.cachedImage;
+  }
+
+  get currentQuantized(): QuantizedActorFrame | null {
+    return this.lastQuantized;
+  }
+
+  invalidateCache(): void {
+    this.lastPoseKey = null;
+    this.lastUrgentKey = null;
+    this.lastDrawAt = -Infinity;
+    this.cachedImage = null;
+  }
+
+  reset(): void {
+    this.lastStepAt = null;
+    this.idleClock = 0;
+    this.stride = 0;
+    this.yawDeg = 0;
+    this.targetYawDeg = 0;
+    this.sideSpring = { value: 0, velocity: 0 };
+    this.backSpring = { value: 0, velocity: 0 };
+    this.flareSpring = { value: 0, velocity: 0 };
+    this.nextBlinkAt = null;
+    this.blinkUntil = 0;
+    this.invalidateCache();
+  }
+
+  /** Advance smooth internal state and compute quantized pose for this frame. */
+  step(input: Actor3dFrameInput): QuantizedActorFrame {
+    const { now, anim, reducedMotion } = input;
+    const walking = anim === 'walk_l' || anim === 'walk_r';
+    const nextTargetYaw = anim === 'walk_r' ? 90 : anim === 'walk_l' ? -90 : 0;
+    this.targetYawDeg = nextTargetYaw;
+
+    const firstStep = this.lastStepAt === null;
+    const dtMs = firstStep ? 0 : Math.max(0, Math.min(100, now - this.lastStepAt!));
+    const dtSec = dtMs / 1000;
+    this.lastStepAt = now;
+
+    if (reducedMotion) {
+      this.idleClock = 0;
+      this.yawDeg = nextTargetYaw;
+      this.stride = 0;
+      this.sideSpring = { value: 0, velocity: 0 };
+      this.backSpring = { value: 0, velocity: 0 };
+      this.flareSpring = { value: 0, velocity: 0 };
+      this.blinkUntil = 0;
+      this.nextBlinkAt = null;
+    } else {
+      if (dtSec > 0) {
+        this.idleClock = (this.idleClock + dtSec / ACTOR_IDLE_CYCLE_SEC) % 1;
+      }
+
+      const prevYaw = this.yawDeg;
+      if (firstStep || dtSec <= 0) {
+        this.yawDeg = nextTargetYaw;
+      } else {
+        const ease = 1 - Math.exp(-dtSec / YAW_EASE_SEC);
+        this.yawDeg += (nextTargetYaw - this.yawDeg) * ease;
+        if (Math.abs(nextTargetYaw - this.yawDeg) < 0.25) {
+          this.yawDeg = nextTargetYaw;
+        }
+      }
+
+      const walkDelta = walking ? Math.abs(input.walkDeltaNative ?? 0) : 0;
+      if (walking && walkDelta > 0) {
+        this.stride = (this.stride + walkDelta / ACTOR_STRIDE_DOTS) % 1;
+      }
+
+      if (dtSec > 0) {
+        const yawVel = (this.yawDeg - prevYaw) / dtSec;
+        const walkSpeed = dtSec > 0 ? walkDelta / dtSec : 0;
+        const sideTarget = clamp(-yawVel * 0.04, -26, 26);
+        const backTarget = walking ? clamp(walkSpeed * 0.35, 0, 12) : 0;
+        const flareTarget = clamp(Math.abs(yawVel) * 0.025, 0, 16);
+        stepSpring(this.sideSpring, sideTarget, 120, 11, dtSec, 26);
+        stepSpring(this.backSpring, backTarget, 90, 10, dtSec, 20);
+        stepSpring(this.flareSpring, flareTarget, 120, 11, dtSec, 16);
+      }
+
+      if (this.nextBlinkAt === null) {
+        this.nextBlinkAt = now + this.nextBlinkDelayMs();
+      } else if (now >= this.nextBlinkAt) {
+        this.blinkUntil = now + ACTOR_BLINK_DURATION_MS;
+        this.nextBlinkAt = this.blinkUntil + this.nextBlinkDelayMs();
+      }
+    }
+
+    const eye: 0 | 1 =
+      !reducedMotion && (anim === 'idle_blink' || now < this.blinkUntil) ? 1 : 0;
+
+    const gazeAngles = anim.startsWith('gaze_')
+      ? computeActorGazeAngles(input.cursor, anim)
+      : { lookDeg: 0, pitchDeg: 0 };
+
+    const light = mapLightStateToActorLight(
+      input.light,
+      input.bigNativeSize,
+      input.bigLightPad,
+    );
+
+    const quantized = quantizeActorPose({
+      t: this.idleClock,
+      yawDeg: this.yawDeg,
+      lookDeg: gazeAngles.lookDeg,
+      pitchDeg: gazeAngles.pitchDeg,
+      walk: walking ? 1 : 0,
+      stride: this.stride,
+      eye,
+      mood: 0,
+      side: this.sideSpring.value,
+      back: this.backSpring.value,
+      flare: this.flareSpring.value,
+      light,
+    });
+
+    this.lastQuantized = quantized;
+    return quantized;
+  }
+
+  /** Decide whether `her.draw()` should run on this tick given throttle & pose cache. */
+  shouldRedraw(now: number, q: QuantizedActorFrame): boolean {
+    if (this.cachedImage === null || this.lastPoseKey === null) {
+      return true;
+    }
+    if (q.key === this.lastPoseKey) {
+      return false;
+    }
+    const elapsed = now - this.lastDrawAt;
+    if (elapsed < 0) {
+      return true;
+    }
+    const urgent = q.urgentKey !== this.lastUrgentKey;
+    if (urgent) {
+      return elapsed >= ACTOR_URGENT_INTERVAL_MS;
+    }
+    const isMoving =
+      q.walk > 0 ||
+      Math.abs(this.yawDeg - this.targetYawDeg) > 0.5 ||
+      q.side !== 0 ||
+      q.back !== 0 ||
+      q.flare !== 0;
+    const minInterval = isMoving ? ACTOR_WALK_INTERVAL_MS : ACTOR_IDLE_INTERVAL_MS;
+    return elapsed >= minInterval;
+  }
+
+  /**
+   * Step internal motion and redraw `frame` only when needed.
+   * Returns `{ image, redrawn, quantized }`.
+   */
+  render(
+    frame: Pick<ActorFrameInstance, 'draw'>,
+    input: Actor3dFrameInput,
+  ): { image: ImageData; redrawn: boolean; quantized: QuantizedActorFrame } {
+    const q = this.step(input);
+    if (this.shouldRedraw(input.now, q)) {
+      const image = frame.draw(buildActorPose(q), q.light);
+      this.cachedImage = image;
+      this.lastPoseKey = q.key;
+      this.lastUrgentKey = q.urgentKey;
+      this.lastDrawAt = input.now;
+      this.drawCalls += 1;
+      return { image, redrawn: true, quantized: q };
+    }
+    return { image: this.cachedImage!, redrawn: false, quantized: q };
+  }
+
+  private nextBlinkDelayMs(): number {
+    const r = clamp(this.random(), 0, 1);
+    return ACTOR_BLINK_MIN_MS + r * (ACTOR_BLINK_MAX_MS - ACTOR_BLINK_MIN_MS);
+  }
+}
