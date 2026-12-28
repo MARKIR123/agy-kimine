@@ -7,16 +7,24 @@ import {
   ACTOR_NATIVE_H,
   ACTOR_NATIVE_W,
   ACTOR_STRIDE_DOTS,
+  ACTOR_TILT_EASE_MS,
+  ACTOR_TILT_HOLD_MAX_MS,
+  ACTOR_TILT_HOLD_MIN_MS,
+  ACTOR_TILT_MAX_DEG,
+  ACTOR_TILT_MIN_DEG,
   ACTOR_URGENT_INTERVAL_MS,
   ACTOR_WALK_INTERVAL_MS,
   Actor3dController,
+  applyYawSignToTilt,
   bigNativeToActor,
+  buildActorPose,
   computeActorAlignment,
   computeActorGazeAngles,
   computeActorStagePad,
   isActor3dSupportedAnim,
   mapLightStateToActorLight,
   quantizeActorPose,
+  roundTiltDeg,
   snapAngleDeg,
 } from '../src/renderer/actor/controller.js';
 import { Actor3dRuntime } from '../src/renderer/actor/runtime.js';
@@ -519,5 +527,212 @@ describe('actor3d lighting mapping', () => {
     expect(bottomLeft).toBeDefined();
     expect(bottomLeft!.dir[0]).toBeLessThan(0); // left
     expect(bottomLeft!.dir[1]).toBeLessThan(0); // down
+  });
+});
+
+describe('actor3d random idle head tilt', () => {
+  it('rounds tilt to whole integer degrees without -0 and flips sign when yaw is mirrored', () => {
+    expect(roundTiltDeg(0)).toBe(0);
+    expect(Object.is(roundTiltDeg(-0.2), -0)).toBe(false);
+    expect(roundTiltDeg(-0.2)).toBe(0);
+    expect(roundTiltDeg(4.4)).toBe(4);
+    expect(roundTiltDeg(4.6)).toBe(5);
+    expect(roundTiltDeg(-5.4)).toBe(-5);
+    expect(roundTiltDeg(Number.NaN)).toBe(0);
+
+    // Front-facing yaw keeps sign; yaw flipped across ±90° reverses roll sign
+    expect(applyYawSignToTilt(5, 0)).toBe(5);
+    expect(applyYawSignToTilt(-5, 45)).toBe(-5);
+    expect(applyYawSignToTilt(5, 90)).toBe(5);
+    expect(applyYawSignToTilt(5, 180)).toBe(-5);
+    expect(applyYawSignToTilt(-5, -135)).toBe(5);
+    expect(applyYawSignToTilt(0, 180)).toBe(0);
+  });
+
+  it('schedules idle tilt within 3-8s hold and 3-6° amplitude, easing over 0.3s and switching or returning straight', () => {
+    // Deterministic LCG PRNG to exercise many transitions end-to-end
+    let seed = 1337;
+    const prng = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const ctrl = new Actor3dController({ random: prng });
+    const baseInput = {
+      anim: 'idle',
+      reducedMotion: false,
+      cursor: null,
+      light: OFF_LIGHT,
+      bigNativeSize: NEON_SIZE,
+      bigLightPad: { x: 20, top: 0 },
+    };
+
+    // Starts straight at t=0 and stays straight through the minimum 3000ms hold
+    expect(ctrl.step({ ...baseInput, now: 0 }).tiltDeg).toBe(0);
+    expect(ctrl.step({ ...baseInput, now: ACTOR_TILT_HOLD_MIN_MS - 100 }).tiltDeg).toBe(0);
+
+    // Simulate 120 seconds in 50ms steps and track every settled state & transition
+    let prevTilt = 0;
+    let lastChangeAt = 0;
+    let seenPos = false;
+    let seenNeg = false;
+    let seenReturnToZero = false;
+    let seenMidEase = false;
+    const settledMagnitudes: number[] = [];
+    const holdDurations: number[] = [];
+
+    let transitionStartAt: number | null = null;
+    let prevSettledTilt = 0;
+    let settledSince = 0;
+
+    for (let now = 50; now <= 120_000; now += 50) {
+      const q = ctrl.step({ ...baseInput, now });
+      expect(Number.isInteger(q.tiltDeg)).toBe(true);
+      expect(Math.abs(q.tiltDeg)).toBeLessThanOrEqual(ACTOR_TILT_MAX_DEG);
+
+      if (q.tiltDeg !== prevTilt) {
+        if (transitionStartAt === null) {
+          transitionStartAt = now;
+          const holdMs = now - settledSince;
+          holdDurations.push(holdMs);
+        }
+        lastChangeAt = now;
+      } else if (transitionStartAt !== null && now - lastChangeAt >= ACTOR_TILT_EASE_MS + 100) {
+        const target = q.tiltDeg;
+        if (Math.abs(target - prevSettledTilt) >= 3) {
+          // Verify transition spanned a smooth ease (~300ms) rather than snapping instantly
+          if (lastChangeAt - transitionStartAt >= 100) {
+            seenMidEase = true;
+          }
+        }
+        if (target > 0) seenPos = true;
+        if (target < 0) seenNeg = true;
+        if (prevSettledTilt !== 0 && target === 0) seenReturnToZero = true;
+        if (target !== 0) {
+          settledMagnitudes.push(Math.abs(target));
+        }
+        prevSettledTilt = target;
+        settledSince = transitionStartAt + ACTOR_TILT_EASE_MS;
+        transitionStartAt = null;
+      }
+      prevTilt = q.tiltDeg;
+    }
+
+    expect(settledMagnitudes.length).toBeGreaterThanOrEqual(5);
+    for (const mag of settledMagnitudes) {
+      expect(mag).toBeGreaterThanOrEqual(ACTOR_TILT_MIN_DEG);
+      expect(mag).toBeLessThanOrEqual(ACTOR_TILT_MAX_DEG);
+    }
+    expect(holdDurations.length).toBeGreaterThanOrEqual(5);
+    for (const hold of holdDurations) {
+      // Allow small discretization tolerance from 50ms step + ease rounding at first integer step
+      expect(hold).toBeGreaterThanOrEqual(ACTOR_TILT_HOLD_MIN_MS - 150);
+      expect(hold).toBeLessThanOrEqual(ACTOR_TILT_HOLD_MAX_MS + ACTOR_TILT_EASE_MS + 150);
+    }
+    expect(seenPos).toBe(true);
+    expect(seenNeg).toBe(true);
+    expect(seenReturnToZero).toBe(true);
+    expect(seenMidEase).toBe(true);
+  });
+
+  it('straightens head to 0° when walking', () => {
+    const seq = [0.99, 0.0, 0.9, 0.75, 0.5]; // initial hold 3000ms, +6°
+    let idx = 0;
+    const ctrl = new Actor3dController({ random: () => seq[idx++ % seq.length] });
+    const baseInput = {
+      reducedMotion: false,
+      cursor: null,
+      light: OFF_LIGHT,
+      bigNativeSize: NEON_SIZE,
+      bigLightPad: { x: 20, top: 0 },
+    };
+
+    ctrl.step({ ...baseInput, anim: 'idle', now: 0 });
+    ctrl.step({ ...baseInput, anim: 'idle', now: 3000 });
+    expect(ctrl.step({ ...baseInput, anim: 'idle', now: 3300 }).tiltDeg).toBe(6);
+
+    // Start walking -> eases back to 0° and stays 0° throughout walk
+    ctrl.step({ ...baseInput, anim: 'walk_r', now: 4000, walkDeltaNative: 2 });
+    expect(ctrl.step({ ...baseInput, anim: 'walk_r', now: 4300, walkDeltaNative: 5 }).tiltDeg).toBe(0);
+    expect(ctrl.step({ ...baseInput, anim: 'walk_r', now: 9000, walkDeltaNative: 5 }).tiltDeg).toBe(0);
+  });
+
+  it('disables head tilt completely when reducedMotion is true', () => {
+    const ctrl = new Actor3dController({ random: () => 0.0 });
+    for (let t = 0; t <= 20_000; t += 500) {
+      const q = ctrl.step({
+        now: t,
+        anim: 'idle',
+        reducedMotion: true,
+        cursor: null,
+        light: OFF_LIGHT,
+        bigNativeSize: NEON_SIZE,
+        bigLightPad: { x: 20, top: 0 },
+      });
+      expect(q.tiltDeg).toBe(0);
+    }
+  });
+
+  it('composes tilt cleanly with look and pitch in buildActorPose', () => {
+    const q = quantizeActorPose({
+      t: 0,
+      yawDeg: 0,
+      lookDeg: 30,
+      pitchDeg: 7.5,
+      tiltDeg: -5.2,
+      walk: 0,
+      stride: 0,
+      eye: 0,
+      mood: 0,
+      side: 0,
+      back: 0,
+      flare: 0,
+      light: undefined,
+    });
+    expect(q.tiltDeg).toBe(-5);
+    const pose = buildActorPose(q);
+    expect(pose.look).toBe(30);
+    expect(pose.turns).toEqual([
+      ['head', 0, -5, 0, 0],
+      ['head', 1, 7.5, 0, 0],
+    ]);
+  });
+
+  it('respects 8fps idle throttle during tilt ease and hits cache when quantized pose is unchanged', () => {
+    const seq = [0.99, 0.0, 0.9, 0.75, 0.99]; // blink far away, initial hold 3000ms, +6°
+    let idx = 0;
+    const ctrl = new Actor3dController({ random: () => seq[idx++ % seq.length] });
+    const { frame } = makeMockFrame();
+    const baseInput = {
+      anim: 'idle',
+      reducedMotion: false,
+      cursor: null,
+      light: OFF_LIGHT,
+      bigNativeSize: NEON_SIZE,
+      bigLightPad: { x: 20, top: 0 },
+    };
+
+    // Prime at t=0 and jump to t=3000 where tilt ease 0 -> +6° begins
+    ctrl.render(frame, { ...baseInput, now: 0 });
+    ctrl.render(frame, { ...baseInput, now: 3000 });
+    const drawsBeforeEase = ctrl.totalDrawCalls;
+
+    // Step at 60fps across the 300ms ease: tiltDeg changes 0->1->2->3->4->5->6,
+    // but must obey 8fps (125ms) idle throttle (<= 3 redraws in 300ms, NOT 10 redraws at 28ms).
+    for (let t = 3016; t <= 3300; t += 16) {
+      ctrl.render(frame, { ...baseInput, now: t });
+    }
+    const easeDraws = ctrl.totalDrawCalls - drawsBeforeEase;
+    expect(easeDraws).toBeGreaterThanOrEqual(2);
+    expect(easeDraws).toBeLessThanOrEqual(3);
+
+    // During hold at the same timestamp / quantized pose, cache hits with 0 redraws
+    const settledNow = 3500;
+    ctrl.render(frame, { ...baseInput, now: settledNow });
+    const drawsAtHold = ctrl.totalDrawCalls;
+    for (let i = 0; i < 5; i++) {
+      const res = ctrl.render(frame, { ...baseInput, now: settledNow });
+      expect(res.redrawn).toBe(false);
+    }
+    expect(ctrl.totalDrawCalls).toBe(drawsAtHold);
   });
 });

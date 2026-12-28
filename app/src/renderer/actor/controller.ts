@@ -1,7 +1,7 @@
 import type { CursorPosition } from '../../shared/types.js';
 import type { LightState } from '../pixelfx/lighting.js';
 import type { StagePad } from '../stage/layout.js';
-import type { ActorFrameInstance, ActorLight, ActorPose } from './types.js';
+import type { ActorFrameInstance, ActorLight, ActorPose, ActorTurn } from './types.js';
 
 export const ACTOR_NATIVE_W = 128;
 export const ACTOR_NATIVE_H = 144;
@@ -23,6 +23,12 @@ export const ACTOR_IDLE_CYCLE_SEC = 3.2;
 export const ACTOR_BLINK_MIN_MS = 2000;
 export const ACTOR_BLINK_MAX_MS = 6000;
 export const ACTOR_BLINK_DURATION_MS = 130;
+
+export const ACTOR_TILT_MIN_DEG = 3;
+export const ACTOR_TILT_MAX_DEG = 6;
+export const ACTOR_TILT_EASE_MS = 300;
+export const ACTOR_TILT_HOLD_MIN_MS = 3000;
+export const ACTOR_TILT_HOLD_MAX_MS = 8000;
 
 const HEAD_CENTER = { x: 44, y: 40 };
 const GAZE_DEPTH_NATIVE = 90;
@@ -48,6 +54,8 @@ export interface QuantizedActorFrame {
   yawDeg: number;
   lookDeg: number;
   pitchDeg: number;
+  /** Integer head roll in degrees (axis 0): + tilts top of head toward viewer's left, - toward viewer's right. */
+  tiltDeg: number;
   walk: 0 | 1;
   stride: number;
   eye: 0 | 1 | 2;
@@ -120,6 +128,26 @@ export function snapAngleDeg(deg: number, stepDeg = ACTOR_ANGLE_STEP_DEG): numbe
 
 export function degToRad(deg: number): number {
   return (deg * Math.PI) / 180;
+}
+
+/** Round head tilt angle to whole integer degrees (normalizing -0 to 0). */
+export function roundTiltDeg(deg: number): number {
+  if (!Number.isFinite(deg)) return 0;
+  const rounded = Math.round(deg);
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+/**
+ * Adjust head roll sign when body yaw is flipped across ±90° (mirrored / facing away)
+ * so screen-space left/right tilt direction stays consistent.
+ */
+export function applyYawSignToTilt(tiltDeg: number, yawDeg: number): number {
+  const clean = roundTiltDeg(tiltDeg);
+  if (clean === 0) return 0;
+  const wrapped = ((((yawDeg % 360) + 540) % 360) - 180);
+  const flipped = Math.abs(wrapped) > 90;
+  const out = flipped ? -clean : clean;
+  return Object.is(out, -0) ? 0 : out;
 }
 
 /**
@@ -290,6 +318,7 @@ export function quantizeActorPose(params: {
   yawDeg: number;
   lookDeg: number;
   pitchDeg: number;
+  tiltDeg?: number;
   walk: 0 | 1;
   stride: number;
   eye: 0 | 1 | 2;
@@ -306,6 +335,7 @@ export function quantizeActorPose(params: {
     Math.floor(ACTOR_MAX_LOOK_DEG / ACTOR_ANGLE_STEP_DEG) * ACTOR_ANGLE_STEP_DEG;
   const lookDeg = clamp(snapAngleDeg(params.lookDeg), -maxSnappedLook, maxSnappedLook);
   const pitchDeg = clamp(snapAngleDeg(params.pitchDeg), -ACTOR_MAX_PITCH_DEG, ACTOR_MAX_PITCH_DEG);
+  const tiltDeg = roundTiltDeg(params.tiltDeg ?? 0);
   const walk: 0 | 1 = params.walk ? 1 : 0;
   const strideWrapped = ((params.stride % 1) + 1) % 1;
   const stride = walk ? roundTo((Math.round(strideWrapped * 32) % 32) / 32, 5) : 0;
@@ -317,14 +347,16 @@ export function quantizeActorPose(params: {
     ? `${roundTo(params.light.ambient, 2)},${roundTo(params.light.key, 2)},${roundTo(params.light.dir[0], 2)},${roundTo(params.light.dir[1], 2)},${roundTo(params.light.dir[2], 2)}`
     : 'none';
 
+  // Keep tiltDeg out of urgentKey so easing strictly obeys the 8 fps idle throttle (no outline boil).
   const urgentKey = `${yawDeg}|${lookDeg}|${pitchDeg}|${walk}|${params.eye}|${params.mood}|${lightStr}`;
-  const key = `${urgentKey}|${t}|${stride}|${side}|${back}|${flare}`;
+  const key = `${urgentKey}|${t}|${stride}|${tiltDeg}|${side}|${back}|${flare}`;
 
   return {
     t,
     yawDeg: Object.is(yawDeg, -0) ? 0 : yawDeg,
     lookDeg: Object.is(lookDeg, -0) ? 0 : lookDeg,
     pitchDeg: Object.is(pitchDeg, -0) ? 0 : pitchDeg,
+    tiltDeg,
     walk,
     stride,
     eye: params.eye,
@@ -351,7 +383,14 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
   if (q.side !== 0) pose.side = q.side;
   if (q.back !== 0) pose.back = q.back;
   if (q.flare !== 0) pose.flare = q.flare;
-  if (q.pitchDeg !== 0) pose.turns = [['head', 1, q.pitchDeg]];
+  const turns: ActorTurn[] = [];
+  if (q.tiltDeg !== 0) {
+    turns.push(['head', 0, applyYawSignToTilt(q.tiltDeg, q.yawDeg), 0, 0]);
+  }
+  if (q.pitchDeg !== 0) {
+    turns.push(['head', 1, q.pitchDeg, 0, 0]);
+  }
+  if (turns.length > 0) pose.turns = turns;
   return pose;
 }
 
@@ -394,6 +433,12 @@ export class Actor3dController {
   private nextBlinkAt: number | null = null;
   private blinkUntil = 0;
 
+  private tiltDeg = 0;
+  private tiltFromDeg = 0;
+  private tiltTargetDeg = 0;
+  private tiltEaseStartAt: number | null = null;
+  private nextTiltAt: number | null = null;
+
   private lastDrawAt = -Infinity;
   private lastPoseKey: string | null = null;
   private lastUrgentKey: string | null = null;
@@ -435,6 +480,11 @@ export class Actor3dController {
     this.flareSpring = { value: 0, velocity: 0 };
     this.nextBlinkAt = null;
     this.blinkUntil = 0;
+    this.tiltDeg = 0;
+    this.tiltFromDeg = 0;
+    this.tiltTargetDeg = 0;
+    this.tiltEaseStartAt = null;
+    this.nextTiltAt = null;
     this.invalidateCache();
   }
 
@@ -459,6 +509,11 @@ export class Actor3dController {
       this.flareSpring = { value: 0, velocity: 0 };
       this.blinkUntil = 0;
       this.nextBlinkAt = null;
+      this.tiltDeg = 0;
+      this.tiltFromDeg = 0;
+      this.tiltTargetDeg = 0;
+      this.tiltEaseStartAt = null;
+      this.nextTiltAt = null;
     } else {
       if (dtSec > 0) {
         this.idleClock = (this.idleClock + dtSec / ACTOR_IDLE_CYCLE_SEC) % 1;
@@ -497,6 +552,8 @@ export class Actor3dController {
         this.blinkUntil = now + ACTOR_BLINK_DURATION_MS;
         this.nextBlinkAt = this.blinkUntil + this.nextBlinkDelayMs();
       }
+
+      this.updateTilt(now, walking);
     }
 
     const eye: 0 | 1 =
@@ -517,6 +574,7 @@ export class Actor3dController {
       yawDeg: this.yawDeg,
       lookDeg: gazeAngles.lookDeg,
       pitchDeg: gazeAngles.pitchDeg,
+      tiltDeg: this.tiltDeg,
       walk: walking ? 1 : 0,
       stride: this.stride,
       eye,
@@ -581,5 +639,57 @@ export class Actor3dController {
   private nextBlinkDelayMs(): number {
     const r = clamp(this.random(), 0, 1);
     return ACTOR_BLINK_MIN_MS + r * (ACTOR_BLINK_MAX_MS - ACTOR_BLINK_MIN_MS);
+  }
+
+  private nextTiltHoldMs(): number {
+    const r = clamp(this.random(), 0, 1);
+    return ACTOR_TILT_HOLD_MIN_MS + r * (ACTOR_TILT_HOLD_MAX_MS - ACTOR_TILT_HOLD_MIN_MS);
+  }
+
+  private pickTiltMagnitude(): number {
+    const r = clamp(this.random(), 0, 0.999999);
+    const span = ACTOR_TILT_MAX_DEG - ACTOR_TILT_MIN_DEG + 1;
+    return ACTOR_TILT_MIN_DEG + Math.floor(r * span);
+  }
+
+  private startTiltTransition(now: number, targetDeg: number): void {
+    this.tiltFromDeg = this.tiltDeg;
+    this.tiltTargetDeg = targetDeg;
+    this.tiltEaseStartAt = now;
+  }
+
+  private updateTilt(now: number, walking: boolean): void {
+    if (walking) {
+      this.nextTiltAt = null;
+      if (this.tiltTargetDeg !== 0) {
+        this.startTiltTransition(now, 0);
+      }
+    } else if (this.nextTiltAt === null) {
+      this.nextTiltAt = now + this.nextTiltHoldMs();
+    } else if (now >= this.nextTiltAt) {
+      let nextTarget: number;
+      if (this.tiltTargetDeg === 0) {
+        const sign = this.random() < 0.5 ? -1 : 1;
+        nextTarget = sign * this.pickTiltMagnitude();
+      } else if (this.random() < 0.5) {
+        nextTarget = 0;
+      } else {
+        nextTarget = -Math.sign(this.tiltTargetDeg) * this.pickTiltMagnitude();
+      }
+      this.startTiltTransition(now, nextTarget);
+      this.nextTiltAt = now + ACTOR_TILT_EASE_MS + this.nextTiltHoldMs();
+    }
+
+    if (this.tiltEaseStartAt !== null) {
+      const elapsed = now - this.tiltEaseStartAt;
+      if (elapsed >= ACTOR_TILT_EASE_MS) {
+        this.tiltDeg = this.tiltTargetDeg;
+        this.tiltEaseStartAt = null;
+      } else if (elapsed > 0) {
+        const u = clamp(elapsed / ACTOR_TILT_EASE_MS, 0, 1);
+        const eased = u * u * (3 - 2 * u);
+        this.tiltDeg = this.tiltFromDeg + (this.tiltTargetDeg - this.tiltFromDeg) * eased;
+      }
+    }
   }
 }
