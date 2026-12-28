@@ -1665,3 +1665,6 @@
   gap: calc(3 * var(--px));
   justify-content: flex-end;
 }
+
+/* Leave overlay controls and their hover cursors alone. */
+canvas.actor-hand { cursor: none !important; }

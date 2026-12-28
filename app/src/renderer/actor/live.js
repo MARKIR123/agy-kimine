@@ -1,8 +1,9 @@
+import { composeBone, mul, scaleLayers, thickenSegment, transformNormal } from './rig.js';
 /* An actor as a live 3D model; everything about one actor comes from its data (O.live), nothing here names a colour or a piece of a certain actor. 
    Each time the pose, heading or eyes change, the graphics card poses the bones, draws the body at four samples a dot,
    lets the samples vote for one palette colour, draws the outlines, and hands the room the same three pictures it always lit: colour, facing, material + depth. */
 window.LiveModel=async(gl,O,prog,tex)=>{
-const L=O.live,N_=L.lines,FC=L.face,CW=L.width||128,CH=144,SS=4,NB=L.names.length,DIRS=16,G=L.G,HX=L.hex,ci=h=>HX.indexOf(h),PX=L.px,TOP=L.top;
+const L=O.live,N_=L.lines,FC=L.face,CW=L.width||128,CH=L.height||144,SS=4,NB=L.names.length,DIRS=16,G=L.G,HX=L.hex,ci=h=>HX.indexOf(h),PX=L.px,TOP=L.top;
 const raw=await new Response(new Blob([Uint8Array.from(atob(L.blob),c=>c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
 // ---- programs
 const arr=(a,t='float')=>`${t}[${a.length}](${a.map(v=>t==='float'?(+v).toFixed(4):v|0).join(',')})`,HAIR=['back','front','bun','side','ear','ahoge'].map(k=>G[k]);
@@ -13,13 +14,22 @@ const BLU=FC.blush,TINT=BLU?BLU.mix.map(k=>HX.map((h,i)=>{const rgb=q=>[0,2,4].m
 // hair in front of an eye is see-through: lashes stay dark, the rest takes the colour between the eye and the hair (face.surface.through: {hair, mix, depth in dots})
 const THRU=FC.surface&&FC.surface.through,rgb_=h=>[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)),through=HX.map(h=>{if(!THRU||N_.skin.includes(h))return -1;if(h===N_.ink)return ci(h);const a=rgb_(h),b=rgb_(THRU.hair),m=a.map((v,i)=>v*(1-THRU.mix)+b[i]*THRU.mix);let k=0,q=1e9;HX.forEach((x,i)=>{const c=rgb_(x),e=.3*(c[0]-m[0])**2+.55*(c[1]-m[1])**2+.15*(c[2]-m[2])**2;if(e<q){q=e;k=i}});return k});
 const SKIN=`layout(location=0)in vec3 aP;layout(location=1)in float aK;layout(location=2)in vec3 aN;layout(location=3)in vec2 aT;layout(location=4)in uvec4 aI;layout(location=5)in vec4 aW;uniform vec4 uB[${NB*3}];
-void pose(out vec3 p,out vec3 n){vec4 a=vec4(0),b=vec4(0),c=vec4(0);for(int i=0;i<4;i++){int k=int(aI[i])*3;float w=aW[i];a+=uB[k]*w;b+=uB[k+1]*w;c+=uB[k+2]*w;}vec4 q=vec4(aP*1.2,1);p=vec3(dot(a,q),dot(b,q),dot(c,q));n=vec3(dot(a.xyz,aN),dot(b.xyz,aN),dot(c.xyz,aN));}`;
+void pose(out vec3 p,out vec3 n){vec4 a=vec4(0),b=vec4(0),c=vec4(0);for(int i=0;i<4;i++){int k=int(aI[i])*3;float w=aW[i];a+=uB[k]*w;b+=uB[k+1]*w;c+=uB[k+2]*w;}vec4 q=vec4(aP*1.2,1);p=vec3(dot(a,q),dot(b,q),dot(c,q));
+  // Cofactor rows of the blended matrix give inverse transpose up to det.
+  // Normalization removes its magnitude. Degenerate blends use the old normal.
+  vec3 x = cross(b.xyz,c.xyz), y = cross(c.xyz,a.xyz), z = cross(a.xyz,b.xyz);
+  float det = dot(a.xyz,x);
+  vec3 normal = abs(det) > 1e-6
+    ? sign(det)*vec3(dot(x,aN),dot(y,aN),dot(z,aN))
+    : vec3(dot(a.xyz,aN),dot(b.xyz,aN),dot(c.xyz,aN));
+  n = normal * inversesqrt(max(dot(normal,normal),1e-12));
+}`;
 const P={geo:prog(H+SKIN+`uniform vec2 uH;out vec2 vT;out vec4 vN;out vec3 vR;flat out int vK;void main(){vec3 p,n;pose(p,n);vR=aP*1.2;float x=p.y*uH.x-p.x*uH.y,d=p.x*uH.x+p.y*uH.y;vN=vec4(n.y*uH.x-n.x*uH.y,n.z,n.x*uH.x+n.y*uH.y,d);vT=aT;vK=int(aK+.5);
- gl_Position=vec4(x/${PX}/${CW/2}.,((${TOP}-p.z)/${PX}+11.)/72.-1.,-d*.6,1);}`,
+ gl_Position=vec4(x/${PX}/${CW/2}.,((${TOP}-p.z)/${PX}+11.)/${CH/2}.-1.,-d*.6,1);}`,
  H+`precision highp sampler2DArray;uniform sampler2DArray uT;in vec2 vT;in vec4 vN;in vec3 vR;flat in int vK;float hs(float x){return fract(sin(x*127.1+3.7)*43758.5453);}
 layout(location=0)out vec4 oA;layout(location=1)out vec4 oN;const float LIM[20]=${arr(L.lim)};const int SH[${HX.length}]=${arr(L.shi,'int')};
 void main(){int part=vK&31;int c=int(texture(uT,vec3(vT,float(vK>>5))).r*255.+.5);float s=vN.z<0.?-1.:1.;if(dot(vN.xyz,vec3(-.35,.72,.60))*s<LIM[part])c=SH[c];oA=vec4(float(c+1)/255.,float(part)/255.,0.,1);oN=vec4(vN.xyz*s,vN.w);}`),
-sil:prog(H+SKIN+`uniform float uYaw;out float vX;void main(){vec3 p,n;pose(p,n);float a=float(gl_InstanceID)*${(2*Math.PI/DIRS).toFixed(6)}-uYaw,c=cos(a),s=sin(a),x=(p.y*c-p.x*s)/${PX}/${CW/2}.;vX=x;gl_Position=vec4((x+1.+2.*float(gl_InstanceID))/${DIRS}.-1.,((${TOP}-p.z)/${PX}+11.)/72.-1.,0,1);}`,H+`in float vX;out vec4 o;void main(){if(abs(vX)>.99)discard;o=vec4(1);}`),
+sil:prog(H+SKIN+`uniform float uYaw;out float vX;void main(){vec3 p,n;pose(p,n);float a=float(gl_InstanceID)*${(2*Math.PI/DIRS).toFixed(6)}-uYaw,c=cos(a),s=sin(a),x=(p.y*c-p.x*s)/${PX}/${CW/2}.;vX=x;gl_Position=vec4((x+1.+2.*float(gl_InstanceID))/${DIRS}.-1.,((${TOP}-p.z)/${PX}+11.)/${CH/2}.-1.,0,1);}`,H+`in float vX;out vec4 o;void main(){if(abs(vX)>.99)discard;o=vec4(1);}`),
 vote:prog(null,H+`uniform sampler2D uA,uN;layout(location=0)out vec4 oA;layout(location=1)out vec4 oN;const float PW[20]=${arr(L.pw)},CW[${HX.length}]=${arr(L.cw)};
 void main(){ivec2 P=ivec2(gl_FragCoord.xy)*${SS};float pc[20];float cc[${HX.length}];for(int i=0;i<20;i++)pc[i]=0.;for(int i=0;i<${HX.length};i++)cc[i]=0.;ivec2 s[16];int n=0;for(int i=0;i<16;i++){vec4 a=texelFetch(uA,P+ivec2(i&3,i>>2),0);s[i]=ivec2(a.rg*255.+.5);if(s[i].x>0){n++;pc[s[i].y]+=1.;}}
  if(n<8){oA=vec4(0);oN=vec4(0,0,0,-9);return;}int p=1;float b=0.;for(int i=1;i<20;i++)if(pc[i]*PW[i]>b){b=pc[i]*PW[i];p=i;}vec4 m=vec4(0);float k=0.,g_=0.;for(int i=0;i<16;i++)if(s[i].x>0&&s[i].y==p){cc[s[i].x-1]+=1.;m+=texelFetch(uN,P+ivec2(i&3,i>>2),0);g_=max(g_,0.)+texelFetch(uA,P+ivec2(i&3,i>>2),0).b;k+=1.;}
@@ -42,7 +52,7 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
  if(!face&&!(eye&&${FC.surface&&FC.surface.window?'true':'uOver>.5'})){if(eh)c=${isin('c',N_.hair_light_on.map(ci))}?${ci(N_.hair_light)}:${ci(N_.hair)};if(e&&!st)c=${N_.edge_by?'EBY[c]>=0?EBY[c]:':''}c==${ci(N_.cloth)}?${ci(N_.ink)}:${N_.cloth_light?`(${isin('c',N_.cloth_light_on.map(ci))}&&${isin('p',[G.top,G.skirt,G.cuff,G.hand])})?${ci(N_.cloth_light)}:`:''}${Object.entries(N_.edge||{}).map(([k,h])=>`p==${G[k]}?${ci(h)}:`).join('')}${ci(N_.cloth)};}${BLU?`{vec2 F=texelFetch(uB,P,0).rg*255.;if(F.r>.5&&!e&&F.g>d/${PX}*2.+${(127-2*(BLU.over||0)).toFixed(1)})c=TI[c+(F.r>1.5?${HX.length}:0)];}`:''}if(out_)c=${ci(N_.ink)};
  vec3 n=vec3(0);for(int y=-2;y<3;y++)for(int x=-2;x<3;x++){ivec2 q=P+ivec2(x,y);if(g(q).y==p&&g(q).x>0)n+=texelFetch(uN,q,0).xyz*exp(-float(x*x+y*y)/2.42);}n=normalize(n+vec3(0,0,1e-4));if(face)n=normalize(n*.62+vec3(0,.05,.55));
  int m=${isin('p',HAIR.filter(k=>k!==G.ear))}?1:p==${G.ear}?2:(face||p==${G.hand})?3:${isin('p',[G.pin,G.gem,G.star])}?4:p==${G.tail}?7:0;if(eye&&${isin('c',N_.iris.map(ci))})m=5;if(eye&&uOver>.5&&${isin('c',N_.skin.map(ci))})m=3;if(${isin('p',[G.top,G.skirt,G.cuff])}&&${isin('c',N_.gold.map(ci))})m=6;if(c==${ci(N_.ink)}&&!face)m=0;
- oC=vec4(vec3(float(c+1)/255.),1);oN=vec4(n*.5+.5,1);oM=vec4(float(255-m)/255.,out_||e||eh?0.:texelFetch(uA,P,0).b,clamp((d/${PX}*2.+128.)/255.,.004,1.),1);}`)};
+ oC=vec4(vec3(float(c+1)/255.),1);oN=vec4(n*.5+.5,1);oM=vec4(float(255-m)/255.,out_||e||eh?0.:texelFetch(uA,P,0).b,clamp((d/${PX}*2.+128.)/255.,.004,1.),float(p)/255.);}`)};
 // ---- the body
 const vao=gl.createVertexArray();gl.bindVertexArray(vao);const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(raw,0,L.nv*24),gl.STATIC_DRAW);for(let i=0;i<6;i++)gl.enableVertexAttribArray(i);
 gl.vertexAttribPointer(0,3,gl.SHORT,true,24,0);gl.vertexAttribPointer(1,1,gl.UNSIGNED_SHORT,false,24,6);gl.vertexAttribPointer(2,3,gl.BYTE,true,24,8);gl.vertexAttribPointer(3,2,gl.UNSIGNED_SHORT,true,24,12);gl.vertexAttribIPointer(4,4,gl.UNSIGNED_BYTE,24,16);gl.vertexAttribPointer(5,4,gl.UNSIGNED_BYTE,true,24,20);
@@ -54,7 +64,7 @@ const B={g:target(CW*SS,CH*SS,[gl.RGBA8,gl.RGBA16F],true),a:target(CW,CH,[gl.RGB
 const eyeT=tex(null);gl.texStorage2D(gl.TEXTURE_2D,1,FC.surface?gl.RG8:gl.R8,CW,CH);const eyeB=new Uint8Array(CW*CH*(FC.surface?2:1));const bluT=BLU?tex(null):null,bluB=new Uint8Array(BLU?CW*CH*2:0);if(BLU)gl.texStorage2D(gl.TEXTURE_2D,1,gl.RG8,CW,CH);
 // ---- bones. Every turn is about a fixed direction of the model: x front, y her left, z up
 const id=Object.fromEntries(L.names.map((n,i)=>[n,i])),rot=[],mv=[],bone=new Float32Array(NB*12),order=[...L.names.keys()].sort((a,b)=>depth(a)-depth(b));function depth(i){let n=0;while((i=L.parents[i])>=0)n++;return n}
-const I3=()=>[1,0,0,0,1,0,0,0,1],mul=(a,b)=>{const o=new Array(9);for(let r=0;r<3;r++)for(let c=0;c<3;c++)o[r*3+c]=a[r*3]*b[c]+a[r*3+1]*b[c+3]+a[r*3+2]*b[c+6];return o},RAD=Math.PI/180;
+const I3=()=>[1,0,0,0,1,0,0,0,1],RAD=Math.PI/180;
 const axis=(k,d)=>{const c=Math.cos(d*RAD),s=Math.sin(d*RAD);return k===0?[1,0,0,0,c,-s,0,s,c]:k===1?[c,0,s,0,1,0,-s,0,c]:[c,-s,0,s,c,0,0,0,1]};
 const turn=(b,k,d,z=0,x=0)=>{const i=id[b];if(i===undefined)return;if(d)rot[i]=mul(axis(k,d),rot[i]);mv[i][0]+=x;mv[i][2]+=z},clear=b=>{if(b in id)rot[id[b]]=I3()};
 const X=0,Y=1,Z=2,sn=a=>Math.sin(a*2*Math.PI),cs=a=>Math.cos(a*2*Math.PI),TN=L.names.filter(n=>/^tail\d/.test(n)).length;
@@ -63,7 +73,7 @@ const tail=(t,a)=>{for(let k=1;k<=TN;k++){turn('tail'+k,Z,a*(3.2+.9*k)*sn(t-k*.0
 const hair=(t,a,back=0)=>{['hairC','hairL','hairR'].forEach((b,i)=>{turn(b+'1',X,a*1.8*sn(t-.1-i*.07));turn(b+'2',X,a*3.4*sn(t-.24-i*.07));turn(b+'1',Y,back*.6);turn(b+'2',Y,back)});turn('lockL',X,a*1.6*sn(t-.2));turn('lockR',X,a*1.6*sn(t-.27));turn('ahoge',X,a*3.5*sn(t-.15))};
 /* s: t idle clock 0..1, stride 0..1, walk 0..1, run 0..1, wave clock or null, air -1..1 (jump), crouch 0..1, look degrees, side / back / flare springs */
 const pose=s=>{for(let i=0;i<NB;i++){rot[i]=I3();mv[i]=[0,0,0]}
- const w=s.walk||0,r=s.run||0;if(s.tpose)return finish();
+ const w=s.walk||0,r=s.run||0;if(s.tpose)return finish(s);
  if(w){stand(61-9*r+OPEN*.6*r,61-9*r+OPEN*.6*r);const a=sn(s.stride),c=cs(s.stride),am=19+15*r;turn('hips',X,0,Math.round((1.4+1.6*r)*Math.abs(c))*PX);turn('chest',Y,3+9*r);turn('head',Y,-7*r);for(const[q,k]of[['L',1],['R',-1]]){turn('thigh'+q,Y,-am*a*k);turn('shin'+q,Y,Math.max(0,(32+34*r)*c*k)+8*r);turn('arm'+q,Y,(20+18*r)*a*k);turn('fore'+q,Y,-10-34*r)}
   tail(s.stride,.8);hair(s.stride,.9,6+3*Math.abs(a)+7*r);turn('skirtF',Y,-5*Math.abs(a)-4*r);turn('skirtB',Y,5*Math.abs(a)+7*r);turn('skirtL',X,2*a);turn('skirtR',X,2*a);turn('bow',Y,5*Math.abs(c)+6*r);turn('earL',Y,-8*r);turn('earR',Y,-8*r)}
  else{stand();const t=s.t,dn=t>.30&&t<.80;turn('chest',X,0,dn?-PX:0);if(dn){turn('armL',X,1.2);turn('armR',X,-1.2)}if(s.wave!=null){clear('armL');clear('foreL');turn('foreL',X,46+16*sn(s.wave*2));turn('armL',X,14);turn('armL',Z,-22);turn('ahoge',X,5*sn(s.wave*2));turn('earL',X,-4*sn(s.wave*2));turn('earR',X,4*sn(s.wave*2))}else if(t>.56&&t<.60||t>.66&&t<.70)turn('earL',X,-9);tail(t,s.wave!=null?1.5:1);hair(t,s.wave!=null?1.2:1)}
@@ -76,11 +86,65 @@ const pose=s=>{for(let i=0;i<NB;i++){rot[i]=I3();mv[i]=[0,0,0]}
  const sd=s.side||0,bk=s.back||0,fl=s.flare||0;if(sd||bk||fl){for(const b of['hairC','hairL','hairR']){turn(b+'1',X,sd*.45);turn(b+'2',X,sd*.8);turn(b+'1',Y,bk*.4);turn(b+'2',Y,bk*.7)}turn('lockL',X,sd*.4);turn('lockR',X,sd*.4);turn('ahoge',X,-sd*.5);for(let k=1;k<=TN;k++)turn('tail'+k,Z,-sd*.30);turn('skirtL',X,fl+sd*.15);turn('skirtR',X,-fl+sd*.15);turn('skirtF',Y,-fl);turn('skirtB',Y,fl+bk*.3)}
  if(s.turns)for(const[b,k,d,z,x]of s.turns)turn(b,k,d,z||0,x||0);   // a move from outside: [bone, axis 0 x 1 y 2 z, degrees, up, forward]; see kit/moves.js
  if(s.look){turn('head',Z,s.look);for(const b of['hairC','hairL','hairR'])turn(b+'1',Z,-s.look*.62)}
- finish()};
+ finish(s)};
 const WR=window.WR||{arm:[['armL',Z,-38],['armR',Z,38],['foreL',Z,-52],['foreR',Z,52],['armL',Y,-14],['armR',Y,-14],['foreL',Y,-22],['foreR',Y,-24]],book:[[Z,18],[Y,-34]],at:[-.015,.145,.135],hinge:[Z,-150],pen:[.02,-.03,.10],tilt:[[X,25]]};
-const M=[];const finish=()=>{for(const i of order){const p=L.parents[i],h=L.heads[i],R=rot[i],v=mv[i];let r=R,t=[0,1,2].map(k=>h[k]+v[k]-(R[k*3]*h[0]+R[k*3+1]*h[1]+R[k*3+2]*h[2]));if(p>=0){const q=M[p];t=[0,1,2].map(k=>q.r[k*3]*t[0]+q.r[k*3+1]*t[1]+q.r[k*3+2]*t[2]+q.t[k]);r=mul(q.r,R)}M[i]={r,t};for(let k=0;k<3;k++)bone.set([r[k*3],r[k*3+1],r[k*3+2],t[k]],(i*3+k)*4)}};
-const at=(b,p)=>{const m=M[id[b]];return[0,1,2].map(k=>m.r[k*3]*p[0]+m.r[k*3+1]*p[1]+m.r[k*3+2]*p[2]+m.t[k])};
+const M = [];
+const finish = s => {
+  const scales = s.scales?.length ? scaleLayers(s.scales) : null;
+  for (const i of order) {
+    const name = L.names[i], h = L.heads[i];
+    const joint = composeBone(M[L.parents[i]], h, rot[i], mv[i], scales?.get(name));
+    M[i] = joint;
+    let skinMatrix = joint;
+    if (s.tailWidth && /^tail[0-9]+$/.test(name)) {
+      const next = id['tail' + (Number(name.slice(4)) + 1)];
+      const end = L.heads[next] ?? L.heads[L.parents[i]];
+      if (end) skinMatrix = thickenSegment(joint, h, end, s.tailWidth);
+    }
+    const { r, t } = skinMatrix;
+    for (let k = 0; k < 3; k++) {
+      const offset = (i * 3 + k) * 4;
+      bone[offset] = r[k*3];
+      bone[offset+1] = r[k*3+1];
+      bone[offset+2] = r[k*3+2];
+      bone[offset+3] = t[k];
+    }
+  }
+};
+const worldAt=(b,p)=>{const m=M[id[b]];return[0,1,2].map(k=>m.r[k*3]*p[0]+m.r[k*3+1]*p[1]+m.r[k*3+2]*p[2]+m.t[k])};
 // ---- her eyes are always the artist's own dots; turning away takes columns out one at a time
+// Eyes and blush are pixel art mapped onto the curved head. During a
+// grab, rasterize in the head's upright YZ plane, then sample the mask
+// with the inverse roll. Body geometry and lighting stay fully skinned.
+let faceRoll = null;
+const rotated = new Uint8Array(CW*CH*2);
+function at(b, p) {
+  const point = worldAt(b,p);
+  if (faceRoll) {
+    const { c, s, origin } = faceRoll;
+    const y = point[1]-origin[1], z = point[2]-origin[2];
+    point[1] = origin[1] + c*y + s*z;
+    point[2] = origin[2] - s*y + c*z;
+  }
+  return point;
+}
+function faceMask(src) {
+  if (!faceRoll) return src;
+  const { c, s, origin } = faceRoll;
+  const x0 = CW/2 + origin[1]/PX - .5, y0 = (TOP-origin[2])/PX + 10.5;
+  rotated.fill(0);
+  for (let y = Math.max(0,Math.floor(y0)-60); y < Math.min(CH,y0+60); y++) {
+    for (let x = Math.max(0,Math.floor(x0)-60); x < Math.min(CW,x0+60); x++) {
+      const u = Math.round(x0 + (x-x0)*c - (y-y0)*s);
+      const v = Math.round(y0 + (x-x0)*s + (y-y0)*c);
+      if (u<0 || v<0 || u>=CW || v>=CH) continue;
+      const from = 2*(v*CW+u), to = 2*(y*CW+x);
+      rotated[to] = src[from];
+      rotated[to+1] = src[from+1];
+    }
+  }
+  return rotated;
+}
 const terp=(x,a,b)=>{if(x<=a[0])return b[0];for(let i=1;i<a.length;i++)if(x<=a[i])return b[i-1]+(b[i]-b[i-1])*(x-a[i-1])/(a[i]-a[i-1]);return b.at(-1)},even=x=>{const f=Math.floor(x),d=x-f;return d>.5||d===.5&&f%2?f+1:f};
 const MOODS=['open','shut','happy',...(FC.moods||[])],[R0,C0]=L.eye0,INK=ci(N_.ink),FACE=N_.skin.map(ci),SM=FC.smile;
 /* with face.surface the face is not a flat sticker: every drawn column sits on the real curve of the face, so it moves exactly as the skin does, narrows as it turns away, and hair in front of it covers it */
@@ -91,21 +155,24 @@ const onFace=(mode,deg)=>{const t=deg*RAD,LY=FC.layers&&FC.layers[MOODS[mode]],E
   const y0=Math.round((TOP-at('head',[X[(c0+c1>>1)-C0]*PX,0,F.z])[2])/PX-.02)+11+(LY?LY.y:0);for(const[x,[q,d]]of col)if(q>=c0&&q<=c1)for(let i=r0;i<r1;i++){let c=fill===undefined?E[i]?.[q-C0]:fill;const y=y0+i;if(CO&&fill===undefined&&use===eye&&lash.includes(q)&&c!==INK&&i>3)c=CO[i<7?0:1];else if(c===undefined||y<0||y>=CH||!use(c,q))continue;const k=(y*CW+x)*2;eyeB[k]=c+1;eyeB[k+1]=Math.max(1,Math.min(255,Math.round(d*2+128)))}};
  const lash=FC.eyes.flatMap(e=>e.lash),eye=(c,q)=>lash.includes(q)?c===INK:!HA.includes(c),CO=!LY&&mode!==1&&mode!==2&&F.corner?F.corner.map(ci):null,bl=ci(SM.blush_on);
  if(LY){ // the whole mood is one drawing: brows, eyes, tears, blush and mouth, each dot where it was drawn
-  const n=E[0].length,r=Math.max(0,Math.min(E.length,FC.rows-LY.y)),on=c=>c>=0,m=LY.m;lay(C0,C0+n-1,0,r,F.eye,on);lay(C0,C0+n-1,r,E.length,F.mouth,(c,q)=>c>=0&&!(m&&q>=m[0]&&q<=m[1]));if(m)lay(m[0],m[1],r,E.length,F.mouth,on,m);gl.bindTexture(gl.TEXTURE_2D,eyeT);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,CW,CH,gl.RG,gl.UNSIGNED_BYTE,eyeB);return}
+  const n=E[0].length,r=Math.max(0,Math.min(E.length,FC.rows-LY.y)),on=c=>c>=0,m=LY.m;lay(C0,C0+n-1,0,r,F.eye,on);lay(C0,C0+n-1,r,E.length,F.mouth,(c,q)=>c>=0&&!(m&&q>=m[0]&&q<=m[1]));if(m)lay(m[0],m[1],r,E.length,F.mouth,on,m);gl.bindTexture(gl.TEXTURE_2D,eyeT);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,CW,CH,gl.RG,gl.UNSIGNED_BYTE,faceMask(eyeB));return}
  if(F.window)for(const w of F.window)if(Math.abs(((deg+180)%360+360)%360-180)>=w[4])lay(w[0],w[1],w[2],w[3],F.eye,()=>true,null,FACE[0]);/* cheek beside the eye that a side lock may not cover in profile */for(const[a,b]of F.eyes)lay(a,b,0,FC.rows,F.eye,eye);for(const[a,b]of F.blush)lay(a,b,FC.rows-2,SM.blush_rows+2,F.mouth,c=>c===bl);const M_=SM.mouth.map(ci);const mq=[];for(let q=SM.mouth_cols[0];q<=SM.mouth_cols[1];q++)for(let i=SM.rows[0]+1;i<SM.rows[1];i++)if(M_.includes(E[i]?.[q-C0])){mq.push(q);break}lay(SM.mouth_cols[0],SM.mouth_cols[1],SM.rows[0]+1,SM.rows[1],F.mouth,c=>M_.includes(c),mq.length?[mq[0],mq[mq.length-1]]:null);
- gl.bindTexture(gl.TEXTURE_2D,eyeT);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,CW,CH,gl.RG,gl.UNSIGNED_BYTE,eyeB)};
+ gl.bindTexture(gl.TEXTURE_2D,eyeT);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,CW,CH,gl.RG,gl.UNSIGNED_BYTE,faceMask(eyeB))};
 const blush=(mode,deg)=>{bluB.fill(0);if(!(BLU.but||[]).includes(MOODS[mode])){const t=deg*RAD,cs=Math.cos(t),sn=Math.sin(t),F=FC.surface,X=F.mouth,g=q=>X[Math.max(0,Math.min(X.length-1,q-C0))],y0=Math.round((TOP-at('head',[X[X.length>>1]*PX,0,F.z])[2])/PX-.02)+11+BLU.y;
  for(const[c0,G_]of BLU.marks){const n=G_[0].length,S=[],D=[],m=c0+(n-1)/2,s=(g(Math.round(m+2))-g(Math.round(m-2)))/4,l=Math.hypot(1,s),nx=1/l,ny=-s/l;for(let q=c0-1;q<=c0+n;q++){const p=at('head',[(g(q)+nx*BLU.gap)*PX,(q-F.middle+.5+ny*BLU.gap)*PX,F.z]);S.push((p[1]*cs-p[0]*sn)/PX+CW/2);D.push((p[0]*cs+p[1]*sn)/PX)}
   for(let j=0;j+1<S.length;j++)if(S[j+1]>S[j])for(let x=Math.ceil(S[j]-.5);x+.5<S[j+1];x++){if(x<0||x>=CW)continue;const f=(x+.5-S[j])/(S[j+1]-S[j]),q=j-1+(f<.5?0:1),d=D[j]+(D[j+1]-D[j])*f;if(q<0||q>=n)continue;G_.forEach((r,i)=>{const y=y0+i;if(r[q]&&y>=0&&y<CH){const k=(y*CW+x)*2;bluB[k]=r[q];bluB[k+1]=Math.max(1,Math.min(255,Math.round(d*2+128)))}})}}}
- gl.bindTexture(gl.TEXTURE_2D,bluT);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,CW,CH,gl.RG,gl.UNSIGNED_BYTE,bluB)};
+ gl.bindTexture(gl.TEXTURE_2D,bluT);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,CW,CH,gl.RG,gl.UNSIGNED_BYTE,faceMask(bluB))};
 const eyes=(mode,deg,face)=>{eyeB.fill(0);if(FC.surface)return onFace(mode,deg);const t=deg*RAD,wrap=a=>((a+180)%360+360)%360-180,E=L.eyes,near=Math.abs(wrap(face))<(FC.near||30),put=(x,y,c)=>{if(x>=0&&y>=0&&x<CW&&y<CH)eyeB[y*CW+x]=c+1},px=p=>(p[1]*Math.cos(t)-p[0]*Math.sin(t))/PX+CW/2,row=p=>Math.round((TOP-p[2])/PX-.02)+11;
  for(const e of FC.eyes){const u=e.out<0?wrap(-face):-wrap(-face),wi=even(terp(u,...FC.iris_turn)),ww=even(terp(u,...FC.white_turn));if(wi<2)continue;const src=mode===0?E.open:mode===2&&near?E.happy:E.shut,wh=ww===0?[]:ww===1?[e.white[1]]:[...Array(ww-1).fill(e.white[0]),e.white[1]],ir=FC.keep[wi].map(i=>e.iris[i]),cols=[...(ww?e.lash:[]),...wh,...ir],nl=ww?2:0,s=[];
   cols.forEach((q,j)=>{const v=[];for(let i=0;i<FC.rows;i++){let c=src[i][q-C0];if(FC.whole){if(FACE.includes(c))c=-1}else if(mode===0){if(j<nl)c=i?-1:c;else{if(i===0)c=INK;if(j<nl+wh.length&&i>4)c=-1}}else if(FACE.includes(c))c=-1;v.push(c)}s.push(v)});if(mode===0&&wi>4&&!FC.whole)for(let n=0;n<e.nose;n++)s.push([INK,...Array(FC.rows-1).fill(-1)]);
   let o=nl+wh.length;if(e.out>0){s.reverse();o=s.length-o-wi}const c=at('head',e.at),x0=Math.floor(px(c)-wi/2+.5)-o+(FC.slide?Math.round(terp(u,...FC.slide))*e.out:0),y0=row(c);s.forEach((v,j)=>v.forEach((q,i)=>{if(q>=0)put(x0+j,y0+i,q)}))}
- if((mode===2||SM&&SM.always)&&near&&SM){const c=at('head',SM.at),dx=Math.round(px(c))-64+SM.shift,y0=row(c),M_=SM.mouth.map(ci);for(let i=SM.rows[0];i<SM.rows[1];i++)for(let q=SM.cols[0];q<SM.cols[1];q++){const v=(mode===2?E.happy:mode===1?E.shut:E.open)[i]?.[q-C0];if(i<SM.blush_rows&&v===ci(SM.blush_on)&&(q<SM.blush_skip[0]||q>SM.blush_skip[1]))put(q+dx,y0+i,ci(SM.blush));if(i>SM.rows[0]&&q>=SM.mouth_cols[0]&&q<=SM.mouth_cols[1]&&M_.includes(v))put(q+dx,y0+i,v)}}
+ if((mode===2||SM&&SM.always)&&near&&SM){const c=at('head',SM.at),dx=Math.round(px(c))-CW/2+SM.shift,y0=row(c),M_=SM.mouth.map(ci);for(let i=SM.rows[0];i<SM.rows[1];i++)for(let q=SM.cols[0];q<SM.cols[1];q++){const v=(mode===2?E.happy:mode===1?E.shut:E.open)[i]?.[q-C0];if(i<SM.blush_rows&&v===ci(SM.blush_on)&&(q<SM.blush_skip[0]||q>SM.blush_skip[1]))put(q+dx,y0+i,ci(SM.blush));if(i>SM.rows[0]&&q>=SM.mouth_cols[0]&&q<=SM.mouth_cols[1]&&M_.includes(v))put(q+dx,y0+i,v)}}
  gl.bindTexture(gl.TEXTURE_2D,eyeT);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,CW,CH,gl.RED,gl.UNSIGNED_BYTE,eyeB)};
 /* stamps: small ornaments (flowers, suns, stars, laces) are drawn dot by dot like the eyes. Each hangs on one point of the body, lands on whole dots, loses columns evenly as it turns away, and whatever is in front covers it */
-const stamps=h=>{stB.fill(0);const cs=Math.cos(h),sn=Math.sin(h);for(const s of STM){const p=[0,0,0],n=[0,0,0],t=[0,0,0],u=[0,0,0];for(let j=0;j<4;j++){const w=s.w[j];if(w)for(let k=0;k<3;k++){const o=(s.b[j]*3+k)*4,B=q=>bone[o]*q[0]+bone[o+1]*q[1]+bone[o+2]*q[2];p[k]+=w*(B(s.p)+bone[o+3]);n[k]+=w*B(s.n);t[k]+=w*B(s.t);u[k]+=w*B(s.u)}}
+const stamps=h=>{stB.fill(0);const cs=Math.cos(h),sn=Math.sin(h);for(const s of STM){const p=[0,0,0],blend=new Array(9).fill(0),t=[0,0,0],u=[0,0,0];for(let j=0;j<4;j++){const w=s.w[j];if(w)for(let k=0;k<3;k++){const o=(s.b[j]*3+k)*4,B=q=>bone[o]*q[0]+bone[o+1]*q[1]+bone[o+2]*q[2];p[k]+=w*(B(s.p)+bone[o+3]);
+    for (let c = 0; c < 3; c++) blend[k*3+c] += w * bone[o+c];
+    t[k]+=w*B(s.t);u[k]+=w*B(s.u)}}
+  const n = transformNormal(blend, s.n);
   if(n[0]*cs+n[1]*sn<.16)continue;const f=s.s[0].length*Math.max(0,t[1]*cs-t[0]*sn),S=s.v?[s.s,...s.v].reduce((a,b)=>Math.abs(b[0].length-f)<Math.abs(a[0].length-f)?b:a):s.s,W=S[0].length,H=S.length,odd=W&1,m=s.v?W:odd?2*Math.round((f-1)/2)+1:2*Math.round(f/2),sp=s.s[0].length/W;if(m<1||f<.6)continue;
   const X=(p[1]*cs-p[0]*sn)/PX+CW/2,Y=(TOP-p[2])/PX+11,D=(p[0]*cs+p[1]*sn)/PX,td=t[0]*cs+t[1]*sn,ud=(u[0]*cs+u[1]*sn)/Math.max(.3,Math.abs(u[2])),x0=Math.round(X-m/2),y0=Math.round(Y-s.r-.5);
   for(let i=0;i<m;i++){const a=i-(m-1)/2,b=m>1?a*(W-1)/(m-1):0,q=(W-1)/2+Math.sign(b)*(odd?Math.round(Math.abs(b)):Math.round(Math.abs(b)-.5)+.5);for(let r=0;r<H;r++){const c=S[r][q],x=x0+i,y=y0+r;if(c<0||x<0||y<0||x>=CW||y>=CH)continue;const k=(y*CW+x)*4,d=Math.max(1,Math.min(255,Math.round((D+(q-(W-1)/2)*sp*td+(s.r-r)*ud)*2+128)));if(stB[k]&&stB[k+1]>d)continue;stB[k]=c+1;stB[k+1]=d;stB[k+2]=s.g;stB[k+3]=255}}}
@@ -114,7 +181,13 @@ const stamps=h=>{stB.fill(0);const cs=Math.cos(h),sn=Math.sin(h);for(const s of 
 const empty=gl.createVertexArray(),full=(p,t,u,x)=>{p.use(u,x);gl.bindFramebuffer(gl.FRAMEBUFFER,t.f);gl.viewport(0,0,t.w,t.h);gl.bindVertexArray(empty);gl.drawArrays(gl.TRIANGLES,0,3)};
 const pbo=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.bufferData(gl.PIXEL_PACK_BUFFER,CW*CH*4,gl.STREAM_READ);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);let fence=null;const seen=new Uint8Array(CW*CH*4);
 /* s: the pose above, plus yaw (which way she faces in the room, radians) and eye 0 open, 1 shut, 2 smile; mood: which open face (3 and up: face.moods, only with face.surface). deg: from which side the viewer sees her */
-const render=(s,view)=>{pose(s);const h=view-s.yaw,deg=h/RAD;gl.disable(gl.BLEND);if(stT)stamps(h);const md=s.eye===1&&(s.mood===2||(FC.still||[]).includes(MOODS[s.mood]))?s.mood:s.eye||s.mood||0;if(BLU)blush(md===1?s.mood||0:md,deg);eyes(md,deg,deg-(s.look||0));
+const render=(s,view)=>{pose(s);
+ faceRoll = null;
+ if (s.hanging && FC.surface) {
+   const r = M[id.head].r, angle = Math.atan2(-r[5], r[8]);
+   faceRoll = { c: Math.cos(angle), s: Math.sin(angle), origin: worldAt('head', L.heads[id.head]) };
+ }
+ const h=view-s.yaw,deg=h/RAD;gl.disable(gl.BLEND);if(stT)stamps(h);const md=s.eye===1&&(s.mood===2||(FC.still||[]).includes(MOODS[s.mood]))?s.mood:s.eye||s.mood||0;if(BLU)blush(md===1?s.mood||0:md,deg);eyes(md,deg,deg-(s.look||0));
  P.geo.use({uB:bone,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);gl.disable(gl.DEPTH_TEST);
  full(P.vote,B.a,{},{uA:B.g.t[0],uN:B.g.t[1]});full(P.tidy,B.b,{uFirst:1},{uA:B.a.t[0],uN:B.a.t[1]});full(P.tidy,B.a,{uFirst:0},{uA:B.b.t[0],uN:B.b.t[1]});full(P.tidy,B.b,{uFirst:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.ink,B.o,{uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
  if(!fence){gl.bindFramebuffer(gl.FRAMEBUFFER,B.o.f);gl.readBuffer(gl.COLOR_ATTACHMENT2);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.readPixels(0,0,CW,CH,gl.RGBA,gl.UNSIGNED_BYTE,0);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);gl.readBuffer(gl.COLOR_ATTACHMENT0);fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)}

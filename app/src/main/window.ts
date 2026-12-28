@@ -1,3 +1,4 @@
+import { anchorGrabResize } from './window-geometry.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -626,14 +627,15 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   const getWorkArea = (): PetWorkArea => {
     const display = getCurrentDisplay();
+    const inset = bigCatGeometry?.grabInset ?? { x:0, y:0 };
     return {
       displayId: display.id,
       workArea: { ...display.workArea },
       taskbarSide: getTaskbarSide(display.bounds, display.workArea),
-      x: Math.round(posX),
-      y: Math.round(posY),
-      width: stageSize.width,
-      footOffsetY: getFootOffset(),
+      x: Math.round(posX + inset.x),
+      y: Math.round(posY + inset.y),
+      width: stageSize.width - 2*inset.x,
+      footOffsetY: getFootOffset() - inset.y,
     };
   };
 
@@ -1179,9 +1181,19 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void {
       const oldFoot = getFootOffset();
       const display = getCurrentDisplay();
+      const oldInset = bigCatGeometry?.grabInset;
       bigCatGeometry = bigCat;
       rendererControlledSize = true;
-      setStageSize(width, height, oldFoot, display);
+      if (oldInset || bigCat?.grabInset) {
+        // The transparent margin may extend beyond the display. Clamping
+        // the expanded window here would pull the grab away from the mouse.
+        const p = anchorGrabResize({ x:posX, y:posY },oldFoot,getFootOffset(),
+          oldInset?.x,bigCat?.grabInset?.x);
+        applyBounds(p.x,p.y,width,height);
+        emitWalkState();
+      } else {
+        setStageSize(width, height, oldFoot, display);
+      }
       emitWorkArea();
     },
     updateMiniCount,
@@ -1195,7 +1207,12 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     moveWindowTo(x: number, y: number): void {
       if (win.isDestroyed() || !Number.isFinite(x) || !Number.isFinite(y)) return;
       cancelWalk();
-      const next = clampPhysicsPosition({ x, y }, stageSize, getFootOffset(), getCurrentDisplay());
+      const inset = bigCatGeometry?.grabInset ?? { x:0, y:0 };
+      const next = clampPhysicsPosition({ x, y }, {
+        ...stageSize, width:stageSize.width-2*inset.x,
+      }, getFootOffset()-inset.y, getCurrentDisplay());
+      next.x -= inset.x;
+      next.y -= inset.y;
       if (next.x !== Math.round(posX) || next.y !== Math.round(posY)) {
         applyBounds(next.x, next.y, stageSize.width, stageSize.height);
       }

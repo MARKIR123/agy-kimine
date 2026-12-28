@@ -1,4 +1,4 @@
-import type { ActorTurn } from './types.js';
+import type { ActorScale, ActorTurn } from './types.js';
 
 /** Default pixel scale in meters from actor.json (used when runtime px is unavailable in tests). */
 export const DEFAULT_ACTOR_PX = 0.010308477237048664;
@@ -24,7 +24,15 @@ export type ActorMoodName =
   | 'sleepy'
   | 'dizzy'
   | 'sulk'
-  | 'calm';
+  | 'calm'
+  | 'yawn'
+  | 'hiss'
+  | 'scheme'
+  | 'moved'
+  | 'annoyed'
+  | 'smile'
+  | 'shy'
+  | 'smug';
 
 export const DEFAULT_ACTOR_MOODS: readonly ActorMoodName[] = [
   'open',
@@ -37,6 +45,14 @@ export const DEFAULT_ACTOR_MOODS: readonly ActorMoodName[] = [
   'dizzy',
   'sulk',
   'calm',
+  'yawn',
+  'hiss',
+  'scheme',
+  'moved',
+  'annoyed',
+  'smile',
+  'shy',
+  'smug',
 ];
 
 export const STEP2_MOVE_NAMES = [
@@ -59,9 +75,61 @@ export const STEP2_MOVE_NAMES = [
   'think',
 ] as const;
 
+export const STEP3_MOVE_NAMES = [
+  'pet_enjoy',
+  'pet_enjoy@head',
+  'pet_enjoy@face',
+  'pet_enjoy@body',
+  'pet_enjoy@smug',
+  'rub_head_l_0',
+  'rub_head_l_1',
+  'rub_head_r_0',
+  'rub_head_r_1',
+  'rub_head_m_0',
+  'rub_face_l_0',
+  'rub_face_l_1',
+  'rub_face_r_0',
+  'rub_face_r_1',
+  'rub_chin_0',
+  'rub_chin_1',
+  'rub_ear_twitch_0',
+  'rub_ear_shy_0',
+  'rub_belly_shy_0',
+  'rub_belly_guard_0',
+  'rub_belly_angry_0',
+  'pet_annoyed',
+  'hiss',
+  'hiss@1',
+  'hiss@2',
+  'hiss@3',
+  'hiss@4',
+  'idle_act_yawn',
+  'idle_act_scratch',
+  'face_scheme',
+  'face_moved',
+] as const;
+
+export const ACTOR_MOVE_NAMES = [
+  ...STEP2_MOVE_NAMES,
+  ...STEP3_MOVE_NAMES,
+] as const;
+
 export type Step2MoveName = (typeof STEP2_MOVE_NAMES)[number];
+export type Step3MoveName = (typeof STEP3_MOVE_NAMES)[number];
+export type ActorMoveName = (typeof ACTOR_MOVE_NAMES)[number];
 
 const STEP2_MOVE_SET: ReadonlySet<string> = new Set(STEP2_MOVE_NAMES);
+const STEP3_MOVE_SET: ReadonlySet<string> = new Set(STEP3_MOVE_NAMES);
+const ACTOR_MOVE_SET: ReadonlySet<string> = new Set(ACTOR_MOVE_NAMES);
+
+export const TSUNDERE_DELAY_MS = 160;
+export const TSUNDERE_RESIST_END_MS = 650;
+export const TSUNDERE_MELT_END_MS = 900;
+export const TSUNDERE_SHY_PEEK_PROB = 0.35;
+export const TSUNDERE_SHY_PEEK_START_MS = 2100;
+export const TSUNDERE_SHY_PEEK_GLANCE_MS = 280;
+export const TSUNDERE_SHY_PEEK_AVERT_MS = 400;
+export const TSUNDERE_SHY_PEEK_PERIOD_MS = 4800;
 
 export interface ActorMoveContext {
   /** Elapsed milliseconds since this move started. */
@@ -74,6 +142,22 @@ export interface ActorMoveContext {
   px?: number;
   /** Optional random seed [0, 1) sampled when this move instance began (e.g. look-back side). */
   seed?: number;
+  /**
+   * Optional horizontal pointer offset in Big Cat native space relative to center:
+   * negative = cursor on viewer's left, positive = cursor on viewer's right, 0/undefined = centered/none.
+   */
+  cursorOffsetX?: number;
+  /**
+   * Continuous elapsed ms across an uninterrupted petting enjoyment session
+   * (persists across rub_head_l_0 <-> rub_head_l_1 or rub_chin_0 <-> rub_chin_1 switches).
+   * Defaults to `elapsedMs` when omitted.
+   */
+  petElapsedMs?: number;
+  /**
+   * Session-stable random seed [0, 1) for tsundere variation (resist face & occasional shy peek).
+   * Defaults to `seed` when omitted.
+   */
+  petSeed?: number;
 }
 
 export interface ActorMoveOutput {
@@ -93,6 +177,7 @@ export interface ActorMoveOutput {
   crouch: number;
   /** Bone turns [bone, axis, degrees, upMeters?, forwardMeters?]. */
   turns: ActorTurn[];
+  scales?: ActorScale[];
   /** Optional secondary spring impulses. */
   side?: number;
   back?: number;
@@ -104,7 +189,7 @@ export interface ActorMoveOutput {
 }
 
 export interface ActorMoveSpec {
-  readonly name: Step2MoveName;
+  readonly name: ActorMoveName;
   /** Canonical duration in ms matching BigCatBrain / big.json. */
   readonly durationMs: number;
   /** Whether the animation loops when held beyond durationMs. */
@@ -119,8 +204,42 @@ export interface ActorMoveSpec {
   evaluate(k: number, ctx: ActorMoveContext): ActorMoveOutput;
 }
 
+const ENJOY_PET_MOVE_SET: ReadonlySet<string> = new Set([
+  'pet_enjoy',
+  'pet_enjoy@head',
+  'pet_enjoy@face',
+  'pet_enjoy@body',
+  'rub_head_l_0',
+  'rub_head_l_1',
+  'rub_head_r_0',
+  'rub_head_r_1',
+  'rub_head_m_0',
+  'rub_face_l_0',
+  'rub_face_l_1',
+  'rub_face_r_0',
+  'rub_face_r_1',
+  'rub_chin_0',
+  'rub_chin_1',
+]);
+
 export function isStep2Move(anim: string): anim is Step2MoveName {
   return STEP2_MOVE_SET.has(anim);
+}
+
+export function isStep3Move(anim: string): anim is Step3MoveName {
+  return STEP3_MOVE_SET.has(anim);
+}
+
+export function isActorMove(anim: string): anim is ActorMoveName {
+  return ACTOR_MOVE_SET.has(anim);
+}
+
+export function isHissMove(anim: string): boolean {
+  return (anim === 'hiss' || anim.startsWith('hiss@')) && isActorMove(anim);
+}
+
+export function isEnjoyPetMove(anim: string): boolean {
+  return ENJOY_PET_MOVE_SET.has(anim);
 }
 
 /** Resolve mood index dynamically from `her.moods` (never hardcoded). */
@@ -251,7 +370,7 @@ function evalHop(
   return { crouch: 0, air: 0, heightDots: 0 };
 }
 
-const MOVE_SPECS: Readonly<Record<Step2MoveName, ActorMoveSpec>> = {
+const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
   /** Waiting report: cheerful wave + happy smile + crisp little hop with crouch weight. */
   wave_oh: {
     name: 'wave_oh',
@@ -902,7 +1021,7 @@ const MOVE_SPECS: Readonly<Record<Step2MoveName, ActorMoveSpec>> = {
     },
   },
 
-  /** Listening (chat bubble / context menu open): calm face + attentive tilt + slight forward lean. */
+  /** Listening (chat bubble / context menu open): open-eyed smile face + attentive tilt + slight forward lean. */
   listen: {
     name: 'listen',
     durationMs: 1200,
@@ -920,7 +1039,7 @@ const MOVE_SPECS: Readonly<Record<Step2MoveName, ActorMoveSpec>> = {
         ['chest', 1, 3 * k, 0, 0],
       ];
       return {
-        moodName: 'calm',
+        moodName: 'smile',
         yawDeg: 0,
         lookDeg: 0,
         wave: null,
@@ -958,7 +1077,1356 @@ const MOVE_SPECS: Readonly<Record<Step2MoveName, ActorMoveSpec>> = {
       return evalThinkPose(k, ctx);
     },
   },
+
+  // =========================================================================
+  // Batch 3 moves (new 8 faces: yawn, hiss, scheme, moved, annoyed, smile, shy, smug)
+  // =========================================================================
+
+  /** General happy petting: open-eyed smile, ears gently back, head nuzzles toward hand, slow happy tail sway. */
+  pet_enjoy: {
+    name: 'pet_enjoy',
+    durationMs: 1100,
+    loop: true,
+    fps: 8,
+    fadeInMs: 160,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalPetEnjoyPose(k, ctx, {
+        moodName: 'smile',
+        allowBlink: true,
+        earBackDeg: -8,
+        headPitchDeg: 2,
+        nuzzleRollDeg: 5,
+        nuzzleLookDeg: 7.5,
+        chestLeanDeg: 2,
+        cycleMs: 1100,
+      });
+    },
+  },
+
+  /** Head petting enjoyment: smug bliss, ears pressed back, head leans gently into palm, slow tail sway. */
+  'pet_enjoy@head': {
+    name: 'pet_enjoy@head',
+    durationMs: 1150,
+    loop: true,
+    fps: 8,
+    fadeInMs: 150,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalPetEnjoyPose(k, ctx, {
+        moodName: 'smug',
+        allowBlink: false,
+        earBackDeg: -11,
+        headPitchDeg: 4,
+        nuzzleRollDeg: 6,
+        nuzzleLookDeg: 7.5,
+        chestLeanDeg: 2,
+        cycleMs: 1150,
+      });
+    },
+  },
+
+  /** Face/cheek petting enjoyment: smug bliss, leaning cheek toward hand with gentle sway. */
+  'pet_enjoy@face': {
+    name: 'pet_enjoy@face',
+    durationMs: 960,
+    loop: true,
+    fps: 8,
+    fadeInMs: 140,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalPetEnjoyPose(k, ctx, {
+        moodName: 'smug',
+        allowBlink: false,
+        earBackDeg: -9,
+        headPitchDeg: 1,
+        nuzzleRollDeg: 7,
+        nuzzleLookDeg: 15,
+        chestLeanDeg: 2,
+        cycleMs: 960,
+      });
+    },
+  },
+
+  /** Body petting enjoyment: warm smile, slight lean into hand, ears softly back, slow tail sway. */
+  'pet_enjoy@body': {
+    name: 'pet_enjoy@body',
+    durationMs: 1100,
+    loop: true,
+    fps: 8,
+    fadeInMs: 160,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalPetEnjoyPose(k, ctx, {
+        moodName: 'smile',
+        allowBlink: true,
+        earBackDeg: -8,
+        headPitchDeg: 1,
+        nuzzleRollDeg: 4,
+        nuzzleLookDeg: 7.5,
+        chestLeanDeg: 3,
+        cycleMs: 1100,
+      });
+    },
+  },
+
+  /** Smug emote: smug closed-eye grin, slight proud chin lift, confident ears, jaunty tail sway. */
+  'pet_enjoy@smug': {
+    name: 'pet_enjoy@smug',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 160,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      const px = ctx.px ?? DEFAULT_ACTOR_PX;
+      const puffDots =
+        !ctx.reducedMotion && Math.sin((ctx.elapsedMs / 1000) * Math.PI * 2) > 0.3 ? 1 : 0;
+      const headSway = ctx.reducedMotion
+        ? 0
+        : 2 * Math.sin((ctx.elapsedMs / 1000) * Math.PI * 2);
+      const turns: ActorTurn[] = [
+        ['head', 1, -5 * k, 0, 0],
+        ['head', 0, (-4 + headSway) * k, 0, 0],
+        ['earL', 1, -6 * k, 0, 0],
+        ['earR', 1, -6 * k, 0, 0],
+        ['chest', 1, -3 * k, dotsToMeters(puffDots, px), 0],
+        ['armL', 0, 6 * k, 0, 0],
+        ['armR', 0, -6 * k, 0, 0],
+        ...evalSlowTailTurns(k, ctx, 1000, 1.15),
+      ];
+      return {
+        moodName: 'smug',
+        eye: 0,
+        yawDeg: 0,
+        lookDeg: 0,
+        wave: null,
+        air: 0,
+        crouch: 0,
+        turns,
+        shadowHeightDots: 0,
+        allowBlink: false,
+      };
+    },
+  },
+
+  /** Rub head viewer's left (state 0): head rolls +7° toward viewer's left into hand, smug eyes, flat ears. */
+  rub_head_l_0: {
+    name: 'rub_head_l_0',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 120,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalRubHeadPose(k, ctx, 'l', 0);
+    },
+  },
+
+  /** Rub head viewer's left (state 1): deeper +10° nuzzle toward viewer's left, flatter ears. */
+  rub_head_l_1: {
+    name: 'rub_head_l_1',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 120,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalRubHeadPose(k, ctx, 'l', 1);
+    },
+  },
+
+  /** Rub head viewer's right (state 0): head rolls -7° toward viewer's right into hand, smug eyes, flat ears. */
+  rub_head_r_0: {
+    name: 'rub_head_r_0',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 120,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalRubHeadPose(k, ctx, 'r', 0);
+    },
+  },
+
+  /** Rub head viewer's right (state 1): deeper -10° nuzzle toward viewer's right, flatter ears. */
+  rub_head_r_1: {
+    name: 'rub_head_r_1',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 120,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalRubHeadPose(k, ctx, 'r', 1);
+    },
+  },
+
+  /** Rub head center (optional candidate in rub-anims.ts): gentle downward press + smug bliss + flat ears. */
+  rub_head_m_0: {
+    name: 'rub_head_m_0',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 120,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalPetEnjoyPose(k, ctx, {
+        moodName: 'smug',
+        allowBlink: false,
+        earBackDeg: -12,
+        headPitchDeg: 5,
+        nuzzleRollDeg: 3,
+        nuzzleLookDeg: 0,
+        chestLeanDeg: 2,
+        cycleMs: 1000,
+      });
+    },
+  },
+
+  /** Rub face viewer's left (state 0/1): leans cheek toward viewer's left. */
+  rub_face_l_0: {
+    name: 'rub_face_l_0',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 120,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalRubHeadPose(k, ctx, 'l', 0, true);
+    },
+  },
+  rub_face_l_1: {
+    name: 'rub_face_l_1',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 120,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalRubHeadPose(k, ctx, 'l', 1, true);
+    },
+  },
+
+  /** Rub face viewer's right (state 0/1): leans cheek toward viewer's right. */
+  rub_face_r_0: {
+    name: 'rub_face_r_0',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 120,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalRubHeadPose(k, ctx, 'r', 0, true);
+    },
+  },
+  rub_face_r_1: {
+    name: 'rub_face_r_1',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 120,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalRubHeadPose(k, ctx, 'r', 1, true);
+    },
+  },
+
+  /** Rub chin (state 0): chin tilted up (negative head pitch), smug closed-eye bliss, gentle stretch. */
+  rub_chin_0: {
+    name: 'rub_chin_0',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 120,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalRubChinPose(k, ctx, 0);
+    },
+  },
+
+  /** Rub chin (state 1): deeper chin lift + subtle whole-dot neck stretch + smug closed-eye bliss. */
+  rub_chin_1: {
+    name: 'rub_chin_1',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 120,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalRubChinPose(k, ctx, 1);
+    },
+  },
+
+  /** Ear twitch reaction (optional candidate in rub-anims.ts). */
+  rub_ear_twitch_0: {
+    name: 'rub_ear_twitch_0',
+    durationMs: 680,
+    loop: true,
+    fps: 16,
+    fadeInMs: 90,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      const flick = ctx.reducedMotion
+        ? -10
+        : -10 - 8 * Math.max(0, Math.sin((ctx.elapsedMs / 340) * Math.PI * 2));
+      return {
+        moodName: 'smile',
+        yawDeg: 0,
+        lookDeg: 0,
+        wave: null,
+        air: 0,
+        crouch: 0,
+        turns: [
+          ['earL', 1, flick * k, 0, 0],
+          ['earR', 1, -8 * k, 0, 0],
+          ['head', 0, 4 * k, 0, 0],
+        ],
+        shadowHeightDots: 0,
+        allowBlink: true,
+      };
+    },
+  },
+
+  /** Shy ear touch reaction (optional candidate in rub-anims.ts). */
+  rub_ear_shy_0: {
+    name: 'rub_ear_shy_0',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 140,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return {
+        moodName: 'shy',
+        yawDeg: -7.5 * k,
+        lookDeg: 7.5 * k,
+        wave: null,
+        air: 0,
+        crouch: 0,
+        turns: [
+          ['head', 0, 5 * k, 0, 0],
+          ['head', 1, 5 * k, 0, 0],
+          ['earL', 1, -13 * k, 0, 0],
+          ['earR', 1, -13 * k, 0, 0],
+        ],
+        shadowHeightDots: 0,
+        allowBlink: true,
+      };
+    },
+  },
+
+  /** Rub belly (shy): shy face, forearms crossed horizontally across belly (L over R, side of sleeves facing viewer), body twisted away. */
+  rub_belly_shy_0: {
+    name: 'rub_belly_shy_0',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 140,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      const headK = ctx.reducedMotion ? 1 : k;
+      const fold = bellyFold(k, ctx, true);
+      const fidget = ctx.reducedMotion
+        ? 0
+        : 2 * Math.sin((ctx.elapsedMs / 1000) * Math.PI * 2);
+      const turns: ActorTurn[] = [
+        ['head', 1, 5 * headK, 0, 0],
+        ['head', 0, (6 + fidget * 0.5) * headK, 0, 0],
+        ['earL', 0, -14 * headK, 0, 0],
+        ['earR', 0, 14 * headK, 0, 0],
+        ['earL', 1, -8 * headK, 0, 0],
+        ['earR', 1, -8 * headK, 0, 0],
+        ['chest', 1, 5 * k, 0, 0],
+        ...fold.turns,
+        // Slight shy tail tuck
+        ['tail1', 2, (12 + fidget) * k, 0, 0],
+        ['tail2', 2, (14 + fidget) * k, 0, 0],
+      ];
+      return {
+        moodName: 'shy',
+        yawDeg: -15 * k,
+        lookDeg: 22.5 * headK,
+        wave: null,
+        air: 0,
+        crouch: 0,
+        turns,
+        scales: fold.scales,
+        shadowHeightDots: 0,
+        allowBlink: true,
+      };
+    },
+  },
+
+  /** Rub belly (guard): annoyed face, both hands blocking lower in front of belly, upper body pulls back. */
+  rub_belly_guard_0: {
+    name: 'rub_belly_guard_0',
+    durationMs: 1000,
+    loop: true,
+    fps: 8,
+    fadeInMs: 120,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalBellyGuardPose(k, ctx, false);
+    },
+  },
+
+  /** Rub belly (angry optional candidate in rub-anims.ts): sharper defensive guard. */
+  rub_belly_angry_0: {
+    name: 'rub_belly_angry_0',
+    durationMs: 1000,
+    loop: true,
+    fps: 16,
+    fadeInMs: 100,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      return evalBellyGuardPose(k, ctx, true);
+    },
+  },
+
+  /** Annoyed petting: crisp "哼" head-toss away from hand with hair whip, then huffy averted glare & fast tail whip. */
+  pet_annoyed: {
+    name: 'pet_annoyed',
+    durationMs: 700,
+    loop: true,
+    fps: 16,
+    fadeInMs: 90,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      // Dodge away from hand: cursor on viewer's left (< -4) -> toss right (+); cursor on right or none -> toss left (-)
+      const awaySign = resolveCursorSide(ctx.cursorOffsetX) === -1 ? 1 : -1;
+      const t = ctx.elapsedMs;
+      const headK = ctx.reducedMotion ? 1 : k;
+      const armK = staged(t, 45, 110, ctx.reducedMotion) * k;
+      const tailTurns = evalFastTailWhipTurns(k, ctx, 340, 17);
+
+      // "哼!" head-toss arc:
+      // 0..100ms brief wind-up (chin lifts, ears pin); 100..290ms sharp toss away (+overshoot + hair whip);
+      // 290ms+ settles into huffy averted side-glare.
+      let lookDeg: number;
+      let yawDeg: number;
+      let headRoll: number;
+      let headPitch: number;
+      let earPin: number;
+      let sideImpulse = 0;
+
+      if (ctx.reducedMotion) {
+        yawDeg = awaySign * 15;
+        lookDeg = awaySign * 22.5;
+        headRoll = -awaySign * 6;
+        headPitch = -2;
+        earPin = -13;
+      } else if (t < 100) {
+        const u = smoothstep(0, 100, t);
+        yawDeg = -awaySign * 3 * u;
+        lookDeg = -awaySign * 7.5 * u;
+        headRoll = awaySign * 3 * u;
+        headPitch = -7 * u; // chin lifts for the "哼"
+        earPin = -15 * u;
+      } else if (t < 300) {
+        const u = smoothstep(100, 260, t);
+        const snap = Math.sin(u * Math.PI);
+        yawDeg = awaySign * (15 * u);
+        lookDeg = awaySign * (30 * u); // crisp overshoot toss
+        headRoll = -awaySign * (9 * u);
+        headPitch = -7 * (1 - 0.5 * u); // proud chin-up during toss
+        earPin = -16;
+        sideImpulse = -awaySign * 18 * snap; // whips hair & tail with the "哼"
+      } else {
+        const settle = smoothstep(300, 440, t);
+        yawDeg = awaySign * 15;
+        lookDeg = awaySign * (30 - 7.5 * settle); // settles to ±22.5° averted
+        headRoll = -awaySign * (9 - 3 * settle);
+        headPitch = -3.5 + 5.5 * settle; // settles to +2° huffy glare
+        earPin = -16 + 3 * settle;
+      }
+
+      const px = ctx.px ?? DEFAULT_ACTOR_PX;
+      const earPlane = ctx.reducedMotion ? 32 : t < 100 ? 36 * smoothstep(0, 100, t) : t < 300 ? 36 : 32;
+      const turns: ActorTurn[] = [
+        ['head', 0, headRoll * headK, 0, 0],
+        ['head', 1, headPitch * headK, 0, 0],
+        // Half airplane ears (axis 0 outward tilt + axis 1 back + -1px root seat)
+        ['earL', 0, -earPlane * headK, dotsToMeters(-1 * headK, px), 0],
+        ['earR', 0, earPlane * headK, dotsToMeters(-1 * headK, px), 0],
+        ['earL', 1, earPin * headK, 0, 0],
+        ['earR', 1, earPin * headK, 0, 0],
+        ['chest', 1, -5 * k, 0, 0],
+        // Defensive hands pulled slightly in near waist
+        ['armL', 2, -16 * armK, 0, 0],
+        ['armR', 2, 16 * armK, 0, 0],
+        ['foreL', 2, -24 * armK, 0, 0],
+        ['foreR', 2, 24 * armK, 0, 0],
+        ...tailTurns,
+      ];
+      return {
+        moodName: 'annoyed',
+        eye: 0,
+        yawDeg: yawDeg * k,
+        lookDeg: lookDeg * headK,
+        wave: null,
+        air: 0,
+        crouch: 0,
+        turns,
+        side: sideImpulse,
+        shadowHeightDots: 0,
+        allowBlink: false,
+      };
+    },
+  },
+
+  /** Patience-exhausted hiss (base + 4 variants matching big.json durations 1650-1750ms). */
+  hiss: {
+    name: 'hiss',
+    durationMs: 1750,
+    loop: false,
+    fps: 16,
+    fadeInMs: 90,
+    fadeOutMs: 220,
+    evaluate(k, ctx) {
+      return evalHissPose(k, ctx, { durationMs: 1750, yawDeg: 0, armFlare: 22, archDeg: 14 });
+    },
+  },
+  'hiss@1': {
+    name: 'hiss@1',
+    durationMs: 1650,
+    loop: false,
+    fps: 16,
+    fadeInMs: 90,
+    fadeOutMs: 220,
+    evaluate(k, ctx) {
+      return evalHissPose(k, ctx, { durationMs: 1650, yawDeg: -7.5, armFlare: 20, archDeg: 16 });
+    },
+  },
+  'hiss@2': {
+    name: 'hiss@2',
+    durationMs: 1750,
+    loop: false,
+    fps: 16,
+    fadeInMs: 90,
+    fadeOutMs: 220,
+    evaluate(k, ctx) {
+      return evalHissPose(k, ctx, { durationMs: 1750, yawDeg: 0, armFlare: 24, archDeg: 15 });
+    },
+  },
+  'hiss@3': {
+    name: 'hiss@3',
+    durationMs: 1650,
+    loop: false,
+    fps: 16,
+    fadeInMs: 90,
+    fadeOutMs: 220,
+    evaluate(k, ctx) {
+      return evalHissPose(k, ctx, { durationMs: 1650, yawDeg: 7.5, armFlare: 22, archDeg: 14 });
+    },
+  },
+  'hiss@4': {
+    name: 'hiss@4',
+    durationMs: 1700,
+    loop: false,
+    fps: 16,
+    fadeInMs: 90,
+    fadeOutMs: 220,
+    evaluate(k, ctx) {
+      return evalHissPose(k, ctx, { durationMs: 1700, yawDeg: 0, armFlare: 28, archDeg: 17 });
+    },
+  },
+
+  /** Idle yawn: arms raise & lower smoothly IN FRONT of chest (no horizontal T-pose), head tilts back for prominent yawn mouth, settles to sleepy -> open. */
+  idle_act_yawn: {
+    name: 'idle_act_yawn',
+    durationMs: 2250,
+    loop: false,
+    fps: 16,
+    fadeInMs: 320,
+    fadeOutMs: 340,
+    evaluate(k, ctx) {
+      const px = ctx.px ?? DEFAULT_ACTOR_PX;
+      if (ctx.reducedMotion) {
+        return {
+          moodName: 'yawn',
+          eye: 0,
+          yawDeg: 0,
+          lookDeg: 0,
+          wave: null,
+          air: 0,
+          crouch: 0,
+          turns: [
+            ['head', 1, -8, 0, 0],
+            ['earL', 1, -8, 0, 0],
+            ['earR', 1, -8, 0, 0],
+            ['chest', 1, -4, 0, 0],
+            ['armL', 0, 14, 0, 0],
+            ['armL', 1, -166, 0, 0],
+            ['foreL', 0, 8, 0, 0],
+            ['armR', 0, -14, 0, 0],
+            ['armR', 1, -166, 0, 0],
+            ['foreR', 0, -8, 0, 0],
+          ],
+          shadowHeightDots: 0,
+          allowBlink: false,
+        };
+      }
+      const t = ctx.elapsedMs;
+      // Smooth stretch curve: rises 0..520ms, peaks 520..1460ms, relaxes 1460..2150ms
+      const stretchIn = smoothstep(0, 520, t);
+      const stretchOut = smoothstep(1460, 2140, t);
+      const stretch = clamp01(stretchIn - stretchOut);
+      const armU = clamp01(smoothstep(80, 580, t) - smoothstep(1420, 2080, t));
+      const midBend = Math.sin(armU * Math.PI);
+
+      let moodName: ActorMoodName;
+      let allowBlink = false;
+      if (t < 1520) {
+        moodName = 'yawn';
+      } else if (t < 2040) {
+        moodName = 'sleepy';
+      } else {
+        moodName = 'open';
+        allowBlink = true;
+      }
+
+      const chestLiftDots = stretch > 0.55 ? 1 : 0;
+      // Keep head pitch modest (-8°, chest -4°) so coral yawn mouth stays >=97% intact on every open frame
+      const headPitch =
+        t < 1550
+          ? -8 * stretch
+          : 4 * clamp01(smoothstep(1550, 1800, t) - smoothstep(1950, 2250, t));
+      const turns: ActorTurn[] = [
+        ['head', 1, headPitch, 0, 0],
+        ['earL', 1, -8 * stretch, 0, 0],
+        ['earR', 1, -8 * stretch, 0, 0],
+        ['chest', 1, -4 * stretch, dotsToMeters(chestLiftDots, px), 0],
+        // Front-arc raise & descent: upper arms swing forward-up via Y (-166°) with elbows bent inward through mid-arc
+        // so arms NEVER extend horizontally sideways (T-pose). Max wrist horizontal offset <= ~29 dots throughout.
+        ['armL', 0, 14 * armU * armU, 0, 0],
+        ['armL', 1, -166 * armU, 0, 0],
+        ['armL', 2, -16 * midBend, 0, 0],
+        ['foreL', 0, -18 * midBend + 8 * armU * armU, 0, 0],
+        ['foreL', 1, -36 * midBend, 0, 0],
+        ['armR', 0, -14 * armU * armU, 0, 0],
+        ['armR', 1, -166 * armU, 0, 0],
+        ['armR', 2, 16 * midBend, 0, 0],
+        ['foreR', 0, 18 * midBend - 8 * armU * armU, 0, 0],
+        ['foreR', 1, -36 * midBend, 0, 0],
+        ...evalSlowTailTurns(k, ctx, 2250, 0.7),
+      ];
+      return {
+        moodName,
+        eye: moodName === 'open' ? undefined : 0,
+        yawDeg: 0,
+        lookDeg: 0,
+        wave: null,
+        air: 0,
+        crouch: 0,
+        turns,
+        shadowHeightDots: 0,
+        allowBlink,
+      };
+    },
+  },
+
+  /** Idle scratch: right arm raises & lowers IN FRONT of chest (no T-pose) up beside/behind right ear and scratches rhythmically. */
+  idle_act_scratch: {
+    name: 'idle_act_scratch',
+    durationMs: 2400,
+    loop: false,
+    fps: 16,
+    fadeInMs: 240,
+    fadeOutMs: 320,
+    evaluate(k, ctx) {
+      if (ctx.reducedMotion) {
+        return {
+          moodName: 'annoyed',
+          eye: 0,
+          yawDeg: 0,
+          lookDeg: -7.5,
+          wave: null,
+          air: 0,
+          crouch: 0,
+          turns: [
+            ['head', 0, 9, 0, 0],
+            ['head', 1, 4, 0, 0],
+            ['earR', 0, 18, 0, 0],
+            ['earR', 1, -10, 0, 0],
+            ['armR', 0, -15, 0, 0],
+            ['armR', 1, -160, 0, 0],
+            ['armR', 2, -15, 0, 0],
+            ['foreR', 0, 15, 0, 0],
+          ],
+          shadowHeightDots: 0,
+          allowBlink: false,
+        };
+      }
+      const t = ctx.elapsedMs;
+      // Head tilts first (0..260ms), arm raises IN FRONT of body (90..480ms), scratches (480..1860ms), lowers in front (1860..2340ms)
+      const headBlend = clamp01(smoothstep(0, 260, t) - smoothstep(1960, 2380, t));
+      const armU = clamp01(smoothstep(90, 480, t) - smoothstep(1840, 2340, t));
+      const midBend = Math.sin(armU * Math.PI);
+      const scratchActive = t >= 460 && t <= 1880;
+      const scratchOsc = scratchActive
+        ? Math.sin(((t - 460) / 220) * Math.PI * 2)
+        : 0;
+      const itchMood: ActorMoodName = t >= 400 && t <= 1900 ? 'annoyed' : 'open';
+
+      const turns: ActorTurn[] = [
+        ['head', 0, (9 + 1.5 * scratchOsc) * headBlend, 0, 0],
+        ['head', 1, 4 * headBlend, 0, 0],
+        ['earR', 0, (18 + 6 * scratchOsc) * headBlend, 0, 0],
+        ['earR', 1, -10 * headBlend, 0, 0],
+        ['earL', 1, -4 * headBlend, 0, 0],
+        // Front-arc raise & descent: armR swings forward-up via Y (-160°) with bent elbow through mid-arc
+        // so wrist stays close to body midline (max dist <= 26 dots) and hand lands cleanly beside right ear without crossing eyes
+        ['armR', 0, (-15 + 4 * scratchOsc) * armU * armU, 0, 0],
+        ['armR', 1, -160 * armU, 0, 0],
+        ['armR', 2, 12 * midBend - 15 * armU * armU, 0, 0],
+        ['foreR', 0, 15 * armU + 12 * midBend + 10 * scratchOsc * armU * armU, 0, 0],
+        ['foreR', 1, -36 * midBend + 8 * scratchOsc * armU * armU, 0, 0],
+        // Slight counterweight tilt on torso
+        ['chest', 0, 2 * headBlend, 0, 0],
+        ...evalSlowTailTurns(k, ctx, 2400, 0.7),
+      ];
+      return {
+        moodName: itchMood,
+        eye: itchMood === 'open' ? undefined : 0,
+        yawDeg: 0,
+        lookDeg: -7.5 * headBlend,
+        wave: null,
+        air: 0,
+        crouch: 0,
+        turns,
+        shadowHeightDots: 0,
+        allowBlink: itchMood === 'open',
+      };
+    },
+  },
+
+  /** Scheming emote: scheme face + horizontal airplane ears + slight forward lean + natural hanging arms with subtle 0-5° motion. */
+  face_scheme: {
+    name: 'face_scheme',
+    durationMs: 1200,
+    loop: true,
+    fps: 8,
+    fadeInMs: 180,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      const headK = ctx.reducedMotion ? 1 : k;
+      const sway = ctx.reducedMotion
+        ? 0
+        : Math.sin((ctx.elapsedMs / 1200) * Math.PI * 2);
+      const turns: ActorTurn[] = [
+        ['head', 1, 5 * headK, 0, 0],
+        ['head', 0, (-3 + 1.5 * sway) * headK, 0, 0],
+        // Horizontal airplane ears matching legacy 2D face_scheme (same horizontal axis-0 posture as hiss, slightly smaller)
+        ['earL', 0, -36 * headK, 0, 0],
+        ['earR', 0, 36 * headK, 0, 0],
+        ['earL', 1, -6 * headK, 0, 0],
+        ['earR', 1, -6 * headK, 0, 0],
+        ['chest', 1, 8 * k, 0, 0],
+        // Arms hang naturally at sides (matching 2D face_scheme) with subtle 0-5° motion
+        ['armL', 0, 4 * k, 0, 0],
+        ['armR', 0, -4 * k, 0, 0],
+        ['armL', 1, (-3 + 2 * sway) * k, 0, 0],
+        ['armR', 1, (-3 - 2 * sway) * k, 0, 0],
+        ...evalSlowTailTurns(k, ctx, 1200, 1.15),
+      ];
+      return {
+        moodName: 'scheme',
+        yawDeg: 0,
+        lookDeg: 0,
+        wave: null,
+        air: 0,
+        crouch: 0,
+        turns,
+        shadowHeightDots: 0,
+        allowBlink: true,
+      };
+    },
+  },
+
+  /** Moved/touched emote: moved face + natural hanging arms (0-5° quiver) + whole-dot chest tremble + ear quiver. */
+  face_moved: {
+    name: 'face_moved',
+    durationMs: 1200,
+    loop: true,
+    fps: 8,
+    fadeInMs: 180,
+    fadeOutMs: 0,
+    evaluate(k, ctx) {
+      const px = ctx.px ?? DEFAULT_ACTOR_PX;
+      const headK = ctx.reducedMotion ? 1 : k;
+      // Whole-dot gentle chest tremble synced to 400ms pulse
+      const trembleDots =
+        !ctx.reducedMotion && Math.sin((ctx.elapsedMs / 400) * Math.PI * 2) > 0.35 ? 1 : 0;
+      const earQuiver = ctx.reducedMotion
+        ? 0
+        : 3 * Math.sin((ctx.elapsedMs / 600) * Math.PI * 2);
+      const armQuiver = ctx.reducedMotion
+        ? 0
+        : 2 * Math.sin((ctx.elapsedMs / 400) * Math.PI * 2);
+      const turns: ActorTurn[] = [
+        ['head', 0, 4 * headK, 0, 0],
+        ['head', 1, -2 * headK, 0, 0],
+        ['earL', 1, (-4 + earQuiver) * headK, 0, 0],
+        ['earR', 1, (-4 - earQuiver) * headK, 0, 0],
+        ['chest', 1, 3 * k, dotsToMeters(trembleDots, px), 0],
+        // Arms hang naturally at sides (matching 2D face_moved) with subtle 0-5° emotional quiver
+        ['armL', 0, (3 + armQuiver) * k, 0, 0],
+        ['armR', 0, (-3 - armQuiver) * k, 0, 0],
+        ['foreL', 1, -4 * k, 0, 0],
+        ['foreR', 1, -4 * k, 0, 0],
+      ];
+      return {
+        moodName: 'moved',
+        yawDeg: 0,
+        lookDeg: 0,
+        wave: null,
+        air: 0,
+        crouch: 0,
+        turns,
+        shadowHeightDots: 0,
+        allowBlink: true,
+      };
+    },
+  },
 };
+
+function resolveCursorSide(cursorOffsetX?: number): -1 | 0 | 1 {
+  if (typeof cursorOffsetX !== 'number' || !Number.isFinite(cursorOffsetX)) {
+    return 0;
+  }
+  if (cursorOffsetX <= -4) return -1;
+  if (cursorOffsetX >= 4) return 1;
+  return 0;
+}
+
+/** Gentle, slow contented tail sway for petting & relaxed expressions. */
+function evalSlowTailTurns(
+  k: number,
+  ctx: ActorMoveContext,
+  periodMs: number,
+  amp = 1,
+): ActorTurn[] {
+  if (ctx.reducedMotion) {
+    return [
+      ['tail1', 1, 5 * k, 0, 0],
+      ['tail2', 1, 4 * k, 0, 0],
+    ];
+  }
+  const phase = (ctx.elapsedMs / periodMs) * Math.PI * 2;
+  const out: ActorTurn[] = [
+    ['tail1', 1, 6 * k, 0, 0],
+    ['tail2', 1, 5 * k, 0, 0],
+  ];
+  for (let i = 1; i <= 7; i++) {
+    const wave = Math.sin(phase - i * 0.42);
+    out.push([`tail${i}`, 2, (2.2 + 0.8 * i) * amp * wave * k, 0, 0]);
+  }
+  return out;
+}
+
+/** Rapid annoyed tail whip traveling from base to tip. */
+function evalFastTailWhipTurns(
+  k: number,
+  ctx: ActorMoveContext,
+  periodMs: number,
+  ampDeg: number,
+): ActorTurn[] {
+  if (ctx.reducedMotion) {
+    return [
+      ['tail1', 2, 12 * k, 0, 0],
+      ['tail3', 2, 16 * k, 0, 0],
+      ['tail5', 2, 18 * k, 0, 0],
+    ];
+  }
+  const phase = (ctx.elapsedMs / periodMs) * Math.PI * 2;
+  const out: ActorTurn[] = [];
+  for (let i = 1; i <= 7; i++) {
+    const w = Math.sin(phase - i * 0.55);
+    out.push([`tail${i}`, 2, (ampDeg * (0.45 + 0.14 * i)) * w * k, 0, 0]);
+  }
+  return out;
+}
+
+interface TsunderePhase {
+  /** 'delay' (half-beat hesitation) -> 'resist' (averted face, honest body) -> 'enjoy' -> optional 'shy_glance' / 'shy_avert'. */
+  stage: 'delay' | 'resist' | 'enjoy' | 'shy_glance' | 'shy_avert';
+  /** 0 during delay/early resist, ramps smoothly 0..1 as body melts into enjoyment. */
+  melt: number;
+  /** 0..1 honest-body factor (tail wag & subtle lean start BEFORE the face admits it). */
+  bodyHonesty: number;
+  /** Mood override during delay/resist/shy peek, or null to use the move's enjoyed mood. */
+  moodOverride: ActorMoodName | null;
+  /** Direction to avert head/body away from hand (-1 viewer left, +1 viewer right). */
+  avertSign: -1 | 1;
+  /** Extra yaw & look offset from tsundere aversion / shy peek. */
+  yawDeg: number;
+  lookOffsetDeg: number;
+  /** Optional hair/tail spring impulse on quick shy snap-away. */
+  sideImpulse: number;
+}
+
+/**
+ * Evaluate Neon Cat's tsundere petting timeline:
+ * - 0..160ms: half-beat delayed response (MOVES.md), slight ear twitch & gaze avert, no instant happy face.
+ * - 160..650ms: "嘴硬" phase — annoyed/sulk face with head averted from hand, while tail slowly wags & head
+ *   subtly leans in ("身体诚实、脸上不承认").
+ * - 650..900ms: gradually melts into smug/smile enjoyment, ears pressing back and leaning toward hand.
+ * - Optional occasional shy peek (petSeed < 0.35, ~35% of sessions) mid-enjoyment: quick glance at user
+ *   with shy face, then rapid avert away before settling back into enjoyment.
+ */
+function evalTsunderePetPhase(
+  ctx: ActorMoveContext,
+  handSide: -1 | 0 | 1,
+): TsunderePhase {
+  // Default avert away from hand (hand on viewer's left -> avert right; hand on right/none -> avert left)
+  const avertSign: -1 | 1 = handSide === -1 ? 1 : -1;
+  if (ctx.reducedMotion) {
+    return {
+      stage: 'enjoy',
+      melt: 1,
+      bodyHonesty: 1,
+      moodOverride: null,
+      avertSign,
+      yawDeg: 0,
+      lookOffsetDeg: 0,
+      sideImpulse: 0,
+    };
+  }
+
+  const t = Math.max(0, ctx.petElapsedMs ?? ctx.elapsedMs);
+  const seed = ctx.petSeed ?? ctx.seed ?? 0.6;
+  const resistMood: ActorMoodName = seed >= 0.55 ? 'sulk' : 'annoyed';
+
+  if (t < TSUNDERE_DELAY_MS) {
+    const u = smoothstep(0, TSUNDERE_DELAY_MS, t);
+    return {
+      stage: 'delay',
+      melt: 0,
+      bodyHonesty: 0,
+      moodOverride: 'open',
+      avertSign,
+      yawDeg: 0,
+      lookOffsetDeg: avertSign * 7.5 * u,
+      sideImpulse: 0,
+    };
+  }
+
+  if (t < TSUNDERE_RESIST_END_MS) {
+    const bodyHonesty = smoothstep(320, TSUNDERE_RESIST_END_MS, t);
+    return {
+      stage: 'resist',
+      melt: 0,
+      bodyHonesty,
+      moodOverride: resistMood,
+      avertSign,
+      yawDeg: avertSign * 7.5,
+      lookOffsetDeg: avertSign * 15,
+      sideImpulse: 0,
+    };
+  }
+
+  // Occasional random shy peek mid-enjoyment (never every session: gated by seed < 0.35)
+  if (seed < TSUNDERE_SHY_PEEK_PROB && t >= TSUNDERE_SHY_PEEK_START_MS) {
+    const cycleOffset = (t - TSUNDERE_SHY_PEEK_START_MS) % TSUNDERE_SHY_PEEK_PERIOD_MS;
+    if (cycleOffset < TSUNDERE_SHY_PEEK_GLANCE_MS) {
+      return {
+        stage: 'shy_glance',
+        melt: 1,
+        bodyHonesty: 1,
+        moodOverride: 'shy',
+        avertSign,
+        yawDeg: 0,
+        lookOffsetDeg: 0,
+        sideImpulse: 0,
+      };
+    }
+    if (cycleOffset < TSUNDERE_SHY_PEEK_GLANCE_MS + TSUNDERE_SHY_PEEK_AVERT_MS) {
+      const u = (cycleOffset - TSUNDERE_SHY_PEEK_GLANCE_MS) / TSUNDERE_SHY_PEEK_AVERT_MS;
+      const snap = Math.sin(u * Math.PI);
+      return {
+        stage: 'shy_avert',
+        melt: 0.75,
+        bodyHonesty: 1,
+        moodOverride: 'shy',
+        avertSign,
+        yawDeg: avertSign * 7.5,
+        lookOffsetDeg: avertSign * 22.5,
+        sideImpulse: -avertSign * 10 * snap,
+      };
+    }
+  }
+
+  const melt = smoothstep(TSUNDERE_RESIST_END_MS, TSUNDERE_MELT_END_MS, t);
+  return {
+    stage: 'enjoy',
+    melt,
+    bodyHonesty: 1,
+    moodOverride: null,
+    avertSign,
+    yawDeg: avertSign * 7.5 * (1 - melt),
+    lookOffsetDeg: avertSign * 15 * (1 - melt),
+    sideImpulse: 0,
+  };
+}
+
+function evalPetEnjoyPose(
+  k: number,
+  ctx: ActorMoveContext,
+  opts: {
+    moodName: ActorMoodName;
+    allowBlink: boolean;
+    earBackDeg: number;
+    headPitchDeg: number;
+    nuzzleRollDeg: number;
+    nuzzleLookDeg: number;
+    chestLeanDeg: number;
+    cycleMs: number;
+  },
+): ActorMoveOutput {
+  const px = ctx.px ?? DEFAULT_ACTOR_PX;
+  const cursorSide = resolveCursorSide(ctx.cursorOffsetX);
+  const ts = evalTsunderePetPhase(ctx, cursorSide);
+  const effectiveMood = ts.moodOverride ?? opts.moodName;
+  const allowBlink =
+    ts.stage === 'delay' || ts.stage === 'shy_glance' || ts.stage === 'shy_avert'
+      ? true
+      : ts.stage === 'resist'
+        ? false
+        : opts.allowBlink;
+
+  const nuzzleWave = ctx.reducedMotion
+    ? 0
+    : Math.sin((ctx.elapsedMs / opts.cycleMs) * Math.PI * 2);
+
+  // Body is honest earlier than face: subtle nuzzle toward hand starts during late resist, full lean after melt
+  const leanFactor = 0.35 * ts.bodyHonesty + 0.65 * ts.melt;
+  const headRollTarget =
+    cursorSide !== 0
+      ? -cursorSide * opts.nuzzleRollDeg + nuzzleWave * 1.5
+      : nuzzleWave * (opts.nuzzleRollDeg * 0.75);
+  const headRoll =
+    ts.stage === 'delay'
+      ? -ts.avertSign * 2 * k
+      : ts.stage === 'shy_avert'
+        ? -ts.avertSign * 5 * k
+        : headRollTarget * leanFactor * k;
+
+  const enjoyLook = cursorSide !== 0 ? cursorSide * opts.nuzzleLookDeg : 0;
+  const lookDeg =
+    ts.stage === 'shy_glance'
+      ? 0
+      : ts.stage === 'shy_avert'
+        ? ts.lookOffsetDeg * k
+        : (ts.lookOffsetDeg + enjoyLook * ts.melt) * k;
+
+  const purrDots = !ctx.reducedMotion && ts.bodyHonesty > 0.4 && nuzzleWave > 0.45 ? 1 : 0;
+  const earTwitch = ctx.reducedMotion ? 0 : 1.5 * nuzzleWave;
+  const earBack =
+    ts.stage === 'delay'
+      ? -4
+      : ts.stage === 'shy_avert'
+        ? -13
+        : -6 + (opts.earBackDeg + 6) * leanFactor;
+
+  const turns: ActorTurn[] = [
+    ['head', 0, headRoll, 0, 0],
+    ['head', 1, (ts.stage === 'resist' ? 3 : opts.headPitchDeg * leanFactor) * k, 0, 0],
+    ['earL', 1, (earBack + earTwitch) * k, 0, 0],
+    ['earR', 1, (earBack - earTwitch) * k, 0, 0],
+    ['chest', 1, opts.chestLeanDeg * leanFactor * k, dotsToMeters(purrDots, px), 0],
+    ...(ts.bodyHonesty > 0.05 ? evalSlowTailTurns(k * ts.bodyHonesty, ctx, opts.cycleMs, 1.0) : []),
+  ];
+  return {
+    moodName: effectiveMood,
+    eye: allowBlink ? undefined : 0,
+    yawDeg: ts.yawDeg * k,
+    lookDeg,
+    wave: null,
+    air: 0,
+    crouch: 0,
+    turns,
+    side: ts.sideImpulse,
+    shadowHeightDots: 0,
+    allowBlink,
+  };
+}
+
+function evalRubHeadPose(
+  k: number,
+  ctx: ActorMoveContext,
+  side: 'l' | 'r',
+  pose: 0 | 1,
+  isFace = false,
+): ActorMoveOutput {
+  // 'l' = viewer's left (handSide -1) -> positive X head roll (+deg leans top of head toward viewer's left into hand)
+  // 'r' = viewer's right (handSide +1) -> negative X head roll (-deg leans top of head toward viewer's right into hand)
+  const handSide: -1 | 1 = side === 'l' ? -1 : 1;
+  const ts = evalTsunderePetPhase(ctx, handSide);
+  const rollSign = side === 'l' ? 1 : -1;
+  const lookSign = side === 'l' ? -1 : 1;
+  const rollDeg = pose === 1 ? 10 : 7;
+  const earBackFull = pose === 1 ? -14 : -11;
+  const headPitchFull = isFace ? (pose === 1 ? 2 : 0) : pose === 1 ? 4 : 2;
+  const enjoyLook = isFace ? lookSign * 15 : lookSign * 7.5;
+  const nuzzle = ctx.reducedMotion ? 0 : Math.sin((ctx.elapsedMs / 1000) * Math.PI * 2);
+
+  // Honest body begins leaning slightly into hand even before face softens
+  const leanFactor = 0.38 * ts.bodyHonesty + 0.62 * ts.melt;
+  const headRoll =
+    ts.stage === 'delay'
+      ? -rollSign * 2 * k
+      : ts.stage === 'shy_avert'
+        ? -ts.avertSign * 5 * k
+        : (rollSign * rollDeg * leanFactor + nuzzle * ts.bodyHonesty) * k;
+
+  const lookDeg =
+    ts.stage === 'shy_glance'
+      ? 0
+      : ts.stage === 'shy_avert'
+        ? ts.lookOffsetDeg * k
+        : (ts.lookOffsetDeg + enjoyLook * ts.melt) * k;
+
+  const earBack =
+    ts.stage === 'delay'
+      ? -5
+      : ts.stage === 'shy_avert'
+        ? -13
+        : -7 + (earBackFull + 7) * leanFactor;
+
+  const effectiveMood = ts.moodOverride ?? 'smug';
+  const allowBlink =
+    ts.stage === 'delay' || ts.stage === 'shy_glance' || ts.stage === 'shy_avert';
+
+  const turns: ActorTurn[] = [
+    ['head', 0, headRoll, 0, 0],
+    ['head', 1, (ts.stage === 'resist' ? 2 : headPitchFull * leanFactor) * k, 0, 0],
+    ['earL', 1, earBack * k, 0, 0],
+    ['earR', 1, earBack * k, 0, 0],
+    ['chest', 0, rollSign * (pose === 1 ? 2 : 1) * leanFactor * k, 0, 0],
+    ['chest', 1, 2 * leanFactor * k, 0, 0],
+    ...(ts.bodyHonesty > 0.05
+      ? evalSlowTailTurns(k * ts.bodyHonesty, ctx, 1000, pose === 1 ? 1.15 : 0.9)
+      : []),
+  ];
+  return {
+    moodName: effectiveMood,
+    eye: allowBlink ? undefined : 0,
+    yawDeg: ts.yawDeg * k,
+    lookDeg,
+    wave: null,
+    air: 0,
+    crouch: 0,
+    turns,
+    side: ts.sideImpulse,
+    shadowHeightDots: 0,
+    allowBlink,
+  };
+}
+
+function evalRubChinPose(k: number, ctx: ActorMoveContext, pose: 0 | 1): ActorMoveOutput {
+  const px = ctx.px ?? DEFAULT_ACTOR_PX;
+  const cursorSide = resolveCursorSide(ctx.cursorOffsetX);
+  const ts = evalTsunderePetPhase(ctx, cursorSide);
+  const purr = ctx.reducedMotion ? 0 : Math.sin((ctx.elapsedMs / 1000) * Math.PI * 2);
+
+  const leanFactor = 0.35 * ts.bodyHonesty + 0.65 * ts.melt;
+  const pitchFull = pose === 1 ? -15 : -9;
+  const chestBackFull = pose === 1 ? -5 : -3;
+  const neckStretchDots = pose === 1 && ts.melt > 0.5 ? 1 : 0;
+  const earBackFull = pose === 1 ? -11 : -8;
+  const earBack =
+    ts.stage === 'delay'
+      ? -4
+      : ts.stage === 'shy_avert'
+        ? -13
+        : -6 + (earBackFull + 6) * leanFactor;
+
+  const effectiveMood = ts.moodOverride ?? 'smug';
+  const allowBlink =
+    ts.stage === 'delay' || ts.stage === 'shy_glance' || ts.stage === 'shy_avert';
+
+  const lookDeg =
+    ts.stage === 'shy_glance'
+      ? 0
+      : ts.lookOffsetDeg * k;
+
+  const turns: ActorTurn[] = [
+    [
+      'head',
+      1,
+      (ts.stage === 'delay' ? -2 : pitchFull * leanFactor + purr * ts.bodyHonesty) * k,
+      dotsToMeters(neckStretchDots, px),
+      0,
+    ],
+    ['head', 0, (ts.stage === 'shy_avert' ? -ts.avertSign * 5 : 0) * k, 0, 0],
+    ['earL', 1, earBack * k, 0, 0],
+    ['earR', 1, earBack * k, 0, 0],
+    ['chest', 1, chestBackFull * leanFactor * k, 0, 0],
+    ...(ts.bodyHonesty > 0.05
+      ? evalSlowTailTurns(k * ts.bodyHonesty, ctx, 1000, pose === 1 ? 1.15 : 0.95)
+      : []),
+  ];
+  return {
+    moodName: effectiveMood,
+    eye: allowBlink ? undefined : 0,
+    yawDeg: ts.yawDeg * k,
+    lookDeg,
+    wave: null,
+    air: 0,
+    crouch: 0,
+    turns,
+    side: ts.sideImpulse,
+    shadowHeightDots: 0,
+    allowBlink,
+  };
+}
+
+// Cross low, then settle the left sleeve in front of the right palm.
+// Pitch the left wrist before folding the elbow so the cuff faces inward.
+function bellyFold(k: number, ctx: ActorMoveContext, shy: boolean) {
+  const px = ctx.px ?? DEFAULT_ACTOR_PX;
+  const fold = staged(ctx.elapsedMs, shy ? 35 : 25, shy ? 130 : 110, ctx.reducedMotion) * k;
+  const sweep = 4 * fold * (1 - fold);
+  const up = ((shy ? fold : 0) - 3 * sweep) * px;
+  const turns: ActorTurn[] = [['foreL', 1, (shy ? -60 : -65) * fold]];
+  for (const front of [true, false]) {
+    const arm = front ? 'armL' : 'armR';
+    const fore = front ? 'foreL' : 'foreR';
+    const side = front ? 1 : -1;
+    const lift = front ? 35 : shy ? -9 : -15;
+    const reach = front ? (shy ? 98 : 97) : (shy ? 99 : 100);
+    const bend = shy ? (front ? 108 : 106) : 109;
+    turns.push(
+      [arm, 0, (lift + 6 * sweep) * fold, up, (front ? 6 : 2) * px * fold],
+      [arm, 2, -side * reach * fold],
+      [arm, 1, ((shy ? 21 : 24) + 106 * sweep) * fold],
+      [fore, 0, (front ? 7 : -27) * fold],
+      [fore, 2, -side * (bend + 38 * sweep) * fold],
+    );
+  }
+  const scales: ActorScale[] = [['foreL', [1, 1.1, 1], fold]];
+  return { turns, scales };
+}
+
+function evalBellyGuardPose(
+  k: number,
+  ctx: ActorMoveContext,
+  angry: boolean,
+): ActorMoveOutput {
+  const headK = ctx.reducedMotion ? 1 : k;
+  const fold = bellyFold(k, ctx, false);
+  const twist = angry ? staged(ctx.elapsedMs, 170, 270, ctx.reducedMotion) : 0;
+  const earPlane = angry ? 36 : 24;
+  const turns: ActorTurn[] = [
+    ['head', 1, (angry ? 6 : 4) * headK, 0, 0],
+    ['head', 0, (angry ? -4 : -2) * headK, 0, 0],
+    ['earL', 0, -earPlane * headK, 0, 0],
+    ['earR', 0, earPlane * headK, 0, 0],
+    ['earL', 1, (angry ? -8 : -6) * headK, 0, 0],
+    ['earR', 1, (angry ? -8 : -6) * headK, 0, 0],
+    ['chest', 1, (angry ? -8 : -6) * k, 0, 0],
+    ...fold.turns,
+    ...evalFastTailWhipTurns(k, ctx, angry ? 300 : 520, angry ? 15 : 8),
+  ];
+  return {
+    moodName: 'annoyed',
+    eye: 0,
+    yawDeg: (7.5 - 37.5 * twist) * k,
+    lookDeg: -15 * headK,
+    wave: null,
+    air: 0,
+    crouch: 0,
+    turns,
+    scales: fold.scales,
+    shadowHeightDots: 0,
+    allowBlink: false,
+  };
+}
+
+function evalHissPose(
+  k: number,
+  ctx: ActorMoveContext,
+  opts: { durationMs: number; yawDeg: number; armFlare: number; archDeg: number },
+): ActorMoveOutput {
+  const px = ctx.px ?? DEFAULT_ACTOR_PX;
+  const headK = ctx.reducedMotion ? 1 : k;
+  const armK = staged(ctx.elapsedMs, 25, 90, ctx.reducedMotion) * k;
+  const legK = staged(ctx.elapsedMs, 45, 110, ctx.reducedMotion) * k;
+
+  // Main hiss surge peaks sharply at 150..1200ms then eases toward fade-out
+  const t = ctx.elapsedMs;
+  const peak = ctx.reducedMotion
+    ? 1
+    : clamp01(smoothstep(0, 140, t) * (1 - 0.35 * smoothstep(1150, opts.durationMs, t)));
+  const shiver = ctx.reducedMotion ? 0 : Math.sin((t / 95) * Math.PI * 2);
+  const fold = headK * peak;
+  const crouchAmt = 0.25 * legK * peak;
+  const compDots = crouchFloorCompDots(crouchAmt);
+  const huffDots = !ctx.reducedMotion && t >= 180 && t < 960 && shiver > 0.35 ? 1 : 0;
+
+  // Vertical upright J-curve tail: swing base out past hair/skirt silhouette (-Z, +Y), then curl sharply upward (+X)
+  // with rapid bristle tremor layered over the tail-width accent.
+  const tailTurns: ActorTurn[] = [
+    ['tail1', 2, -45 * peak * k, 0, 0],
+    ['tail1', 1, 20 * peak * k, 0, 0],
+    ['tail3', 0, 10 * peak * k, 0, 0],
+    ['tail4', 0, 16 * peak * k, 0, 0],
+    ['tail5', 0, 22 * peak * k, 0, 0],
+    ['tail6', 0, 22 * peak * k, 0, 0],
+  ];
+  if (!ctx.reducedMotion) {
+    for (let i = 2; i <= 7; i++) {
+      const sign = i % 2 === 0 ? 1 : -1;
+      tailTurns.push([`tail${i}`, 2, sign * (6 + i * 1.2) * shiver * peak * k, 0, 0]);
+      tailTurns.push([`tail${i}`, 0, sign * 5 * shiver * peak * k, 0, 0]);
+    }
+  }
+
+  const turns: ActorTurn[] = [
+    // Head glares forward while chest arches/presses forward
+    ['head', 1, -8 * headK * peak, 0, 0],
+    ['head', 0, (ctx.reducedMotion ? 0 : 2 * shiver) * headK, 0, 0],
+    // Flatten the ears outwards, lift the bases and turn the pink lining forward.
+    ['earL', 0, -36 * fold, dotsToMeters(5 * fold, px), 0],
+    ['earR', 0, 36 * fold, dotsToMeters(5 * fold, px), 0],
+    ['earL', 1, -80 * fold, 0, 0],
+    ['earR', 1, -80 * fold, 0, 0],
+    ['earL', 2, -36 * fold, 0, 0],
+    ['earR', 2, 36 * fold, 0, 0],
+    ['ahoge', 1, -18 * headK * peak, 0, 0],
+    // Arched/pressed-forward upper body
+    ['chest', 1, opts.archDeg * peak * k, dotsToMeters(huffDots, px), 0],
+    // Defensive flared arms & claws-ready bent forearms
+    ['armL', 0, opts.armFlare * armK * peak, 0, 0],
+    ['armR', 0, -opts.armFlare * armK * peak, 0, 0],
+    ['armL', 1, -18 * armK * peak, 0, 0],
+    ['armR', 1, -18 * armK * peak, 0, 0],
+    ['foreL', 1, -38 * armK * peak, 0, 0],
+    ['foreR', 1, -38 * armK * peak, 0, 0],
+    ['foreL', 0, -16 * armK * peak, 0, 0],
+    ['foreR', 0, 16 * armK * peak, 0, 0],
+    ...tailTurns,
+  ];
+  if (compDots > 0) {
+    turns.push(['hips', 0, 0, dotsToMeters(compDots, px), 0]);
+  }
+  return {
+    moodName: 'hiss',
+    scales: [['earL', [.5, .93, 1.25], fold], ['earR', [.5, .93, 1.25], fold]],
+    eye: 0,
+    yawDeg: opts.yawDeg * peak * k,
+    lookDeg: -opts.yawDeg * peak * k,
+    wave: null,
+    air: 0,
+    crouch: crouchAmt,
+    turns,
+    side: ctx.reducedMotion ? 0 : 6 * shiver * peak,
+    flare: 8 * peak * k,
+    shadowHeightDots: 0,
+    allowBlink: false,
+  };
+}
 
 function evalDraggedPose(
   k: number,
@@ -1030,6 +2498,24 @@ function evalThinkPose(k: number, ctx: ActorMoveContext): ActorMoveOutput {
   };
 }
 
+export function getActorMoveSpec(anim: string): ActorMoveSpec | null {
+  return isActorMove(anim) ? MOVE_SPECS[anim] : null;
+}
+
+export function evaluateActorMove(
+  anim: ActorMoveName,
+  ctx: ActorMoveContext,
+): { spec: ActorMoveSpec; strength: number; output: ActorMoveOutput } {
+  const spec = MOVE_SPECS[anim];
+  const strengthElapsed =
+    spec.loop && isEnjoyPetMove(anim) && ctx.petElapsedMs !== undefined
+      ? ctx.petElapsedMs
+      : ctx.elapsedMs;
+  const strength = computeMoveStrength(spec, strengthElapsed, ctx.reducedMotion);
+  const output = spec.evaluate(strength, ctx);
+  return { spec, strength, output };
+}
+
 export function getStep2MoveSpec(anim: string): ActorMoveSpec | null {
   return isStep2Move(anim) ? MOVE_SPECS[anim] : null;
 }
@@ -1038,8 +2524,5 @@ export function evaluateStep2Move(
   anim: Step2MoveName,
   ctx: ActorMoveContext,
 ): { spec: ActorMoveSpec; strength: number; output: ActorMoveOutput } {
-  const spec = MOVE_SPECS[anim];
-  const strength = computeMoveStrength(spec, ctx.elapsedMs, ctx.reducedMotion);
-  const output = spec.evaluate(strength, ctx);
-  return { spec, strength, output };
+  return evaluateActorMove(anim, ctx);
 }

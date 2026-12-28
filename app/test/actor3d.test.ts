@@ -6,6 +6,7 @@ import {
   ACTOR_IDLE_INTERVAL_MS,
   ACTOR_NATIVE_H,
   ACTOR_NATIVE_W,
+  ACTOR_PET_SESSION_GRACE_MS,
   ACTOR_STRIDE_DOTS,
   ACTOR_TILT_EASE_MS,
   ACTOR_TILT_HOLD_MAX_MS,
@@ -28,26 +29,41 @@ import {
   snapAngleDeg,
 } from '../src/renderer/actor/controller.js';
 import {
+  ACTOR_MOVE_NAMES,
   computeMoveStrength,
   computeSitDropDots,
   DEFAULT_ACTOR_MOODS,
   DEFAULT_ACTOR_PX,
+  evaluateActorMove,
   evaluateStep2Move,
+  getActorMoveSpec,
   getStep2MoveSpec,
+  isActorMove,
   isStep2Move,
+  isStep3Move,
   resolveMoodIndex,
   SIT_FLOOR_DROP_DOTS,
   SIT_THIGH_HEIGHT_M,
   SIT_VIEW_YAW_DEG,
   sitThighHeightDots,
   STEP2_MOVE_NAMES,
+  STEP3_MOVE_NAMES,
 } from '../src/renderer/actor/moves-ext.js';
 import { Actor3dRuntime } from '../src/renderer/actor/runtime.js';
 import type { ActorFrameInstance, ActorLight, ActorPose } from '../src/renderer/actor/types.js';
 import type { LightState } from '../src/renderer/pixelfx/lighting.js';
+import type { AtlasJson } from '../src/renderer/sprites/atlas.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
+import { listAllAtlasAnims } from '../src/renderer/sprites/variants.js';
 import type { StagePad } from '../src/renderer/stage/layout.js';
 import { buildContextMenuModel } from '../src/renderer/ui/context-menu.js';
 import { BRAIN_MODEL_HYDROGEN } from '../src/shared/config.js';
+
+// The local atlas is optional in a clean placeholder-only checkout.
+const neonPath = resolve(import.meta.dirname, '../src/renderer/sprites/neon/big.json');
+const neon: AtlasJson | null = existsSync(neonPath) ? JSON.parse(readFileSync(neonPath, 'utf8')) : null;
 
 const OFF_LIGHT: LightState = { mode: 'off', hour: 12 };
 const NEON_SIZE = { w: 89, h: 130 };
@@ -77,6 +93,19 @@ function makeMockFrame(): {
   return { frame, calls };
 }
 
+it('keeps the original 2D fallback alongside the requested cheek pose until the reaction ends', () => {
+  const brain = new BigCatBrain({ now: 0, atlas: { anims: { rub_head_r_0: {} } } as unknown as AtlasJson });
+  brain.rubStart(0, 'face', 'r');
+  expect(brain.update(0)).toBe('rub_head_r_0');
+  expect(brain.preferredRubPose).toBe('rub_face_r_0');
+  brain.rubStroke(40, 'face', 'r');
+  brain.rubEnd(70);
+  expect(brain.update(80)).toBe('rub_head_r_0');
+  expect(brain.preferredRubPose).toBe('rub_face_r_0');
+  brain.update(5000);
+  expect(brain.preferredRubPose).toBeNull();
+});
+
 describe('actor3d toggle and fallback behavior', () => {
   it('keeps stage pad completely unchanged when actor3d toggle is off', () => {
     const basePad: StagePad = { x: 8, top: 8, bottom: 4 };
@@ -84,7 +113,13 @@ describe('actor3d toggle and fallback behavior', () => {
     expect(offPad).toBe(basePad);
   });
 
-  it('only accepts Step 1 + Step 2 supported animations and falls back for deferred/unknown ones', () => {
+  it.skipIf(!neon)('supports every sprite and puppet animation from the local neon atlas', () => {
+    const anims = listAllAtlasAnims(neon!);
+    expect(anims.length).toBeGreaterThanOrEqual(40);
+    for (const { name } of anims) expect(isActor3dSupportedAnim(name), name).toBe(true);
+  });
+
+  it('accepts all Step 1 + Step 2 + Step 3 animations', () => {
     const supported = [
       'idle',
       'idle_blink',
@@ -98,27 +133,13 @@ describe('actor3d toggle and fallback behavior', () => {
       'gaze_d',
       'gaze_ul',
       'gaze_dr',
-      ...STEP2_MOVE_NAMES,
+      ...ACTOR_MOVE_NAMES,
     ];
     for (const anim of supported) {
       expect(isActor3dSupportedAnim(anim), anim).toBe(true);
     }
 
-    const fallback = [
-      'idle_act_yawn',
-      'idle_act_scratch',
-      'rub_head_m_0',
-      'rub_chin_1',
-      'pet_enjoy',
-      'pet_enjoy@head',
-      'pet_annoyed',
-      'hiss',
-      'hiss@1',
-      'face_scheme',
-      'face_moved',
-      'clap',
-      'unknown_custom_anim',
-    ];
+    const fallback = ['clap', 'unknown_custom_anim'];
     for (const anim of fallback) {
       expect(isActor3dSupportedAnim(anim), anim).toBe(false);
     }
@@ -137,7 +158,7 @@ describe('actor3d toggle and fallback behavior', () => {
       alignment: align,
       bodyDeform: { squashRows: 0, shearPerRow: 0, pivotRow: 0 },
       now: 100,
-      anim: 'pet_enjoy',
+      anim: 'unknown_custom_anim',
       reducedMotion: false,
       cursor: null,
       light: OFF_LIGHT,
@@ -858,6 +879,587 @@ describe('actor3d Step 2 moves (moves-ext)', () => {
 
   it('keeps Step 2 moves static with 1 cached draw call under reducedMotion', () => {
     for (const name of ['cheer', 'dizzy', 'doze', 'cry', 'idle_act_sit', 'sulk'] as const) {
+      const ctrl = new Actor3dController({ random: () => 0.5 });
+      const { frame } = makeMockFrame();
+      for (let t = 0; t <= 2000; t += 100) {
+        ctrl.render(frame, {
+          now: t,
+          anim: name,
+          reducedMotion: true,
+          cursor: null,
+          light: OFF_LIGHT,
+          bigNativeSize: NEON_SIZE,
+          bigLightPad: { x: 20, top: 0 },
+          moods: DEFAULT_ACTOR_MOODS,
+          px: DEFAULT_ACTOR_PX,
+        });
+      }
+      expect(ctrl.totalDrawCalls, `${name} reducedMotion draw calls`).toBe(1);
+    }
+  });
+});
+
+describe('actor3d Step 3 moves (new 8 faces and full action coverage)', () => {
+  it('resolves all 8 new face mood indices dynamically by name via her.moods', () => {
+    const shuffledMoods = [
+      'open',
+      'shut',
+      'happy',
+      'smug',
+      'shy',
+      'smile',
+      'annoyed',
+      'moved',
+      'scheme',
+      'hiss',
+      'yawn',
+    ];
+    expect(resolveMoodIndex(shuffledMoods, 'smug')).toBe(3);
+    expect(resolveMoodIndex(shuffledMoods, 'shy')).toBe(4);
+    expect(resolveMoodIndex(shuffledMoods, 'smile')).toBe(5);
+    expect(resolveMoodIndex(shuffledMoods, 'annoyed')).toBe(6);
+    expect(resolveMoodIndex(shuffledMoods, 'moved')).toBe(7);
+    expect(resolveMoodIndex(shuffledMoods, 'scheme')).toBe(8);
+    expect(resolveMoodIndex(shuffledMoods, 'hiss')).toBe(9);
+    expect(resolveMoodIndex(shuffledMoods, 'yawn')).toBe(10);
+
+    // Every Batch 3 action name maps to a valid 3D move and renders using dynamic mood lookup
+    for (const name of STEP3_MOVE_NAMES) {
+      expect(isStep3Move(name), name).toBe(true);
+      expect(isActorMove(name), name).toBe(true);
+      const spec = getActorMoveSpec(name);
+      expect(spec, name).not.toBeNull();
+
+      const ctrl = new Actor3dController({ random: () => 0.3 });
+      const { frame, calls } = makeMockFrame();
+      const midNow = Math.round(spec!.durationMs * 0.4);
+      ctrl.render(frame, {
+        now: 0,
+        anim: name,
+        reducedMotion: false,
+        cursor: null,
+        light: OFF_LIGHT,
+        bigNativeSize: NEON_SIZE,
+        bigLightPad: { x: 20, top: 0 },
+        moods: DEFAULT_ACTOR_MOODS,
+        px: DEFAULT_ACTOR_PX,
+      });
+      ctrl.render(frame, {
+        now: midNow,
+        anim: name,
+        reducedMotion: false,
+        cursor: null,
+        light: OFF_LIGHT,
+        bigNativeSize: NEON_SIZE,
+        bigLightPad: { x: 20, top: 0 },
+        moods: DEFAULT_ACTOR_MOODS,
+        px: DEFAULT_ACTOR_PX,
+      });
+      expect(calls.length, name).toBeGreaterThanOrEqual(1);
+      const lastPose = calls[calls.length - 1].pose;
+      expect(lastPose.mood, name).toBeGreaterThanOrEqual(0);
+      expect(lastPose.mood, name).toBeLessThan(DEFAULT_ACTOR_MOODS.length);
+    }
+  });
+
+  it('uses open-eyed smile mood for listen instead of closed-eye calm', () => {
+    const res = evaluateActorMove('listen', {
+      elapsedMs: 500,
+      idleClock: 0.2,
+      reducedMotion: false,
+      px: DEFAULT_ACTOR_PX,
+    });
+    expect(res.output.moodName).toBe('smile');
+    expect(res.output.allowBlink).toBe(true);
+
+    const customMoods = ['open', 'shut', 'happy', 'calm', 'smile'];
+    const ctrl = new Actor3dController({ random: () => 0.99 });
+    const { frame, calls } = makeMockFrame();
+    ctrl.render(frame, {
+      now: 0,
+      anim: 'listen',
+      reducedMotion: true,
+      cursor: null,
+      light: OFF_LIGHT,
+      bigNativeSize: NEON_SIZE,
+      bigLightPad: { x: 20, top: 0 },
+      moods: customMoods,
+      px: DEFAULT_ACTOR_PX,
+    });
+    expect(calls[0].pose.mood).toBe(customMoods.indexOf('smile'));
+  });
+
+  it('matches canonical big.json durations and loop flags for every Batch 3 action', () => {
+    const expectedDurations: Record<string, { durationMs: number; loop: boolean }> = {
+      pet_enjoy: { durationMs: 1100, loop: true },
+      'pet_enjoy@head': { durationMs: 1150, loop: true },
+      'pet_enjoy@face': { durationMs: 960, loop: true },
+      'pet_enjoy@body': { durationMs: 1100, loop: true },
+      'pet_enjoy@smug': { durationMs: 1000, loop: true },
+      rub_head_l_0: { durationMs: 1000, loop: true },
+      rub_head_l_1: { durationMs: 1000, loop: true },
+      rub_head_r_0: { durationMs: 1000, loop: true },
+      rub_head_r_1: { durationMs: 1000, loop: true },
+      rub_chin_0: { durationMs: 1000, loop: true },
+      rub_chin_1: { durationMs: 1000, loop: true },
+      rub_belly_shy_0: { durationMs: 1000, loop: true },
+      rub_belly_guard_0: { durationMs: 1000, loop: true },
+      pet_annoyed: { durationMs: 700, loop: true },
+      hiss: { durationMs: 1750, loop: false },
+      'hiss@1': { durationMs: 1650, loop: false },
+      'hiss@2': { durationMs: 1750, loop: false },
+      'hiss@3': { durationMs: 1650, loop: false },
+      'hiss@4': { durationMs: 1700, loop: false },
+      idle_act_yawn: { durationMs: 2250, loop: false },
+      idle_act_scratch: { durationMs: 2400, loop: false },
+      face_scheme: { durationMs: 1200, loop: true },
+      face_moved: { durationMs: 1200, loop: true },
+    };
+
+    const puppetAnims = neon?.puppet?.anims ?? {};
+    for (const [name, exp] of Object.entries(expectedDurations)) {
+      const spec = getActorMoveSpec(name);
+      expect(spec?.durationMs, `${name} durationMs`).toBe(exp.durationMs);
+      expect(spec?.loop, `${name} loop`).toBe(exp.loop);
+      if (puppetAnims[name]) {
+        expect(spec?.durationMs, `${name} matches big.json durationMs`).toBe(puppetAnims[name].durationMs);
+        expect(spec?.loop, `${name} matches big.json loop`).toBe(puppetAnims[name].loop);
+      }
+    }
+  });
+
+  it('matches petting hand/cursor directions and chin lift / yawn / hiss semantics', () => {
+    // rub_head_l tilts top of head toward viewer's left (+X roll, negative look); rub_head_r opposite
+    const headL0 = evaluateActorMove('rub_head_l_0', { elapsedMs: 300, idleClock: 0, reducedMotion: true });
+    const headL1 = evaluateActorMove('rub_head_l_1', { elapsedMs: 300, idleClock: 0, reducedMotion: true });
+    const headR0 = evaluateActorMove('rub_head_r_0', { elapsedMs: 300, idleClock: 0, reducedMotion: true });
+    const headR1 = evaluateActorMove('rub_head_r_1', { elapsedMs: 300, idleClock: 0, reducedMotion: true });
+    const roll = (turns: readonly [string, number, number, ...unknown[]][]) =>
+      turns.find((t) => t[0] === 'head' && t[1] === 0)?.[2] ?? 0;
+
+    expect(roll(headL0.output.turns)).toBeGreaterThan(0);
+    expect(roll(headL1.output.turns)).toBeGreaterThan(roll(headL0.output.turns));
+    expect(headL0.output.lookDeg).toBeLessThan(0);
+    expect(roll(headR0.output.turns)).toBeLessThan(0);
+    expect(roll(headR1.output.turns)).toBeLessThan(roll(headR0.output.turns));
+    expect(headR0.output.lookDeg).toBeGreaterThan(0);
+    expect(headL0.output.moodName).toBe('smug');
+    expect(headR0.output.moodName).toBe('smug');
+
+    // rub_chin raises chin (negative head pitch), deeper on _1 than _0
+    const chin0 = evaluateActorMove('rub_chin_0', { elapsedMs: 300, idleClock: 0, reducedMotion: true });
+    const chin1 = evaluateActorMove('rub_chin_1', { elapsedMs: 300, idleClock: 0, reducedMotion: true });
+    const pitch = (turns: readonly [string, number, number, ...unknown[]][]) =>
+      turns.find((t) => t[0] === 'head' && t[1] === 1)?.[2] ?? 0;
+    expect(pitch(chin0.output.turns)).toBeLessThan(0);
+    expect(pitch(chin1.output.turns)).toBeLessThan(pitch(chin0.output.turns));
+    expect(chin1.output.moodName).toBe('smug');
+
+    // pet_enjoy leans toward cursor; pet_annoyed dodges away from cursor
+    const enjoyLeft = evaluateActorMove('pet_enjoy', { elapsedMs: 300, idleClock: 0, reducedMotion: true, cursorOffsetX: -20 });
+    const enjoyRight = evaluateActorMove('pet_enjoy', { elapsedMs: 300, idleClock: 0, reducedMotion: true, cursorOffsetX: 20 });
+    expect(roll(enjoyLeft.output.turns)).toBeGreaterThan(0);
+    expect(roll(enjoyRight.output.turns)).toBeLessThan(0);
+
+    const annoyedLeft = evaluateActorMove('pet_annoyed', { elapsedMs: 300, idleClock: 0, reducedMotion: true, cursorOffsetX: -20 });
+    const annoyedRight = evaluateActorMove('pet_annoyed', { elapsedMs: 300, idleClock: 0, reducedMotion: true, cursorOffsetX: 20 });
+    expect(annoyedLeft.output.lookDeg).toBeGreaterThan(0); // cursor left -> dodge right
+    expect(annoyedRight.output.lookDeg).toBeLessThan(0); // cursor right -> dodge left
+    expect(annoyedLeft.output.moodName).toBe('annoyed');
+
+    // idle_act_yawn progresses yawn -> sleepy -> open
+    expect(evaluateActorMove('idle_act_yawn', { elapsedMs: 900, idleClock: 0, reducedMotion: false }).output.moodName).toBe('yawn');
+    expect(evaluateActorMove('idle_act_yawn', { elapsedMs: 1750, idleClock: 0, reducedMotion: false }).output.moodName).toBe('sleepy');
+    expect(evaluateActorMove('idle_act_yawn', { elapsedMs: 2150, idleClock: 0, reducedMotion: false }).output.moodName).toBe('open');
+
+    // hiss + variants use hiss face and fade strength in/out
+    for (const h of ['hiss', 'hiss@1', 'hiss@2', 'hiss@3', 'hiss@4'] as const) {
+      const spec = getActorMoveSpec(h)!;
+      expect(computeMoveStrength(spec, 0, false)).toBe(0);
+      expect(computeMoveStrength(spec, 400, false)).toBe(1);
+      expect(computeMoveStrength(spec, spec.durationMs, false)).toBe(0);
+      expect(evaluateActorMove(h, { elapsedMs: 400, idleClock: 0, reducedMotion: false }).output.moodName).toBe('hiss');
+    }
+  });
+
+  it('acts out tsundere personality: half-beat delay, stubborn resist -> honest melt, random shy peek, and hmph head-toss', () => {
+    // 1. Half-beat delay: does NOT jump straight into smile/smug on touch (t=80ms)
+    const delay = evaluateActorMove('pet_enjoy', {
+      elapsedMs: 80,
+      idleClock: 0,
+      reducedMotion: false,
+      cursorOffsetX: 20,
+      petSeed: 0.2,
+    });
+    expect(delay.output.moodName).toBe('open');
+
+    // 2. Stubborn resist (0.4-0.8s window): annoyed/sulk face + head averted away from hand,
+    // while honest body begins tail wagging before face melts
+    const resistAnnoyed = evaluateActorMove('pet_enjoy', {
+      elapsedMs: 460,
+      idleClock: 0,
+      reducedMotion: false,
+      cursorOffsetX: 20,
+      petSeed: 0.2,
+    });
+    expect(resistAnnoyed.output.moodName).toBe('annoyed');
+    expect(resistAnnoyed.output.lookDeg).toBeLessThan(0); // hand on right -> averts left
+    expect(resistAnnoyed.output.turns.some((t) => t[0] === 'tail1')).toBe(true); // honest tail already wagging!
+
+    const resistSulk = evaluateActorMove('rub_head_l_0', {
+      elapsedMs: 450,
+      idleClock: 0,
+      reducedMotion: false,
+      petSeed: 0.7,
+    });
+    expect(resistSulk.output.moodName).toBe('sulk');
+    expect(resistSulk.output.lookDeg).toBeGreaterThan(0); // hand on left -> averts right
+
+    // 3. Continuous petting session across rub_head_l_0 <-> rub_head_l_1 switches melts smoothly into smug
+    const ctrl = new Actor3dController({ random: () => 0.7 });
+    const { frame } = makeMockFrame();
+    const qStart = ctrl.step({
+      now: 0,
+      anim: 'rub_head_l_0',
+      reducedMotion: false,
+      cursor: { x: 20, y: 20 },
+      light: OFF_LIGHT,
+      bigNativeSize: NEON_SIZE,
+      bigLightPad: { x: 20, top: 0 },
+      moods: DEFAULT_ACTOR_MOODS,
+    });
+    expect(qStart.mood).toBe(DEFAULT_ACTOR_MOODS.indexOf('open'));
+
+    const qResist = ctrl.step({
+      now: 400,
+      anim: 'rub_head_l_1', // switched pose mid-session!
+      reducedMotion: false,
+      cursor: { x: 20, y: 20 },
+      light: OFF_LIGHT,
+      bigNativeSize: NEON_SIZE,
+      bigLightPad: { x: 20, top: 0 },
+      moods: DEFAULT_ACTOR_MOODS,
+    });
+    expect([
+      DEFAULT_ACTOR_MOODS.indexOf('annoyed'),
+      DEFAULT_ACTOR_MOODS.indexOf('sulk'),
+    ]).toContain(qResist.mood);
+
+    const qMelted = ctrl.step({
+      now: 1050,
+      anim: 'rub_head_l_0', // switched again, session clock persists -> melted into smug!
+      reducedMotion: false,
+      cursor: { x: 20, y: 20 },
+      light: OFF_LIGHT,
+      bigNativeSize: NEON_SIZE,
+      bigLightPad: { x: 20, top: 0 },
+      moods: DEFAULT_ACTOR_MOODS,
+    });
+    expect(qMelted.mood).toBe(DEFAULT_ACTOR_MOODS.indexOf('smug'));
+    expect(qMelted.lookDeg).toBeLessThan(0); // now leans/looks into left hand!
+
+    // 4. Random occasional shy peek: triggers when petSeed < 0.35, NOT when petSeed >= 0.35
+    const peekGlance = evaluateActorMove('pet_enjoy', {
+      elapsedMs: 2200,
+      idleClock: 0,
+      reducedMotion: false,
+      cursorOffsetX: 20,
+      petSeed: 0.2,
+    });
+    expect(peekGlance.output.moodName).toBe('shy');
+    expect(peekGlance.output.lookDeg).toBe(0); // glances straight at user
+
+    const peekAvert = evaluateActorMove('pet_enjoy', {
+      elapsedMs: 2500,
+      idleClock: 0,
+      reducedMotion: false,
+      cursorOffsetX: 20,
+      petSeed: 0.2,
+    });
+    expect(peekAvert.output.moodName).toBe('shy');
+    expect(Math.abs(peekAvert.output.lookDeg)).toBeGreaterThanOrEqual(15); // quickly averts!
+
+    const noPeek = evaluateActorMove('pet_enjoy', {
+      elapsedMs: 2200,
+      idleClock: 0,
+      reducedMotion: false,
+      cursorOffsetX: 20,
+      petSeed: 0.7,
+    });
+    expect(noPeek.output.moodName).toBe('smile'); // does NOT shy-peek every time
+
+    // 5. pet_annoyed "哼" head-toss: chin-lift wind-up -> crisp overshoot toss + hair whip impulse
+    const hmphUp = evaluateActorMove('pet_annoyed', {
+      elapsedMs: 85,
+      idleClock: 0,
+      reducedMotion: false,
+      cursorOffsetX: 20,
+    });
+    const hmphToss = evaluateActorMove('pet_annoyed', {
+      elapsedMs: 210,
+      idleClock: 0,
+      reducedMotion: false,
+      cursorOffsetX: 20,
+    });
+    const pitchTurn = (turns: readonly [string, number, number, ...unknown[]][]) =>
+      turns.find((t) => t[0] === 'head' && t[1] === 1)?.[2] ?? 0;
+    expect(pitchTurn(hmphUp.output.turns)).toBeLessThan(0); // chin lifts for "哼"
+    expect(Math.abs(hmphToss.output.lookDeg)).toBeGreaterThanOrEqual(20); // sharp toss away
+    expect(Math.abs(hmphToss.output.side ?? 0)).toBeGreaterThan(5); // hair whip impulse
+
+    // 6. rub_belly_shy turns body away with shy; rub_belly_guard blocks with annoyed
+    const bellyShy = evaluateActorMove('rub_belly_shy_0', { elapsedMs: 400, idleClock: 0, reducedMotion: true });
+    expect(bellyShy.output.moodName).toBe('shy');
+    expect(bellyShy.output.yawDeg).toBe(-15);
+    const bellyGuard = evaluateActorMove('rub_belly_guard_0', { elapsedMs: 400, idleClock: 0, reducedMotion: true });
+    expect(bellyGuard.output.moodName).toBe('annoyed');
+    // Angry folds both sleeves first and only then twists away from the glove.
+    const angryAt = (elapsedMs: number) =>
+      evaluateActorMove('rub_belly_angry_0', { elapsedMs, idleClock: 0, reducedMotion: false }).output;
+    const folded = angryAt(160);
+    const turned = angryAt(750);
+    expect(folded.yawDeg).toBe(bellyGuard.output.yawDeg);
+    expect(turned.yawDeg).toBe(-30);
+    const sleeves = (pose: typeof folded) => pose.turns.filter(([bone]) => /^(arm|fore)/.test(bone));
+    expect(sleeves(folded)).toEqual(sleeves(bellyGuard.output));
+    expect(sleeves(turned)).toEqual(sleeves(folded));
+
+    // 7. Airplane ears use axis-0 outward rotation (negative on earL, positive on earR) for hiss, pet_annoyed, face_scheme
+    const earAxis0 = (turns: readonly [string, number, number, ...unknown[]][], bone: string) =>
+      turns.find((t) => t[0] === bone && t[1] === 0)?.[2] ?? 0;
+    for (const anim of ['hiss','hiss@1','hiss@2','hiss@3','hiss@4'] as const) {
+      const { turns, scales } = evaluateActorMove(anim, { elapsedMs: 350, idleClock: 0, reducedMotion: false }).output;
+      for (const [bone, sign] of [['earL', -1], ['earR', 1]] as const) {
+        const roll = sign * earAxis0(turns, bone);
+        expect(roll).toBeGreaterThanOrEqual(35);
+        expect(roll).toBeLessThanOrEqual(37);
+        expect(turns.find(t => t[0] === bone && t[1] === 1)?.[2]).toBe(-80);
+        expect(scales?.find(([n]) => n === bone)?.[1][0]).toBe(.5);
+      }
+    }
+
+    const annoyedHold = evaluateActorMove('pet_annoyed', { elapsedMs: 520, idleClock: 0, reducedMotion: false });
+    expect(earAxis0(annoyedHold.output.turns, 'earL')).toBeLessThanOrEqual(-25);
+    expect(earAxis0(annoyedHold.output.turns, 'earR')).toBeGreaterThanOrEqual(25);
+
+    const schemeHold = evaluateActorMove('face_scheme', { elapsedMs: 400, idleClock: 0, reducedMotion: false });
+    expect(earAxis0(schemeHold.output.turns, 'earL')).toBeLessThanOrEqual(-35);
+    expect(earAxis0(schemeHold.output.turns, 'earR')).toBeGreaterThanOrEqual(35);
+    expect(frame).toBeDefined();
+  });
+
+  it('keeps petting session alive across brief ear_twitch (<=2.5s grace), resets after >2.5s or negative reactions', () => {
+    const baseInput = {
+      reducedMotion: false,
+      cursor: { x: 20, y: 20 },
+      light: OFF_LIGHT,
+      bigNativeSize: NEON_SIZE,
+      bigLightPad: { x: 20, top: 0 },
+      moods: DEFAULT_ACTOR_MOODS,
+    };
+
+    // 1. Brief idle_ear_twitch interruption (680ms <= 2500ms grace) resumes smug enjoyment without replaying resist
+    const ctrl = new Actor3dController({ random: () => 0.7 });
+    ctrl.step({ ...baseInput, now: 0, anim: 'rub_head_l_0' });
+    const melted = ctrl.step({ ...baseInput, now: 1000, anim: 'rub_head_l_0' });
+    expect(melted.mood).toBe(DEFAULT_ACTOR_MOODS.indexOf('smug'));
+
+    // Interrupt with idle_ear_twitch for 680ms
+    ctrl.step({ ...baseInput, now: 1100, anim: 'idle_ear_twitch' });
+    ctrl.step({ ...baseInput, now: 1700, anim: 'idle_ear_twitch' });
+
+    // Return to rub_head_l_0 within grace (1750 - 1000 = 750ms <= 2500ms) -> stays smug!
+    const resumed = ctrl.step({ ...baseInput, now: 1750, anim: 'rub_head_l_0' });
+    expect(resumed.mood).toBe(DEFAULT_ACTOR_MOODS.indexOf('smug'));
+
+    // 2. Gap exceeding ACTOR_PET_SESSION_GRACE_MS (2500ms) resets the session -> replays delay/resist
+    ctrl.step({ ...baseInput, now: 2000, anim: 'idle' });
+    ctrl.step({ ...baseInput, now: 2000 + ACTOR_PET_SESSION_GRACE_MS + 100, anim: 'idle' });
+    const afterTimeout = ctrl.step({
+      ...baseInput,
+      now: 2000 + ACTOR_PET_SESSION_GRACE_MS + 200,
+      anim: 'rub_head_l_0',
+    });
+    expect(afterTimeout.mood).toBe(DEFAULT_ACTOR_MOODS.indexOf('open')); // fresh half-beat delay
+    const afterTimeoutResist = ctrl.step({
+      ...baseInput,
+      now: 2000 + ACTOR_PET_SESSION_GRACE_MS + 650,
+      anim: 'rub_head_l_0',
+    });
+    expect([
+      DEFAULT_ACTOR_MOODS.indexOf('annoyed'),
+      DEFAULT_ACTOR_MOODS.indexOf('sulk'),
+    ]).toContain(afterTimeoutResist.mood);
+
+    // 3. Negative reactions (pet_annoyed, hiss, sulk) reset the session IMMEDIATELY even within 100ms
+    for (const negAnim of ['pet_annoyed', 'hiss', 'hiss@1', 'sulk'] as const) {
+      const c2 = new Actor3dController({ random: () => 0.7 });
+      c2.step({ ...baseInput, now: 0, anim: 'rub_head_l_0' });
+      expect(c2.step({ ...baseInput, now: 1000, anim: 'rub_head_l_0' }).mood).toBe(
+        DEFAULT_ACTOR_MOODS.indexOf('smug'),
+      );
+      c2.step({ ...baseInput, now: 1050, anim: negAnim });
+      const back = c2.step({ ...baseInput, now: 1120, anim: 'rub_head_l_0' });
+      expect(back.mood, `reset after ${negAnim}`).toBe(DEFAULT_ACTOR_MOODS.indexOf('open'));
+    }
+  });
+
+  it('keeps idle_act_yawn and idle_act_scratch wrists within idle cuff outer edge + 8 dots throughout (no T-pose)', () => {
+    // Exact arm-chain bone heads & rest wrist/cuff offset from actor.json (independent of gitignored asset)
+    const PX = DEFAULT_ACTOR_PX;
+    const TOP = 1.0400796703296704;
+    const BONES = {
+      hips: { parent: null, head: [0.07, 0.0, 0.1] },
+      chest: { parent: 'hips', head: [0.07, 0.0, 0.22] },
+      armL: { parent: 'chest', head: [0.075, 0.125, 0.335] },
+      foreL: { parent: 'armL', head: [0.075, 0.27, 0.315] },
+      armR: { parent: 'chest', head: [0.075, -0.125, 0.335] },
+      foreR: { parent: 'armR', head: [0.075, -0.27, 0.315] },
+    } as const;
+    type BoneKey = keyof typeof BONES;
+    const ORDER: BoneKey[] = ['hips', 'chest', 'armL', 'foreL', 'armR', 'foreR'];
+    // Rest-pose cuff outer tip positions in model space (extends ~0.12m past fore head along ±Y)
+    const CUFF_L_REST: [number, number, number] = [0.075, 0.39, 0.315];
+    const CUFF_R_REST: [number, number, number] = [0.075, -0.39, 0.315];
+    const I3 = () => [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const mul = (a: number[], b: number[]) => {
+      const o = new Array<number>(9);
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          o[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[c + 3] + a[r * 3 + 2] * b[c + 6];
+        }
+      }
+      return o;
+    };
+    const axis = (k: 0 | 1 | 2, d: number) => {
+      const rad = (d * Math.PI) / 180;
+      const c = Math.cos(rad);
+      const s = Math.sin(rad);
+      return k === 0
+        ? [1, 0, 0, 0, c, -s, 0, s, c]
+        : k === 1
+          ? [c, 0, s, 0, 1, 0, -s, 0, c]
+          : [c, -s, 0, s, c, 0, 0, 0, 1];
+    };
+    const evalWrists = (turns: readonly [string, 0 | 1 | 2, number, number?, number?][]) => {
+      const rot: Record<BoneKey, number[]> = {
+        hips: I3(),
+        chest: I3(),
+        armL: I3(),
+        foreL: I3(),
+        armR: I3(),
+        foreR: I3(),
+      };
+      const mv: Record<BoneKey, [number, number, number]> = {
+        hips: [0, 0, 0],
+        chest: [0, 0, 0],
+        armL: [0, 0, 0],
+        foreL: [0, 0, 0],
+        armR: [0, 0, 0],
+        foreR: [0, 0, 0],
+      };
+      const turn = (b: string, k: 0 | 1 | 2, d: number, z = 0, x = 0) => {
+        if (!(b in rot)) return;
+        const bk = b as BoneKey;
+        if (d) rot[bk] = mul(axis(k, d), rot[bk]);
+        mv[bk][0] += x;
+        mv[bk][2] += z;
+      };
+      // Mirror live.js stand()
+      turn('foreL', 0, -7);
+      turn('armL', 0, -63);
+      turn('foreR', 0, 7);
+      turn('armR', 0, 63);
+      turn('armL', 1, -7);
+      turn('armR', 1, -7);
+      for (const [b, k, d, z, x] of turns) turn(b, k, d, z ?? 0, x ?? 0);
+
+      const M = {} as Record<BoneKey, { r: number[]; t: number[] }>;
+      for (const bk of ORDER) {
+        const { parent, head } = BONES[bk];
+        const R = rot[bk];
+        const v = mv[bk];
+        let r = R;
+        let t = [0, 1, 2].map((i) => head[i] + v[i] - (R[i * 3] * head[0] + R[i * 3 + 1] * head[1] + R[i * 3 + 2] * head[2]));
+        if (parent) {
+          const q = M[parent];
+          t = [0, 1, 2].map((i) => q.r[i * 3] * t[0] + q.r[i * 3 + 1] * t[1] + q.r[i * 3 + 2] * t[2] + q.t[i]);
+          r = mul(q.r, R);
+        }
+        M[bk] = { r, t };
+      }
+      const xform = (bk: BoneKey, p: readonly [number, number, number]) => {
+        const m = M[bk];
+        const y = m.r[3] * p[0] + m.r[4] * p[1] + m.r[5] * p[2] + m.t[1];
+        const z = m.r[6] * p[0] + m.r[7] * p[1] + m.r[8] * p[2] + m.t[2];
+        return { distFromMidlineDots: Math.abs(y) / PX, sy: (TOP - z) / PX + 11 };
+      };
+      return { left: xform('foreL', CUFF_L_REST), right: xform('foreR', CUFF_R_REST) };
+    };
+
+    // Idle cuff outer edge in actor.json mesh is maxSx=92.2 -> 28.2 dots from midline (64);
+    // threshold is idle cuff outer edge + 8 dots = 36.2 dots (catches any horizontal T-pose >= ~40 dots).
+    const idleWrists = evalWrists([]);
+    const CUFF_HALF_WIDTH_DOTS = 7.3;
+    const idleCuffOuterDots =
+      Math.max(idleWrists.left.distFromMidlineDots, idleWrists.right.distFromMidlineDots) +
+      CUFF_HALF_WIDTH_DOTS;
+    const maxAllowedDots = idleCuffOuterDots + 8;
+
+    for (const anim of ['idle_act_yawn', 'idle_act_scratch'] as const) {
+      const spec = getActorMoveSpec(anim)!;
+      for (let t = 0; t <= spec.durationMs; t += 25) {
+        const { output } = evaluateActorMove(anim, {
+          elapsedMs: t,
+          idleClock: (t / 3200) % 1,
+          reducedMotion: false,
+          px: PX,
+        });
+        const w = evalWrists(output.turns);
+        // Whenever wrist is not raised overhead (sy > 52), horizontal distance must stay <= idle cuff outer edge + 8 dots
+        if (w.left.sy > 52) {
+          expect(w.left.distFromMidlineDots, `${anim} L @${t}ms`).toBeLessThanOrEqual(maxAllowedDots);
+        }
+        if (w.right.sy > 52) {
+          expect(w.right.distFromMidlineDots, `${anim} R @${t}ms`).toBeLessThanOrEqual(maxAllowedDots);
+        }
+      }
+    }
+  });
+
+  it('layers crown pressure onto the authored reaction and keeps the same petting clock', () => {
+    const ctrl = new Actor3dController({ random: () => .5 });
+    const input = { reducedMotion:false, cursor:null, light:OFF_LIGHT, bigNativeSize:NEON_SIZE,
+      bigLightPad:{x:0,top:0}, moods:DEFAULT_ACTOR_MOODS, px:DEFAULT_ACTOR_PX };
+    let pose: ActorPose = {};
+    const frame = { draw: (p: ActorPose) => { pose=p; return makeFakeImageData(); } };
+    ctrl.render(frame,{...input,now:0,anim:'rub_head_l_0'});
+    ctrl.render(frame,{...input,now:1000,anim:'rub_head_l_1',
+      touch:{zone:'head_l',side:-1,pressure:2,frame:1}});
+    const expected=evaluateActorMove('rub_head_l_1',{elapsedMs:0,petElapsedMs:1000,
+      petSeed:.5,idleClock:0,reducedMotion:false});
+    expect(pose.mood).toBe(resolveMoodIndex(DEFAULT_ACTOR_MOODS, expected.output.moodName));
+    expect(pose.turns).toContainEqual(['head',0,0,-2*DEFAULT_ACTOR_PX]);
+    expect(pose.turns).toContainEqual(['ahoge',0,56]);
+    expect(pose.turns?.some(([n,a,d])=>n==='head' && a===0 && d!==0)).toBe(true);
+  });
+
+  it('keeps Batch 3 moves static with 1 cached draw call under reducedMotion', () => {
+    for (const name of [
+      'pet_enjoy',
+      'pet_enjoy@smug',
+      'rub_head_l_1',
+      'rub_chin_1',
+      'rub_belly_shy_0',
+      'rub_belly_guard_0',
+      'pet_annoyed',
+      'hiss',
+      'idle_act_yawn',
+      'idle_act_scratch',
+      'face_scheme',
+      'face_moved',
+      'listen',
+    ] as const) {
       const ctrl = new Actor3dController({ random: () => 0.5 });
       const { frame } = makeMockFrame();
       for (let t = 0; t <= 2000; t += 100) {
