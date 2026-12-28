@@ -12,9 +12,24 @@ const pulse = (t: number, start: number, width: number) =>
   Math.sin(Math.PI*clamp01((t-start)/width)) ** 2;
 const wave = (t: number) => Math.sin(2*Math.PI*t);
 
+// Each beat draws up the knee, then the lower leg swings through a little later.
+// Long gaps leave the boots dangling at different heights even with a still mouse.
+function legBeat(kind: GrabKind, sameSide: boolean, t: number) {
+  if (kind === 'head') return sameSide ? 0 : pulse(t,.10,.55);
+  if (kind.startsWith('ear')) return pulse(t,sameSide ? .1 : .89,.78);
+  if (kind.startsWith('hand')) return pulse(t,sameSide ? .75 : .02,.98)
+    + (sameSide ? 0 : pulse(t,1.51,.83));
+  if (kind === 'waist' || kind === 'leg') {
+    return sameSide ? pulse(t,.2,.37) : pulse(t,0,.35)+pulse(t,.43,.39);
+  }
+  // Scramble, catch her breath, then make a second shorter attempt.
+  const u = t - (sameSide ? .18 : 0);
+  return pulse(u,0,.35)+pulse(u,.42,.32)+pulse(u,.78,.4)+pulse(u,1.52,.38)+pulse(u,1.95,.32);
+}
+
 // Local choreography. All signs are the cat's own left (+Y) and right (-Y).
 // The hands reach deliberately. Physics only adds bounded secondary rotations.
-export function performancePose(kind: GrabKind, seconds: number, pause: number, relaxed: boolean) {
+export function performancePose(kind: GrabKind, seconds: number, pause: number, relaxed: boolean, weight = 1) {
   const turns: ActorTurn[] = [];
   const scales: ActorScale[] = [];
   const intro = ease(seconds/.42);
@@ -66,25 +81,23 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
   turns.push(['head',0,tilt],['head',1,pitch-5*peek]);
   for (const s of [1,-1]) {
     const suffix = s>0 ? 'L' : 'R';
-    const kick = pulse(t,s>0 ? .25 : .56,.32) + pulse(t,s>0 ? 1.48 : 1.77,.31);
-    const pedals = energy*(kick+.7*pulse(t,s>0 ? .85 : 1.1,.27));
-    let lift = 0, forward = 0, elbow = 0, bend = 0, thigh = -8, shin = 17;
+    let lift = 0, forward = 0, lower = 0, elbow = 0, bend = 0;
     if (kind === 'head') {
-      // Snap knees in, then fold both sleeves across the chest.
-      lift = 34*intro + 21*flinch;
-      forward = 65*intro;
-      elbow = 15*intro;
-      bend = 92*intro;
-      shin += 26*flinch + 38*kick*energy;
-      thigh -= 8*kick*energy;
+      // Cross low, then lift the stacked sleeves. Follow the same arc in
+      // reverse on release (the player multiplies every angle by weight).
+      const fold = 4*intro*(1-intro*weight);
+      lift = (44 + 14*s)*intro + 6*s*fold;
+      forward = 95*intro;
+      elbow = (17 - 10*s)*intro;
+      lower = 54*fold;
+      bend = 98*intro + 38*fold;
     } else if (kind === 'ahoge' || (ear && side === s)) {
       // Chibi proportions: extend the reaching sleeve above the cheek.
       scales.push(['arm'+suffix,[1,ear ? 1.35 : 1.53,1],intro]);
       lift = (107 + 13*energy*beat)*intro;
-      elbow = (28+12*energy*flick)*intro;
-      forward = 20*intro;
-      shin += 34*pedals;
-      thigh -= 10*pedals;
+      elbow = (28+12*energy*flick)*intro + 45*flinch;
+      forward = 20*intro + 43*flinch;
+      bend = 28*flinch;
     } else if (hand && side === s) {
       scales.push(['arm'+suffix,[1,1.78,1],intro]);
       lift = 134*intro;
@@ -92,34 +105,34 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
     } else if (waist) {
       const push = energy*(pulse(t,.04,.93)+pulse(t,1.36,.51));
       lift = 30*intro+19*push;
-      forward = 55*intro+12*push;
+      forward = 40*intro+10*push;
       elbow = 22*intro-16*push;
-      bend = 31*intro-16*push;
-      shin += 29*pedals+4*wave(t*1.5);
-      thigh -= 9*pedals;
+      bend = 23*intro-13*push;
     } else if (kind === 'tail') {
       const protest = s*wave(2.3*t)*energy*(.2+.8*pulse(t,0,2.4));
       lift = (67+39*protest)*intro;
       elbow = 21-23*protest;
       forward = 24*intro;
-      thigh -= 10*pedals;
-      shin += 32*pedals;
     } else {
       lift = (22+35*beat*energy)*intro;
       elbow = 26*beat*energy;
       forward = 17*intro;
     }
-    if (hand || ear) {
-      thigh -= 9*pedals;
-      shin += 21*pedals;
-    }
-    const toe = (waist ? 3 : 7)*pedals;
-    turns.push(['thigh'+suffix,0,s*toe],['arm'+suffix,0,s*lift],['arm'+suffix,2,-s*forward],
+    const sameSide = s === side;
+    const knee = energy*legBeat(kind,sameSide,t);
+    const tuck = energy*legBeat(kind,sameSide,t-.07);
+    const thigh = sameSide ? 20 : 10;
+    const shin = sameSide ? 74 : 33;
+    const twist = ear ? 10*energy*flick : 0;
+    turns.push(['arm'+suffix,0,s*lift],['arm'+suffix,2,-s*forward],['arm'+suffix,1,lower],
       ['fore'+suffix,0,s*elbow],['fore'+suffix,2,-s*bend],
-      ['thigh'+suffix,1,thigh*intro],['shin'+suffix,1,shin*intro],
-      ['skirt'+suffix,0,2*s*intro]);
+      ['thigh'+suffix,0,(s*(sameSide ? 6 : 2)+twist+6*s*knee)*intro],
+      ['thigh'+suffix,1,-(thigh+(38-thigh)*knee)*intro],
+      ['shin'+suffix,2,-s*(11+6*tuck)*intro],
+      ['shin'+suffix,1,(shin+(110-shin)*tuck)*intro+22*flinch],
+      ['skirt'+suffix,0,3*s*intro]);
   }
-  turns.push(['skirtF',1,-9*intro],['skirtB',1,4*intro]);
+  turns.push(['skirtF',1,-12*intro],['skirtB',1,4*intro]);
   for (let i=1; i<=7; i++) {
     const swish = pulse(t,.2+i*.05,.5)-pulse(t,.67+i*.05,.52);
     turns.push(['tail'+i,2,(kind==='head' ? 7 : 4)*swish*energy]);
@@ -195,7 +208,7 @@ export class GrabPlayer {
     if (!this.released) this.lastPoint = point;
     if (this.cached && now-this.previousDraw < 62.5-1e-6) return { ...this.cached, redrawn:false };
     const fall = reduced || this.releaseAt === undefined ? 0 : ease((now-this.releaseAt)/310);
-    const act = performancePose(this.anchor.kind,reduced ? .46 : age,this.pause,m.quiet>SWING.quietSeconds);
+    const act = performancePose(this.anchor.kind,reduced ? .46 : age,this.pause,m.quiet>SWING.quietSeconds,1-fall);
     const turns: ActorTurn[] = [['hips',0,roll],['head',0,follow*.65]];
     for (const [bone,axis,d] of act.turns) turns.push([bone,axis,d*(1-fall)]);
     for (const suffix of ['L','R']) {

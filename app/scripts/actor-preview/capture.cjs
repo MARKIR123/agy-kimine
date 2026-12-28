@@ -36,7 +36,7 @@ if (!process.versions.electron) {
     })()`);
     const save = (file,png)=>fs.writeFileSync(file,Buffer.from(png.split(',')[1],'base64'));
     save(path.join(dest,'grab-sheet.png'),result.sheet);
-    save(path.join(tmp,'review.png'),result.review);
+    result.reviews.forEach((png,i)=>save(path.join(tmp,'review'+(i+1)+'.png'),png));
     result.frames.forEach((png,i)=>save(path.join(tmp,'f'+i+'.png'),png));
     console.log(JSON.stringify(result.stats));
     app.exit(0);

@@ -91,6 +91,49 @@ describe('grab attachment',()=>{
   });
 });
 
+describe('grab choreography',()=>{
+  function angle(kind: GrabKind, t: number, bone: string, axis: number, weight=1) {
+    const {turns}=performancePose(kind,t,.36,false,weight);
+    return weight*(turns.find(([b,k])=>b===bone && k===axis)?.[2]??0);
+  }
+
+  it('crosses the sleeves below the bow on the way up and down',()=>{
+    for (const side of ['L','R']) {
+      const arm='arm'+side, fore='fore'+side;
+      const halfway=angle('head',.21,arm,1);
+      expect(halfway).toBeGreaterThan(40);
+      expect(angle('head',1,arm,1,.5)).toBeCloseTo(halfway);
+      expect(angle('head',1,arm,1)).toBe(0);
+      expect(Math.abs(angle('head',1,arm,2)+angle('head',1,fore,2))).toBeGreaterThan(180);
+      for (const kind of ['ahoge',side==='L'?'earL':'earR'] as const) {
+        expect(Math.abs(angle(kind,.19,arm,2))).toBeGreaterThan(40);
+        expect(Math.abs(angle(kind,.19,fore,0))).toBeGreaterThan(45);
+      }
+    }
+  });
+
+  it('leads kicks with the thigh, varies the rhythm and rests asymmetrically',()=>{
+    const counts: Record<GrabKind,number>={head:1,ahoge:10,earL:2,earR:2,
+      handL:3,handR:3,waist:3,tail:10,leg:3};
+    for (const kind of kinds) {
+      let kicks=0;
+      for (const side of ['L','R']) {
+        const times=Array.from({length:162},(_,i)=>.42+i/60);
+        const thigh=times.map(t=>-angle(kind,t,'thigh'+side,1));
+        const shin=times.map(t=>angle(kind,t,'shin'+side,1));
+        expect(Math.max(...thigh)).toBeLessThanOrEqual(40);
+        for(let i=1;i<times.length-1;i++){
+          if(thigh[i]<25 || thigh[i]<=thigh[i-1] || thigh[i]<thigh[i+1])continue;
+          kicks++;
+          expect(shin[i+4]).toBeGreaterThan(shin[i]);
+        }
+      }
+      expect(kicks,kind).toBe(counts[kind]);
+      expect(angle(kind,3,'shinL',1)).not.toBe(angle(kind,3,'shinR',1));
+    }
+  });
+});
+
 describe('fixed-step pendulum',()=>{
   function swing(fps:number) {
     const p=new Pendulum(0,origin);
