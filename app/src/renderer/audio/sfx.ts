@@ -115,6 +115,7 @@ const DIZZY_PEAK_GAIN = 0.16;
 const MIN_GAIN = 0.0001;
 
 interface ActivePurr {
+  level: number;
   carrier: SfxOscillatorNode;
   amLfo: SfxOscillatorNode;
   breathLfo: SfxOscillatorNode;
@@ -301,12 +302,18 @@ export class Sfx {
     return true;
   }
 
-  purr(on: boolean): void {
+  purr(on: boolean, level = 1): void {
     if (!on || this.isSilenced()) {
       this.stopPurr();
       return;
     }
-    if (this.activePurr) return;
+    if (this.activePurr) {
+      if (this.ctx && this.activePurr.level!==level) {
+        this.activePurr.level = level;
+        this.activePurr.envGain.gain.linearRampToValueAtTime(PURR_PEAK_GAIN*clampUnit(level), this.ctx.currentTime+.06);
+      }
+      return;
+    }
 
     const ready = this.acquirePlayableContext();
     if (!ready) return;
@@ -373,6 +380,7 @@ export class Sfx {
     noise.start(t0);
 
     this.activePurr = {
+      level,
       carrier,
       amLfo,
       breathLfo,

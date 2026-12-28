@@ -1,3 +1,4 @@
+import { PET, type Petting } from './petting.js';
 import type { PerformAction, Rect, WalkResult } from '../../shared/types.js';
 import { clampRoamTarget } from '../../main/window-geometry.js';
 
@@ -62,6 +63,70 @@ export class RoamController {
   private lingerStartedAt = 0;
   private lingerDurationMs = DEFAULT_LINGER_MIN_MS;
   private dragSuspended = false;
+  private retreat = false;
+  private inPlace = false;
+
+  /** Side facing away from the hand, only while resting after petting. */
+  get restSide() {
+    return this.retreat && this._phase==='lingering' ? (this.lastOutDir==='l' ? -1 : 1) : 0;
+  }
+
+  leaveAfterPet(now:number, side:number, blocked=false) {
+    if (this.dragSuspended) return;
+    this.lastNow = now;
+    const geo = this.deps.getGeometry();
+    const {homeX,currentX,workArea,winWidth,scale} = geo;
+    this.retreat = true;
+    this.inPlace = true;
+    this.lastOutDir = side<0 ? 'l' : 'r';
+    if (!blocked && workArea.width>winWidth) {
+      const step = 80*scale;
+      for (const sign of [side,-side]) {
+        const target = clampRoamTarget(homeX,currentX+step*sign,workArea,winWidth);
+        if ((target-currentX)*sign < step*.75) continue;
+        this.inPlace = false;
+        this.startWalkingOut(now,geo,target);
+        return;
+      }
+    }
+    if (!this.isRoaming) this.deps.onRoamStarted?.(now);
+    this.enterLingering(now);
+  }
+
+  // A new press can catch her. Stop the old walk before sampling hand motion,
+  // and preserve her home so the normal return trip can still finish.
+  catchUp(now:number) {
+    if (!this.isRoaming || this.dragSuspended) return;
+    if (this._phase!=='lingering') {
+      ++this.walkSeq;
+      this.deps.cancelWalk();
+      this.enterLingering(now);
+    }
+    this.lingerStartedAt = now;
+  }
+
+  interruptRetreat() {
+    if (!this.retreat) return;
+    this.retreat = false;
+    if (this.inPlace) this.finish(false);
+    else this.startWalkingHome();
+  }
+
+  private finish(completed:boolean) {
+    this.retreat = false;
+    this._phase = 'home';
+    this.deps.setWalking(null);
+    this.deps.onRoamEnded?.(this.lastNow,completed);
+  }
+
+  updatePet(now:number, pet:Petting, blocked:boolean) {
+    pet.update(now);
+    if (pet.phase==='leave') {
+      this.leaveAfterPet(now,pet.away,blocked);
+      pet.cancel(now);
+    } else if (pet.rubbing || pet.rejecting) this.catchUp(now);
+  }
+
 
   constructor(deps: RoamDeps) {
     this.deps = deps;
@@ -116,6 +181,14 @@ export class RoamController {
       return;
     }
 
+    if (this.retreat) {
+      if (this._phase==='lingering' && now-this.lingerStartedAt>=PET.rest) {
+        if (this.inPlace) this.finish(false);
+        else this.startWalkingHome();
+      } else if (s.dnd && !this.inPlace) this.interruptRetreat();
+      return;
+    }
+
     if (this._phase === 'home') {
       if (s.wantsRoam && !s.dnd && !s.interacting) {
         this.startWalkingOut(now);
@@ -146,6 +219,7 @@ export class RoamController {
       return;
     }
     this.dragSuspended = true;
+    this.retreat = false;
     if (this._phase === 'walking_out' || this._phase === 'walking_home') {
       this.walkSeq += 1;
       this.deps.cancelWalk();
@@ -154,6 +228,7 @@ export class RoamController {
   }
 
   onDragDropped(): void {
+    this.retreat = false;
     const wasRoaming = this._phase !== 'home';
     const wasWalking =
       this._phase === 'walking_out' || this._phase === 'walking_home';
@@ -235,9 +310,10 @@ export class RoamController {
       if (result === 'arrived') {
         this.enterLingering(this.lastNow);
       } else {
-        this._phase = 'home';
-        this.deps.setWalking(null);
-        this.deps.onRoamEnded?.(this.lastNow, false);
+        if (this.retreat) {
+          this.inPlace = geo.currentX===geo.homeX;
+          this.enterLingering(this.lastNow);
+        } else this.finish(false);
       }
     });
   }
@@ -248,7 +324,7 @@ export class RoamController {
     const span = this.lingerMaxMs - this.lingerMinMs;
     this.lingerDurationMs = this.lingerMinMs + clampUnit(this.random()) * span;
     this.deps.setWalking(null);
-    this.deps.onLinger?.(now);
+    if (!this.retreat) this.deps.onLinger?.(now);
   }
 
   private startWalkingHome(): void {
@@ -282,9 +358,7 @@ export class RoamController {
     void this.deps.walkTo(homeTargetX, speed).then((result) => {
       if (token !== this.walkSeq) return;
       if (this._phase !== 'walking_home') return;
-      this._phase = 'home';
-      this.deps.setWalking(null);
-      this.deps.onRoamEnded?.(this.lastNow, result === 'arrived');
+      this.finish(result === 'arrived');
     });
   }
 }

@@ -31,6 +31,7 @@ type Joint = {
 };
 
 export interface Motion {
+  brush?: {left:number;right:number;tuft:number};
   bristle?: number; tailBristle?: number;
   yaw: number;             // continuous heading in degrees
   x: number; up: number;   // displacement since previous sample, native dots
@@ -164,22 +165,24 @@ export class BoneSprings {
     const pitch = -.5 * (m.pitch ?? 0);
     const hair = 1 + 1.4*(m.bristle ?? 0);
     const tail = 1 + 1.6*(m.tailBristle ?? m.bristle ?? 0);
-    for (const h of this.hair) {
+    for (const [i,h] of this.hair.entries()) {
+      const push = !m.brush || !i ? 0 : i===1 ? m.brush.left : m.brush.right;
       // Hair hangs behind the pivot. A positive turn sweeps its base
       // toward -Y, so inertia deflects the hanging section toward +Y.
-      const root = advance(h.root, rear * .55 + gravity, hair);
+      const root = advance(h.root, rear * .55 + gravity + push, hair);
       advance(h.tip, root * .95, hair);
       const bend = advance(h.back, back * .55 + pitch + lift * .55, hair);
       advance(h.end, bend, hair);
     }
     for (const s of this.sides) {
-      advance(s.lock, side * .32 + gravity, hair);
+      const push = !m.brush ? 0 : s.sign>0 ? m.brush.left : m.brush.right;
+      advance(s.lock, side * .32 + gravity + push, hair);
       advance(s.ear, -side * .16 + s.sign * lift * .25);
       advance(s.skirt, s.sign * flare + side * .24 + down * 12);
     }
     advance(this.front, -flare + back * .3);
     advance(this.back, flare + back * .6);
-    advance(this.ahoge, -side * .7 - gravity, hair);
+    advance(this.ahoge, -side * .7 - gravity + (m.brush?.tuft ?? 0), hair);
     advance(this.bow, side * .55 + lift * .5);
 
     // Only the base gets the full impulse. A slower joint follows the

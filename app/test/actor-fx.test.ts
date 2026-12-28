@@ -16,7 +16,7 @@ const cue=(name:FxName,age=400):Cue=>({name,age,duration:1400});
 describe('manga reactions',()=>{
   const cases: [string,number,FxName][]=[
     ['shocked',50,'exclaim'],['hiss@2',80,'shock'],['hiss',700,'anger'],
-    ['sulk',450,'anger'],['rub_belly_angry_0',200,'anger'],['pet_annoyed',900,'anger'],
+    ['sulk',450,'anger'],['rub_belly_angry_0',200,'puff'],
     ['pet_annoyed',250,'puff'],['rub_belly_shy_0',200,'sweat'],['rub_ear_shy_0',550,'blush'],
     ['rub_head_m_0',1600,'flower'],['pet_enjoy',6700,'heart'],['dizzy',100,'star'],
     ['think',350,'question'],['doze',800,'zzz'],
@@ -25,6 +25,9 @@ describe('manga reactions',()=>{
     expect(sample(input(anim,t))).toContain(name);
   });
   it('reserves gloom for manual preview',()=>{
+    for(const anim of ['pet_annoyed','rub_belly_angry_0']) {
+      expect(sample(input(anim,900))).not.toContain('anger');
+    }
     for(const anim of ['deadpan','rub_belly_guard_0','pet_enjoy']){
       for(const seed of [.1,.92])expect(sample(input(anim,350,{seed}))).not.toContain('gloom');
     }

@@ -168,7 +168,7 @@ export class Actor3dRuntime {
 
     if (!this.active) {
       const idle = params.anim === 'idle' || params.anim.startsWith('gaze_');
-      if (!idle || params.interacting || params.grabPoint || params.rubPoint || params.impatience !== undefined) {
+      if (!idle || params.interacting || params.pet || params.restSide || params.grabPoint || params.rubPoint || params.impatience !== undefined) {
         return false;
       }
       this.active = true;
@@ -252,7 +252,7 @@ export class Actor3dRuntime {
     this.handArt?.drawHands(ctx,stamps,'front',ox,oy,scale);
     if(this.data && this.fx && this.fxInput)this.fx.draw(ctx,this.data,target,shiftedDeform ? this.deformImageData! : rendered.image,{
       ...this.fxInput(params.now,this.controller,this.player),reduced:reducedMotion,
-      rubbing:params.impatience!==undefined,impatience:params.impatience,
+      rubbing:params.pet?.rubbing ?? params.impatience!==undefined,impatience:params.impatience,
     },stamps,ox,oy,scale,this.hanging?.dx,this.hanging?.dy,shiftedDeform);
     return true;
   }

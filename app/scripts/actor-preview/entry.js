@@ -1,3 +1,4 @@
+export { PetStage } from './petting.js';
 export { fx } from '@fx';
 // Bundled once per worktree by build.mjs; "@actor" points at that worktree's src/renderer/actor.
 import '@actor/live.js';

@@ -603,26 +603,22 @@ describe('BigCatBrain.setMenuOpen reaction', () => {
     brain.setMenuOpen(true, 200);
     expect(brain.update(200)).toBe('pet_enjoy');
     // Once pet_enjoy finishes while menu is still open, transitions smoothly to listen
-    expect(brain.update(1400)).toBe('listen');
-    brain.setMenuOpen(false, 1500);
+    expect(brain.update(1600)).toBe('listen');
+    brain.setMenuOpen(false, 1700);
 
-    // During hiss & sulk
     brain.rubStart(2000, 'tail');
-    for (let i = 0; i < 7; i++) {
-      brain.rubStroke(2000 + i * 100, 'tail');
-    }
-    expect(brain.update(2600)).toBe('hiss');
-    brain.setMenuOpen(true, 2700);
-    expect(brain.update(2700)).toBe('hiss');
-    expect(brain.update(3500)).toBe('sulk');
-    brain.setMenuOpen(false, 3600);
+    for (let t=2000;t<=13100;t+=100) brain.rubStroke(t,'tail');
+    expect(brain.update(13100)).toBe('hiss');
+    brain.setMenuOpen(true, 13200);
+    expect(brain.update(13200)).toBe('hiss');
+    expect(brain.update(14900)).toBe('sulk');
+    brain.setMenuOpen(false, 15000);
 
-    // During active report
-    brain.report('done', 10_000);
-    expect(brain.update(10_000)).toBe('cheer');
-    brain.setMenuOpen(true, 10_100);
-    expect(brain.update(10_100)).toBe('cheer');
-    brain.setMenuOpen(false, 10_200);
+    brain.report('done', 16000);
+    expect(brain.update(16000)).toBe('cheer');
+    brain.setMenuOpen(true, 16100);
+    expect(brain.update(16100)).toBe('cheer');
+    brain.setMenuOpen(false, 16200);
   });
 });
 

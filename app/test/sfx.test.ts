@@ -1,3 +1,4 @@
+import { Petting } from '../src/renderer/stage/petting.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   Sfx,
@@ -480,35 +481,20 @@ describe('sfx wiring helpers', () => {
     ).toBe(false);
   });
 
-  it('purr on while enjoying, off when annoyed or released', () => {
-    expect(
-      shouldPurr({ rubbing: true, zone: 'chin', zoneStage: 'enjoy', patience: 10 }),
-    ).toBe(true);
-    expect(
-      shouldPurr({ rubbing: true, zone: 'head_m', zoneStage: 'enjoy', patience: 8 }),
-    ).toBe(true);
-    expect(
-      shouldPurr({ rubbing: true, zone: 'ear', zoneStage: 'ear_twitch', patience: 9 }),
-    ).toBe(true);
-    expect(
-      shouldPurr({ rubbing: true, zone: 'body', zoneStage: 'enjoy', patience: 6 }),
-    ).toBe(true);
-
-    // Annoyed / shy / belly guard / hiss -> off
-    expect(
-      shouldPurr({ rubbing: true, zone: 'tail', zoneStage: 'annoyed', patience: 3 }),
-    ).toBe(false);
-    expect(
-      shouldPurr({ rubbing: true, zone: 'belly', zoneStage: 'belly_angry', patience: 4 }),
-    ).toBe(false);
-    expect(
-      shouldPurr({ rubbing: true, zone: 'chin', zoneStage: 'enjoy', patience: 0 }),
-    ).toBe(false);
-
-    // Released -> off
-    expect(
-      shouldPurr({ rubbing: false, zone: null, zoneStage: 'enjoy', patience: 10 }),
-    ).toBe(false);
+  it.each(['head_m','chin','ear','body'] as const)('purrs through the afterglow of %s',zone=>{
+    const pet=new Petting(()=>0);
+    pet.start(0,zone);
+    expect(shouldPurr(pet)).toBe(false);
+    for(let t=0;t<=3000;t+=200) pet.move(t,zone);
+    expect(shouldPurr(pet)).toBe(true);
+    pet.end(3000);
+    expect(shouldPurr(pet)).toBe(true);
+    pet.update(6000);
+    expect(shouldPurr(pet)).toBe(false);
+    pet.start(6100,'belly');
+    expect(shouldPurr(pet)).toBe(false);
+    pet.move(6200,'tail');
+    expect(shouldPurr(pet)).toBe(false);
   });
 
   it('dnd silences all sounds', () => {

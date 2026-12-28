@@ -2287,6 +2287,12 @@ function evalRubChinPose(k: number, ctx: ActorMoveContext, pose: 0 | 1): ActorMo
 function bellyFold(k: number, ctx: ActorMoveContext, shy: boolean) {
   const px = ctx.px ?? DEFAULT_ACTOR_PX;
   const fold = staged(ctx.elapsedMs, shy ? 35 : 25, shy ? 130 : 110, ctx.reducedMotion) * k;
+  return guardArms(fold, px, shy);
+}
+
+// Sweep the cuffs around the torso, including on a partial reversal.
+export function guardArms(fold:number, px:number, shy=false) {
+  if (!fold) return { turns:[], scales:[] };
   const sweep = 4 * fold * (1 - fold);
   const up = ((shy ? fold : 0) - 3 * sweep) * px;
   const turns: ActorTurn[] = [['foreL', 1, (shy ? -60 : -65) * fold]];

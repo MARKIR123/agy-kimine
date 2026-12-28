@@ -525,14 +525,14 @@ describe('playback selection, BigCatBrain puppet integration, and DevPreviewPane
     const brainHiss = new BigCatBrain({
       now: 0,
       atlas: atlasWithPuppet,
-      patienceMax: 1.5,
       random: () => 0.99, // picks 'hiss@2' from ['hiss', 'hiss@2']
     });
     brainHiss.rubStart(0, 'tail');
-    brainHiss.rubStroke(0, 'tail');
-    expect(brainHiss.update(0)).toBe('hiss@2');
-    expect(brainHiss.update(1399)).toBe('hiss@2');
-    expect(brainHiss.update(1400)).toBe('sulk');
+    for(let t=0;t<=11100;t+=100) brainHiss.rubStroke(t,'tail');
+    const onset=brainHiss.petting.since;
+    expect(brainHiss.update(onset)).toBe('hiss@2');
+    expect(brainHiss.update(onset+1399)).toBe('hiss@2');
+    expect(brainHiss.update(onset+1400)).toBe('sulk');
   });
 
   it('DevPreviewPanel lists all anims, selects on click, and resets on close', () => {

@@ -65,263 +65,57 @@ describe('BigCatBrain', () => {
     });
   });
 
-  describe('rubbing state machine and lenient patience', () => {
-    it('chin and head never lower patience', () => {
-      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
-      expect(brain.patience).toBe(10);
-
-      const favoriteZones: PetZone[] = ['head_l', 'head_m', 'head_r', 'chin'];
-      let t = 0;
-      for (const zone of favoriteZones) {
-        brain.rubStart(t, zone);
-        for (let i = 0; i < 100; i++) {
-          t += 50;
-          brain.rubStroke(t, zone);
-          expect(brain.zoneStage).toBe('enjoy');
-          expect(brain.update(t)).toBe('pet_enjoy');
-        }
-        brain.rubEnd(t);
-        expect(brain.patience).toBe(10);
-      }
-    });
-
-    it('chin refunds', () => {
-      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
-
-      // 5 face strokes at 0.2 each -> 10 - 1 = 9
-      brain.rubStart(0, 'face');
-      for (let i = 1; i <= 5; i++) {
-        brain.rubStroke(i * 100, 'face');
-      }
-      expect(brain.patience).toBeCloseTo(9);
-
-      // Switch to chin: 5 strokes at +0.2 each -> 10 (capped at patienceMax)
-      for (let i = 6; i <= 10; i++) {
-        brain.rubStroke(i * 100, 'chin');
-      }
-      expect(brain.patience).toBe(10);
-
-      // Extra chin stroke stays capped at 10
-      brain.rubStroke(1100, 'chin');
-      expect(brain.patience).toBe(10);
-      brain.rubEnd(1100);
-    });
-
-    it('ear stages', () => {
-      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
-
-      brain.rubStart(0, 'ear');
-      expect(brain.rubZone).toBe('ear');
-
-      // 1st and 2nd strokes: ear_twitch and no patience cost
-      brain.rubStroke(100, 'ear');
-      expect(brain.zoneStage).toBe('ear_twitch');
-      expect(brain.patience).toBe(10);
-      expect(brain.update(100)).toBe('pet_enjoy');
-
-      brain.rubStroke(200, 'ear');
-      expect(brain.zoneStage).toBe('ear_twitch');
-      expect(brain.patience).toBe(10);
-      expect(brain.update(200)).toBe('pet_enjoy');
-
-      // 3rd stroke: ear_shy and deducts 1
-      brain.rubStroke(300, 'ear');
-      expect(brain.zoneStage).toBe('ear_shy');
-      expect(brain.patience).toBe(9);
-      // Shy is not angry: without the shy pose it falls back to a happy face, never pet_annoyed.
-      expect(brain.update(300)).toBe('pet_enjoy');
-
-      // Continuing until patience <= 4 turns ear to annoyed
-      for (let i = 4; i <= 7; i++) {
-        brain.rubStroke(i * 100, 'ear');
-        expect(brain.zoneStage).toBe('ear_shy');
-      }
-      expect(brain.patience).toBe(5);
-
-      brain.rubStroke(800, 'ear');
-      expect(brain.patience).toBe(4);
-      expect(brain.zoneStage).toBe('annoyed');
-      expect(brain.update(800)).toBe('pet_annoyed');
-      brain.rubEnd(800);
-    });
-
-    it('belly stages', () => {
-      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
-
-      brain.rubStart(0, 'belly');
-
-      // 1st stroke: belly_shy, free
-      brain.rubStroke(100, 'belly');
-      expect(brain.zoneStage).toBe('belly_shy');
-      expect(brain.patience).toBe(10);
-
-      // 2nd and 3rd strokes: belly_guard, -2 each (8, 6)
-      brain.rubStroke(200, 'belly');
-      expect(brain.zoneStage).toBe('belly_guard');
-      expect(brain.patience).toBe(8);
-
-      brain.rubStroke(300, 'belly');
-      expect(brain.zoneStage).toBe('belly_guard');
-      expect(brain.patience).toBe(6);
-
-      // 4th and 5th strokes: belly_angry, -2 each (4, 2)
-      brain.rubStroke(400, 'belly');
-      expect(brain.zoneStage).toBe('belly_angry');
-      expect(brain.patience).toBe(4);
-
-      brain.rubStroke(500, 'belly');
-      expect(brain.zoneStage).toBe('belly_angry');
-      expect(brain.patience).toBe(2);
-
-      // 6th stroke: patience reaches 0 -> hiss -> sulk -> idle
-      brain.rubStroke(600, 'belly');
-      expect(brain.patience).toBe(0);
-      const hissAnim = brain.update(600);
-      expect(hissAnim).toBe('hiss');
-      expect(validBigAnims.has(hissAnim)).toBe(true);
-      expect(brain.update(1399)).toBe('hiss');
-      expect(brain.update(1400)).toBe('sulk');
-      expect(brain.update(4399)).toBe('sulk');
-      expect(brain.update(4400)).toBe('idle');
-    });
-
-    it('counters reset 2s after release', () => {
-      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
-
-      // Rub ear 3 times -> reaches ear_shy
-      brain.rubStart(0, 'ear');
-      brain.rubStroke(100, 'ear');
-      brain.rubStroke(200, 'ear');
-      brain.rubStroke(300, 'ear');
-      expect(brain.zoneStage).toBe('ear_shy');
-      expect(brain.patience).toBe(9);
-      brain.rubEnd(400);
-
-      // Before 2000ms after release (400 + 1999 = 2399): counter has not reset yet
-      brain.rubStart(2399, 'ear');
-      brain.rubStroke(2399, 'ear');
-      expect(brain.zoneStage).toBe('ear_shy');
-      brain.rubEnd(2400);
-
-      // Exactly 2000ms after release (2400 + 2000 = 4400): counter resets -> ear_twitch again
-      brain.rubStart(4400, 'ear');
-      const patienceBefore = brain.patience;
-      brain.rubStroke(4400, 'ear');
-      expect(brain.zoneStage).toBe('ear_twitch');
-      expect(brain.patience).toBe(patienceBefore);
-      brain.rubEnd(4400);
-    });
-
-    it('recovery', () => {
-      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
-
-      // Drain 4 points via 2 paid belly strokes (1 free + 2 paid = 6 remaining)
-      brain.rubStart(0, 'belly');
-      brain.rubStroke(100, 'belly'); // free -> 10
-      brain.rubStroke(200, 'belly'); // -2 -> 8
-      brain.rubStroke(300, 'belly'); // -2 -> 6
-      expect(brain.patience).toBe(6);
-
-      // While still holding (no rubEnd yet), patience does not recover even after 5s
-      brain.update(5300);
-      expect(brain.patience).toBe(6);
-
-      // Release at t = 6000
-      brain.rubEnd(6000);
-      expect(brain.rubZone).toBeNull();
-
-      // Before t + 1000 (delay): no recovery
-      brain.update(6999);
-      expect(brain.patience).toBe(6);
-      brain.update(7000);
-      expect(brain.patience).toBe(6);
-
-      // At t + 2000 (1s past delay): +2 points -> 8
-      brain.update(8000);
-      expect(brain.patience).toBeCloseTo(8);
-
-      // At t + 3000 (2s past delay): +4 points -> 10 (capped)
-      brain.update(9000);
-      expect(brain.patience).toBe(10);
-    });
-
-    it('annoyed below threshold', () => {
-      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
-
-      // Drain patience to 4 via 4 tail strokes (4 * 1.5 = 6 -> 10 - 6 = 4)
-      brain.rubStart(0, 'tail');
-      for (let i = 1; i <= 4; i++) {
-        brain.rubStroke(i * 50, 'tail');
-      }
-      expect(brain.patience).toBeCloseTo(4);
-
-      // Non-favorite zones at patience <= 4 -> annoyed
-      brain.rubStroke(250, 'face');
-      expect(brain.zoneStage).toBe('annoyed');
-      expect(brain.update(250)).toBe('pet_annoyed');
-
-      brain.rubStroke(300, 'body');
-      expect(brain.zoneStage).toBe('annoyed');
-      expect(brain.update(300)).toBe('pet_annoyed');
-
-      brain.rubStroke(350, 'tail');
-      expect(brain.zoneStage).toBe('annoyed');
-      expect(brain.update(350)).toBe('pet_annoyed');
-
-      // Favorite zones (chin / head_l / head_m / head_r) stay enjoy even when patience <= 4
-      for (const fav of ['chin', 'head_l', 'head_m', 'head_r'] as const) {
-        brain.rubStroke(400, fav);
-        expect(brain.patience).toBeLessThanOrEqual(4);
-        expect(brain.zoneStage).toBe('enjoy');
-        expect(brain.update(400)).toBe('pet_enjoy');
-      }
-
-      brain.rubEnd(400);
-    });
-
-    it('returns to idle after rub reaction holds briefly when user releases', () => {
-      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
-
-      brain.rubStart(100, 'head_m');
-      brain.rubStroke(100, 'head_m');
-      brain.rubEnd(100);
-      expect(brain.rubZone).toBeNull();
-      expect(brain.update(100)).toBe('pet_enjoy');
-      expect(brain.update(1000)).toBe('pet_enjoy');
-      expect(brain.update(1300)).toBe('idle');
-    });
-
-    it('supports custom patienceMax, strokeCost, freeStrokes, annoyedThreshold, and recoverPerSec options', () => {
-      const brain = new BigCatBrain({
-        now: 0,
-        patienceMax: 4,
-        strokeCost: { body: 1 },
-        freeStrokes: { ear: 1 },
-        annoyedThreshold: 2,
-        recoverPerSec: 2,
-        recoverDelayMs: 500,
-        random: () => 0.99,
+  describe('contact duration and recovery', () => {
+    it.each(['chin','head_l','head_m','head_r','face','body','ear','belly','tail'] as PetZone[])(
+      'counts time in %s including a 400 ms grace, then stops', zone => {
+        const brain = new BigCatBrain({random:()=>0});
+        brain.rubStart(0,zone);
+        const rate = ['body','face'].includes(zone) ? 1.3 : zone==='ear' ? 2
+          : zone==='belly' ? 4 : zone==='tail' ? 5 : 1;
+        expect(brain.patience).toBeCloseTo(45/rate);
+        brain.update(1000);
+        expect(brain.patience).toBeCloseTo(45/rate);
+        for (let t=1000;t<=3000;t+=100) brain.rubStroke(t,zone);
+        expect(brain.patience).toBeCloseTo(45/rate-2);
+        brain.update(9000);
+        expect(brain.patience).toBeCloseTo(45/rate-2.4);
+        brain.rubEnd(9000);
+        expect(brain.rubZone).toBeNull();
+        brain.update(49000);
+        expect(brain.patience).toBeCloseTo(45/rate);
       });
-
-      brain.rubStart(0, 'body');
-      brain.rubStroke(0, 'body'); // 3 (>2) enjoy
-      expect(brain.zoneStage).toBe('enjoy');
-      expect(brain.update(0)).toBe('pet_enjoy');
-
-      brain.rubStroke(200, 'body'); // 2 (<=2) annoyed
-      expect(brain.zoneStage).toBe('annoyed');
-      expect(brain.update(200)).toBe('pet_annoyed');
-
-      brain.rubStroke(400, 'body'); // 1 (<=2) annoyed
-      expect(brain.zoneStage).toBe('annoyed');
-      expect(brain.update(400)).toBe('pet_annoyed');
-
-      brain.rubStroke(600, 'body'); // 0 -> hiss
-      expect(brain.update(600)).toBe('hiss');
-
-      // 0.5s delay + 2s at 2/sec = 2.5s to full patience (4); sulk ends at 600 + 800 + 3000 = 4400
-      expect(brain.update(4500)).toBe('idle');
-      expect(brain.patience).toBe(4);
+    it('starts shy, guards the belly, warns, hisses once and requests departure', () => {
+      const brain = new BigCatBrain({random:()=>0,hissMs:800});
+      brain.rubStart(0,'belly');
+      expect(brain.zoneStage).toBe('belly_shy');
+      for(let t=0;t<=10500;t+=250) {
+        brain.rubStroke(t,'belly');
+        if(t===2000) expect(brain.zoneStage).toBe('belly_guard');
+        if(t===8500) expect(brain.zoneStage).toBe('belly_angry');
+      }
+      expect(brain.update(10500)).toBe('hiss');
+      expect(brain.isRubbing).toBe(false);
+      expect(brain.update(11299)).toBe('hiss');
+      expect(brain.update(11300)).toBe('sulk');
+      expect(brain.petting.phase).toBe('leave');
+    });
+    it('carries comfort across chin, face and ear, with no instant refund', () => {
+      const b = new BigCatBrain({random:()=>0});
+      b.rubStart(0,'ear');
+      expect(b.zoneStage).toBe('ear_twitch');
+      for(let t=0;t<=3000;t+=100) b.rubStroke(t,'ear');
+      expect(b.zoneStage).toBe('ear_shy');
+      expect(b.update(3000)).toBe('pet_enjoy');
+      b.rubStroke(3000,'tail');
+      expect(b.update(3000)).toBe('pet_annoyed');
+      b.rubStroke(3000,'face');
+      b.rubStroke(3200,'chin');
+      expect(b.patience).toBeCloseTo(45-6-.26);
+      expect(b.petting.comfort).toBeGreaterThan(.15);
+      expect(b.update(3200)).toBe('pet_enjoy');
+      b.rubEnd(3200);
+      expect(b.update(4200)).toBe('pet_enjoy');
+      expect(b.update(6000)).toBe('idle');
     });
   });
 
@@ -329,22 +123,19 @@ describe('BigCatBrain', () => {
     it('prioritizes waiting report over rubbing and hiss reactions', () => {
       const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
 
-      // Rub tail until hiss (7 strokes * 1.5 = 10.5 -> 0)
-      brain.rubStart(0, 'tail');
-      for (let i = 0; i < 7; i++) {
-        brain.rubStroke(i * 300, 'tail');
-      }
-      expect(brain.update(1800)).toBe('hiss');
+      brain.rubStart(0,'tail');
+      for(let t=0;t<=11100;t+=100) brain.rubStroke(t,'tail');
+      expect(brain.update(11100)).toBe('hiss');
 
       // Waiting report immediately overrides hiss/rubbing
-      brain.report('waiting', 1900);
-      expect(brain.update(1900)).toBe('wave_oh');
+      brain.report('waiting', 11200);
+      expect(brain.update(11200)).toBe('wave_oh');
 
       // Rubbing while waiting report is active does not override wave_oh
-      brain.rubStart(2000, 'head_l');
-      brain.rubStroke(2000, 'head_l');
-      expect(brain.update(2000)).toBe('wave_oh');
-      brain.rubEnd(2000);
+      brain.rubStart(11300, 'head_l');
+      brain.rubStroke(11300, 'head_l');
+      expect(brain.update(11300)).toBe('wave_oh');
+      brain.rubEnd(11300);
     });
 
     it('plays shocked then cry then idle on error report', () => {
@@ -547,55 +338,26 @@ describe('BigCatBrain', () => {
       };
     }
 
-    it('picks non-repeating hiss variants and transitions to sulk after the chosen variant finishes', () => {
-      const atlas = makeVariantAtlas(true);
-      // Variants in atlas: ['hiss' (360ms), 'hiss@1' (700ms), 'hiss@2' (1200ms)]
-      const rolls = [0.5, 0.99, 0.0];
-      let rollIdx = 0;
-      const brain = new BigCatBrain({
-        now: 0,
-        atlas,
-        patienceMax: 1.5,
-        recoverDelayMs: 500,
-        recoverPerSec: 10,
-        random: () => rolls[rollIdx++] ?? 0,
-      });
-
-      // First hiss: pool=['hiss','hiss@1','hiss@2'], roll 0.5 -> 'hiss@1' (700ms)
-      brain.rubStart(0, 'tail');
-      brain.rubStroke(0, 'tail'); // 1.5 - 1.5 = 0 -> hiss
-      expect(brain.update(0)).toBe('hiss@1');
-      expect(brain.update(699)).toBe('hiss@1');
-      expect(brain.update(700)).toBe('sulk');
-      expect(brain.update(3699)).toBe('sulk');
-      expect(brain.update(3700)).toBe('idle');
-
-      // Second hiss: last='hiss@1', pool=['hiss','hiss@2'], roll 0.99 -> 'hiss@2' (1200ms)
-      brain.rubStart(10_000, 'tail');
-      brain.rubStroke(10_000, 'tail');
-      expect(brain.update(10_000)).toBe('hiss@2');
-      expect(brain.update(11_199)).toBe('hiss@2');
-      expect(brain.update(11_200)).toBe('sulk');
-      expect(brain.update(14_200)).toBe('idle');
-
-      // Third hiss: last='hiss@2', pool=['hiss','hiss@1'], roll 0.0 -> 'hiss' (360ms)
-      brain.rubStart(20_000, 'tail');
-      brain.rubStroke(20_000, 'tail');
-      expect(brain.update(20_000)).toBe('hiss');
-      expect(brain.update(20_359)).toBe('hiss');
-      expect(brain.update(20_360)).toBe('sulk');
+    it('picks non-repeating hiss variants and respects each duration before leaving', () => {
+      const rolls=[0,.5,0,.99,0,0];
+      const brain=new BigCatBrain({atlas:makeVariantAtlas(true),random:()=>rolls.shift()??0});
+      for(const [start,anim,duration] of [[0,'hiss@1',700],[50000,'hiss@2',1200],[100000,'hiss',360]] as const) {
+        brain.rubStart(start,'tail');
+        for(let t=start;t<=start+8100;t+=100) brain.rubStroke(t,'tail');
+        const onset=brain.petting.since;
+        expect(brain.update(onset)).toBe(anim);
+        expect(brain.update(onset+duration-1)).toBe(anim);
+        expect(brain.update(onset+duration)).toBe('sulk');
+        brain.petting.cancel(onset+duration);
+      }
     });
-
-    it('falls back gracefully to base hiss when atlas lacks hiss variants', () => {
-      const atlas = makeVariantAtlas(false);
-      const brain = new BigCatBrain({ now: 0, atlas, patienceMax: 3, random: () => 0.5 });
-
-      brain.rubStart(0, 'tail');
-      brain.rubStroke(100, 'tail'); // 1.5
-      brain.rubStroke(200, 'tail'); // 0 -> hiss (360ms)
-      expect(brain.update(200)).toBe('hiss');
-      expect(brain.update(559)).toBe('hiss');
-      expect(brain.update(560)).toBe('sulk');
+    it('keeps the base hiss duration when no variant exists', () => {
+      const b=new BigCatBrain({atlas:makeVariantAtlas(false),random:()=>0});
+      b.rubStart(0,'tail');
+      for(let t=0;t<=8100;t+=100) b.rubStroke(t,'tail');
+      expect(b.update(8100)).toBe('hiss');
+      expect(b.update(8459)).toBe('hiss');
+      expect(b.update(8460)).toBe('sulk');
     });
   });
 
@@ -837,6 +599,7 @@ describe('BigCatBrain', () => {
       // Also falls back to 'dragged' when float_0 is absent
       const fallbackBrain = new BigCatBrain({ now: 0, random: () => 0.99 });
       fallbackBrain.rubStart(0, 'belly');
+      const initialPatience = fallbackBrain.patience;
       fallbackBrain.rubStroke(100, 'belly'); // free -> 10
       fallbackBrain.rubStroke(200, 'belly'); // -2 -> 8
       fallbackBrain.setDragged(true, 300);
@@ -845,9 +608,9 @@ describe('BigCatBrain', () => {
       expect(fallbackBrain.update(300)).toBe('dragged');
       fallbackBrain.setDragged(false, 400);
       expect(fallbackBrain.update(400)).toBe('idle');
-      // Patience recovery starts from the drag-triggered rubEnd at 300ms (delay 1000ms -> 1300ms)
+      // Interrupting with a drag also releases the contact clock.
       fallbackBrain.update(2300);
-      expect(fallbackBrain.patience).toBe(10);
+      expect(fallbackBrain.patience).toBeCloseTo(initialPatience);
     });
 
     it('fall then land timing', () => {
@@ -904,7 +667,7 @@ describe('BigCatBrain', () => {
       brain.rubStroke(400, 'belly');
       expect(brain.rubZone).toBeNull();
       expect(brain.dragPhase).toBe('fall');
-      expect(brain.patience).toBe(10);
+      expect(brain.patience).toBe(45);
       expect(brain.update(400)).toBe('fall_0');
     });
 
@@ -1192,7 +955,7 @@ describe('BigCatBrain', () => {
       expect(brain.idleAction).toBeNull();
       expect(brain.update(15_500)).toBe('pet_enjoy');
       brain.rubEnd(15_500);
-      expect(brain.update(15_500)).toBe('idle');
+      expect(brain.update(17_000)).toBe('idle');
 
       // Timer reset: does not trigger again until 15s after last activity (15_500 + 15_000 = 30_500)
       expect(brain.update(30_499)).toBe('idle');
@@ -1653,7 +1416,7 @@ describe('BigCatBrain', () => {
       expect(brain.wantsRoam).toBe(false);
       brain.rubEnd(61_000);
       expect(brain.wantsRoam).toBe(false);
-      brain.update(62_500); // petReactionMs (1200ms) finished
+      brain.update(62_500); // short release finished
       expect(brain.wantsRoam).toBe(true);
 
       // Active report suppresses wantsRoam

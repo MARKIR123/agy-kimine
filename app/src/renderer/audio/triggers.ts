@@ -1,14 +1,6 @@
-import type { PetZone } from '../sprites/atlas.js';
-import type { RubStage } from '../stage/bigcat.js';
+import { PET, type Petting } from '../stage/petting.js';
 
 const SPOKEN_CHAR_RE = /[\p{L}\p{N}]/u;
-
-const FAVORITE_PURR_ZONES: ReadonlySet<PetZone> = new Set([
-  'chin',
-  'head_l',
-  'head_m',
-  'head_r',
-]);
 
 export function shouldBlipChar(ch: string): boolean {
   return SPOKEN_CHAR_RE.test(ch);
@@ -49,24 +41,9 @@ export function shouldPlayWalkStep(
   return true;
 }
 
-export interface PurrState {
-  rubbing: boolean;
-  zone: PetZone | null;
-  zoneStage: RubStage;
-  patience: number;
-}
-
-export function shouldPurr(state: PurrState): boolean {
-  if (!state.rubbing || state.patience <= 0) {
-    return false;
-  }
-  if (state.zoneStage === 'enjoy' || state.zoneStage === 'ear_twitch') {
-    return true;
-  }
-  if (state.zone !== null && FAVORITE_PURR_ZONES.has(state.zone)) {
-    return true;
-  }
-  return false;
+export function shouldPurr(pet: Petting): boolean {
+  return (pet.rubbing || pet.phase==='release') && !pet.annoyed &&
+    pet.activeMs>=PET.relax && pet.comfort>0;
 }
 
 export function normalizeLandingStrength(landedSpeed: number): number {

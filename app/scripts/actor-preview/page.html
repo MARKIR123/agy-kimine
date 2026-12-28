@@ -26,10 +26,11 @@ input[type=range]{width:100%;accent-color:var(--hot)}output{color:var(--dim);tex
 #err{color:#ffb4b4;white-space:pre-wrap}
 @media(max-width:800px){body{grid-template-columns:1fr;grid-template-rows:55vh auto;height:auto}aside{border-left:0}}
 </style>
-<main><canvas id="view" aria-label="氖猫预览画面"></canvas><div id="now">正在加载模型…</div><div id="hint"></div></main>
+<main><canvas id="view" aria-label="氖猫预览画面"></canvas><div id="now">正在加载模型…</div><small id="pet-info" style="position:absolute;top:42px;left:16px;pointer-events:none;text-shadow:0 1px 3px #000a"></small><div id="hint"></div></main>
 <aside>
   <h2>版本</h2><div class="row" id="versions"></div>
   <h2>鼠标</h2><div class="row" id="modes"></div>
+  <div id="pet-options" hidden><label style="display:flex"><input id="fast-pet" type="checkbox">时间 ×5（仅抚摸计时）</label></div>
   <section id="fx-panel" hidden><h2>符号</h2><div class="row" id="symbols"></div></section>
   <div id="hand-panel" hidden><h2>手</h2><div class="row" id="hand-colors"></div></div>
   <section id="grab-panel" hidden><h2>直接试抓点</h2>
@@ -60,10 +61,11 @@ const MODES={look:['看鼠标','移动鼠标，她站着时会看过来。'],pet
 const big={w:89,h:130},off={x:-20,y:-12},FOOT=141;
 const data=JSON.parse($('actor').textContent),view=$('view'),ctx=view.getContext('2d');
 const cell=document.createElement('canvas');cell.width=128;cell.height=144;const cellCtx=cell.getContext('2d');
-const S={ver:0,anim:'idle',mode:'look',loop:true,pause:false,light:false,speed:1,yaw:0,zoom:4,clock:0,start:0,restart:true,down:false,mx:null,my:null,px:0,py:0,vy:0,air:false,rub:0,rubAt:-1e9,rubDir:0};
+const S={ver:0,anim:'idle',mode:'look',loop:true,pause:false,light:false,speed:1,yaw:0,zoom:4,clock:0,start:0,restart:true,down:false,mx:null,my:null,px:0,py:0,vy:0,air:false};
 const loaded=[];let her,api,ctl,last=0,wide,player,shown,auto;
 const wides=[];
 let fx,fxMode='auto',actorImage;
+let stage,livePet=false;
 let hands,press,stamps=[],color='white',petDemo=false;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 function clearHands(){
@@ -82,7 +84,7 @@ function resetGrip(){
   fx?.clear();
   clearHands();
   player=shown=auto=null;
-  S.air=S.down=false;S.after=null;S.rubAt=-1e9;
+  S.air=S.down=false;S.after=null;livePet=false;if(api)stage=new api.PetStage();
   S.px=S.py=S.vy=0;
   ctl?.reset?.();
 }
@@ -138,7 +140,7 @@ async function choose(i){
     if(kind!=='leg')button($('grabs'),label,'grab',kind,()=>demo(kind));
   }
   if(S.anim==='dragged'||S.anim==='fall_0')S.anim='idle';
-  S.ver=i;her=loaded[i];api=v.api;ctl=new api.Controller();
+  S.ver=i;her=loaded[i];api=v.api;ctl=new api.Controller();stage=new api.PetStage();
   document.querySelectorAll('[data-anim]').forEach(b=>{b.disabled=!supports(b.dataset.anim);b.title=b.disabled?'这个版本还没有这个动作':''});
   play(supports(S.anim)?S.anim:'idle');sync();
 }
@@ -153,6 +155,7 @@ function sync(){
   document.querySelectorAll('[data-grab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.grab===player?.anchor.kind));
   document.querySelectorAll('[data-color]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.color===color));
   $('release').disabled=!player||!S.down;
+  $('pet-options').hidden=$('pet-info').hidden=S.mode!=='pet';
   $('hint').textContent=auto?'先看她自己演一轮，再自动左右晃。点「松手」看落地。':MODES[S.mode][1];
   const title=player&&!player.released?api.grab.names[player.anchor.kind]:null;
   $('now').textContent=(title?(title==='腋下抱起'||title==='腿脚'?'腋下抱起':'拎住'+title):NAME[S.anim])||(S.anim.startsWith('rub_head')?'揉头':S.anim.startsWith('rub_chin')?'揉下巴':S.anim.startsWith('gaze')?'看鼠标':S.anim);
@@ -186,8 +189,12 @@ $('release').onclick=releaseGrip;
 view.onpointerdown=e=>{
   track(e);
   if(!her||!over())return;
-  if(S.mode==='pet')S.pause=false;
-  petDemo=false;S.down=true;S.rub=0;S.grab=[e.clientX,e.clientY,S.px,S.py];
+  if(S.mode==='pet'){
+    S.pause=false;livePet=true;
+    stage.start(S.clock,S.mx,S.my);
+    if(!stage.pet.rubbing)return;
+  }
+  petDemo=false;S.down=true;S.grab=[e.clientX,e.clientY,S.px,S.py];
   try{view.setPointerCapture(e.pointerId)}catch{}
   if(S.mode==='drag'){
     if(wide){
@@ -199,27 +206,21 @@ view.onpointerdown=e=>{
   }
 };
 view.onpointermove=e=>{
-  const ox=S.mx;track(e);if(!S.down)return;
+  track(e);if(!S.down)return;
   if(S.mode==='drag'&&!auto){
     const z=geo().z;
     S.px=S.grab[2]+(e.clientX-S.grab[0])/z;
     S.py=S.grab[3]+(e.clientY-S.grab[1])/z;
     if(!player)S.py=Math.min(0,S.py);
   }
-  if(S.mode==='pet'&&over()){
-    const d=S.mx-ox;S.rub+=Math.abs(d);S.rubAt=S.clock;if(Math.abs(d)>.3)S.rubDir=d>0?1:0;
-    const y=S.my,side=S.mx<64?'l':'r';
-    if(S.rub>900)hold('hiss');
-    else if(S.rub>700)hold('pet_annoyed');
-    else if(y<40 && Math.abs(S.mx-64)>16)hold(S.rub>250?'rub_ear_shy_0':'rub_ear_twitch_0');
-    else if(y<46)hold(`rub_head_${side}_${S.rubDir}`);
-    else if(y<65)hold('rub_face_'+side+'_'+S.rubDir);
-    else if(y<80)hold(`rub_chin_${S.rubDir}`);
-    else if(y<116)hold(S.rub>620?'rub_belly_angry_0':S.rub>500?'rub_belly_guard_0':'rub_belly_shy_0');
-    else hold('pet_enjoy');
-  }};
-view.onpointerup=()=>{if(!auto){releaseGrip();S.down=false;view.classList.remove('actor-hand')}};
+  if(livePet&&over())stage.move(S.clock,S.mx,S.my);
+};
+view.onpointerup=()=>{if(!auto){
+  if(livePet)stage.pet.end(S.clock);
+  releaseGrip();S.down=false;view.classList.remove('actor-hand');
+}};
 function interrupt(){
+  if(livePet)stage.pet.end(S.clock);
   fx?.clear();
   if(!auto && S.down){releaseGrip();S.down=false;clearHands();}
 }
@@ -234,7 +235,6 @@ function rubbing(){
     const x=zone==='ear'?85:S.anim.includes('_l_')?51:zone==='chin'||zone==='belly'?64:77;
     return {zone,x:x+7*Math.sin(S.clock/190),y:zone==='belly'?94:zone==='face'?57:zone==='chin'?72:27};
   }
-  return {x:S.mx,y:S.my,zone:S.anim.startsWith('rub_ear')?'ear':S.my<46?'head_m':S.my<65?'face':S.my<80?'chin':S.my<116?'belly':'body'};
 }
 let walked=0;
 function advance(dt){
@@ -248,11 +248,19 @@ function advance(dt){
   if(S.mode==='drag'&&S.air&&!S.down){S.vy+=900*dt/1000;S.py+=S.vy*dt/1000;if(S.py>=0){S.py=0;S.air=false;S.vy=0;
     S.after=player?.swing.dizzy?'dizzy':player?.anchor.kind==='tail'?'sulk':null;
     ctl.reset?.(player?.fur);player=shown=null;play('land_0')}}
-  else if(S.mode==='pet'&&(S.anim.startsWith('rub_')||S.anim.startsWith('pet_'))&&S.rubAt>0&&!S.down){if(S.clock-S.rubAt>1200){S.rubAt=-1e9;play('idle')}}
-  else if(dur&&age>=dur&&!S.down){if(S.mode==='drag'){play(S.after||'idle');S.after=null}else if(!S.loop)play('idle');else if(!spec?.loop)play(S.anim)}
+  else if(livePet) {
+    stage.pet.speed=$('fast-pet').checked?5:1;
+    stage.room=Math.max(0,Math.floor(geo().r.width/(2*geo().z))-57);
+    S.sample=stage.tick(S.clock,dt,reduced.matches);
+    S.px=stage.x;
+    hold(S.sample.anim);
+    if(!stage.pet.rubbing)S.down=false;
+  }
+    else if(dur&&age>=dur&&!S.down){if(S.mode==='drag'){play(S.after||'idle');S.after=null}else if(!S.loop)play('idle');else if(!spec?.loop)play(S.anim)}
   let anim=S.anim;if(anim==='idle'&&S.mode==='look'&&S.mx!==null)anim='gaze_l';
   const walking=anim.startsWith('walk'),delta=walking?17*dt/1000:0;
-  if(walking)walked+=delta*(anim==='walk_r'?1:-1);
+  if(S.mode==='pet')$('pet-info').textContent=petDemo?'单动作演示':stage.status;
+  if(walking&&!livePet)walked+=delta*(anim==='walk_r'?1:-1);
   hands?.update(S.clock,player&&!player.released?player.anchor.kind:undefined,reduced.matches);
   const touch=press?.update(S.clock,player?undefined:rubbing(),reduced.matches);
   const cursor=S.mx===null?null:{x:S.mx+off.x,y:S.my+off.y};
@@ -271,7 +279,7 @@ function advance(dt){
   if(cell.width!==her.W){cell.width=her.W;cell.height=her.H;ctl.invalidateCache()}
   const manual=S.bristle==null?{}:{bristle:S.bristle,tailBristle:S.bristle};
   const proxy={draw:(p,l)=>her.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180},l)};
-  const out=ctl.render(proxy,{now:S.clock,anim,touch,impatience:S.down&&S.mode==='pet'?Math.min(1,S.rub/900):undefined,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px+walked,S.py],bodyShear:0});
+  const out=ctl.render(proxy,{now:S.clock,anim,touch,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,...(livePet?S.sample:{}),moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px+walked,S.py],bodyShear:0});
   if(S.bristle==null)$('bristle').value=out.quantized.bristle??0;
   actorImage=out.image;
   S.restart=false;if(out.redrawn)cellCtx.putImageData(out.image,0,0);
@@ -293,7 +301,7 @@ function paint(height){
   api.hands?.drawHands(ctx,stamps,'front',g.x,g.y,g.z,color);
   if(fx&&actorImage)fx.draw(ctx,data,shown?wide:her,actorImage,{
     ...api.fx.fxInput(S.clock,ctl,player),reduced:reduced.matches,
-    rubbing:S.mode==='pet'&&(S.down||petDemo),impatience:S.down&&S.mode==='pet'?Math.min(1,S.rub/900):0,
+    rubbing:S.mode==='pet'&&(S.down||petDemo),
   },color==='off'?[]:stamps,g.x,g.y,g.z,shown?.dx,shown?.dy);
   if(player&&!player.released&&(!hands||color==='off')){
     const a=shown?.contacts?.length===2?{x:(shown.contacts[0].x+shown.contacts[1].x)/2,y:(shown.contacts[0].y+shown.contacts[1].y)/2}:player.anchor;

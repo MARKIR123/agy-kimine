@@ -1,3 +1,5 @@
+import { PetMotion } from './petting-pose.js';
+import { smooth, type Petting } from '../stage/petting.js';
 import { BristleResponse } from './bristle-response.js';
 import { touchPose, type Touch } from './hands.js';
 import { moveAccents } from './accents.js';
@@ -96,6 +98,8 @@ export interface QuantizedActorFrame {
 }
 
 export interface Actor3dFrameInput {
+  pet?: Petting;
+  restSide?: number;
   touch?: Touch;
   impatience?: number;
   now: number;
@@ -118,6 +122,7 @@ export interface Actor3dFrameInput {
 }
 
 export interface Actor3dControllerOptions {
+  petAngleStep?: number;
   random?: () => number;
 }
 
@@ -380,6 +385,7 @@ function quantizeTurns(
 }
 
 export function quantizeActorPose(params: {
+  angleStep?:number;
   t: number;
   yawDeg: number;
   lookDeg: number;
@@ -403,11 +409,11 @@ export function quantizeActorPose(params: {
 }): QuantizedActorFrame {
   const tWrapped = ((params.t % 1) + 1) % 1;
   const t = roundTo(Math.floor(tWrapped * 32) / 32, 5);
-  const yawDeg = snapAngleDeg(params.yawDeg);
-  const maxSnappedLook =
-    Math.floor(ACTOR_MAX_LOOK_DEG / ACTOR_ANGLE_STEP_DEG) * ACTOR_ANGLE_STEP_DEG;
-  const lookDeg = clamp(snapAngleDeg(params.lookDeg), -maxSnappedLook, maxSnappedLook);
-  const pitchDeg = clamp(snapAngleDeg(params.pitchDeg), -ACTOR_MAX_PITCH_DEG, ACTOR_MAX_PITCH_DEG);
+  const step = params.angleStep ?? ACTOR_ANGLE_STEP_DEG;
+  const yawDeg = snapAngleDeg(params.yawDeg,step);
+  const maxSnappedLook = Math.floor(ACTOR_MAX_LOOK_DEG / step) * step;
+  const lookDeg = clamp(snapAngleDeg(params.lookDeg,step), -maxSnappedLook, maxSnappedLook);
+  const pitchDeg = clamp(snapAngleDeg(params.pitchDeg,step), -ACTOR_MAX_PITCH_DEG, ACTOR_MAX_PITCH_DEG);
   const tiltDeg = roundTiltDeg(params.tiltDeg ?? 0);
   const walk: 0 | 1 = params.walk ? 1 : 0;
   const strideWrapped = ((params.stride % 1) + 1) % 1;
@@ -510,6 +516,11 @@ export class Actor3dController {
   private yawDeg = 0;
   private targetYawDeg = 0;
 
+  private petMotion = new PetMotion();
+  private readonly petAngleStep: number;
+  private pet?: Petting;
+  private resting = false;
+  private turnUntil = 0;
   private fur = new BristleResponse();
   private readonly springs = new BoneSprings();
   private lastPosition?: [number, number];
@@ -540,6 +551,7 @@ export class Actor3dController {
 
   constructor(opts: Actor3dControllerOptions = {}) {
     this.random = opts.random ?? Math.random;
+    this.petAngleStep = opts.petAngleStep ?? 2;
   }
 
   get totalDrawCalls(): number {
@@ -551,7 +563,7 @@ export class Actor3dController {
   }
 
   get fxState() {
-    return { anim:this.activeMoveAnim??'idle', started:this.moveStartedAt, seed:this.moveSeed,
+    return { pet:this.pet, anim:this.activeMoveAnim??'idle', started:this.moveStartedAt, seed:this.moveSeed,
       petStart:this.petSessionStartedAt??undefined, petSeed:this.petSessionSeed };
   }
 
@@ -568,6 +580,10 @@ export class Actor3dController {
 
   reset(fur = new BristleResponse()): void {
     this.fur = fur;
+    this.petMotion = new PetMotion();
+    this.resting = false;
+    this.turnUntil = 0;
+    this.pet = undefined;
     this.lastStepAt = null;
     this.idleClock = 0;
     this.stride = 0;
@@ -594,7 +610,17 @@ export class Actor3dController {
 
   /** Advance smooth internal state and compute quantized pose for this frame. */
   step(input: Actor3dFrameInput): QuantizedActorFrame {
-    const { now, anim, reducedMotion } = input;
+    const { now, reducedMotion, pet } = input;
+    this.pet = pet;
+    const contact = pet && pet.phase!=='hiss' && pet.phase!=='idle';
+    const rest = !contact && !pet && !!input.restSide;
+    // The atlas may flip A/B many times per second. Its names never enter
+    // the live pose clock or the move evaluator during actual petting.
+    const anim = contact || rest ? 'idle' : input.anim;
+    if (rest!==this.resting || (isHissMove(this.activeMoveAnim??'') && !isHissMove(anim))) {
+      this.turnUntil = now+850;
+      this.resting = rest;
+    }
     const moods = input.moods ?? DEFAULT_ACTOR_MOODS;
     const px = input.px ?? DEFAULT_ACTOR_PX;
     const isMove = isActorMove(anim);
@@ -671,6 +697,27 @@ export class Actor3dController {
       input.bigLightPad,
     );
 
+    const before = this.lastQuantized;
+    const motion = this.petMotion.step(pet,now,dtSec,px,reducedMotion,contact && before
+      ? before : {yawDeg:0,lookDeg:0,pitchDeg:0,tiltDeg:0});
+    if (contact && motion) {
+      this.yawDeg = this.targetYawDeg = motion.yawDeg;
+      const q = quantizeActorPose({
+        ...motion, angleStep:this.petAngleStep, t:this.idleClock, walk:0, stride:0,
+        extraTurns:motion.turns, px, eye:0, mood:resolveMoodIndex(moods,motion.face),
+        side:0,back:0,flare:0,light,targetFps:motion.moving ? 16 : 8,
+      });
+      if (motion.scales.length) {
+        q.scales = motion.scales;
+        q.key += '|guard'+motion.scales[0][2];
+      }
+      this.applyDynamics(q,{...input,anim},elapsed/1000,undefined,motion.brush);
+      // Gesture and blink samples share one 16 Hz budget.
+      q.urgentKey = 'pet';
+      this.lastQuantized = q;
+      return q;
+    }
+
     if (isMove) {
       const elapsedMs = Math.max(0, now - this.moveStartedAt);
       const petElapsedMs =
@@ -692,6 +739,11 @@ export class Actor3dController {
         petSeed: isEnjoyPet ? this.petSessionSeed : this.moveSeed,
       });
 
+      if (motion && pet?.phase==='hiss') {
+        output.turns = [...motion.turns,...output.turns];
+        output.lookDeg += motion.lookDeg;
+        output.yawDeg += motion.yawDeg;
+      }
       this.targetYawDeg = output.yawDeg;
       this.yawDeg = output.yawDeg;
 
@@ -733,7 +785,8 @@ export class Actor3dController {
       return quantized;
     }
 
-    const nextTargetYaw = anim === 'walk_r' ? 90 : anim === 'walk_l' ? -90 : 0;
+    const turning = rest || now<this.turnUntil;
+    const nextTargetYaw = rest ? input.restSide!*126 : anim === 'walk_r' ? 90 : anim === 'walk_l' ? -90 : 0;
     this.targetYawDeg = nextTargetYaw;
 
     if (reducedMotion) {
@@ -742,8 +795,9 @@ export class Actor3dController {
       if (firstStep || dtSec <= 0) {
         this.yawDeg = nextTargetYaw;
       } else {
-        const ease = 1 - Math.exp(-dtSec / YAW_EASE_SEC);
-        this.yawDeg += (nextTargetYaw - this.yawDeg) * ease;
+        const ease = 1 - Math.exp(-dtSec / (turning ? .16 : YAW_EASE_SEC));
+        const limit = (turning || motion ? 245 : 1200)*dtSec;
+        this.yawDeg += clamp((nextTargetYaw - this.yawDeg) * ease,-limit,limit);
         if (Math.abs(nextTargetYaw - this.yawDeg) < 0.25) {
           this.yawDeg = nextTargetYaw;
         }
@@ -767,29 +821,31 @@ export class Actor3dController {
     const quantized = quantizeActorPose({
       t: walking ? 0 : this.idleClock,
       yawDeg: this.yawDeg,
-      lookDeg: gazeAngles.lookDeg,
-      pitchDeg: gazeAngles.pitchDeg,
-      tiltDeg: this.tiltDeg,
+      angleStep:motion || turning ? this.petAngleStep : undefined,
+      lookDeg: motion?.lookDeg ?? gazeAngles.lookDeg,
+      pitchDeg: motion?.pitchDeg ?? gazeAngles.pitchDeg,
+      tiltDeg: motion?.tiltDeg ?? this.tiltDeg,
+      extraTurns:motion?.turns,
       walk: walking ? 1 : 0,
       stride: this.stride,
       px,
       eye,
-      mood: 0,
+      mood: motion ? resolveMoodIndex(moods,motion.face) : 0,
       side: 0, back: 0, flare: 0,
       light,
       shadowHeightDots: 0,
-      targetFps: walking ? 16 : 8,
+      targetFps: walking || motion || now<this.turnUntil ? 16 : 8,
     });
 
-    this.applyDynamics(quantized, input, elapsed / 1000);
+    this.applyDynamics(quantized, {...input,anim}, elapsed / 1000);
     this.lastQuantized = quantized;
     return quantized;
   }
 
   private applyDynamics(q: QuantizedActorFrame, input: Actor3dFrameInput, dt: number,
-    move?: ActorMoveOutput): void {
+    move?: ActorMoveOutput, brush?: {left:number;right:number;tuft:number}): void {
     const age = input.now - this.moveStartedAt;
-    const pressure = input.impatience ?? (input.anim === 'pet_annoyed' ? .9 : 0);
+    const pressure = input.pet ? smooth((input.pet.warning-.55)/.45) : input.impatience ?? 0;
     const fur = this.fur.step(input.now, input.anim, age, input.reducedMotion, pressure);
     if (fur.bristle || fur.tailBristle) {
       Object.assign(q, fur);
@@ -829,7 +885,7 @@ export class Actor3dController {
       if (axis === 1) pitch += degrees;
     }
     const springTurns = this.springs.step(dt, {
-      ...fur,
+      ...fur, brush,
       x: pos && prev ? pos[0] - prev[0] : q.walk ? walk : 0,
       up: (pos && prev ? prev[1] - pos[1] : 0) + height - this.lastHeight,
       yaw: this.yawDeg,

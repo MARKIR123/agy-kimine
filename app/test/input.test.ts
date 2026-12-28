@@ -112,17 +112,14 @@ describe('RubSession', () => {
     const brainSession = new RubSession(brain, ZONES);
     brainSession.start(7, 100, 70, 105, 300, 300); // tail
     brainSession.move(7, 150, 74, 105, 308, 300);
-    brainSession.move(7, 200, 73, 105, 306, 300); // reversal -> 1 tail stroke (-1.5 -> 8.5)
-    expect(brain.patience).toBe(8.5);
+    brainSession.move(7, 200, 73, 105, 306, 300);
+    const full = brain.patience;
     expect(brain.rubZone).toBe('tail');
-
     brainSession.cancel(250, 7);
     expect(brain.rubZone).toBeNull();
-    // 1000 ms cooldown -> at 1250 still 8.5; at 1750 (+0.5s * 2/s = +1) -> 9.5
+    expect(brain.patience).toBeCloseTo(full-.05);
     brain.update(1250);
-    expect(brain.patience).toBe(8.5);
-    brain.update(1750);
-    expect(brain.patience).toBe(9.5);
+    expect(brain.patience).toBeCloseTo(full);
   });
 
   it('synthesizes one rubStroke on tap without drag before rubEnd', () => {

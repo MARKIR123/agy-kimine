@@ -1,3 +1,4 @@
+import type { Petting } from '../stage/petting.js';
 import { isEnjoyPetMove, isHissMove, TSUNDERE_SHY_PEEK_START_MS, TSUNDERE_SHY_PEEK_PROB,
   TSUNDERE_SHY_PEEK_PERIOD_MS, TSUNDERE_SHY_PEEK_GLANCE_MS } from './moves-ext.js';
 import type { GrabKind } from './pickup.js';
@@ -10,6 +11,7 @@ export type FxName = keyof typeof FX_NAMES;
 export type FxMode = 'auto' | 'off' | FxName;
 
 export interface FxInput {
+  pet?: Petting;
   now: number;
   anim: string;
   started: number;
@@ -54,10 +56,19 @@ export function cuesFor(s: FxInput) {
   if (isHissMove(anim)) {
     action('shock',0,400);
     action('anger',400,1150);
-  } else if (anim==='pet_annoyed') {
+  } else if (s.pet) {
+    const p = s.pet;
+    if (p.phase==='shake') add('puff',p.since+140,450);
+    else if (p.phase==='release' && p.releaseMs>2500) add('puff',p.since+p.releaseMs*.71,450);
+    else if (p.rubbing && !p.annoyed) {
+      const t = now-p.session;
+      const period = p.comfort>.85 ? 2650 : 4350;
+      if (p.comfort>.9 && t%11500<1200) add('heart',now-t%11500,1100);
+      else if (p.comfort>.15) add('flower',now-t%period,1500);
+    }
+  } else if (anim==='pet_annoyed' || anim==='rub_belly_angry_0') {
     action('puff',180,450);
-    action('anger',630,1050);
-  } else if (anim==='sulk' || anim==='rub_belly_angry_0') {
+  } else if (anim==='sulk') {
     action('anger',100,1200);
   } else if (anim==='rub_belly_shy_0' || anim==='rub_ear_shy_0') {
     if (anim==='rub_belly_shy_0') action('sweat',100,1000);

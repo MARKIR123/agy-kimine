@@ -247,6 +247,7 @@ async function boot(): Promise<void> {
   };
 
   const reportBigCat = (kind: ReportKind, now: number): void => {
+    roam.interruptRetreat();
     bigCat.report(kind, now);
     mood.apply({ kind: 'agent_event' }, now);
     bigCat.setMood(mood.mood, now);
@@ -423,14 +424,8 @@ async function boot(): Promise<void> {
   window.addEventListener('beforeunload', () => sfx.dispose());
 
   const syncPurr = (): void => {
-    sfx.purr(
-      shouldPurr({
-        rubbing: bigCat.isRubbing,
-        zone: bigCat.rubZone,
-        zoneStage: bigCat.zoneStage,
-        patience: bigCat.patience,
-      }),
-    );
+    const pet = bigCat.petting;
+    sfx.purr(shouldPurr(pet), 1-pet.release);
   };
   let lastReducedMotion = settings.reducedMotion || reducedMotionQuery.matches;
   let lastStageW = 0;
@@ -448,22 +443,16 @@ async function boot(): Promise<void> {
   const rubTarget = {
     rubStart: (now: number, zone: PetZone, side?: RubSide): void => {
       resetBodyDeform(now, true);
-      bigCat.rubStart(now, zone, side);
+      roam.catchUp(now);
+      bigCat.rubStart(now, zone, side, rubPoint);
       syncPurr();
       noteUserInteraction(now);
       rememberEvent(`用户摸了氖猫的${PET_ZONE_LABELS[zone]}`);
     },
     rubStroke: (now: number, zone: PetZone, side?: RubSide): void => {
-      bigCat.rubStroke(now, zone, side);
-      syncPurr();
-      if (bigCat.dragPhase !== 'none') {
-        return;
-      }
-      const stage = bigCat.zoneStage;
-      const isEnjoy =
-        bigCat.patience > 0 && (stage === 'enjoy' || stage === 'ear_twitch');
-      mood.apply({ kind: isEnjoy ? 'pet_enjoy' : 'pet_annoyed' }, now);
-      bigCat.setMood(mood.mood, now);
+      // The atlas detector only selects a legacy A/B pose. Every physical
+      // pointer movement, including a slow stroke, is sampled below.
+      bigCat.rubStroke(now, zone, side, rubPoint);
     },
     rubEnd: (now: number): void => {
       rubPoint = undefined;
@@ -1564,8 +1553,8 @@ async function boot(): Promise<void> {
         scale,
         alignment: actorAlignment,
         interacting: isUserInteracting() || !!dragState || speechBubble.isVisible || proposalBubble.isVisible,
-        impatience: bigCat.isRubbing ? bigCat.impatience : undefined,
-        rubPoint: rubSession.isActive && bigCat.isRubbing ? rubPoint : undefined,
+        pet: devPreviewAnim===null && bigCat.petting.phase!=='idle' ? bigCat.petting : undefined,
+        restSide: devPreviewAnim===null ? roam.restSide : 0,
         grabPoint: dragState ? {
           x:dragState.lastScreenX/scale,y:dragState.lastScreenY/scale,
         } : undefined,
@@ -2056,6 +2045,9 @@ async function boot(): Promise<void> {
         bottom:stagePad.bottom+margin.y };
     } else if (prevActor3d) {
       interruptHands();
+      cancelActiveRub(performance.now());
+      bigCat.petting.cancel(performance.now());
+      roam.interruptRetreat();
       actor3d.dispose();
       grabStage = false;
       bigRenderedWithActor3d = false;
@@ -2355,6 +2347,7 @@ async function boot(): Promise<void> {
       if (!isDrag(e.screenX - rubPress.screenX, e.screenY - rubPress.screenY)) return;
       const start = rubPress;
       rubPress = null;
+      rubPoint = {x:start.x-actorAlignment.offsetX,y:start.y-actorAlignment.offsetY,zone:'head_m'};
       const zone = rubSession.start(e.pointerId, performance.now(), start.x, start.y, start.screenX, start.screenY);
       canvas.dataset.lastPetZone = zone;
     }
@@ -2375,16 +2368,18 @@ async function boot(): Promise<void> {
       }
 
       const { x, y } = toBigNative(e.clientX, e.clientY);
+      const point = { x:x-actorAlignment.offsetX, y:y-actorAlignment.offsetY };
+      rubPoint = { ...point, zone:rubSession.currentZone ?? 'body' };
       const res = rubSession.move(e.pointerId, now, x, y, e.screenX, e.screenY);
-      if (res && settings.actor3d) rubPoint = {
-        x:x-actorAlignment.offsetX, y:y-actorAlignment.offsetY, zone:res.zone,
-      };
+      if (res && !res.stroked && (e.movementX || e.movementY)) {
+        bigCat.petting.move(now,res.zone,point);
+      }
       if (res?.stroked) {
         canvas.dataset.lastPetZone = res.zone;
         console.debug('[pet]', res.zone, {
           x: Math.round(x),
           y: Math.round(y),
-          patience: Number(bigCat.patience.toFixed(2)),
+          patienceSeconds: Number(bigCat.patience.toFixed(2)), comfort: bigCat.petting.comfort,
         });
       }
       return;
@@ -2564,7 +2559,7 @@ async function boot(): Promise<void> {
           console.debug('[pet]', zone, {
             x: Math.round(x),
             y: Math.round(y),
-            patience: Number(bigCat.patience.toFixed(2)),
+            patienceSeconds: Number(bigCat.patience.toFixed(2)), comfort: bigCat.petting.comfort,
           });
         }
       } else {
@@ -2873,6 +2868,7 @@ async function boot(): Promise<void> {
   let wasLooking = false;
   let lastGazeRewardAt = -Infinity;
   let lastWalkSample: WalkAnimSample | null = null;
+  let nextPetMoodAt = 0;
   let lastWalkScreenX: number | null = null;
   let wasDizzy = false;
   let wasInDizzySequence = false;
@@ -2944,6 +2940,15 @@ async function boot(): Promise<void> {
       syncStatusCards(now);
     }
 
+    const pet = bigCat.petting;
+    roam.updatePet(now,pet,dndActive || reduced);
+    if (!pet.rubbing && rubSession.isActive) cancelActiveRub(now);
+    if (pet.progress && now>=nextPetMoodAt) {
+      mood.apply({kind:pet.annoyed ? 'pet_annoyed' : 'pet_enjoy'},now);
+      bigCat.setMood(mood.mood,now);
+      nextPetMoodAt = now+2000;
+    }
+
     // Advance roaming state before big cat updates its animation
     roam.update(now, {
       wantsRoam: bigCat.wantsRoam,
@@ -2959,7 +2964,7 @@ async function boot(): Promise<void> {
       overCat: gazeCursor !== null && isOverBigCat(gazeCursor.x, gazeCursor.y),
     }) ?? null;
     bigCat.setGaze(gazeAnim);
-    const rawBigAnim = devPreviewAnim ?? bigCat.update(now);
+    const rawBigAnim = devPreviewAnim ?? (roam.restSide && pet.phase==='idle' ? 'sulk' : bigCat.update(now));
     const dragPhase = bigCat.dragPhase;
     if (devPreviewAnim === null) {
       if (dragPhase === 'dizzy' && !wasDizzy) {
