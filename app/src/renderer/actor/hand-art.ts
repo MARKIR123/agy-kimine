@@ -40,7 +40,11 @@ export function loadHands(){
 
 export function handRect(hand: HandStamp) {
   const {w,h,anchor:[ax,ay]}=sprites[hand.pose];
-  return {x:hand.x-(hand.mirror ? w-1-ax : ax),y:hand.y-ay,w,h};
+  // The manifest anchor lies inside the pad of the finger. Align the
+  // outermost fingertip instead for cheek and chin contact.
+  const tipX=hand.pose==='rub' && hand.cheek ? -1 : ax;
+  const tipY=hand.pose==='chin' ? hand.frame-1 : ay;
+  return {x:hand.x-(hand.mirror ? w-1-tipX : tipX),y:hand.y-tipY,w,h};
 }
 
 export function drawHands(ctx: CanvasRenderingContext2D, stamps: HandStamp[],

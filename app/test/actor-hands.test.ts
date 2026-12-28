@@ -45,7 +45,7 @@ describe('two-handed lift',()=>{
       expect(h.map(p=>p.mirror)).toEqual([false,true]);
       for(const [index,p] of h.entries()){
         const side=index ? 1 : -1;
-        expect(Math.hypot(p.x-anchor.x-side*17.5*c,p.y-anchor.y+side*17.5*s)).toBeLessThanOrEqual(2);
+        expect(Math.hypot(p.x-anchor.x-side*21.8*c,p.y-anchor.y+side*21.8*s)).toBeLessThanOrEqual(2);
         const rect=handRect(p),[ax,ay]=manifest.lift.anchor;
         expect(rect.x+(index ? rect.w-1-ax : ax)).toBe(p.x);
         expect(rect.y+ay).toBe(p.y);
@@ -104,6 +104,48 @@ describe('glove overlays',()=>{
     expect(surfacePoint(data,moved,{...finger,y:12}).y).toBe(25);
     m.update(200,{zone:'chin',x:66,y:60},undefined,false,false);
     expect(m.layout(data,face)[0]).toMatchObject({x:66,y:71,pose:'chin'});
+  });
+
+  it('keeps the fingers outside both cheeks, including the mirrored slide-out',()=>{
+    const cheek={...face,sample:(x:number,y:number)=>({part:x>=43 && x<=84 && y<72?7:4,depth:0,yaw:0})};
+    for(const left of [true,false]){
+      const m=new HandMotion();
+      const p={x:left?53:75,y:53,zone:'face'};
+      m.update(0,p,undefined,false,false);
+      const at=(t:number)=>{
+        m.update(t,t>150?undefined:p,undefined,false,false);
+        const [h]=m.layout(data,cheek);
+        const rect=handRect(h);
+        expect(h.mirror).toBe(left);
+        return left?rect.x+rect.w-1:rect.x;
+      };
+      expect(at(50)).toBe(left?33:95);
+      expect(at(120)).toBe(left?42:85);
+      at(160);
+      expect(at(210)).toBe(left?33:95);
+    }
+  });
+
+  it('puts the first visible row of each curled fingertip just below the chin',()=>{
+    const m=new HandMotion();
+    for(const x of [60,66]){
+      m.update(0,{zone:'chin',x,y:66},undefined,false,true);
+      const [h]=m.layout(data,face);
+      const firstRow=handRect(h).y+h.frame;
+      expect(firstRow).toBe(72);
+    }
+  });
+
+  it('keeps the palm to one side and the contact above the skirt during downward strokes',()=>{
+    const torso={...face,sample:(_x:number,y:number)=>({part:y>=91?10:9,depth:0,yaw:0})};
+    for(const zone of ['body','belly']){
+      for(const x of [47,64,80]){
+        const p=surfacePoint({...data,G:{skirt:10}},torso,{x,y:114,zone});
+        expect(p.y).toBe(89);
+        expect(p.x).toBeGreaterThanOrEqual(76);
+        expect(p.x).toBeLessThanOrEqual(80);
+      }
+    }
   });
 
   it('recoils once on hiss and restores the cursor when the hand leaves',()=>{

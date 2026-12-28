@@ -4,7 +4,7 @@ import type { ActorData, ActorFrameInstance, ActorPose } from './types.js';
 
 export interface RubPoint extends Point { zone: string }
 export type HandPose = 'pat' | 'rub' | 'chin' | 'scruff' | 'hold' | 'pinch' | 'lift' | 'startled';
-export interface HandStamp extends Point { pose: HandPose; mirror: boolean; frame: number }
+export interface HandStamp extends Point { pose: HandPose; mirror: boolean; frame: number; cheek?: boolean }
 export interface Touch { zone: string; side: number; pressure: number; frame: number }
 export const petAnimation = (anim: string) => /^(rub_|pet_enjoy|pet_annoyed)/.test(anim);
 export const slideMs = 100;
@@ -20,6 +20,28 @@ export function surfacePoint(data: ActorData, frame: ActorFrameInstance, rub: Ru
   const g = data.G as Record<string,number>;
   const pose=petHand(rub.zone);
   const x=clamp(Math.floor(rub.x),0,frame.W-1), y=clamp(Math.floor(rub.y),0,frame.H-1);
+  if(rub.zone==='belly' || (rub.zone==='body' && y>=80) ||
+      (pose==='rub' && frame.sample?.(x,y)?.part===g.skirt)){
+    // Keep the fingertips beside the lower bow, including strokes that
+    // continue down the skirt. The palm stays outside on the right.
+    const center=Math.floor(frame.W/2);
+    const u=center+clamp(Math.round(13+(x-center)*.28),12,16);
+    for(let v=80;v<=108;v++){
+      if(frame.sample?.(center,v)?.part===g.skirt)return {x:u,y:clamp(y,v-4,v-2)};
+    }
+    return {x:u,y:clamp(y,87,89)};
+  }
+  if(rub.zone==='face'){
+    // Follow the outer cheek over the full height of the middle fingertip.
+    // The hand can approach either side without crossing the eyes.
+    const side=x<frame.W/2 ? -1 : 1;
+    const row=clamp(y,61,65);
+    for(let u=side<0 ? 0 : frame.W-1;side<0 ? u<frame.W/2 : u>=frame.W/2;u-=side){
+      for(let v=row-4;v<=row+1;v++){
+        if(frame.sample?.(u,v)?.part===g.face)return {x:u,y:row};
+      }
+    }
+  }
   if(pose!=='rub') {
     const chin=pose==='chin';
     const u=clamp(x,chin?55:42,chin?73:86);
@@ -130,11 +152,12 @@ export class HandMotion {
     if(!pose)return [];
     if(this.held)this.points=this.stroke ? [surfacePoint(data,frame,this.stroke)] : contacts??[];
     return this.points.map(({x,y},i)=>{
-      const mirror=i===1;
+      const cheek=this.stroke?.zone==='face';
+      const mirror=i===1 || (cheek && x<frame.W/2);
       const dx=pose==='lift' ? (mirror?1:-1) : pose==='pat' ? .6
-        : pose==='rub' || pose==='startled' ? 1 : 0;
+        : pose==='rub' || pose==='startled' ? (mirror?-1:1) : 0;
       const dy=pose==='lift' || pose==='chin' ? 1 : pose==='rub' ? 0 : pose==='startled' ? -.4 : -1;
-      return {pose,mirror,frame:this.frame,x:Math.round(x+dx*this.distance),y:Math.round(y+dy*this.distance)};
+      return {pose,mirror,cheek,frame:this.frame,x:Math.round(x+dx*this.distance),y:Math.round(y+dy*this.distance)};
     });
   }
 }

@@ -47,6 +47,17 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
       const p=r.contacts[j];
       stats.handError=Math.max(stats.handError,Math.hypot(p.x-h.x,p.y-h.y));
     });
+    if(kind==='waist' && i>=2){
+      // Measure laterally in the tilted chest frame. No front glove pixel
+      // should reach the central strip containing the bow.
+      const a=(r.pose.turns.find(([n])=>n==='hips')?.[2]??0)*Math.PI/180;
+      const [l,right]=r.contacts;
+      for(const h of hands)for(const [u,v] of frontPixels(h)){
+        const x=h.x+u-(l.x+right.x)/2, y=h.y+v-(l.y+right.y)/2;
+        const gap=(h.mirror?1:-1)*(x*Math.cos(a)-y*Math.sin(a));
+        stats.thumbClearance=Math.min(stats.thumbClearance??Infinity,gap);
+      }
+    }
     if(kind==='waist'){
       if(i===3)cell(0,'刚抱起',r,hands);
       if(i===11)cell(1,'踢腿',r,hands);
@@ -63,6 +74,36 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
     }else if(i===14 && kinds.includes(kind))cell(5+kinds.indexOf(kind),names[kind],r,hands);
   }
 
+  // Inspect the foreground sprite itself at native resolution. The web between
+  // fingers isn't the point of contact; use the closest opaque fingertip.
+  const masks=new Map();
+  function frontPixels(hand){
+    const key=[hand.pose,hand.frame,hand.mirror,hand.cheek].join('/');
+    if(!masks.has(key)){
+      const {x,y,w,h}=handRect(hand), c=make(w,h);
+      c.clearRect(0,0,w,h);
+      drawHands(c,[hand],'front',-x,-y,1);
+      const pixels=c.getImageData(0,0,w,h).data;
+      const dots=[];
+      for(let i=0;i<w*h;i++)if(pixels[i*4+3])dots.push([i%w+x-hand.x,Math.floor(i/w)+y-hand.y]);
+      masks.set(key,dots);
+    }
+    return masks.get(key);
+  }
+  function checkFace(hand){
+    const face=(x,y)=>small.sample(x,y)?.part===data.G.face;
+    let gap=Infinity;
+    for(const [u,v] of frontPixels(hand)){
+      const x=hand.x+u,y=hand.y+v;
+      if(face(x,y) && face(x-2,y) && face(x+2,y) && face(x,y-2) && face(x,y+2))
+        throw Error('Glove covers face '+JSON.stringify(hand));
+      if(Math.abs(u)>10 || Math.abs(v)>7 || !gap)continue;
+      for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)
+        if(face(x+dx,y+dy))gap=Math.min(gap,Math.hypot(dx,dy));
+    }
+    if(gap>2)throw Error('Finger missed '+JSON.stringify(hand)+' by '+gap);
+    stats.faceGap=Math.max(stats.faceGap??0,gap);
+  }
   function pet(controller,m,now,rub,anim){
     const touch=m.update(now,rub,undefined,anim==='hiss',false);
     const r=controller.render(small,{now,anim,touch,moods:small.moods,px:data.px,
@@ -71,7 +112,8 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
     stats.petSkin=Math.max(stats.petSkin,chestPatch(r.image,0,small));
     if(rub && now>=100){
       const [hand]=hands;
-      if(!small.has(hand.x,hand.y))throw Error('Lost contact '+rub.zone);
+      if(hand.cheek || hand.pose==='chin')checkFace(hand);
+      else if(!small.has(hand.x,hand.y))throw Error('Lost contact '+rub.zone);
     }
     return [r,hands];
   }
@@ -93,6 +135,12 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
         cell(22,'哈气 · 缩手',...pet(ctl,m,550,undefined,'hiss'));
       }
     }
+    for(const zone of ['face','chin']){
+      const controller=new version.Controller(),motion=new HandMotion();
+      for(const [i,x] of [45,48,57,63,67,74,80,84,79,65,55,41].entries()){
+        pet(controller,motion,i*125,{x,y:55+i,zone},'rub_'+zone+'_0');
+      }
+    }
     const ctl=new version.Controller(),m=new HandMotion();
     for(let i=0;i<45;i++){
       const x=64+14*Math.sin(i*Math.PI/10);
@@ -112,7 +160,7 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
       gif(r,m.layout(data,wide,r.contacts),dx+shift.x,
         Math.min(0,dy+shift.y+Math.max(0,i-104)**2*1.1));
     }
-    if(stats.handError>2 || stats.petSkin>40 || peak<18 || peak>25)throw Error(JSON.stringify(stats));
+    if(stats.thumbClearance<9 || stats.handError>2 || stats.petSkin>40 || peak<18 || peak>25)throw Error(JSON.stringify(stats));
     const reviews=[1,2].map(k=>{
       const c=make(5*W*k,5*H*k);
       c.drawImage(sheet.canvas,0,0,c.canvas.width,c.canvas.height);

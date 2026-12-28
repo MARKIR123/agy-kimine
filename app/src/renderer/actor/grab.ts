@@ -108,9 +108,9 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
       lift = 134*intro;
       elbow = 10*intro;
     } else if (waist) {
-      lift = 63*shoulder + 7*flinch;
+      lift = 83*shoulder + 6*flinch;
       forward = 12*shoulder;
-      elbow = -46*shoulder;
+      elbow = -33*shoulder;
       turns.push(['arm'+suffix,0,0,.023*shoulder]);
     } else if (kind === 'tail') {
       const protest = s*wave(2.3*t)*energy*(.2+.8*pulse(t,0,2.4));
