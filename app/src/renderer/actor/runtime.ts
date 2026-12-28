@@ -1,4 +1,4 @@
-import { HandMotion, type RubPoint } from './hands.js';
+import { HandMotion, HeadPress, type RubPoint } from './hands.js';
 import { loadHands, drawHands, DEFAULT_HAND_COLOR } from './hand-art.js';
 import { GrabPlayer, type GrabImage } from './grab.js';
 import { pick, GRAB_SIZE, type Anchor } from './pickup.js';
@@ -15,7 +15,7 @@ import {
   type Actor3dFrameInput,
   type ActorAlignment,
 } from './controller.js';
-import { DEFAULT_ACTOR_PX, isHissMove } from './moves-ext.js';
+import { DEFAULT_ACTOR_PX } from './moves-ext.js';
 import type { ActorData, ActorFrameInstance } from './types.js';
 
 export type Actor3dStatus = 'idle' | 'loading' | 'ready' | 'failed';
@@ -58,6 +58,7 @@ export class Actor3dRuntime {
   private wide?: ActorFrameInstance;
   private player?: GrabPlayer;
   readonly hands = new HandMotion();
+  private readonly headPress = new HeadPress();
   private artReady = false;
   private hanging?: GrabImage;
   private actorPx = DEFAULT_ACTOR_PX;
@@ -153,9 +154,9 @@ export class Actor3dRuntime {
    * Returns `true` if drawn by 3D renderer, or `false` if caller should fall back to 2D atlas.
    */
   draw(params: Actor3dRuntimeDrawParams): boolean {
-    const rub = params.rubPoint;
     if (!this.player && !isActor3dSupportedAnim(params.anim)) {
       this.hands.clear();
+      this.headPress.clear();
       return false;
     }
     if (this.status === 'idle') {
@@ -166,10 +167,11 @@ export class Actor3dRuntime {
       return false;
     }
 
-    const touch = this.artReady && DEFAULT_HAND_COLOR !== 'off'
-      ? this.hands.update(params.now,rub,this.player && !this.released ? this.player.anchor.kind : undefined,
-          isHissMove(params.anim),params.reducedMotion)
-      : undefined;
+    if (this.artReady && DEFAULT_HAND_COLOR !== 'off') {
+      this.hands.update(params.now,this.player && !this.released ? this.player.anchor.kind : undefined,
+        params.reducedMotion);
+    }
+    const touch = this.headPress.update(params.now,this.player ? undefined : params.rubPoint,params.reducedMotion);
     const target = this.player && this.wide ? this.wide : this.frame;
     const w = target.W || ACTOR_NATIVE_W;
     const h = target.H || ACTOR_NATIVE_H;
@@ -235,7 +237,7 @@ export class Actor3dRuntime {
     }
 
     ctx.imageSmoothingEnabled = false;
-    const stamps=this.hands.layout(this.data!,target,this.hanging?.contacts);
+    const stamps=this.hands.layout(this.hanging?.contacts);
     const ox=Math.round(x+alignment.offsetX*scale), oy=Math.round(y+alignment.offsetY*scale);
     drawHands(ctx,stamps,'back',ox,oy,scale);
     ctx.drawImage(sourceCanvas, 0, 0, w, h, dstX, dstY, dstW, dstH);

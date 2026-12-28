@@ -6,7 +6,7 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
   await loadHands();
   const W=156,H=202;
   const sheet=make(5*W*3,5*H*3), src=make(wide.W,wide.H), frames=[];
-  stats.handError=stats.petSkin=0;
+  stats.handError=0;
   const bounds=(r,hands)=>{
     const b=r.bounds??{x:0,y:0,w:128,h:144};
     const rects=[b,...hands.map(handRect)];
@@ -41,8 +41,8 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
   let motion,peak=0;
   function sample(kind,i,r,player){
     if(i===0)motion=new HandMotion();
-    motion.update(i*62.5,undefined,kind,false,false);
-    const hands=motion.layout(data,wide,r.contacts);
+    motion.update(i*62.5,kind,false);
+    const hands=motion.layout(r.contacts);
     if(i>=2)hands.forEach((h,j)=>{
       const p=r.contacts[j];
       stats.handError=Math.max(stats.handError,Math.hypot(p.x-h.x,p.y-h.y));
@@ -97,81 +97,22 @@ async function handPreview({version,small,wide,stats,make,light,chestPatch}) {
     }
     return masks.get(key);
   }
-  function checkFace(hand){
-    const face=(x,y)=>small.sample(x,y)?.part===data.G.face;
-    let gap=Infinity;
-    for(const [u,v] of frontPixels(hand)){
-      const x=hand.x+u,y=hand.y+v;
-      if(face(x,y) && face(x-2,y) && face(x+2,y) && face(x,y-2) && face(x,y+2))
-        throw Error('Glove covers face '+JSON.stringify(hand));
-      if(Math.abs(u)>10 || Math.abs(v)>7 || !gap)continue;
-      for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)
-        if(face(x+dx,y+dy))gap=Math.min(gap,Math.hypot(dx,dy));
-    }
-    if(gap>2)throw Error('Finger missed '+JSON.stringify(hand)+' by '+gap);
-    stats.faceGap=Math.max(stats.faceGap??0,gap);
-  }
-  function pet(controller,m,now,rub,anim){
-    const touch=m.update(now,rub,undefined,anim==='hiss',false);
-    const r=controller.render(small,{now,anim,touch,moods:small.moods,px:data.px,
-      light:{mode:'off'},cursor:null,bigNativeSize:{w:89,h:130},bigLightPad:{x:0,top:0},reducedMotion:false});
-    const hands=m.layout(data,small);
-    stats.petSkin=Math.max(stats.petSkin,chestPatch(r.image,0,small));
-    if(rub && now>=100){
-      const [hand]=hands;
-      if(hand.cheek || hand.pose==='chin')checkFace(hand);
-      else if(rub.zone==='belly'){
-        if(!frontPixels(hand).some(([u,v])=>Math.abs(v)<8 && small.sample(hand.x+u,hand.y+v)?.part===data.G.top))
-          throw Error('Lost sleeve contact');
-      }else if(!small.has(hand.x,hand.y))throw Error('Lost contact '+rub.zone);
-    }
-    return [r,hands];
-  }
   function finish(){
     console.log('Hand contacts and release');
-    for(const [row,[zone,label,x,y]] of [
-      ['head_l','揉头左',51,26],['head_r','揉头右',77,26],['chin','托下巴',64,72],
-      ['face','揉脸',83,60],['belly','揉肚子',64,97],
-    ].entries()){
-      const m=new HandMotion(),ctl=new version.Controller({random:()=>.42});
-      const anim=zone==='belly'?'rub_belly_shy_0':zone==='face'?'rub_face_r_0':'rub_'+zone+'_0';
-      pet(ctl,m,0,{zone,x,y},anim);
-      for(let j=0;j<2;j++){
-        const [r,h]=pet(ctl,m,200+130*j,{zone,x:x+(j?3:-3),y},anim);
-        cell(12+row*2+j,label+' · '+(j+1),r,h);
-        if(row===0 && j===1)cell(23,'揉头 · 肤色',r,h,'skin');
-      }
-      if(zone==='face'){
-        pet(ctl,m,400,undefined,'hiss');
-        cell(22,'哈气 · 缩手',...pet(ctl,m,550,undefined,'hiss'));
-      }
-    }
-    for(const zone of ['face','chin']){
-      const controller=new version.Controller(),motion=new HandMotion();
-      for(const [i,x] of [45,48,57,63,67,74,80,84,79,65,55,41].entries()){
-        pet(controller,motion,i*125,{x,y:55+i,zone},zone==='face'?'rub_face_'+(x<64?'l':'r')+'_0':'rub_chin_0');
-      }
-    }
-    const ctl=new version.Controller(),m=new HandMotion();
-    for(let i=0;i<45;i++){
-      const x=64+14*Math.sin(i*Math.PI/10);
-      const rub=i<39 ? {x,y:28,zone:x<64?'head_l':'head_r'} : undefined;
-      gif(...pet(ctl,m,i*62.5,rub,rub?'rub_'+rub.zone+'_0':'idle'));
-    }
     small.draw({t:0});
-    const p=new GrabPlayer(data,findGrab(data,small,'waist'),0,{x:0,y:0},.36);
+    const p=new GrabPlayer(data,findGrab(data,small,'waist'),0,{x:0,y:0},.36),m=new HandMotion();
     let shift={x:0,y:0};
     for(let i=0;i<116;i++){
       const now=i*62.5,t=now/1000;
       const dx=t>2 && t<3 ? 35*Math.sin(t*Math.PI*4) : 0;
       const dy=-50*Math.min(1,t/.48);
       if(i===104){shift=p.release(now);m.shift(shift);}
-      m.update(now,undefined,p.released?undefined:'waist',false,false);
+      m.update(now,p.released?undefined:'waist',false);
       const r=p.render(wide,now,{x:dx,y:dy},false,light);
-      gif(r,m.layout(data,wide,r.contacts),dx+shift.x,
+      gif(r,m.layout(r.contacts),dx+shift.x,
         Math.min(0,dy+shift.y+Math.max(0,i-104)**2*1.1));
     }
-    if(stats.thumbClearance<9 || stats.handError>2 || stats.petSkin>40 || peak<18 || peak>25)throw Error(JSON.stringify(stats));
+    if(stats.thumbClearance<9 || stats.handError>2 || peak<18 || peak>25)throw Error(JSON.stringify(stats));
     const reviews=[1,2].map(k=>{
       const c=make(5*W*k,5*H*k);
       c.drawImage(sheet.canvas,0,0,c.canvas.width,c.canvas.height);

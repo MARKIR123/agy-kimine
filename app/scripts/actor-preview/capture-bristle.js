@@ -111,13 +111,13 @@ async function captureBristle(before,reference) {
       const now=i*62.5;
       const r=player.render(wide,now,{x:i<16?0:60*Math.sin(i*.79),y:0});
       bounds(r.image,[kind,i]);
-      hand.update(now,undefined,kind,false,false);
+      hand.update(now,kind,false);
       if(kind==='tail'){
         if(r.pose.bristle!==1)throw Error('Tail grip relaxed');
         if(i===11){
           const c=canvas(144,150),[x,y,w,h]=bounds(r.image,kind);
           const dx=Math.floor((144-w)/2)-x,dy=Math.floor((150-h)/2)-y;
-          const stamps=hand.layout(data,wide,r.contacts);
+          const stamps=hand.layout(r.contacts);
           version.hands.drawHands(c,stamps,'back',dx-r.dx,dy-r.dy,1);
           src.putImageData(r.image,0,0);c.drawImage(src.canvas,dx,dy);
           version.hands.drawHands(c,stamps,'front',dx-r.dx,dy-r.dy,1);

@@ -62,10 +62,10 @@ const cell=document.createElement('canvas');cell.width=128;cell.height=144;const
 const S={ver:0,anim:'idle',mode:'look',loop:true,pause:false,light:false,speed:1,yaw:0,zoom:4,clock:0,start:0,restart:true,down:false,mx:null,my:null,px:0,py:0,vy:0,air:false,rub:0,rubAt:-1e9,rubDir:0};
 const loaded=[];let her,api,ctl,last=0,wide,player,shown,auto;
 const wides=[];
-let hands,stamps=[],color='white',petDemo=false;
+let hands,press,stamps=[],color='white',petDemo=false;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 function clearHands(){
-  hands?.clear();stamps=[];petDemo=false;
+  hands?.clear();press?.clear();stamps=[];petDemo=false;
   view.classList.remove('actor-hand');
 }
 function supports(a){return api.supports(a)}
@@ -116,6 +116,7 @@ async function choose(i){
   $('hand-panel').hidden=!v.api.hands;
   if(v.api.hands)await v.api.hands.loadHands();
   hands=v.api.hands && new v.api.hands.HandMotion();
+  press=v.api.hands && new v.api.hands.HeadPress();
   $('grab-panel').hidden=!wide;
   $('grabs').replaceChildren();
   if(wide)for(const [kind,label] of Object.entries(v.api.grab.names)){
@@ -235,7 +236,8 @@ function advance(dt){
   let anim=S.anim;if(anim==='idle'&&S.mode==='look'&&S.mx!==null)anim='gaze_l';
   const walking=anim.startsWith('walk'),delta=walking?17*dt/1000:0;
   if(walking)walked+=delta*(anim==='walk_r'?1:-1);
-  const touch=hands?.update(S.clock,rubbing(),player&&!player.released?player.anchor.kind:undefined,S.anim.startsWith('hiss'),reduced.matches);
+  hands?.update(S.clock,player&&!player.released?player.anchor.kind:undefined,reduced.matches);
+  const touch=press?.update(S.clock,player?undefined:rubbing(),reduced.matches);
   const cursor=S.mx===null?null:{x:S.mx+off.x,y:S.my+off.y};
   if(player){
     shown=player.render(wide,S.clock,{x:S.px,y:S.py},reduced.matches,S.light&&cursor
@@ -245,7 +247,7 @@ function advance(dt){
       if(cell.width!==wide.W){cell.width=wide.W;cell.height=wide.H}
       cellCtx.putImageData(shown.image,0,0);
     }
-    stamps=hands?.layout(data,wide,shown.contacts)??[];
+    stamps=hands?.layout(shown.contacts)??[];
     paint(0);return;
   }
   if(cell.width!==her.W){cell.width=her.W;cell.height=her.H;ctl.invalidateCache()}
@@ -254,7 +256,7 @@ function advance(dt){
   const out=ctl.render(proxy,{now:S.clock,anim,touch,impatience:S.down&&S.mode==='pet'?Math.min(1,S.rub/900):undefined,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px+walked,S.py],bodyShear:0});
   if(S.bristle==null)$('bristle').value=out.quantized.bristle??0;
   S.restart=false;if(out.redrawn)cellCtx.putImageData(out.image,0,0);
-  stamps=hands?.layout(data,her)??[];
+  stamps=hands?.layout()??[];
   paint(out.quantized.shadowHeightDots||0);
 }
 function paint(height){

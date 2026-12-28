@@ -56,8 +56,8 @@ if (!process.versions.electron) {
       throw Error('Bristle rendering regression');
     if(merged && Object.values(result.stats.belly).some(byYaw=>Object.values(byYaw).some(([n])=>n>4)))
       throw Error('Belly centre exceeds four skin pixels '+JSON.stringify(result.stats.belly));
-    if(merged && (result.stats.contactErrors || Object.values(result.stats.torso).some(([n])=>n>40)))
-      throw Error('Merged contact or torso regression');
+    if(merged && Object.values(result.stats.torso).some(([n])=>n>40))
+      throw Error('Merged torso regression');
     app.exit(0);
   }).catch(err=>{console.error(err);app.exit(1);});
 }

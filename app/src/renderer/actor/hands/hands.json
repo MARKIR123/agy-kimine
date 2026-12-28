@@ -1,52 +1,4 @@
 {
-  "pat": {
-    "w": 32,
-    "h": 28,
-    "anchor": [
-      14,
-      22
-    ],
-    "frames": [
-      {
-        "front": "pat-0_front.png"
-      },
-      {
-        "front": "pat-1_front.png"
-      }
-    ]
-  },
-  "chin": {
-    "w": 32,
-    "h": 29,
-    "anchor": [
-      11,
-      3
-    ],
-    "frames": [
-      {
-        "front": "chin-0_front.png"
-      },
-      {
-        "front": "chin-1_front.png"
-      }
-    ]
-  },
-  "rub": {
-    "w": 32,
-    "h": 31,
-    "anchor": [
-      4,
-      13
-    ],
-    "frames": [
-      {
-        "front": "rub-0_front.png"
-      },
-      {
-        "front": "rub-1_front.png"
-      }
-    ]
-  },
   "pinch": {
     "w": 26,
     "h": 32,
@@ -100,19 +52,6 @@
       {
         "front": "lift-0_front.png",
         "back": "lift-0_back.png"
-      }
-    ]
-  },
-  "startled": {
-    "w": 32,
-    "h": 34,
-    "anchor": [
-      14,
-      20
-    ],
-    "frames": [
-      {
-        "front": "startled-0_front.png"
       }
     ]
   }

@@ -1435,7 +1435,7 @@ describe('actor3d Step 3 moves (new 8 faces and full action coverage)', () => {
     const frame = { draw: (p: ActorPose) => { pose=p; return makeFakeImageData(); } };
     ctrl.render(frame,{...input,now:0,anim:'rub_head_l_0'});
     ctrl.render(frame,{...input,now:1000,anim:'rub_head_l_1',
-      touch:{zone:'head_l',side:-1,pressure:2,frame:1}});
+      touch:{pressure:2}});
     const expected=evaluateActorMove('rub_head_l_1',{elapsedMs:0,petElapsedMs:1000,
       petSeed:.5,idleClock:0,reducedMotion:false});
     expect(pose.mood).toBe(resolveMoodIndex(DEFAULT_ACTOR_MOODS, expected.output.moodName));
