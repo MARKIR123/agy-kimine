@@ -1,3 +1,4 @@
+import { touchPose, type Touch } from './hands.js';
 import { isHiss, moveAccents } from './accents.js';
 import { BoneSprings } from './physics.js';
 import type { ActorMoveOutput } from './moves-ext.js';
@@ -89,6 +90,7 @@ export interface QuantizedActorFrame {
 }
 
 export interface Actor3dFrameInput {
+  touch?: Touch;
   now: number;
   anim: string;
   reducedMotion: boolean;
@@ -808,8 +810,16 @@ export class Actor3dController {
     input: Actor3dFrameInput,
   ): { image: ImageData; redrawn: boolean; quantized: QuantizedActorFrame } {
     const q = this.step(input);
+    if (input.touch) {
+      const key = JSON.stringify(input.touch);
+      q.key += key;
+      q.urgentKey += key;
+    }
     if (this.shouldRedraw(input.now, q)) {
-      const image = frame.draw(buildActorPose(q), q.light);
+      const pose = buildActorPose(q);
+      if (input.touch) touchPose(pose,input.touch,input.px??DEFAULT_ACTOR_PX,
+        input.moods??DEFAULT_ACTOR_MOODS,input.anim,!isActor3dSupportedAnim(input.anim));
+      const image = frame.draw(pose, q.light);
       this.cachedImage = image;
       this.lastPoseKey = q.key;
       this.lastUrgentKey = q.urgentKey;

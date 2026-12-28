@@ -5,6 +5,7 @@ import '@actor/moves.js';
 import * as controller from '@actor/controller.ts';
 import * as moves from '@actor/moves-ext.ts';
 
+export { hands } from '@hands';
 export { grab } from '@grab';
 // Each version captures its own renderer, even when another bundle loads last.
 const model = window.LiveModel, frame = window.ActorFrame;

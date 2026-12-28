@@ -1,7 +1,8 @@
 import type { ActorData, ActorFrameInstance, ActorLight, ActorPose, ActorScale, ActorTurn } from './types.js';
 import { Pendulum, SWING, type Point } from './pendulum.js';
 import { BoneSprings } from './physics.js';
-import { project, type Anchor, type GrabKind } from './pickup.js';
+import { stretch } from './accents.js';
+import { GRAB_SIZE, isLift, liftPoint, project, type Anchor, type GrabKind } from './pickup.js';
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 function ease(x: number) {
@@ -19,7 +20,7 @@ function legBeat(kind: GrabKind, sameSide: boolean, t: number) {
   if (kind.startsWith('ear')) return pulse(t,sameSide ? .1 : .89,.78);
   if (kind.startsWith('hand')) return pulse(t,sameSide ? .75 : .02,.98)
     + (sameSide ? 0 : pulse(t,1.51,.83));
-  if (kind === 'waist' || kind === 'leg') {
+  if (isLift(kind)) {
     return sameSide ? pulse(t,.2,.37) : pulse(t,0,.35)+pulse(t,.43,.39);
   }
   // Scramble, catch her breath, then make a second shorter attempt.
@@ -46,7 +47,10 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
   let look = 0, mood = 'sulk', pitch = 0, tilt = 0, tailWidth = 1;
   const ear = kind === 'earL' || kind === 'earR';
   const hand = kind === 'handL' || kind === 'handR';
-  const waist = kind === 'waist' || kind === 'leg';
+  const waist = isLift(kind);
+  const settled = waist ? ease((seconds-3.65)/.45) : 0;
+  const shoulder = ease(seconds/.22);
+  const glance = settled*pulse((seconds-4)%4.6,1.35,.94);
   const side = kind.endsWith('L') ? 1 : -1;
   const reach = intro*(.62+.38*beat);
   if (kind === 'head') {
@@ -67,17 +71,18 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
     look = -side*(24*ease((seconds-.4)/.35)-18*beat*energy);
     tilt = side*5*intro;
   } else if (waist) {
-    mood = kind === 'leg' ? 'shock' : 'shy';
-    pitch = 7*intro;
-    look = -23*ease((t-1.6)/.42)*intro;
-    turns.push(['chest',1,9*intro]);
+    mood = seconds < .5 ? 'shock' : seconds < 4 ? 'shy' : 'annoyed';
+    pitch = 5*intro - 3*glance;
+    look = -26*ease((seconds-.45)/.36)*(1-glance);
+    tilt = 4*intro-3*glance;
+    scales.push(['chest',stretch(1.12),shoulder],['head',stretch(1/1.12),shoulder]);
   } else {
     mood = 'hiss';
     look = 22*flick*energy;
     tailWidth += .4*ease(seconds/.22);
     turns.push(['chest',1,12*intro]);
   }
-  if (relaxed) look = (kind.endsWith('L') ? -1 : 1)*(22-22*peek);
+  if (relaxed && !waist) look = (kind.endsWith('L') ? -1 : 1)*(22-22*peek);
   turns.push(['head',0,tilt],['head',1,pitch-5*peek]);
   for (const s of [1,-1]) {
     const suffix = s>0 ? 'L' : 'R';
@@ -103,11 +108,10 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
       lift = 134*intro;
       elbow = 10*intro;
     } else if (waist) {
-      const push = energy*(pulse(t,.04,.93)+pulse(t,1.36,.51));
-      lift = 30*intro+19*push;
-      forward = 40*intro+10*push;
-      elbow = 22*intro-16*push;
-      bend = 23*intro-13*push;
+      lift = 63*shoulder + 7*flinch;
+      forward = 12*shoulder;
+      elbow = -46*shoulder;
+      turns.push(['arm'+suffix,0,0,.023*shoulder]);
     } else if (kind === 'tail') {
       const protest = s*wave(2.3*t)*energy*(.2+.8*pulse(t,0,2.4));
       lift = (67+39*protest)*intro;
@@ -119,10 +123,12 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
       forward = 17*intro;
     }
     const sameSide = s === side;
-    const knee = energy*legBeat(kind,sameSide,t);
-    const tuck = energy*legBeat(kind,sameSide,t-.07);
+    const kickTime = waist ? elapsed%2.72 : t;
+    const effort = waist ? 1-settled : energy;
+    const knee = effort*legBeat(kind,sameSide,kickTime);
+    const tuck = effort*legBeat(kind,sameSide,kickTime-.07);
     const thigh = sameSide ? 20 : 10;
-    const shin = sameSide ? 74 : 33;
+    const shin = (sameSide ? 74 : 33) + s*settled*7*wave(seconds*.64);
     const twist = ear ? 10*energy*flick : 0;
     turns.push(['arm'+suffix,0,s*lift],['arm'+suffix,2,-s*forward],['arm'+suffix,1,lower],
       ['fore'+suffix,0,s*elbow],['fore'+suffix,2,-s*bend],
@@ -135,12 +141,14 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
   turns.push(['skirtF',1,-12*intro],['skirtB',1,4*intro]);
   for (let i=1; i<=7; i++) {
     const swish = pulse(t,.2+i*.05,.5)-pulse(t,.67+i*.05,.52);
-    turns.push(['tail'+i,2,(kind==='head' ? 7 : 4)*swish*energy]);
+    const wag = 5*wave(.48*seconds-.048*i);
+    turns.push(['tail'+i,2,(kind==='head' ? 7 : 4)*swish*energy*(1-settled)+settled*wag]);
   }
   return { turns, scales, look, mood, tailWidth };
 }
 
 export interface GrabImage {
+  contacts: Point[];
   image: ImageData;
   dx: number;
   dy: number;
@@ -155,6 +163,13 @@ export function pin(anchor: Point, screen: Point) {
   return { dx: Math.round(anchor.x-screen.x), dy: Math.round(anchor.y-screen.y) };
 }
 
+export function liftOffset(anchor: Anchor, center: Point, seconds: number, reduced: boolean) {
+  const k = reduced ? 1 : ease(seconds/.15);
+  const x = (128-GRAB_SIZE.width)/2 + (anchor.origin?.x ?? 0);
+  const y = (144-GRAB_SIZE.height)/2 + (anchor.origin?.y ?? 0);
+  return {dx:Math.round(x+(anchor.x-center.x-x)*k),dy:Math.round(y+(anchor.y-center.y-y)*k)};
+}
+
 export class GrabPlayer {
   readonly swing: Pendulum;
   private springs = new BoneSprings();
@@ -167,7 +182,7 @@ export class GrabPlayer {
   private releaseOffset?: Point;
   constructor(readonly data: ActorData, readonly anchor: Anchor, readonly start: number,
     point: Point, private pause = Math.random()*.95) {
-    this.swing = new Pendulum(anchor.rest,point);
+    this.swing = new Pendulum(anchor.rest,point,isLift(anchor.kind));
     this.lastAt = start;
     this.lastPoint = point;
   }
@@ -206,11 +221,13 @@ export class GrabPlayer {
       side: follow*1.7,
     });
     if (!this.released) this.lastPoint = point;
-    if (this.cached && now-this.previousDraw < 62.5-1e-6) return { ...this.cached, redrawn:false };
+    const lifting = isLift(this.anchor.kind);
+    const sliding = lifting && !reduced && !this.released && this.previousDraw-this.start < 150;
+    if (!sliding && this.cached && now-this.previousDraw < 62.5-1e-6) return { ...this.cached, redrawn:false };
     const fall = reduced || this.releaseAt === undefined ? 0 : ease((now-this.releaseAt)/310);
     const act = performancePose(this.anchor.kind,reduced ? .46 : age,this.pause,m.quiet>SWING.quietSeconds,1-fall);
     const turns: ActorTurn[] = [['hips',0,roll],['head',0,follow*.65]];
-    for (const [bone,axis,d] of act.turns) turns.push([bone,axis,d*(1-fall)]);
+    for (const [bone,axis,d,up] of act.turns) turns.push([bone,axis,d*(1-fall),up && up*(1-fall)]);
     for (const suffix of ['L','R']) {
       for (const [bone,k] of [['arm',.75],['fore',.45],['thigh',.55],['shin',.5]] as const) {
         turns.push([bone+suffix,0,follow*k]);
@@ -224,18 +241,24 @@ export class GrabPlayer {
     const pose: ActorPose = {
       hanging:true, t:0, yaw:0, look:Math.round(act.look*(1-fall)),
       mood:Math.max(0,frame.moods.indexOf(mood)),
-      turns:turns.map(([name,axis,d]):ActorTurn=>[name,axis,Math.round(d)]).filter(t=>t[2]),
+      turns:turns.map(([name,axis,d,up]):ActorTurn=>[name,axis,Math.round(d),up && Math.round(up*1000)/1000]).filter(t=>t[2] || t[3]),
       scales:act.scales.map(([n,f,w])=>[n,f,Math.round((w??1)*(1-fall)*50)/50]),
       tailWidth:1+Math.round((act.tailWidth-1)*(1-fall)*50)/50,
     };
     const key = JSON.stringify([pose,light,fall]);
-    if (this.cached && key===this.key) return { ...this.cached, redrawn:false };
+    if (!sliding && this.cached && key===this.key) return { ...this.cached, redrawn:false };
     const image = frame.draw(pose,light);
-    const offset = pin(this.anchor,project(this.data,frame,this.anchor));
+    const offset = lifting
+      ? liftOffset(this.anchor,liftPoint(this.data,frame),age,reduced)
+      : pin(this.anchor,project(this.data,frame,this.anchor));
     if (this.releaseOffset) {
       offset.dx = this.releaseOffset.x;
       offset.dy = this.releaseOffset.y;
     }
+    const contacts = lifting ? [-1,1].map(side=>{
+      const p = liftPoint(this.data,frame,side);
+      return {x:p.x+offset.dx,y:p.y+offset.dy};
+    }) : [{x:this.anchor.x,y:this.anchor.y}];
     let x0=frame.W,y0=frame.H,x1=0,y1=0;
     for (let i=3; i<image.data.length; i+=4) if (image.data[i]) {
       const x = (i>>2)%frame.W, y = Math.floor((i>>2)/frame.W);
@@ -243,7 +266,7 @@ export class GrabPlayer {
     }
     this.previousDraw=now;
     this.key=key;
-    return this.cached = { image,...offset,pose,redrawn:true,
+    return this.cached = { image,contacts,...offset,pose,redrawn:true,
       bounds:{ x:x0+offset.dx,y:y0+offset.dy,w:x1-x0+1,h:y1-y0+1 } };
   }
 }

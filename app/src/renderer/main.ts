@@ -22,6 +22,7 @@ import {
   computeActorAlignment,
   computeActorStagePad,
 } from './actor/controller.js';
+import { bindHandRecovery, handCursor, type RubPoint } from './actor/hands.js';
 import { Actor3dRuntime } from './actor/runtime.js';
 import { isDrag } from '../main/window-geometry.js';
 import { Sfx } from './audio/sfx.js';
@@ -357,6 +358,7 @@ async function boot(): Promise<void> {
       releaseCaptureSafe(state.pointerId);
       if (state.dragging) {
         setBigCatDragged(false, now);
+        interruptHands();
         actor3d.endGrab();
         updateGrabStage();
         window.pet?.dragEnd();
@@ -364,6 +366,7 @@ async function boot(): Promise<void> {
       }
     }
     if (actor3d.grabbing && cancelDrag) {
+      interruptHands();
       actor3d.endGrab();
       updateGrabStage();
     }
@@ -460,6 +463,8 @@ async function boot(): Promise<void> {
       bigCat.setMood(mood.mood, now);
     },
     rubEnd: (now: number): void => {
+      rubPoint = undefined;
+      handCursor(canvas,false);
       bigCat.rubEnd(now);
       syncPurr();
       noteUserInteraction(now);
@@ -1523,11 +1528,15 @@ async function boot(): Promise<void> {
   const miniLightOut = new Uint8ClampedArray(nativeMiniCanvas.width * nativeMiniCanvas.height * 4);
 
   const actor3d = new Actor3dRuntime();
+  let rubPoint: RubPoint | undefined;
+  const interruptHands = bindHandRecovery(canvas,actor3d.hands,
+    () => dragState?.pointerId ?? rubSession.activePointerId ?? rubPress?.pointerId,
+    () => { rubPoint = undefined; });
   // Leave room for a raised hand plus the full lateral pendulum arc.
   const margin = { x:128, y:112 };
   let grabStage = false;
   function updateGrabStage() {
-    const active = settings.actor3d && actor3d.grabbing;
+    const active = settings.actor3d && (actor3d.grabbing || actor3d.hands.visible);
     if (grabStage === active) return;
     grabStage = active;
     const normal = computeActorStagePad(baseStagePad,bigAtlas.nativeSize,bigAtlas.baseline,settings.actor3d);
@@ -1550,6 +1559,7 @@ async function boot(): Promise<void> {
         y,
         scale,
         alignment: actorAlignment,
+        rubPoint: rubSession.isActive && bigCat.isRubbing ? rubPoint : undefined,
         grabPoint: dragState ? {
           x:dragState.lastScreenX/scale,y:dragState.lastScreenY/scale,
         } : undefined,
@@ -1570,6 +1580,7 @@ async function boot(): Promise<void> {
         restart: pendingActor3dRestart,
       });
       pendingActor3dRestart = false;
+      handCursor(canvas,drawn3d && actor3d.hands.hidesPointer);
       if (drawn3d) {
         bigRenderedWithActor3d = true;
         canvas.dataset.bigMode = 'actor3d';
@@ -2037,6 +2048,7 @@ async function boot(): Promise<void> {
         bottom:stagePad.bottom+margin.y };
       actor3d.ensureLoaded();
     } else if (prevActor3d) {
+      interruptHands();
       actor3d.endGrab();
       grabStage = false;
       bigRenderedWithActor3d = false;
@@ -2257,6 +2269,7 @@ async function boot(): Promise<void> {
       bodyRun = null;
       bodyDeform = { ...ZERO_DEFORM };
       setBigCatDragged(false, now);
+      handCursor(canvas,false);
       const shift = actor3d.releaseGrab(now);
       const pet = window.pet;
       if (shift) pet?.moveBy(shift.x*settings.scale,shift.y*settings.scale);
@@ -2357,6 +2370,9 @@ async function boot(): Promise<void> {
 
       const { x, y } = toBigNative(e.clientX, e.clientY);
       const res = rubSession.move(e.pointerId, now, x, y, e.screenX, e.screenY);
+      if (res && settings.actor3d) rubPoint = {
+        x:x-actorAlignment.offsetX, y:y-actorAlignment.offsetY, zone:res.zone,
+      };
       if (res?.stroked) {
         canvas.dataset.lastPetZone = res.zone;
         console.debug('[pet]', res.zone, {
@@ -2586,6 +2602,13 @@ async function boot(): Promise<void> {
     finishPointer(e, false);
   });
 
+  canvas.addEventListener('lostpointercapture', (e: PointerEvent) => {
+    if (settings.actor3d && (dragState?.pointerId === e.pointerId || rubSession.activePointerId === e.pointerId ||
+        rubPress?.pointerId === e.pointerId)) {
+      finishPointer(e,false);
+    }
+  });
+
   document.addEventListener('pointerleave', () => {
     cancelActiveRub(performance.now());
     if (!dragState && !miniClickState) {
@@ -2706,6 +2729,12 @@ async function boot(): Promise<void> {
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      if (settings.actor3d) {
+        const now = performance.now();
+        cancelActiveRub(now);
+        resetBodyDeform(now,true);
+        updateGrabStage();
+      }
       quitPlea.cancel();
       gazeCursor = null;
       gaze?.update(performance.now(), null, { busyWithOtherAnim: true, overCat: false });
@@ -3018,6 +3047,7 @@ async function boot(): Promise<void> {
       dragPhase === 'fall' ||
       dragPhase === 'land';
     drawStage(hideShadow ? -1 : 0);
+    updateGrabStage();
     if (actor3d.grabBounds) positionUiElements();
     lastWalkDeltaNative = 0;
 

@@ -1,3 +1,6 @@
+import { isHiss } from './accents.js';
+import { HandMotion, petAnimation, type RubPoint } from './hands.js';
+import { loadHands, drawHands, DEFAULT_HAND_COLOR } from './hand-art.js';
 import { GrabPlayer, type GrabImage } from './grab.js';
 import { pick, GRAB_SIZE, type Anchor } from './pickup.js';
 import type { Point } from './pendulum.js';
@@ -27,6 +30,7 @@ export interface Actor3dRuntimeDrawParams extends Actor3dFrameInput {
   alignment: ActorAlignment;
   bodyDeform: BodyDeform;
   grabPoint?: Point;
+  rubPoint?: RubPoint;
 }
 
 const actorJsonLoaders = import.meta.glob<ActorData>('./actor.json', {
@@ -54,6 +58,10 @@ export class Actor3dRuntime {
   private data?: ActorData;
   private wide?: ActorFrameInstance;
   private player?: GrabPlayer;
+  readonly hands = new HandMotion();
+  private artReady = false;
+  // The brain can keep a pet animation playing for a short time after release.
+  private petReaction = false;
   private hanging?: GrabImage;
   private actorPx = DEFAULT_ACTOR_PX;
   private loadPromise: Promise<void> | null = null;
@@ -107,14 +115,18 @@ export class Actor3dRuntime {
     const a = pick(this.data,this.hanging ? this.wide : this.frame,{
       x:point.x-alignment.offsetX-dx, y:point.y-alignment.offsetY-dy,
     });
-    return a && { ...a, x:a.x+dx, y:a.y+dy };
+    return a && { ...a, x:a.x+dx, y:a.y+dy, origin:{x:dx,y:dy} };
   }
 
   beginGrab(a: Anchor, now: number, cursor: Point) {
     if (this.data && this.wide) this.player = new GrabPlayer(this.data,a,now,cursor);
   }
 
-  releaseGrab(now: number) { return this.player?.release(now); }
+  releaseGrab(now: number) {
+    const shift=this.player?.release(now);
+    if(shift)this.hands.shift(shift);
+    return shift;
+  }
 
   endGrab() {
     if (!this.player) return;
@@ -144,7 +156,11 @@ export class Actor3dRuntime {
    * Returns `true` if drawn by 3D renderer, or `false` if caller should fall back to 2D atlas.
    */
   draw(params: Actor3dRuntimeDrawParams): boolean {
-    if (!this.player && !isActor3dSupportedAnim(params.anim)) {
+    const rub = params.rubPoint;
+    this.petReaction = !!rub || (this.petReaction && petAnimation(params.anim));
+    if (!this.player && !isActor3dSupportedAnim(params.anim) &&
+        !(petAnimation(params.anim) && this.petReaction)) {
+      this.hands.clear();
       return false;
     }
     if (this.status === 'idle') {
@@ -155,6 +171,10 @@ export class Actor3dRuntime {
       return false;
     }
 
+    const touch = this.artReady && DEFAULT_HAND_COLOR !== 'off'
+      ? this.hands.update(params.now,rub,this.player && !this.released ? this.player.anchor.kind : undefined,
+          isHiss(params.anim),params.reducedMotion)
+      : undefined;
     const target = this.player && this.wide ? this.wide : this.frame;
     const w = target.W || ACTOR_NATIVE_W;
     const h = target.H || ACTOR_NATIVE_H;
@@ -173,7 +193,7 @@ export class Actor3dRuntime {
         rendered = this.hanging;
       } else {
         rendered = this.controller.render(this.frame, {
-          ...params, moods: this.frame.moods, px: this.actorPx,
+          ...params, touch, moods: this.frame.moods, px: this.actorPx,
         });
       }
     } catch (err: unknown) {
@@ -220,7 +240,11 @@ export class Actor3dRuntime {
     }
 
     ctx.imageSmoothingEnabled = false;
+    const stamps=this.hands.layout(this.data!,target,this.hanging?.contacts);
+    const ox=Math.round(x+alignment.offsetX*scale), oy=Math.round(y+alignment.offsetY*scale);
+    drawHands(ctx,stamps,'back',ox,oy,scale);
     ctx.drawImage(sourceCanvas, 0, 0, w, h, dstX, dstY, dstW, dstH);
+    drawHands(ctx,stamps,'front',ox,oy,scale);
     return true;
   }
 
@@ -274,6 +298,14 @@ export class Actor3dRuntime {
         console.warn('[actor3d] Large grab surface unavailable',error);
       }
     }
+    if (instance.sample) {
+      try {
+        await loadHands();
+        this.artReady = true;
+      } catch (error) {
+        console.warn('[actor3d] Hand sprites unavailable',error);
+      }
+    }
     this.status = 'ready';
     console.info(
       `[actor3d] Ready (${instance.W}x${instance.H}, moods: ${instance.moods.join(', ')})`,
@@ -324,6 +356,7 @@ export class Actor3dRuntime {
   private fail(context: string, err: unknown): void {
     const detail = err instanceof Error ? err.message : err ? String(err) : '';
     this.lastError = detail ? `${context}: ${detail}` : context;
+    this.hands.clear();
     this.status = 'failed';
     this.frame = null;
     this.controller.invalidateCache();

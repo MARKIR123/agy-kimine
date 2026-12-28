@@ -4,14 +4,16 @@ import type { Point } from './pendulum.js';
 export const GRAB_SIZE = { width: 224, height: 224 };
 export const GRAB_NAMES = {
   head: '头顶', ahoge: '呆毛', earL: '左耳', earR: '右耳',
-  handL: '左手', handR: '右手', waist: '腰', tail: '尾巴', leg: '腿脚',
+  handL: '左手', handR: '右手', waist: '腋下抱起', tail: '尾巴', leg: '腿脚',
 };
 export type GrabKind = keyof typeof GRAB_NAMES;
+export const isLift = (kind: GrabKind) => kind === 'waist' || kind === 'leg';
 export interface Anchor extends Point {
   kind: GrabKind;
   joint: number;
   bind: number[];
   rest: number;
+  origin?: Point;
 }
 
 function transform(b: Float32Array, index: number, p: number[]) {
@@ -34,9 +36,14 @@ export function unbind(b: Float32Array, index: number, point: number[]) {
   return [cross(y,z),cross(z,x),cross(x,y)].map(row => dot(row,q)/det);
 }
 
-export function project(data: ActorData, frame: ActorFrameInstance, a: Anchor) {
+export function project(data: ActorData, frame: ActorFrameInstance, a: Pick<Anchor,'joint'|'bind'>) {
   const [,y,z] = transform(frame.LM.bone!,a.joint,a.bind);
   return { x: frame.W/2 + y/data.px, y: (frame.H-144)/2 + 11 + (data.top-z)/data.px };
+}
+
+// Chest-local contacts stay at the armpits as the shoulders rise and roll.
+export function liftPoint(data: ActorData, frame: ActorFrameInstance, side = 0) {
+  return project(data, frame, { joint:data.names.indexOf('chest'), bind:[.075,side*.175,.253] });
 }
 
 export function pick(data: ActorData, frame: ActorFrameInstance, at: Point): Anchor | null {
@@ -76,7 +83,7 @@ export function pick(data: ActorData, frame: ActorFrameInstance, at: Point): Anc
   const name = data.names[joint];
   if (name === 'earL' || name === 'earR') kind = name;
   if (name.startsWith('fore')) kind = name === 'foreL' ? 'handL' : 'handR';
-  const rest = kind === 'handL' ? 25 : kind === 'handR' ? -25
+  const rest = isLift(kind) ? 0 : kind === 'handL' ? 25 : kind === 'handR' ? -25
     : Math.max(-19, Math.min(19, Math.atan2(p[1],Math.max(.24,p[2]-.24))*180/Math.PI));
   return { ...at, kind, joint, rest, bind: unbind(b,joint,p) };
 }

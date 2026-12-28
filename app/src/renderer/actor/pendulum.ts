@@ -25,7 +25,7 @@ export class Pendulum {
   private sampled: Point;
   private released = false;
 
-  constructor(readonly rest: number, origin: Point) {
+  constructor(readonly rest: number, origin: Point, private supported = false) {
     this.previous = this.sampled = origin;
   }
 
@@ -71,15 +71,16 @@ export class Pendulum {
     }
 
     const a = this.angle * Math.PI / 180;
-    const drive = p.drive * (-ax*Math.cos(a) + ay*Math.sin(a));
+    const limit = this.supported ? 25 : p.maxAngle;
+    const drive = (this.supported ? .46 : 1) * p.drive * (-ax*Math.cos(a) + ay*Math.sin(a));
     const goal = this.released ? 0 : this.rest;
     const torque = this.released
       ? -p.releaseStiffness*this.angle - p.releaseDamping*this.omega
       : p.stiffness*(goal-this.angle) - p.damping*this.omega + drive;
     this.omega += torque * dt;
     this.angle += this.omega * dt;
-    if (Math.abs(this.angle) > p.maxAngle) {
-      this.angle = bound(this.angle, p.maxAngle);
+    if (Math.abs(this.angle) > limit) {
+      this.angle = bound(this.angle, limit);
       this.omega = 0;
     }
     this.follow += (bound(-this.omega*.024,p.follow) - this.follow) * dt*22;

@@ -1,4 +1,4 @@
-async function capture(oldFrame) {
+async function capture(oldFrame, withHands) {
   // Executed in the isolated preview. Use the same API as the mouse and buttons.
   S.pause = true;
   const version = VERSIONS[0].api;
@@ -27,12 +27,12 @@ async function capture(oldFrame) {
   const skin=new Set(data.lines.skin.flatMap(h=>[
     parseInt(h,16), ...data.tones.map(t=>rgb(...t[data.hex.indexOf(h)])),
   ]));
-  function chestPatch(img,yaw) {
-    const m=wide.LM.bone, i=12*data.names.indexOf('chest');
+  function chestPatch(img,yaw,frame=wide) {
+    const m=frame.LM.bone, i=12*data.names.indexOf('chest');
     const project=(y,z)=>{
       const a=k=>m[i+k]*.18+m[i+k+1]*y+m[i+k+2]*z+m[i+k+3];
-      return [wide.W/2+(Math.cos(yaw)*a(4)+Math.sin(yaw)*a(0))/data.px,
-        (wide.H-144)/2+11+(data.top-a(8))/data.px];
+      return [frame.W/2+(Math.cos(yaw)*a(4)+Math.sin(yaw)*a(0))/data.px,
+        (frame.H-144)/2+11+(data.top-a(8))/data.px];
     };
     const [x0,y0]=project(0,.28);
     const [x1,y1]=project(.135,.28), [x2,y2]=project(0,.36);
@@ -41,14 +41,14 @@ async function capture(oldFrame) {
     for(let y=Math.floor(y0)-18;y<=y0+18;y++)for(let x=Math.floor(x0)-18;x<=x0+18;x++){
       const dx=x+.5-x0,dy=y+.5-y0;
       if(Math.abs(dx*h-dy*w)>area || Math.abs(u*dy-v*dx)>area)continue;
-      const j=y*wide.W+x, k=j*4;
+      const j=y*frame.W+x, k=j*4;
       if(img.data[k+3] && skin.has(rgb(img.data[k],img.data[k+1],img.data[k+2])))pixels.add(j);
     }
     let max=0;
     for(const first of pixels){
       const queue=[first];
       pixels.delete(first);
-      for(const j of queue)for(const row of [-wide.W,0,wide.W])for(const d of [-1,0,1]){
+      for(const j of queue)for(const row of [-frame.W,0,frame.W])for(const d of [-1,0,1]){
         const next=j+row+d;
         if(pixels.delete(next))queue.push(next);
       }
@@ -56,6 +56,7 @@ async function capture(oldFrame) {
     }
     return max;
   }
+  const hands=withHands ? await handPreview({version,small,wide,stats,make,light,chestPatch}) : null;
   const W=510,H=537;
   const sheet=make(5*W,8*H), src=make(wide.W,wide.H), frames=[], costs=[];
   const show=(ctx,img,x,y,ax,ay,scale)=>{
@@ -87,7 +88,7 @@ async function capture(oldFrame) {
     const first={head:14,ahoge:11,earL:15,earR:14,handL:16,handR:16,waist:11,tail:11}[kind];
     const second={head:40,ahoge:14,earL:27,earR:27,handL:26,handR:26,waist:14,tail:19}[kind];
     let peak=0;
-    const record=['head','handL','tail'].includes(kind);
+    const record=!hands && ['head','handL','tail'].includes(kind);
     for(let i=0;i<=112;i++) {
       const t=i/16, u=t-3.25;
       const head=kind==='head';
@@ -98,9 +99,16 @@ async function capture(oldFrame) {
       if(i<48 || i===55 || i===58 || i===66)poses.set(i,r.pose);
       const b=r.bounds;
       if(b.x<=r.dx||b.y<=r.dy||b.x+b.w>=r.dx+wide.W||b.y+b.h>=r.dy+wide.H) stats.clips.push([kind,i]);
+      hands?.sample(kind,i,r,player);
+      const lifting=r.contacts?.length===2;
       const mat=wide.LM.bone, j=anchor.joint*12;
       const pos=[4,8].map(k=>mat[j+k+3]+anchor.bind.reduce((v,z,l)=>v+mat[j+k+l]*z,0));
-      stats.maxError=Math.max(stats.maxError,Math.hypot(
+      if(lifting){
+        if(i>=3){
+          const [l,rhs]=r.contacts;
+          stats.maxError=Math.max(stats.maxError,Math.hypot((l.x+rhs.x)/2-x,(l.y+rhs.y)/2-y));
+        }
+      }else stats.maxError=Math.max(stats.maxError,Math.hypot(
         wide.W/2+pos[0]/data.px+r.dx-x,(wide.H-144)/2+11+(data.top-pos[1])/data.px+r.dy-y));
       const height=name=>{
         const i=data.names.indexOf(name), j=i*12+8;
@@ -117,7 +125,7 @@ async function capture(oldFrame) {
       }
       let on=false;
       for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)on ||= wide.has(Math.floor(x)-r.dx+a,Math.floor(y)-r.dy+b);
-      if(!on)stats.missed++;
+      if(!on && (!lifting || i>=3))stats.missed++;
       if(i===3 || i===first || i===second || (u>=0 && u<1 && Math.abs(player.swing.angle)>peak)){
         const col=i===3?0:i===first?1:i===second?2:3;
         if(col===3) peak=Math.abs(player.swing.angle);
@@ -144,7 +152,8 @@ async function capture(oldFrame) {
     for(let i=113;i<=154;i++) samples[4]=player.render(wide,i*62.5,{x:56*Math.sin((i/16-6.25)*Math.PI*4),y:0},false,light);
     if (!player.swing.dizzy) throw Error('shake threshold '+kind);
     poses.set(154,samples[4].pose);
-    if(row<8)samples.forEach((r,col)=>{
+    hands?.sample(kind,154,samples[4],player);
+    if(!hands && row<8)samples.forEach((r,col)=>{
       const x0=col*W, y0=row*H, b=r.bounds;
       const left=Math.round(x0+W/2-(b.x+b.w/2)*3), top=Math.round(y0+H/2+18-(b.y+b.h/2)*3);
       show(sheet,r,left,top,x,y,3);
@@ -182,6 +191,7 @@ async function capture(oldFrame) {
   if(Object.values(stats.checks).some(v=>v.skin>40 || v.kick<6) ||
     stats.pixelDiff || stats.maxError>2 || !Number.isFinite(stats.minHeadRise) || stats.minHeadRise<=0 || stats.clips.length || stats.missed || stats.handMisses)
     throw Error('Grab regression: '+JSON.stringify(stats));
+  if(hands)return hands.finish();
   const reviews=[1,2].map(scale=>{
     const c=make(5*W*scale/3,8*H*scale/3);
     c.drawImage(sheet.canvas,0,0,c.canvas.width,c.canvas.height);
