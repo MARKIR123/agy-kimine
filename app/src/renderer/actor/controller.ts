@@ -4,8 +4,9 @@ import type { StagePad } from '../stage/layout.js';
 import {
   DEFAULT_ACTOR_MOODS,
   DEFAULT_ACTOR_PX,
-  evaluateStep2Move,
-  isStep2Move,
+  evaluateActorMove,
+  isActorMove,
+  isEnjoyPetMove,
   resolveMoodIndex,
 } from './moves-ext.js';
 import type { ActorFrameInstance, ActorLight, ActorPose, ActorTurn } from './types.js';
@@ -122,9 +123,8 @@ function roundTo(v: number, decimals: number): number {
 }
 
 /**
- * Supported animations for the 3D live actor (Step 1 + Step 2).
- * Unlisted animations (pet_enjoy, pet_annoyed, rub_*, hiss*, idle_act_yawn,
- * idle_act_scratch, face_scheme, face_moved, etc.) fall back to the 2D atlas/puppet.
+ * Supported animations for the 3D live actor (Step 1 + Step 2 + Step 3).
+ * Covers all animations in neon `big.json` so no action falls back to the 2D atlas when 3D is on.
  */
 export function isActor3dSupportedAnim(anim: string): boolean {
   return (
@@ -135,7 +135,7 @@ export function isActor3dSupportedAnim(anim: string): boolean {
     anim === 'walk_l' ||
     anim === 'walk_r' ||
     anim.startsWith('gaze_') ||
-    isStep2Move(anim)
+    isActorMove(anim)
   );
 }
 
@@ -519,6 +519,8 @@ export class Actor3dController {
   private activeMoveAnim: string | null = null;
   private moveStartedAt = 0;
   private moveSeed = 0.25;
+  private petSessionStartedAt: number | null = null;
+  private petSessionSeed = 0.6;
 
   private lastDrawAt = -Infinity;
   private lastPoseKey: string | null = null;
@@ -569,6 +571,8 @@ export class Actor3dController {
     this.activeMoveAnim = null;
     this.moveStartedAt = 0;
     this.moveSeed = 0.25;
+    this.petSessionStartedAt = null;
+    this.petSessionSeed = 0.6;
     this.invalidateCache();
   }
 
@@ -577,8 +581,18 @@ export class Actor3dController {
     const { now, anim, reducedMotion } = input;
     const moods = input.moods ?? DEFAULT_ACTOR_MOODS;
     const px = input.px ?? DEFAULT_ACTOR_PX;
-    const isMove = isStep2Move(anim);
+    const isMove = isActorMove(anim);
     const walking = anim === 'walk_l' || anim === 'walk_r';
+
+    const isEnjoyPet = isEnjoyPetMove(anim);
+    if (isEnjoyPet) {
+      if (this.petSessionStartedAt === null || input.restart) {
+        this.petSessionStartedAt = now;
+        this.petSessionSeed = clamp(this.random(), 0, 0.999999);
+      }
+    } else {
+      this.petSessionStartedAt = null;
+    }
 
     if (anim !== this.activeMoveAnim || input.restart) {
       this.activeMoveAnim = anim;
@@ -627,12 +641,23 @@ export class Actor3dController {
 
     if (isMove) {
       const elapsedMs = Math.max(0, now - this.moveStartedAt);
-      const { spec, output } = evaluateStep2Move(anim, {
+      const petElapsedMs =
+        isEnjoyPet && this.petSessionStartedAt !== null
+          ? Math.max(0, now - this.petSessionStartedAt)
+          : elapsedMs;
+      const cursorOffsetX =
+        input.cursor && Number.isFinite(input.cursor.x)
+          ? input.cursor.x - input.bigNativeSize.w * 0.5
+          : undefined;
+      const { spec, output } = evaluateActorMove(anim, {
         elapsedMs,
         idleClock: this.idleClock,
         reducedMotion,
         px,
         seed: this.moveSeed,
+        cursorOffsetX,
+        petElapsedMs,
+        petSeed: isEnjoyPet ? this.petSessionSeed : this.moveSeed,
       });
 
       const prevYaw = this.yawDeg;
