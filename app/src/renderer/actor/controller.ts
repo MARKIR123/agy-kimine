@@ -698,9 +698,13 @@ export class Actor3dController {
       input.bigLightPad,
     );
 
+    const gazeAngles = anim.startsWith('gaze_')
+      ? computeActorGazeAngles(input.cursor, anim)
+      : { lookDeg: 0, pitchDeg: 0 };
+
     const before = this.lastQuantized;
     const motion = this.petMotion.step(pet,now,dtSec,px,reducedMotion,contact && before
-      ? before : {yawDeg:0,lookDeg:0,pitchDeg:0,tiltDeg:0});
+      ? before : {yawDeg:0,...gazeAngles,tiltDeg:0});
     if (contact && motion) {
       this.yawDeg = this.targetYawDeg = motion.yawDeg;
       const q = quantizeActorPose({
@@ -820,10 +824,6 @@ export class Actor3dController {
 
     const eye: 0 | 1 =
       !reducedMotion && (anim === 'idle_blink' || now < this.blinkUntil) ? 1 : 0;
-
-    const gazeAngles = anim.startsWith('gaze_')
-      ? computeActorGazeAngles(input.cursor, anim)
-      : { lookDeg: 0, pitchDeg: 0 };
 
     const quantized = quantizeActorPose({
       t: walking ? 0 : this.idleClock,

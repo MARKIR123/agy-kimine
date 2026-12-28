@@ -147,7 +147,9 @@ export class PetMotion {
     }
     const guard = guardArms(Math.round(unit(a.guard*weight)*100)/100,px);
     turns.push(...guard.turns);
-    const face:ActorMoodName = release>.9 ? 'open' : huff>.18 ? 'smug' : release>.47 ? 'open'
+    // Caught enjoying it: a blushing glance, never a blank stare after bliss.
+    const caught:ActorMoodName = c>=PET.relax/PET.melt && !p?.settlingFromWarning ? 'shy' : 'open';
+    const face:ActorMoodName = release>.9 ? 'open' : huff>.18 ? 'smug' : release>.47 ? caught
       : shake || warn>.45 || dodge>.75 ? 'annoyed'
       : (p?.belly??0)>.35 ? 'shy' : warn || resist ? 'sulk'
       : c>=PET.smile/PET.melt ? 'happy' : c>=PET.relax/PET.melt ? 'calm' : 'open';

@@ -119,6 +119,21 @@ describe('live petting',()=>{
     expect(ctl.step({...base,now:3050,anim:'pet_enjoy',pet:p}).targetFps).toBe(16);
   });
 
+  it('glances back shyly after a long session instead of dropping to a blank face',()=>{
+    const p=rub(20000);
+    const ctl=new Actor3dController();
+    ctl.step({...base,now:19900,anim:'pet_enjoy',pet:p});
+    ctl.step({...base,now:20000,anim:'pet_enjoy',pet:p});
+    p.end(20000);
+    const faces:string[]=[];
+    for(let now=20050;now<20000+p.releaseMs*.9;now+=50) {
+      p.update(now);
+      const mood=DEFAULT_ACTOR_MOODS[ctl.step({...base,now,anim:'pet_enjoy',pet:p}).mood];
+      if(faces.at(-1)!==mood)faces.push(mood);
+    }
+    expect(faces).toEqual(['happy','shut','shy','shut','smug']);
+  });
+
   it('moves smoothly at single-pixel resolution, including both ear and guard boundaries',()=>{
     for(let y=24;y<=110;y++)for(let x=39;x<=89;x++) {
       const a=petTarget(x,y,.25,-.1,1);
