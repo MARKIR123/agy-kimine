@@ -17,7 +17,7 @@ const prog=(v,f)=>{const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER
 const L=actor,LM=await LiveModel(gl,{live:L},prog,tex),W=LM.CW,H=L.height||144,C=new Uint8Array(W*H*4),N=new Uint8Array(W*H*4),M=new Uint8Array(W*H*4),image=new ImageData(W,H);
 let maskReady = false, yaw = 0;
 const read=(k,a)=>{gl.readBuffer(gl.COLOR_ATTACHMENT0+k);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,a)};
-const draw=(s,light)=>{yaw = s.yaw || 0; maskReady = Boolean(light); LM.render({t:0,yaw:0,...s},0);LM.poll();gl.bindFramebuffer(gl.FRAMEBUFFER,LM.B.o.f);read(0,C);if(light){read(1,N);read(2,M)}gl.readBuffer(gl.COLOR_ATTACHMENT0);gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+const draw=(s,light)=>{yaw = s.yaw || 0; maskReady = Boolean(light); LM.render({t:0,yaw:0,...s},0,true);gl.bindFramebuffer(gl.FRAMEBUFFER,LM.B.o.f);read(0,C);if(light){read(1,N);read(2,M)}gl.readBuffer(gl.COLOR_ATTACHMENT0);gl.bindFramebuffer(gl.FRAMEBUFFER,null);
  const o=image.data,d=light&&light.dir,q=d?Math.hypot(...d):1;for(let i=0;i<o.length;i+=4){const c=C[i];if(!c){o[i]=o[i+1]=o[i+2]=o[i+3]=0;continue}let b=0;
   if(light){const m=255-M[i],n=[N[i]/127.5-1,N[i+1]/127.5-1,N[i+2]/127.5-1],w=m===3?.30:.08,k=light.key*Math.max((n[0]*d[0]+n[1]*d[1]+n[2]*d[2])/q+w,0)/(1+w),r=.72+.28*n[1]+.12*n[2]+k/light.ambient;b=m===5?0:r<(m===3?.40:.62)?1:r<(m===1||m===7?1.62:1.36)?0:r<4?2:3}
   const v=L.tones[b][c-1];o[i]=v[0];o[i+1]=v[1];o[i+2]=v[2];o[i+3]=255}

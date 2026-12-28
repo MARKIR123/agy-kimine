@@ -1,3 +1,4 @@
+import { bristleTarget } from './bristle.js';
 import { composeBone, mul, scaleLayers, thickenSegment, transformNormal } from './rig.js';
 /* An actor as a live 3D model; everything about one actor comes from its data (O.live), nothing here names a colour or a piece of a certain actor. 
    Each time the pose, heading or eyes change, the graphics card poses the bones, draws the body at four samples a dot,
@@ -14,14 +15,20 @@ const BLU=FC.blush,TINT=BLU?BLU.mix.map(k=>HX.map((h,i)=>{const rgb=q=>[0,2,4].m
 // hair in front of an eye is see-through: lashes stay dark, the rest takes the colour between the eye and the hair (face.surface.through: {hair, mix, depth in dots})
 const THRU=FC.surface&&FC.surface.through,rgb_=h=>[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)),through=HX.map(h=>{if(!THRU||N_.skin.includes(h))return -1;if(h===N_.ink)return ci(h);const a=rgb_(h),b=rgb_(THRU.hair),m=a.map((v,i)=>v*(1-THRU.mix)+b[i]*THRU.mix);let k=0,q=1e9;HX.forEach((x,i)=>{const c=rgb_(x),e=.3*(c[0]-m[0])**2+.55*(c[1]-m[1])**2+.15*(c[2]-m[2])**2;if(e<q){q=e;k=i}});return k});
 const SKIN=`layout(location=0)in vec3 aP;layout(location=1)in float aK;layout(location=2)in vec3 aN;layout(location=3)in vec2 aT;layout(location=4)in uvec4 aI;layout(location=5)in vec4 aW;uniform vec4 uB[${NB*3}];
-void pose(out vec3 p,out vec3 n){vec4 a=vec4(0),b=vec4(0),c=vec4(0);for(int i=0;i<4;i++){int k=int(aI[i])*3;float w=aW[i];a+=uB[k]*w;b+=uB[k+1]*w;c+=uB[k+2]*w;}vec4 q=vec4(aP*1.2,1);p=vec3(dot(a,q),dot(b,q),dot(c,q));
+layout(location=6)in vec4 aOffset;
+layout(location=7)in vec3 aNormalDelta;
+uniform vec2 uBristle;
+void pose(out vec3 p,out vec3 n){vec4 a=vec4(0),b=vec4(0),c=vec4(0);for(int i=0;i<4;i++){int k=int(aI[i])*3;float w=aW[i];a+=uB[k]*w;b+=uB[k+1]*w;c+=uB[k+2]*w;}
+  float amount=mix(uBristle.x,uBristle.y,aOffset.w);
+  vec3 bindNormal=aN+2.*amount*aNormalDelta;
+  vec4 q=vec4(aP*1.2+amount*aOffset.xyz,1);p=vec3(dot(a,q),dot(b,q),dot(c,q));
   // Cofactor rows of the blended matrix give inverse transpose up to det.
   // Normalization removes its magnitude. Degenerate blends use the old normal.
   vec3 x = cross(b.xyz,c.xyz), y = cross(c.xyz,a.xyz), z = cross(a.xyz,b.xyz);
   float det = dot(a.xyz,x);
   vec3 normal = abs(det) > 1e-6
-    ? sign(det)*vec3(dot(x,aN),dot(y,aN),dot(z,aN))
-    : vec3(dot(a.xyz,aN),dot(b.xyz,aN),dot(c.xyz,aN));
+    ? sign(det)*vec3(dot(x,bindNormal),dot(y,bindNormal),dot(z,bindNormal))
+    : vec3(dot(a.xyz,bindNormal),dot(b.xyz,bindNormal),dot(c.xyz,bindNormal));
   n = normal * inversesqrt(max(dot(normal,normal),1e-12));
 }`;
 const P={geo:prog(H+SKIN+`uniform vec2 uH;out vec2 vT;out vec4 vN;out vec3 vR;flat out int vK;void main(){vec3 p,n;pose(p,n);vR=aP*1.2;float x=p.y*uH.x-p.x*uH.y,d=p.x*uH.x+p.y*uH.y;vN=vec4(n.y*uH.x-n.x*uH.y,n.z,n.x*uH.x+n.y*uH.y,d);vT=aT;vK=int(aK+.5);
@@ -56,6 +63,15 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
 // ---- the body
 const vao=gl.createVertexArray();gl.bindVertexArray(vao);const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(raw,0,L.nv*24),gl.STATIC_DRAW);for(let i=0;i<6;i++)gl.enableVertexAttribArray(i);
 gl.vertexAttribPointer(0,3,gl.SHORT,true,24,0);gl.vertexAttribPointer(1,1,gl.UNSIGNED_SHORT,false,24,6);gl.vertexAttribPointer(2,3,gl.BYTE,true,24,8);gl.vertexAttribPointer(3,2,gl.UNSIGNED_SHORT,true,24,12);gl.vertexAttribIPointer(4,4,gl.UNSIGNED_BYTE,24,16);gl.vertexAttribPointer(5,4,gl.UNSIGNED_BYTE,true,24,20);
+const morphStart=performance.now();
+const morph=bristleTarget(L,raw);
+if(morph){
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,morph,gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(6);gl.vertexAttribPointer(6,4,gl.SHORT,true,16,0);
+  gl.enableVertexAttribArray(7);gl.vertexAttribPointer(7,3,gl.SHORT,true,16,8);
+}
+const bristleMs=performance.now()-morphStart;
 const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint8Array(raw,L.nv*24,(L.nf+L.ns)*12),gl.STATIC_DRAW);gl.bindVertexArray(null);
 const skin=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D_ARRAY,skin);gl.texStorage3D(gl.TEXTURE_2D_ARRAY,1,gl.R8,L.tex,L.tex,L.layers);gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,0,L.tex,L.tex,L.layers,gl.RED,gl.UNSIGNED_BYTE,new Uint8Array(raw,L.nv*24+(L.nf+L.ns)*12));for(const p of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D_ARRAY,p,gl.NEAREST);
 const STM=L.stamps||[],stT=STM.length?tex(null):null,stB=new Uint8Array(STM.length?CW*CH*4:0);if(stT)gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,CW,CH);
@@ -181,18 +197,22 @@ const stamps=h=>{stB.fill(0);const cs=Math.cos(h),sn=Math.sin(h);for(const s of 
 const empty=gl.createVertexArray(),full=(p,t,u,x)=>{p.use(u,x);gl.bindFramebuffer(gl.FRAMEBUFFER,t.f);gl.viewport(0,0,t.w,t.h);gl.bindVertexArray(empty);gl.drawArrays(gl.TRIANGLES,0,3)};
 const pbo=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.bufferData(gl.PIXEL_PACK_BUFFER,CW*CH*4,gl.STREAM_READ);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);let fence=null;const seen=new Uint8Array(CW*CH*4);
 /* s: the pose above, plus yaw (which way she faces in the room, radians) and eye 0 open, 1 shut, 2 smile; mood: which open face (3 and up: face.moods, only with face.surface). deg: from which side the viewer sees her */
-const render=(s,view)=>{pose(s);
+const render=(s,view,frameOnly=false)=>{pose(s);
  faceRoll = null;
  if (s.hanging && FC.surface) {
    const r = M[id.head].r, angle = Math.atan2(-r[5], r[8]);
    faceRoll = { c: Math.cos(angle), s: Math.sin(angle), origin: worldAt('head', L.heads[id.head]) };
  }
  const h=view-s.yaw,deg=h/RAD;gl.disable(gl.BLEND);if(stT)stamps(h);const md=s.eye===1&&(s.mood===2||(FC.still||[]).includes(MOODS[s.mood]))?s.mood:s.eye||s.mood||0;if(BLU)blush(md===1?s.mood||0:md,deg);eyes(md,deg,deg-(s.look||0));
- P.geo.use({uB:bone,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);gl.disable(gl.DEPTH_TEST);
+ const uBristle=[s.bristle||0,s.tailBristle??s.bristle??0];
+ P.geo.use({uB:bone,uBristle,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);gl.disable(gl.DEPTH_TEST);
  full(P.vote,B.a,{},{uA:B.g.t[0],uN:B.g.t[1]});full(P.tidy,B.b,{uFirst:1},{uA:B.a.t[0],uN:B.a.t[1]});full(P.tidy,B.a,{uFirst:0},{uA:B.b.t[0],uN:B.b.t[1]});full(P.tidy,B.b,{uFirst:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.ink,B.o,{uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
+ // ActorFrame reads this frame's colour and picking mask directly. The
+ // delayed hit buffer and 16 room-light silhouettes are for scene users.
+ if(frameOnly){gl.bindVertexArray(null);return}
  if(!fence){gl.bindFramebuffer(gl.FRAMEBUFFER,B.o.f);gl.readBuffer(gl.COLOR_ATTACHMENT2);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.readPixels(0,0,CW,CH,gl.RGBA,gl.UNSIGNED_BYTE,0);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);gl.readBuffer(gl.COLOR_ATTACHMENT0);fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)}
- P.sil.use({uB:bone,uYaw:s.yaw},{});gl.bindFramebuffer(gl.FRAMEBUFFER,B.s.f);gl.viewport(0,0,B.s.w,B.s.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.bindVertexArray(vao);gl.drawElementsInstanced(gl.TRIANGLES,L.ns*3,gl.UNSIGNED_INT,L.nf*12,DIRS);gl.bindVertexArray(null)};
+ P.sil.use({uB:bone,uBristle,uYaw:s.yaw},{});gl.bindFramebuffer(gl.FRAMEBUFFER,B.s.f);gl.viewport(0,0,B.s.w,B.s.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.bindVertexArray(vao);gl.drawElementsInstanced(gl.TRIANGLES,L.ns*3,gl.UNSIGNED_INT,L.nf*12,DIRS);gl.bindVertexArray(null)};
 // which dots are hers, a frame late, without waiting for the card
 const poll=()=>{if(!fence)return;const r=gl.clientWaitSync(fence,0,0);if(r===gl.ALREADY_SIGNALED||r===gl.CONDITION_SATISFIED){gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,seen);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);gl.deleteSync(fence);fence=null}};
 const wb=Uint8Array.from(atob(O.walk||''),c=>c.charCodeAt(0)),[WX,WY]=O.walkDim||[0,0],wall=(i,j)=>i<0||j<0||i>=WX||j>=WY||(wb[(j*WX+i)>>3]>>(7-((j*WX+i)&7))&1)===1;
-return{CW,MOODS,render,poll,wall,WX,WY,cast:B.o.t[0],nor:B.o.t[1],mask:B.o.t[2],sil:B.s.t[0],B,hits:(u,v)=>u>=0&&v>=0&&u<CW&&v<CH&&seen[(v*CW+u)*4]>0,bone}};
+return{bristleMs,CW,MOODS,render,poll,wall,WX,WY,cast:B.o.t[0],nor:B.o.t[1],mask:B.o.t[2],sil:B.s.t[0],B,hits:(u,v)=>u>=0&&v>=0&&u<CW&&v<CH&&seen[(v*CW+u)*4]>0,bone}};

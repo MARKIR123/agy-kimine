@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { hissBristle } from '../src/renderer/actor/bristle-response.js';
 import { moveAccents, stretch } from '../src/renderer/actor/accents.js';
 import { Actor3dController } from '../src/renderer/actor/controller.js';
 import { BoneSprings, PHYSICS } from '../src/renderer/actor/physics.js';
@@ -43,7 +44,7 @@ describe('actor skinning', () => {
     expect(transformNormal(Array(9).fill(0), [1,0,0]).every(Number.isFinite)).toBe(true);
   });
 
-  it('times jump compression, takeoff, landing, ear perk and tail width', () => {
+  it('times jump compression, takeoff, landing, ear perk and fur overshoot', () => {
     const sample = (anim: string, t: number, c = 0, air = 0) => moveAccents(anim,t,.01,c,air);
     expect(sample('wave_oh',89,.65).scales[0][1][2]).toBeCloseTo(.9);
     expect(sample('cheer',210,0,.1).scales[0][1][2]).toBe(1.08);
@@ -51,7 +52,7 @@ describe('actor skinning', () => {
     expect(sample('shocked',100).scales[0]).toEqual(['earL',[1,1,1.2],1]);
     expect(sample('shocked',500).scales).toEqual([]);
     expect(sample('float_0',500).scales.find(([name]) => name === 'hips')?.[1][2]).toBe(1.1);
-    expect(sample('hiss@1',500).tailWidth).toBe(1.4);
+    expect(hissBristle(80)).toBe(1.1);
   });
 });
 

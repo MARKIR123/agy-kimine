@@ -11,6 +11,9 @@ export type ActorScale = [bone: string, factors: [number, number, number], weigh
 
 export interface ActorPose {
   hanging?: boolean;
+  /** Fur shape key, with a separate tail weight while settling. */
+  bristle?: number;
+  tailBristle?: number;
   scales?: ActorScale[];
   /** Radial multiplier per tail section, independent of chain length. */
   tailWidth?: number;

@@ -1532,8 +1532,8 @@ async function boot(): Promise<void> {
   const interruptHands = bindHandRecovery(canvas,actor3d.hands,
     () => dragState?.pointerId ?? rubSession.activePointerId ?? rubPress?.pointerId,
     () => { rubPoint = undefined; });
-  // Leave room for a raised hand plus the full lateral pendulum arc.
-  const margin = { x:128, y:112 };
+  // Reserve the expanded locks and brush tip at maximum swing.
+  const margin = { x:144, y:128 };
   let grabStage = false;
   function updateGrabStage() {
     const active = settings.actor3d && (actor3d.grabbing || actor3d.hands.visible);
@@ -1559,6 +1559,7 @@ async function boot(): Promise<void> {
         y,
         scale,
         alignment: actorAlignment,
+        impatience: bigCat.isRubbing ? bigCat.impatience : undefined,
         rubPoint: rubSession.isActive && bigCat.isRubbing ? rubPoint : undefined,
         grabPoint: dragState ? {
           x:dragState.lastScreenX/scale,y:dragState.lastScreenY/scale,

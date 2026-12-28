@@ -1,3 +1,4 @@
+import { BristleResponse } from './bristle-response.js';
 import type { ActorData, ActorFrameInstance, ActorLight, ActorPose, ActorScale, ActorTurn } from './types.js';
 import { Pendulum, SWING, type Point } from './pendulum.js';
 import { BoneSprings } from './physics.js';
@@ -44,7 +45,7 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
   const energy = relaxed ? .25 : 1;
   const beat = pulse(t,.15,.6) + pulse(t,1.45,.38);
   const flick = pulse(t,.07,.34) - .7*pulse(t,.38,.43) + pulse(t,1.6,.37);
-  let look = 0, mood = 'sulk', pitch = 0, tilt = 0, tailWidth = 1;
+  let look = 0, mood = 'sulk', pitch = 0, tilt = 0;
   const ear = kind === 'earL' || kind === 'earR';
   const hand = kind === 'handL' || kind === 'handR';
   const waist = isLift(kind);
@@ -83,7 +84,6 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
   } else {
     mood = 'hiss';
     look = 22*flick*energy;
-    tailWidth += .4*ease(seconds/.22);
     turns.push(['chest',1,12*intro]);
   }
   if (relaxed && !waist) look = (kind.endsWith('L') ? -1 : 1)*(22-22*peek);
@@ -151,7 +151,7 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
     const wag = 5*wave(.48*seconds-.048*i);
     turns.push(['tail'+i,2,(kind==='head' ? 7 : 4)*swish*energy*(1-settled)+settled*wag]);
   }
-  return { turns, scales, look, mood, tailWidth };
+  return { turns, scales, look, mood };
 }
 
 export interface GrabImage {
@@ -179,10 +179,12 @@ export function liftOffset(anchor: Anchor, center: Point, seconds: number, reduc
 
 export class GrabPlayer {
   readonly swing: Pendulum;
+  readonly fur = new BristleResponse();
   private springs = new BoneSprings();
   private lastAt: number;
   private lastPoint: Point;
   private releaseAt?: number;
+  private lastOverride?: number;
   private previousDraw = -Infinity;
   private key = '';
   private cached?: GrabImage;
@@ -213,7 +215,7 @@ export class GrabPlayer {
   }
 
   render(frame: ActorFrameInstance, now: number, point: Point, reduced = false,
-    light?: ActorLight): GrabImage {
+    light?: ActorLight, bristleOverride?: number): GrabImage {
     const age = Math.max(0,(now-this.start)/1000);
     const dt = Math.max(0,(now-this.lastAt)/1000);
     this.lastAt = now;
@@ -221,8 +223,11 @@ export class GrabPlayer {
     if (!reduced) m.advance(age,this.released ? this.lastPoint : point);
     const roll = reduced ? this.anchor.rest : m.angle;
     const follow = reduced ? 0 : m.follow;
+    const reaction = this.released ? 'fall_0' : this.anchor.kind === 'tail' ? 'grabTail' : 'dragged';
+    const fur = this.fur.step(now, reaction, now-this.start, reduced);
+    if (bristleOverride !== undefined) fur.bristle = fur.tailBristle = bristleOverride;
     const secondary = reduced ? [] : this.springs.step(dt,{
-      yaw:0, roll, bodyRoll:roll,
+      ...fur, yaw:0, roll, bodyRoll:roll,
       x:this.released ? 0 : point.x-this.lastPoint.x,
       up:this.released ? 0 : this.lastPoint.y-point.y,
       side: follow*1.7,
@@ -230,7 +235,9 @@ export class GrabPlayer {
     if (!this.released) this.lastPoint = point;
     const lifting = isLift(this.anchor.kind);
     const sliding = lifting && !reduced && !this.released && this.previousDraw-this.start < 150;
-    if (!sliding && this.cached && now-this.previousDraw < 62.5-1e-6) return { ...this.cached, redrawn:false };
+    const changedFur = bristleOverride !== this.lastOverride;
+    this.lastOverride = bristleOverride;
+    if (!sliding && !changedFur && this.cached && now-this.previousDraw < 62.5-1e-6) return { ...this.cached, redrawn:false };
     const fall = reduced || this.releaseAt === undefined ? 0 : ease((now-this.releaseAt)/310);
     const act = performancePose(this.anchor.kind,reduced ? .46 : age,this.pause,m.quiet>SWING.quietSeconds,1-fall);
     const turns: ActorTurn[] = [['hips',0,roll],['head',0,follow*.65]];
@@ -250,7 +257,7 @@ export class GrabPlayer {
       mood:Math.max(0,frame.moods.indexOf(mood)),
       turns:turns.map(([name,axis,d,up]):ActorTurn=>[name,axis,Math.round(d),up && Math.round(up*1000)/1000]).filter(t=>t[2] || t[3]),
       scales:act.scales.map(([n,f,w])=>[n,f,Math.round((w??1)*(1-fall)*50)/50]),
-      tailWidth:1+Math.round((act.tailWidth-1)*(1-fall)*50)/50,
+      ...fur,
     };
     const key = JSON.stringify([pose,light,fall]);
     if (!sliding && this.cached && key===this.key) return { ...this.cached, redrawn:false };
