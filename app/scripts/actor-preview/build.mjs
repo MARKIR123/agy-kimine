@@ -18,6 +18,7 @@ for (const [i, source] of sources.entries()) {
   const result = await build({
     configFile: false, logLevel: 'warn', root: here,
     resolve: { alias: { '@actor': actor,
+      '@fx': resolve(here, existsSync(resolve(actor,'fx-art.ts')) ? 'fx-api.js' : 'no-fx.js'),
       '@hands': resolve(here, existsSync(resolve(actor,'hands.ts')) ? 'hand-api.js' : 'no-hands.js'),
       '@grab': resolve(here, existsSync(resolve(actor,'grab.ts')) ? 'grab-api.js' : 'legacy.js') } },
     build: { write: false, minify: false, lib: { entry: resolve(here, 'entry.js'), formats: ['iife'], name: `ActorBuild${i}` } },

@@ -550,6 +550,11 @@ export class Actor3dController {
     return this.cachedImage;
   }
 
+  get fxState() {
+    return { anim:this.activeMoveAnim??'idle', started:this.moveStartedAt, seed:this.moveSeed,
+      petStart:this.petSessionStartedAt??undefined, petSeed:this.petSessionSeed };
+  }
+
   get currentQuantized(): QuantizedActorFrame | null {
     return this.lastQuantized;
   }

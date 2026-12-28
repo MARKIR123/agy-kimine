@@ -82,6 +82,7 @@ export interface LiveModelInstance {
 }
 
 export interface ActorFrameInstance {
+  readonly yaw?: number;
   readonly W: number;
   readonly H: number;
   readonly moods: readonly string[];
