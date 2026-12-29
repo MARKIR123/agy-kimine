@@ -24,6 +24,7 @@ describe('Temper', () => {
 
   it.each([
     ['poked', 0, 15], ['poked', .5, 20], ['poked', 1, 25],
+    ['lifted', 0, 15], ['lifted', .5, 20], ['lifted', 1, 25],
     ['shaken', 0, 35], ['dropped', 1, 35],
   ] as const)('counts %s at depth %f', (cause, depth, amount) => {
     const t = new Temper(new MoodEngine(), null, noon);

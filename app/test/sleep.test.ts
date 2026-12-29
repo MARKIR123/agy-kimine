@@ -105,7 +105,7 @@ describe('Sleep', () => {
     s.putDown(action === 'released' ? 3_000 : 3_100, action === 'dropped');
     expect(s.phase).toBe('grumpy');
     expect(s.takeEvents()).toEqual([{
-      kind: 'woke', cause: action === 'dropped' ? 'dropped' : 'shaken',
+      kind: 'woke', cause: action === 'held' || action === 'released' ? 'lifted' : action,
       depth: (action === 'shaken' ? 100 : action === 'dropped' ? 3_100 : 3_000) / 300_000,
     }]);
   });

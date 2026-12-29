@@ -9,7 +9,7 @@ export const SLEEP = {
 export type SleepPhase = 'awake' | 'drowsy' | 'nesting' | 'asleep' | 'waking' | 'grumpy' | 'packing';
 export type SleepPose = 'side' | 'prone';
 export type PokeReaction = 'swat' | 'push' | 'roll' | 'glare' | 'wake';
-type WakeCause = 'rested' | 'poked' | 'shaken' | 'dropped';
+type WakeCause = 'rested' | 'poked' | 'lifted' | 'shaken' | 'dropped';
 export type SleepEvent = { kind: 'fell_asleep' } | { kind: 'woke'; cause: WakeCause; depth: number };
 export interface SleepInput { energy: number; idleMs: number; blocked: boolean; grumpyMs: number }
 
@@ -77,7 +77,7 @@ export class Sleep {
       case 'asleep':
         this.advanceSleep(now);
         if (this.held) {
-          if (now - this.liftedAt >= SLEEP.liftWake) this.wake(now, 'shaken');
+          if (now - this.liftedAt >= SLEEP.liftWake) this.wake(now, 'lifted');
         } else if (!this.roused) {
           if (input.energy >= SLEEP.wakeEnergy) this.wake(now, 'rested');
           else if (now >= this.rollAt) this.roll(now);
@@ -158,7 +158,7 @@ export class Sleep {
     this.held = false;
     if (!this.sleeping) return;
     if (hard) this.wake(now, 'dropped');
-    else if (now - this.liftedAt >= SLEEP.liftWake) this.wake(now, 'shaken');
+    else if (now - this.liftedAt >= SLEEP.liftWake) this.wake(now, 'lifted');
   }
 
   interrupt(now: number) {

@@ -124,7 +124,8 @@ export class Temper {
         } else {
           this.woken.count++;
           const [light, deep] = TEMPER.poked;
-          this.grudge += ev.cause === 'poked' ? light + (deep - light) * ev.depth : TEMPER.rough;
+          this.grudge += ev.cause === 'shaken' || ev.cause === 'dropped'
+            ? TEMPER.rough : light + (deep - light) * ev.depth;
         }
         break;
     }
