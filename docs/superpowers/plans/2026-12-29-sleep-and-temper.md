@@ -168,6 +168,10 @@ export class TemperStore { constructor(dir: string); load(): unknown; save(t: Te
   - 睡着、打瞌睡时不溜达、不主动开口、不截屏。
   - 记仇 level 1、2 时，醒来后下一次撸猫的不耐烦上限乘 0.8 / 0.6。
   - 拎起时窝留在原地，轻放后窝移到她脚下；退出或切到 2D 时没有残留的窝。
+  - `petState` 收到她真实的睡着状态，不再固定传 `false`。
+  - 一次有效对话完成后只触发一次 `talked`；连续抚摸只按时长消气；舒服且没惹烦的一次抚摸结束时只调一次 `bond.petted`。
+  - 羁绊的 `resist`、`peek` 用到摸头抗拒时长和偷瞄概率上。
+  - `Temper.tick` 取代原来的 `mood.tick`，同一段时间不重复结算。
 - [ ] **Step 2：运行**，应失败。 **Step 3：实现。** 启动时先 `loadTemper` 再开始计时；每 30 秒和每次事件后 `saveTemper`。
 - [ ] **Step 4：**`npx tsc --noEmit -p .`、`npx vitest run`、`npm run build` 全过。
 - [ ] **Step 5：提交** `feat(pet): she naps in her nest and holds a grudge`
