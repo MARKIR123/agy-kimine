@@ -453,3 +453,23 @@ describe('SessionRegistry', () => {
     expect(lastViews.find((v) => v.id === 'c1')?.title).toBe('修登录 bug');
   });
 });
+
+it('shows only bound children and uses the main status, leaving other roots in the tray', () => {
+  const r = new SessionRegistry({ maxMinis: 1 });
+  r.applyHook(makeEvent({ ev: 'PreInvocation', conversationId: 'other', t: 1 }));
+  r.applyHook(makeEvent({ ev: 'PreInvocation', conversationId: 'm', t: 2 }));
+  r.applyHook(makeEvent({ ev: 'PreToolUse', conversationId: 'child', rootConversationId: 'm', t: 3 }));
+  r.setMain('m');
+  expect(r.visible().shown[0]).toMatchObject({ id: 'child', parentId: 'm' });
+  expect(r.listActive()).toHaveLength(3);
+  r.applyHook(makeEvent({ ev: 'Stop', conversationId: 'm', fullyIdle: false, t: 4 }));
+  expect(r.aggregate()).toBe('thinking');
+  r.applyHook(makeEvent({ ev: 'Stop', conversationId: 'child', fullyIdle: false, t: 5 }));
+  expect(r.get('child')?.status).toBe('done');
+  r.applyHook(makeEvent({ ev: 'Stop', conversationId: 'm', fullyIdle: false, t: 6 }));
+  expect(r.aggregate()).toBe('done');
+  r.tick(5006);
+  expect(r.visible().shown).toEqual([]);
+  r.setMain(null);
+  expect(r.visible().shown[0].id).toBe('other');
+});

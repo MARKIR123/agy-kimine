@@ -13,7 +13,7 @@ const tools = [
 ];
 
 const text = value => ({ type: 'text', text: value });
-export async function respond({ id, method, params }, request = post) {
+export async function respond({ id, method, params = {} }, request = post) {
   if (id === undefined) return;
   const response = { jsonrpc: '2.0', id };
   if (method === 'initialize') {

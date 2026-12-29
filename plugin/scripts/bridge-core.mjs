@@ -163,7 +163,11 @@ export function isMain(payload, mainId) {
     (payload.rootConversationId === undefined || payload.rootConversationId === mainId);
 }
 
-/** @param {string | { brainId?: string | null, mainId?: string | null, injectSteps?: unknown[] } | null} [options] */
+/**
+ * @param {string} ev
+ * @param {Record<string, any> | null} [payload]
+ * @param {string | { brainId?: string | null, mainId?: string | null, injectSteps?: unknown[] } | null} [options]
+ */
 export function hookReply(ev, payload, options) {
   const { brainId, mainId, injectSteps } = typeof options === 'string' ? { brainId: options } : options ?? {};
   const main = isMain(payload, mainId);

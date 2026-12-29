@@ -1,4 +1,4 @@
-import type { SessionView } from '../../shared/types.js';
+import type { MainState, SessionView } from '../../shared/types.js';
 import { createPixelIcon, iconForSessionStatus } from './icons.js';
 
 export type ParseMentionResult =
@@ -152,6 +152,9 @@ export function getMentionCandidates(
 }
 
 export interface InputBubbleCallbacks {
+  onMain?(id: string, text: string): Promise<void> | void;
+  onRetry?(itemId: string): void;
+  onGoMain?(id: string): void;
   onSendDirect(targetId: string, body: string, slotLabel: string): Promise<void> | void;
   onAskBrain(text: string): void;
   onViewBrainStatus?(): void;
@@ -173,6 +176,7 @@ export class InputBubble {
   private readonly closeBtn: HTMLButtonElement;
 
   private sessions: SessionView[] = [];
+  private main?: MainState;
   private _open = false;
   private _thinking = false;
   private replyBuffer = '';
@@ -264,7 +268,7 @@ export class InputBubble {
     );
 
     this.inputEl.addEventListener('input', () => {
-      this.clearNotice();
+      if (!this.main?.bound) this.clearNotice();
       this.refreshMentionCandidates();
     });
 
@@ -282,6 +286,36 @@ export class InputBubble {
     return this._thinking;
   }
 
+  setMain(state?: MainState) {
+    const previous = this.main;
+    this.main = state;
+    if (previous?.bound?.conversationId === state?.bound?.conversationId && previous?.online === state?.online &&
+      previous?.delivery === state?.delivery && previous?.failedId === state?.failedId) return;
+    if (previous?.bound?.conversationId !== state?.bound?.conversationId) {
+      this.setThinking(false);
+      this.setPreviewReply('');
+      this.inputEl.placeholder = state?.bound ? '发给主会话…' : '说点什么，或 @1号 …';
+      this.clearNotice();
+      this.refreshMentionCandidates();
+    }
+    if (this._open && state?.bound) this.showDelivery();
+  }
+
+  private showDelivery() {
+    const state = this.main;
+    if (!state?.bound) return;
+    const { conversationId, title } = state.bound;
+    const id = state.failedId;
+    if (id) {
+      this.showNotice(state.online ? '没送到' : 'Antigravity 没开，或者插件没装好',
+        'error', () => this.callbacks.onRetry?.(id), '重试');
+    } else {
+      const label = state.delivery === 'waiting-busy' ? '等她忙完手上这步'
+        : state.delivery === 'sending' ? '发送中…' : title || '主会话';
+      this.showNotice(label, 'ok', () => this.callbacks.onGoMain?.(conversationId), '去看看');
+    }
+  }
+
   setSessions(sessions: SessionView[]): void {
     this.sessions = sessions;
     if (this._open) {
@@ -295,9 +329,10 @@ export class InputBubble {
     this.element.hidden = false;
 
     if (prefill !== undefined) {
-      this.inputEl.value = prefill;
+      if (!this.main?.bound) this.inputEl.value = prefill;
     }
     this.clearNotice();
+    this.showDelivery();
     this.refreshMentionCandidates();
 
     if (!wasOpen) {
@@ -372,7 +407,7 @@ export class InputBubble {
     this.callbacks.onThinkingChange(on);
   }
 
-  private showNotice(text: string, kind: 'error' | 'ok', viewStatus?: () => void): void {
+  private showNotice(text: string, kind: 'error' | 'ok', viewStatus?: () => void, action = '查看大脑状态'): void {
     if (this.noticeTimer !== null) {
       window.clearTimeout(this.noticeTimer);
       this.noticeTimer = null;
@@ -382,7 +417,7 @@ export class InputBubble {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'px-btn px-brain-issue-action';
-      button.textContent = '查看大脑状态';
+      button.textContent = action;
       button.addEventListener('click', viewStatus);
       this.statusLine.append(button);
     }
@@ -390,7 +425,7 @@ export class InputBubble {
     this.statusLine.hidden = false;
     this.callbacks.onLayoutChange();
 
-    if (kind === 'ok') {
+    if (kind === 'ok' && !this.main?.bound) {
       this.noticeTimer = window.setTimeout(() => {
         this.clearNotice();
       }, 2000);
@@ -410,7 +445,7 @@ export class InputBubble {
   }
 
   private refreshMentionCandidates(): void {
-    const result = getMentionCandidates(this.inputEl.value, this.sessions);
+    const result = this.main?.bound ? null : getMentionCandidates(this.inputEl.value, this.sessions);
     if (!result || result.items.length === 0) {
       this.currentCandidates = [];
       if (!this.mentionListEl.hidden) {
@@ -561,6 +596,20 @@ export class InputBubble {
     const raw = this.inputEl.value;
     const trimmed = raw.trim();
     if (!trimmed) return;
+
+    if (this.main?.bound) {
+      const id = this.main.bound.conversationId;
+      if (!this.callbacks.onMain) return;
+      this.inputEl.value = '';
+      try {
+        await this.callbacks.onMain(id, raw);
+        if (!this.inputEl.value && this.main?.bound?.conversationId === id) this.close();
+      } catch {
+        this.inputEl.value = raw + this.inputEl.value;
+        this.showNotice('发送失败，请确认主会话后再试', 'error');
+      }
+      return;
+    }
 
     const mention = parseMention(trimmed, this.sessions);
     if (mention !== null) {

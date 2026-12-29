@@ -15,6 +15,7 @@ import type {
   BigCatStageGeometry,
   ForegroundInfo,
   HeartbeatPayload,
+  MainBubble,
   MenuAction,
   PerformAction,
   PerformCatalog,
@@ -28,6 +29,8 @@ import { createBrainRunner } from './brain/heartbeat.js';
 import { PERSONA } from './brain/persona.js';
 import { createBrainHandlers, formatPerformAppendix, type BrainAcpClient } from './brain/tools.js';
 import { ChatHistory } from './chat-history.js';
+import { MainSessionController } from './main-session/controller.js';
+import { createLook } from './main-session/look.js';
 import { getMemoryStore } from './memory-instance.js';
 import { MEMORY_IPC_CHANNELS, registerMemoryIpc } from './memory-ipc.js';
 import { QUIT_CONFIRMED_CHANNEL } from './menu-actions.js';
@@ -204,16 +207,29 @@ if (!gotSingleInstanceLock) {
         onMemoryWrite: (revision) => brainRunner.syncMemoryRevision(revision),
       });
 
-      // 4. Local state server (guard onHook with try/catch so HTTP never crashes)
-      stateServer = await startStateServer({
-        onHook(event) {
-          try {
-            registry.applyHook(event);
-          } catch (err) {
-            console.error('[state-server] registry.applyHook threw:', err);
-          }
+      const dir = path.join(os.homedir(), MASCOT_DATA_DIR);
+      const chatHistory = new ChatHistory({ file: path.join(dir, 'chat-history.jsonl') });
+      const initialBubbles: MainBubble[] = [];
+      let loaded = false;
+      const look = createLook({
+        screen: screenContext, getSettings: () => petWindow!.getSettings(),
+        askedByUser: (): boolean => main.askedByUser(),
+        onLook: () => { void perform({ kind: 'pose', name: performCatalog.poses.includes('look_up') ? 'look_up' : 'listen' }); },
+      });
+      const main: MainSessionController = new MainSessionController({
+        dir, registry, look, faces: () => performCatalog.faces,
+        changed: () => pushSessions(),
+        foreground: async () => /antigravity/i.test((await screenContext.foreground())?.app ?? ''),
+        bubble(message) {
+          if (message.face) void perform({ kind: 'emote', face: message.face });
+          if (!loaded) initialBubbles.push(message);
+          else petWindow?.send('pet:main-bubble', message);
         },
-        brain,
+        chat(role, text) {
+          const entry = { ts: Date.now(), role, text, kind: 'chat' as const };
+          void chatHistory.append(entry).then(() => petWindow?.send('pet:chat-appended', entry))
+            .catch(() => console.error('[chat-history] 主会话记录写入失败'));
+        },
       });
 
       let lastFgProbeAt = 0;
@@ -253,6 +269,8 @@ if (!gotSingleInstanceLock) {
 
       // 6. Create transparent click-through pet window + tray
       petWindow = createPetWindow({
+        mainMenu: () => ({ mainId: main.state().bound?.conversationId, mainCandidates: main.candidates() }),
+        bindMain: id => main.bind(id),
         onQuit: () => {
           app.quit();
         },
@@ -270,6 +288,7 @@ if (!gotSingleInstanceLock) {
           all: registry.listActive(),
           overflow,
           aggregate: registry.aggregate(),
+          main: main.state(),
         };
       };
 
@@ -281,6 +300,7 @@ if (!gotSingleInstanceLock) {
 
       registry.on('change', () => {
         pushSessions();
+        petWindow?.refreshTrayMenu();
       });
 
       brain.proposals.on('change', (proposals) => {
@@ -295,10 +315,6 @@ if (!gotSingleInstanceLock) {
         petWindow?.send('pet:work-area', petWindow.getWorkArea());
       });
 
-      const chatHistory = new ChatHistory({
-        file: path.join(os.homedir(), MASCOT_DATA_DIR, 'chat-history.jsonl'),
-      });
-
       // Serialize brain turns so ensureBrain / askBrain / heartbeat never race.
       const brainRunner = createBrainRunner({
         getAcp: getAcpManager,
@@ -310,15 +326,15 @@ if (!gotSingleInstanceLock) {
         },
         memory: memoryStore,
         onBrainChunk: (chunk, done) => {
-          petWindow?.send('pet:brain-chunk', chunk, done);
+          if (!main.state().bound) petWindow?.send('pet:brain-chunk', chunk, done);
           if (chunk || done) releasePerformances();
         },
         onSpeech: (chunk, done) => {
-          petWindow?.send('pet:speech', chunk, done);
+          if (!main.state().bound) petWindow?.send('pet:speech', chunk, done);
           if (chunk || done) releasePerformances();
         },
         onBrainIssue: (context, message) => {
-          petWindow?.send('pet:brain-issue', context, message);
+          if (!main.state().bound) petWindow?.send('pet:brain-issue', context, message);
           releasePerformances();
         },
         onChatEntry: async (entry) => {
@@ -356,7 +372,12 @@ if (!gotSingleInstanceLock) {
         if (err) throw new Error(err);
       });
 
-      ipcMain.handle('pet:get-sessions', () => buildSessionsPayload());
+      ipcMain.handle('pet:get-sessions', () => {
+        // 渲染进程加载完图集、注册气泡监听之后才请求初始列表。
+        loaded = true;
+        for (const message of initialBubbles.splice(0)) petWindow?.send('pet:main-bubble', message);
+        return buildSessionsPayload();
+      });
 
       ipcMain.on('pet:perform-catalog', (event, catalog: PerformCatalog) => {
         if (event.sender === petWindow?.window.webContents) performCatalog = catalog;
@@ -372,16 +393,26 @@ if (!gotSingleInstanceLock) {
         petWindow?.updateSettings(partial);
       });
 
+      ipcMain.handle('pet:send-main', (event, id: string, text: string) => {
+        if (event.sender !== petWindow?.window.webContents || !id || main.state().bound?.conversationId !== id) {
+          throw new Error('主会话已切换');
+        }
+        main.send(text);
+      });
+      ipcMain.on('pet:retry-main', (event, id: string) => {
+        if (event.sender === petWindow?.window.webContents) main.retry(id);
+      });
       ipcMain.on('pet:ask-brain', (_event, text: string) => {
-        void brainRunner.ask(text);
+        if (!main.state().bound) void brainRunner.ask(text);
       });
 
       ipcMain.on('pet:heartbeat', (_event, payload: HeartbeatPayload) => {
-        if (!payload || typeof payload !== 'object') return;
+        if (main.state().bound || !payload || typeof payload !== 'object') return;
         void brainRunner.heartbeat(payload);
       });
 
       ipcMain.handle('pet:send', async (_event, id: string, text: string) => {
+        if (main.state().bound) throw new Error('已绑定主会话');
         await getAcpManager().send(id, text);
       });
 
@@ -408,7 +439,7 @@ if (!gotSingleInstanceLock) {
 
       ipcMain.on('pet:go-look', (_event, id: string) => {
         const view = registry.get(id);
-        void goLookSession(id, view?.source);
+        void goLookSession(id, id === main.state().bound?.conversationId ? 'desktop' : view?.source);
       });
 
       ipcMain.on('pet:hide', () => {
@@ -477,6 +508,14 @@ if (!gotSingleInstanceLock) {
       });
 
       ipcMain.handle('pet:walk-state', () => petWindow?.getWalkState());
+
+      stateServer = await startStateServer({
+        brain, main,
+        onHook(event) {
+          registry.applyHook(event);
+          void main.onHook(event).catch(() => console.error('[main-session] 读取回复失败'));
+        },
+      });
     })
     .catch((err) => {
       console.error('[main] Fatal startup error:', err);

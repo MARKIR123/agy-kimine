@@ -143,6 +143,18 @@ export function buildContextMenuModel(
     : [];
   return [
     ...devEntries,
+    ...(state.mainCandidates ? [{
+      kind: 'submenu', id: 'mainSession', label: '主会话', icon: 'brain',
+      children: [
+        ...state.mainCandidates.map(s => ({
+          kind: 'action' as const, id: 'main-' + s.id, checked: s.id === state.mainId,
+          label: (s.title || s.id).slice(0, 14) + ' · ' + new Date(s.updatedAt).toLocaleString('zh-CN',
+            { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+          action: `bindMain:${s.id}` as const,
+        })),
+        { kind: 'action', id: 'main-off', label: '不绑定', action: 'bindMain:', checked: !state.mainId },
+      ],
+    } satisfies ContextMenuSubmenuItem] : []),
     {
       kind: 'action',
       id: 'hide',
@@ -887,6 +899,8 @@ export class PixelContextMenu {
   }
 
   private renderSubmenu(parent: ContextMenuSubmenuItem): void {
+    this.submenuEl.style.maxHeight = parent.id === 'mainSession' ? '60vh' : '';
+    this.submenuEl.style.overflowY = parent.id === 'mainSession' ? 'auto' : '';
     this.submenuEl.replaceChildren();
     this.subItemButtons = [];
     this.submenuEl.dataset.parentId = parent.id;

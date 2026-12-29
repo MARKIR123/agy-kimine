@@ -9,6 +9,7 @@ import {
   Tray,
   app,
   clipboard,
+  dialog,
   globalShortcut,
   nativeImage,
   nativeTheme,
@@ -92,6 +93,7 @@ const DEFAULT_MINI_NATIVE_W = 48;
 const SETTINGS_FILENAME = 'settings.json';
 
 interface StoredSettings {
+  watchConfirmed?: boolean;
   scale?: 1 | 2 | 3 | 4;
   brainModel?: string;
   reducedMotion?: boolean;
@@ -141,6 +143,7 @@ function readStoredSettings(): StoredSettings {
     if (!parsed || typeof parsed !== 'object') return {};
     const obj = parsed as Record<string, unknown>;
     const out: StoredSettings = {};
+    if (obj.watchConfirmed === true) out.watchConfirmed = true;
     if (isValidScale(obj.scale)) out.scale = obj.scale;
     if (typeof obj.brainModel === 'string' && obj.brainModel.trim().length > 0) {
       out.brainModel = obj.brainModel.trim();
@@ -410,11 +413,14 @@ export async function goLookSession(
 }
 
 export interface PetWindowOptions {
+  mainMenu?(): Pick<MenuState, 'mainId' | 'mainCandidates'>;
+  bindMain?(id: string | null): void;
   onQuit(): void;
   onSettingsChanged?(settings: Settings): void;
 }
 
 export interface PetWindowController {
+  refreshTrayMenu(): void;
   readonly window: BrowserWindow;
   getSettings(): Settings;
   updateSettings(partial: Partial<Settings>): Settings;
@@ -451,6 +457,7 @@ function getSystemReducedMotion(): boolean {
 
 export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   const stored = readStoredSettings();
+  if (stored.screenWatch === 'watch' && !stored.watchConfirmed) stored.screenWatch = 'peek';
   let miniCount = 0;
 
   const currentSettings = (): Settings => ({
@@ -893,6 +900,18 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       stored.reducedMotion = partial.reducedMotion;
     }
     if (partial.screenWatch !== undefined && isScreenWatch(partial.screenWatch)) {
+      if (partial.screenWatch === 'watch' && !stored.watchConfirmed) {
+        const choice = dialog.showMessageBoxSync(win, {
+          type: 'question', title: '允许氖猫看屏幕？',
+          message: '开启围观后，氖猫可以主动截图。截图会保存在主会话记录里，并占用会话上下文。',
+          buttons: ['允许', '取消'], defaultId: 1, cancelId: 1,
+        });
+        if (choice !== 0) {
+          refreshTrayMenu();
+          return currentSettings();
+        }
+        stored.watchConfirmed = true;
+      }
       stored.screenWatch = partial.screenWatch;
     }
     if (partial.lighting !== undefined && isLightingMode(partial.lighting)) {
@@ -962,6 +981,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   };
 
   const menuActionHandlers: MenuActionHandlers = {
+    bindMain: opts.bindMain,
     hide,
     toggleVisible,
     updateSettings,
@@ -980,6 +1000,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   const getMenuState = (): MenuState => {
     const cfg = currentSettings();
     return {
+      ...opts.mainMenu?.(),
       visible,
       scale: cfg.scale,
       brainModel: cfg.brainModel,
@@ -1015,6 +1036,17 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
         click: () => handleMenuAction('toggleVisible'),
       },
       { type: 'separator' },
+      {
+        label: '主会话',
+        submenu: [
+          ...(state.mainCandidates ?? []).map(s => ({
+            label: (s.title || s.id).replaceAll('&', '&&') + ' · ' + new Date(s.updatedAt).toLocaleString('zh-CN'),
+            type: 'radio' as const, checked: s.id === state.mainId,
+            click: () => handleMenuAction(`bindMain:${s.id}`),
+          })),
+          { label: '不绑定', type: 'radio', checked: !state.mainId, click: () => handleMenuAction('bindMain:') },
+        ],
+      },
       {
         label: '缩放倍数',
         submenu: scales.map((s) => ({
@@ -1233,6 +1265,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       menu.popup({ window: win });
     },
     getMenuState,
+    refreshTrayMenu,
     menuAction(action: MenuAction): void {
       handleMenuAction(action);
     },

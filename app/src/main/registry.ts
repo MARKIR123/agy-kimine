@@ -32,6 +32,7 @@ interface PendingTool {
 }
 
 interface SessionRecord {
+  parentId?: string;
   id: string;
   source: SessionSource;
   title: string;
@@ -74,6 +75,7 @@ function fallbackTitleFromInput(input?: string): string {
 
 function toView(record: SessionRecord): SessionView {
   const view: SessionView = {
+    ...(record.parentId && { parentId: record.parentId }),
     id: record.id,
     source: record.source,
     title: record.title,
@@ -118,6 +120,21 @@ function aggregateRank(record: SessionRecord): {
 }
 
 export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
+  private mainId: string | null = null;
+
+  setMain(id: string | null): void {
+    this.mainId = id;
+    this.emitChange();
+  }
+
+  desktopRoots(): SessionView[] {
+    return [...this.sessions.values()].filter(s => s.source === 'desktop' && !s.parentId)
+      .map(toView).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  hasRunningChildren(id: string): boolean {
+    return this.listActive().some(s => s.parentId === id && !['done', 'error', 'idle'].includes(s.status));
+  }
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly desktopStopFallbackMs?: number;
   private readonly maybeWaiting: boolean;
@@ -299,6 +316,8 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
     }
 
     record.updatedAt = e.t;
+    if (e.rootConversationId && e.rootConversationId !== record.id) record.parentId = e.rootConversationId;
+    if (e.store === 'desktop' && record.source === 'external-cli') record.source = 'desktop';
     record.retired = false;
     if (e.transcriptPath) {
       record.transcriptPath = e.transcriptPath;
@@ -396,7 +415,8 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
           } else if (e.terminationReason) {
             record.label = e.terminationReason;
           }
-        } else if (e.fullyIdle !== false) {
+        } else if (e.fullyIdle !== false || (this.mainId && record.parentId === this.mainId)
+          || (record.id === this.mainId && !this.hasRunningChildren(record.id))) {
           record.status = 'done';
           record.unread = true;
           record.retireSince = undefined;
@@ -417,6 +437,12 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
 
     for (const record of this.sessions.values()) {
       if (record.retired) continue;
+      if (this.mainId && record.parentId === this.mainId &&
+        (record.status === 'done' || record.status === 'error') && now - record.updatedAt >= 5000) {
+        record.retired = true;
+        changed = true;
+        continue;
+      }
 
       if (
         this.maybeWaiting &&
@@ -488,7 +514,7 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
   }
 
   visible(): { shown: SessionView[]; overflow: number } {
-    const active = this.listActive();
+    const active = this.listActive().filter(s => !this.mainId || s.parentId === this.mainId);
     const shown = active.slice(0, this.maxMinis);
     const overflow = Math.max(0, active.length - this.maxMinis);
     return { shown, overflow };
@@ -504,6 +530,7 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
   }
 
   aggregate(): SessionStatus {
+    if (this.mainId) return this.get(this.mainId)?.status ?? 'idle';
     let bestStatus: SessionStatus = 'idle';
     let bestPriority = 0;
 

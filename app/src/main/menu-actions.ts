@@ -35,6 +35,7 @@ export function handleTrayQuit(target: TrayQuitTarget): void {
 }
 
 export interface MenuActionHandlers {
+  bindMain?(id: string | null): void;
   hide(): void;
   toggleVisible(): void;
   updateSettings(partial: Partial<Settings>): Settings;
@@ -42,6 +43,7 @@ export interface MenuActionHandlers {
 }
 
 export type ParsedMenuAction =
+  | { kind: 'bindMain'; id: string | null }
   | { kind: 'hide' }
   | { kind: 'toggleVisible' }
   | { kind: 'setScale'; scale: 1 | 2 | 3 | 4 }
@@ -54,6 +56,7 @@ export type ParsedMenuAction =
   | { kind: 'quit' };
 
 export function parseMenuAction(action: string): ParsedMenuAction | null {
+  if (action.startsWith('bindMain:')) return { kind: 'bindMain', id: action.slice('bindMain:'.length) || null };
   if (action === 'hide') {
     return { kind: 'hide' };
   }
@@ -129,6 +132,9 @@ export function dispatchMenuAction(
   if (!parsed) return false;
 
   switch (parsed.kind) {
+    case 'bindMain':
+      handlers.bindMain?.(parsed.id);
+      return !!handlers.bindMain;
     case 'hide':
       handlers.hide();
       return true;

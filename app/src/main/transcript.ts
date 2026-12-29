@@ -157,16 +157,18 @@ const TURN_BYTES = 4 * 1024 * 1024;
 export interface TurnRead { userTexts: string[]; reply: string; lastStep: number }
 
 // PreInvocation 必须在返回注入内容之前记录分界，避免把上一轮同文消息当作送达凭据。
-export function turnBoundary(file: string) {
+export function turnBoundary(file: string, previousAfter?: number) {
   let lastStep = -1, checkpoint = -1;
   let lastInput = -1, lastResponse = -1;
   let fd: number | undefined;
+  let chunk = '';
   try {
     fd = openSync(file, 'r');
     const size = fstatSync(fd).size;
     const buffer = Buffer.allocUnsafe(Math.min(size, TURN_BYTES));
     const length = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
-    for (const row of parseLines(buffer.toString('utf8', 0, length))) {
+    chunk = buffer.toString('utf8', 0, length);
+    for (const row of parseLines(chunk)) {
       if (!Number.isInteger(row?.step_index)) continue;
       lastStep = row.step_index;
       if (row.type === 'CHECKPOINT') checkpoint = lastStep;
@@ -175,15 +177,20 @@ export function turnBoundary(file: string) {
     }
   } catch { /* 新会话的文件可能还不存在。 */ }
   finally { if (fd !== undefined) closeSync(fd); }
-  return { lastStep, checkpoint, hasNewInput: lastInput > lastResponse };
+  return { lastStep, checkpoint, hasNewInput: lastInput > lastResponse,
+    previous: previousAfter === undefined ? undefined : parseTurn(chunk, previousAfter) };
 }
 
 export async function readTurnDetails(file: string, afterStep: number) {
+  return parseTurn(await readTail(file, TURN_BYTES), afterStep);
+}
+
+function parseTurn(chunk: string, afterStep: number) {
   const userTexts: string[] = [];
   const injected: string[] = [];
   const paragraphs: string[] = [];
   let lastStep = afterStep;
-  for (const row of parseLines(await readTail(file, TURN_BYTES))) {
+  for (const row of parseLines(chunk)) {
     if (!Number.isInteger(row?.step_index) || row.step_index <= afterStep) continue;
     lastStep = Math.max(lastStep, row.step_index);
     const content = typeof row.content === 'string' ? row.content : '';
@@ -197,7 +204,7 @@ export async function readTurnDetails(file: string, afterStep: number) {
     }
   }
   const body = paragraphs.join('\n\n');
-  return { userTexts, injected, reply: body.trim() === '。' ? '' : body, lastStep };
+  return { userTexts, injected, hasBody: !!body, reply: body.trim() === '。' ? '' : body, lastStep };
 }
 
 export async function readTurn(file: string, afterStep: number): Promise<TurnRead> {

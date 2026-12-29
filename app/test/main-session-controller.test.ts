@@ -1,0 +1,219 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MainSessionController } from '../src/main/main-session/controller.js';
+import { SessionRegistry } from '../src/main/registry.js';
+import type { BridgeEvent } from '../src/shared/types.js';
+
+let dir: string, file: string, registry: SessionRegistry;
+const bubble = vi.fn(), chat = vi.fn();
+let foreground = false;
+const create = () => new MainSessionController({ dir, registry, bubble, chat, changed: vi.fn(),
+  faces: () => ['happy'], foreground: async () => foreground, look: async () => ({ ok: false, reason: '拒绝' }) });
+const event = (ev: BridgeEvent['ev'], overrides: Partial<BridgeEvent> = {}): BridgeEvent =>
+  ({ ev, store: 'desktop', conversationId: 'a', t: Date.now(), transcriptPath: file, ...overrides });
+const next = (c: MainSessionController) => c.nextKnock(new AbortController().signal);
+function row(step_index: number, type: string, content = '', source = 'SYSTEM_SDK') {
+  appendFileSync(file, JSON.stringify({ step_index, type, content, source }) + '\n');
+}
+function ready() {
+  const c = create();
+  c.bind('a');
+  const poll = next(c);
+  return { c, poll };
+}
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  foreground = false;
+  dir = mkdtempSync(join(tmpdir(), 'controller-'));
+  file = join(dir, 'fake.jsonl');
+  writeFileSync(file, '');
+  registry = new SessionRegistry();
+  registry.applyHook(event('SessionStart'));
+});
+afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }); });
+
+it('offers only desktop roots and prompts once across restarts, polls for 25 seconds', async () => {
+  registry.applyHook(event('SessionStart', { conversationId: 'b', t: Date.now() + 1 }));
+  registry.applyHook(event('SessionStart', { conversationId: 'c', rootConversationId: 'a' }));
+  registry.applyHook(event('SessionStart', { conversationId: 'cli', store: 'cli' }));
+  const c = create();
+  expect(c.candidates().map(s => s.id)).toEqual(['b','a']);
+  c.bind('c');
+  expect(c.state().bound).toBeNull();
+  const p = next(c);
+  vi.advanceTimersByTime(25000);
+  expect(await p).toBeNull();
+  expect(c.state().online).toBe(true);
+  vi.advanceTimersByTime(10001);
+  expect(c.state().online).toBe(false);
+  void next(create());
+  expect(bubble).toHaveBeenCalledExactlyOnceWith({ kind: 'say', text: '选个主会话嘛' });
+});
+
+it('delivers three in order only to main, confirms only injected copies and shows full reply', async () => {
+  const { c, poll } = ready();
+  foreground = true;
+  for (const t of ['一','二','二']) c.send(t);
+  expect(await poll).toMatchObject({ conversationId: 'a' });
+  const pre = event('PreInvocation');
+  expect(c.takeInjection({ ...pre, conversationId: 'b' })).toEqual([]);
+  expect(c.takeInjection({ ...pre, rootConversationId: 'other' })).toEqual([]);
+  expect(c.takeInjection({ ...pre, conversationId: 'child', rootConversationId: 'a' })).toEqual([]);
+  expect(c.takeInjection(pre).slice(1)).toEqual(['一','二','二'].map(userMessage => ({ userMessage })));
+  expect(c.takeInjection(pre)).toEqual([]);
+  expect(c.askedByUser()).toBe(true);
+  row(1, 'USER_INPUT', '一');
+  row(2, 'USER_INPUT', '二');
+  row(3, 'USER_INPUT', '二', 'USER_EXPLICIT');
+  row(4, 'PLANNER_RESPONSE', '回复'.repeat(2500));
+  await c.onHook(event('Stop'));
+  expect(c.state().delivery).toBe('failed');
+  expect(bubble).toHaveBeenCalledWith({ kind: 'reply', text: '回复'.repeat(2500) });
+  expect(chat).toHaveBeenCalledWith('cat', '回复'.repeat(2500));
+  expect(c.takeInjection(pre)).toEqual([]);
+  c.retry(c.state().failedId!);
+  expect(c.takeInjection(pre)).toEqual([{ userMessage: '二' }]);
+});
+
+it('persists offline and interrupted messages without re-sending on reconnect or rebind', () => {
+  const c = create();
+  c.bind('a');
+  c.send('离线');
+  expect(c.state().delivery).toBe('failed');
+  expect(bubble).toHaveBeenCalledWith(expect.objectContaining({ text: 'Antigravity 没开，或者插件没装好' }));
+  const restored = create();
+  void next(restored);
+  const pre = event('PreInvocation');
+  expect(restored.takeInjection(pre).some(s => 'userMessage' in s)).toBe(false);
+  restored.retry(restored.state().failedId!);
+  expect(restored.takeInjection(pre)).toContainEqual({ userMessage: '离线' });
+  const afterCrash = create();
+  const failedId = afterCrash.state().failedId!;
+  expect(afterCrash.state().delivery).toBe('failed');
+  registry.applyHook(event('SessionStart', { conversationId: 'b' }));
+  afterCrash.bind('b');
+  afterCrash.retry(failedId);
+  expect(afterCrash.takeInjection(pre)).toEqual([]);
+  expect(afterCrash.takeInjection({ ...pre, conversationId: 'b' }).some(s => 'userMessage' in s)).toBe(false);
+});
+
+it.each(['idle','error','working','waiting'] as const)('handles 20 second timeout while %s', status => {
+  const { c } = ready();
+  if (status === 'working') registry.applyHook(event('PreToolUse'));
+  if (status === 'waiting') registry.setPermission('a', { requestId: 1, toolName: 'write', summary: '', options: [] });
+  if (status === 'error') registry.markError('a', '错误');
+  c.send('内容');
+  vi.advanceTimersByTime(20000);
+  const busy = ['working','waiting'].includes(status);
+  expect(c.state().delivery).toBe(busy ? 'waiting-busy' : 'failed');
+  if (busy) expect(c.takeInjection(event('PreInvocation'))).toContainEqual({ userMessage: '内容' });
+  else expect(c.takeInjection(event('PreInvocation'))).not.toContainEqual({ userMessage: '内容' });
+});
+
+it('handles archived sessions, stale knock results and reconnect after a crash before take', async () => {
+  const { c, poll } = ready();
+  c.send('一');
+  const job = (await poll)!;
+  c.knockResult({ id: job.id, ok: false, error: 'archived' });
+  expect(c.state().delivery).toBe('failed');
+  c.retry(c.state().failedId!);
+  c.knockResult({ id: job.id, ok: false });
+  expect(c.state().delivery).toBe('sending');
+  const restored = create();
+  void next(restored);
+  expect(restored.state().delivery).toBe('failed');
+});
+
+it('suppresses old replies, tool-only stops, cancelled and knock-only turns, retries slow writes', async () => {
+  vi.useRealTimers();
+  const { c, poll } = ready();
+  row(0, 'PLANNER_RESPONSE', '上一轮');
+  c.send('一');
+  const job = (await poll)!;
+  c.takeInjection(event('PreInvocation'));
+  c.knockResult({ id: job.id, ok: false });
+  row(1, 'USER_INPUT', '一');
+  row(2, 'PLANNER_RESPONSE');
+  setTimeout(() => row(3, 'PLANNER_RESPONSE', '晚到'), 180);
+  await c.onHook(event('Stop'));
+  expect(c.state().delivery).toBe('idle');
+  expect(bubble).toHaveBeenCalledExactlyOnceWith({ kind: 'reply', text: '晚到' });
+  c.takeInjection(event('PreInvocation'));
+  row(4, 'PLANNER_RESPONSE', '。');
+  await c.onHook(event('Stop'));
+  c.takeInjection(event('PreInvocation'));
+  row(5, 'PLANNER_RESPONSE');
+  await c.onHook(event('Stop', { terminationReason: 'CANCELLED' }));
+  expect(bubble).toHaveBeenCalledTimes(1);
+}, 8000);
+
+it('fails a timed-out injection once, even if older history has the same words', async () => {
+  vi.useRealTimers();
+  const { c } = ready();
+  row(0, 'USER_INPUT', '相同');
+  c.send('相同');
+  c.takeInjection(event('PreInvocation'));
+  await c.onHook(event('Stop'));
+  expect(c.state().delivery).toBe('failed');
+  expect(c.takeInjection(event('PreInvocation'))).not.toContainEqual({ userMessage: '相同' });
+});
+
+it('filters foreground desktop replies and completes when no children remain', async () => {
+  const { c } = ready();
+  foreground = true;
+  c.takeInjection(event('PreInvocation', { lastUserInput: '看' }));
+  expect(c.askedByUser()).toBe(true);
+  row(1, 'PLANNER_RESPONSE', '前台');
+  await c.onHook(event('Stop'));
+  foreground = false;
+  c.takeInjection(event('PreInvocation'));
+  registry.applyHook(event('PreInvocation', { conversationId: 'child', rootConversationId: 'a' }));
+  row(2, 'PLANNER_RESPONSE', '后台');
+  await c.onHook(event('Stop', { fullyIdle: false }));
+  expect(bubble).not.toHaveBeenCalled();
+  registry.applyHook(event('Stop', { conversationId: 'child', rootConversationId: 'a' }));
+  await c.onHook(event('Stop', { fullyIdle: false }));
+  expect(bubble).toHaveBeenCalledExactlyOnceWith({ kind: 'reply', text: '后台' });
+});
+
+it('refreshes persona after checkpoints and version changes and validates expressions', () => {
+  const { c } = ready();
+  const pre = event('PreInvocation');
+  expect(c.takeInjection(pre)[0]).toHaveProperty('systemMessage.systemMessage');
+  expect(create().takeInjection(pre)).toEqual([]);
+  row(1, 'CHECKPOINT');
+  expect(c.takeInjection(pre)[0]).toHaveProperty('systemMessage.systemMessage');
+  expect(c.takeInjection(pre)).toEqual([]);
+  writeFileSync(join(dir, 'persona.json'), '{"version":0}');
+  expect(create().takeInjection(pre)[0]).toHaveProperty('systemMessage.systemMessage');
+  c.say({ kind: 'os', text: '想法', face: 'bad' });
+  c.say({ kind: 'say', text: '说话', face: 'happy' });
+  expect(bubble.mock.calls.map(([m]) => m.face)).toEqual([undefined, 'happy']);
+});
+
+it('settles a pending Stop before a second knock can hide its delivery and reply', async () => {
+  const { c } = ready();
+  c.send('用户插话');
+  c.takeInjection(event('PreInvocation', { lastUserInput: '同时打字' }));
+  row(1, 'USER_INPUT', '用户插话');
+  row(2, 'PLANNER_RESPONSE', '插话回复');
+  const first = c.onHook(event('Stop'));
+  c.takeInjection(event('PreInvocation'));
+  row(3, 'PLANNER_RESPONSE', '。');
+  await Promise.all([first, c.onHook(event('Stop'))]);
+  expect(c.state().delivery).toBe('idle');
+  expect(bubble).toHaveBeenCalledExactlyOnceWith({ kind: 'reply', text: '插话回复' });
+});
+
+it('recovers an interrupted turn when Antigravity disappears before Stop', () => {
+  const { c } = ready();
+  c.send('消息');
+  c.takeInjection(event('PreInvocation'));
+  vi.advanceTimersByTime(35001);
+  void next(c);
+  expect(c.state().delivery).toBe('failed');
+  expect(c.takeInjection(event('PreInvocation'))).not.toContainEqual({ userMessage: '消息' });
+});

@@ -398,6 +398,8 @@ async function boot(): Promise<void> {
 
   const minis: MiniEntry[] = [];
   let allSessions: SessionView[] = [];
+  let mainId: string | undefined;
+  let mainStatus: SessionView['status'] | undefined;
   let overflowCount = 0;
 
   const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -558,6 +560,15 @@ async function boot(): Promise<void> {
   };
 
   const inputBubble = new InputBubble({
+    onMain: async (id, text) => {
+      const now = performance.now();
+      noteUserInteraction(now);
+      mood.apply({ kind: 'talked' }, now);
+      bigCat.setMood(mood.mood, now);
+      await window.pet!.sendMain(id, text);
+    },
+    onRetry: id => window.pet?.retryMain(id),
+    onGoMain: id => window.pet?.goLook(id),
     onSendDirect: async (targetId, body) => {
       noteUserInteraction(performance.now());
       await window.pet?.send(targetId, body);
@@ -623,6 +634,10 @@ async function boot(): Promise<void> {
     onLayoutChange: scheduleLayoutSync,
   });
   const requestSpeech = (reason: HeartbeatReason, interacting: boolean): void => {
+    if (mainId) {
+      if (reason === 'summon') inputBubble.open();
+      return;
+    }
     window.pet?.heartbeat({
       mood: mood.mood,
       moodSummary: mood.summary(),
@@ -1097,13 +1112,9 @@ async function boot(): Promise<void> {
   }
 
   const refreshHoverBarState = (): void => {
-    const hasUnread = allSessions.some(
-      (s) =>
-        s.unread ||
-        s.status === 'waiting' ||
-        s.status === 'maybe-waiting' ||
-        s.status === 'error',
-    );
+    const hasUnread = allSessions.some(s =>
+      (!mainId || s.id === mainId || s.parentId === mainId) &&
+      (s.unread || s.status === 'waiting' || s.status === 'maybe-waiting' || s.status === 'error'));
     hoverBar.setActiveState({
       chatOpen: inputBubble.isOpen,
       trayOpen: sessionTray.isOpen,
@@ -1199,7 +1210,7 @@ async function boot(): Promise<void> {
       candidateCardId = pinnedCardId;
     } else {
       for (const [id, info] of sessionById.entries()) {
-        if (info.session.permission) {
+        if (info.session.permission && (!mainId || info.session.parentId === mainId)) {
           candidateCardId = id;
           break;
         }
@@ -1263,7 +1274,7 @@ async function boot(): Promise<void> {
       } else {
         const card = new StatusCardView(renderOpts, {
           onReply: (_session, slotIndex) => {
-            inputBubble.open(`@${slotIndex}号 `);
+            inputBubble.open(mainId ? undefined : `@${slotIndex}号 `);
           },
           onApprove: (session, optionId) => {
             window.pet?.answerPermission(session.id, optionId);
@@ -2077,6 +2088,21 @@ async function boot(): Promise<void> {
 
   const applySessions = (payload: SessionsPayload): void => {
     const now = performance.now();
+    const bound = payload.main?.bound?.conversationId;
+    if (mainId !== bound) {
+      mainId = bound;
+      mainStatus = undefined;
+      speechBubble.hide();
+      closeAllStatusCards();
+      bigCat.setThinking(false, now);
+    }
+    inputBubble.setMain(payload.main);
+    if (mainId && payload.aggregate !== mainStatus) {
+      mainStatus = payload.aggregate;
+      bigCat.setThinking(mainStatus === 'thinking' || mainStatus === 'working', now);
+      if (mainStatus === 'waiting' || mainStatus === 'maybe-waiting') reportBigCat('waiting', now);
+      if (mainStatus === 'done' || mainStatus === 'error') reportBigCat(mainStatus, now);
+    }
     overflowCount = payload.overflow;
     allSessions = payload.all && payload.all.length > 0 ? payload.all : payload.shown;
 
@@ -2106,7 +2132,7 @@ async function boot(): Promise<void> {
           prevStatus !== 'waiting' &&
           prevStatus !== 'maybe-waiting'
         ) {
-          reportBigCat('waiting', now);
+          if (!mainId) reportBigCat('waiting', now);
           autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
         } else if (
           (view.status === 'done' && prevStatus !== 'done') ||
@@ -2128,13 +2154,13 @@ async function boot(): Promise<void> {
           leaving: false,
         });
         if (view.status === 'waiting' || view.status === 'maybe-waiting') {
-          reportBigCat('waiting', now);
+          if (!mainId) reportBigCat('waiting', now);
           autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
         } else if (view.status === 'done') {
-          reportBigCat('done', now);
+          if (!mainId) reportBigCat('done', now);
           autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
         } else if (view.status === 'error') {
-          reportBigCat('error', now);
+          if (!mainId) reportBigCat('error', now);
           autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
         }
       }
@@ -2747,6 +2773,18 @@ async function boot(): Promise<void> {
   if (window.pet) {
     window.pet.onSettings(applySettings);
     window.pet.onSessions(applySessions);
+    window.pet.onMainBubble(({ kind, text, retryId }) => {
+      if (inputBubble.isOpen && kind !== 'notice') {
+        inputBubble.setPreviewReply(kind === 'os' ? '（心声）' + text : text);
+        return;
+      }
+      const action = retryId ? () => window.pet?.retryMain(retryId) : kind === 'reply' ? () => {
+        inputBubble.open();
+        inputBubble.setPreviewReply(text);
+      } : undefined;
+      speechBubble.showMain(kind, text, action);
+      if (kind !== 'notice') triggerSpeechBlips(text, sfx);
+    });
     window.pet.onProposals((proposals: Proposal[]) => {
       proposalBubble.setProposals(proposals);
     });
@@ -2909,9 +2947,9 @@ async function boot(): Promise<void> {
       if (frame.reporting && !entry.wasReporting) {
         autoShowUntil.set(entry.id, now + AUTO_SHOW_CARD_MS);
         syncStatusCards(now);
-        if (entry.view.status === 'done') {
+        if (!mainId && entry.view.status === 'done') {
           reportBigCat('done', now);
-        } else if (entry.view.status === 'error') {
+        } else if (!mainId && entry.view.status === 'error') {
           reportBigCat('error', now);
         }
       }

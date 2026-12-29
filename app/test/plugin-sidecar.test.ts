@@ -33,7 +33,7 @@ it('executes only the fake program with fixed args and reloads server info', asy
       try {
         const port = (server.address() as import('node:net').AddressInfo).port;
         writeFileSync(join(dir, 'server.json'), JSON.stringify({ port, token: 'test' }));
-        await pollOnce(dir, () => exe);
+        await pollOnce(dir, async () => exe);
       } finally { server.close(); }
     }
     expect(results).toMatchObject([{ id: 'k', ok: true }, { id: 'k', ok: false }]);

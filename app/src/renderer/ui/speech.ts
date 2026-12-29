@@ -12,6 +12,7 @@ export class SpeechBubble {
   private timer: number | null = null;
   private streaming = false;
   private dismissed = false;
+  private mainAction?: () => void;
 
   constructor(private readonly callbacks: SpeechBubbleCallbacks) {
     this.element.type = 'button';
@@ -36,8 +37,10 @@ export class SpeechBubble {
     this.element.addEventListener('click', () => {
       if (!this.isVisible) return;
       const showStatus = !this.actionEl.hidden;
+      const action = this.mainAction;
       this.hide();
-      if (showStatus) this.callbacks.onViewBrainStatus?.();
+      if (action) action();
+      else if (showStatus) this.callbacks.onViewBrainStatus?.();
       else this.callbacks.onClick();
     });
   }
@@ -52,6 +55,24 @@ export class SpeechBubble {
     if (!text.trim()) return;
     this.render(text);
     this.startTimer();
+  }
+
+  showMain(kind: 'say' | 'os' | 'reply' | 'notice', text: string, action?: () => void) {
+    this.hide();
+    this.streaming = false;
+    this.mainAction = action;
+    if (kind === 'os') {
+      this.element.style.fontStyle = 'italic';
+      this.element.style.border = '2px dashed currentColor';
+      text = '（心声）' + text;
+    }
+    if (kind === 'reply' && Array.from(text).length > 60) text = Array.from(text).slice(0, 60).join('') + '…';
+    if (action) {
+      this.actionEl.textContent = kind === 'reply' ? '查看全文' : '重试';
+      this.actionEl.hidden = false;
+    }
+    this.render(text);
+    this.startTimer(false);
   }
 
   showBrainIssue(message: string): void {
@@ -81,6 +102,9 @@ export class SpeechBubble {
   }
 
   hide(): void {
+    this.mainAction = undefined;
+    this.element.style.fontStyle = '';
+    this.element.style.border = 'none';
     if (this.timer !== null) {
       window.clearTimeout(this.timer);
       this.timer = null;

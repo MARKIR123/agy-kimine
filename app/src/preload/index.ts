@@ -25,6 +25,11 @@ import type {
 } from '../shared/types.js';
 
 const petApi: PetApi = {
+  onMainBubble(cb) {
+    ipcRenderer.on('pet:main-bubble', (_event, message) => cb(message));
+  },
+  sendMain: (id, text) => ipcRenderer.invoke('pet:send-main', id, text),
+  retryMain: id => ipcRenderer.send('pet:retry-main', id),
   onSessions(cb: (v: SessionsPayload) => void): void {
     ipcRenderer.on('pet:sessions', (_event, payload: SessionsPayload) => {
       cb(payload);

@@ -33,6 +33,7 @@ export type SessionStatus =
   | 'idle';
 
 export interface SessionView {
+  parentId?: string;
   id: string;
   source: SessionSource;
   title: string;
@@ -180,6 +181,8 @@ export interface Settings {
 }
 
 export interface MenuState {
+  mainCandidates?: Pick<SessionView, 'id' | 'title' | 'updatedAt'>[];
+  mainId?: string;
   visible: boolean;
   scale: 1 | 2 | 3 | 4;
   brainModel: string;
@@ -236,6 +239,7 @@ export interface BrainDebugInfo {
 export type BrainIssueContext = 'ask' | 'heartbeat' | 'stderr';
 
 export type MenuAction =
+  | `bindMain:${string}`
   | 'hide'
   | `setScale:${1 | 2 | 3 | 4}`
   | `setBrainModel:${string}`
@@ -256,7 +260,17 @@ export type MenuAction =
   | 'debugTalk'
   | 'debugBrainTerminal';
 
+export interface MainState {
+  bound: { conversationId: string; title: string; boundAt: number } | null;
+  online: boolean;
+  delivery: 'idle' | 'sending' | 'waiting-busy' | 'failed';
+  failedId?: string;
+}
+
+export type MainBubble = { kind: 'reply' | 'os' | 'say' | 'notice'; text: string; face?: string; retryId?: string };
+
 export interface SessionsPayload {
+  main?: MainState;
   shown: SessionView[];
   all?: SessionView[];
   overflow: number;
@@ -311,6 +325,9 @@ export interface BigCatStageGeometry {
 
 export interface PetApi {
   onSessions(cb: (v: SessionsPayload) => void): void;
+  onMainBubble(cb: (message: MainBubble) => void): void;
+  sendMain(id: string, text: string): Promise<void>;
+  retryMain(id: string): void;
   onProposals(cb: (p: Proposal[]) => void): void;
   onBrainChunk(cb: (s: string, done: boolean) => void): void;
   onBrainIssue(cb: (context: BrainIssueContext, message: string) => void): void;
