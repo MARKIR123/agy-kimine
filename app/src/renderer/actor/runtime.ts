@@ -3,6 +3,7 @@ import { HandMotion, HeadPress, type RubPoint } from './hands.js';
 import { GrabPlayer, type GrabImage } from './grab.js';
 import { pick, GRAB_SIZE, type Anchor } from './pickup.js';
 import type { Point } from './pendulum.js';
+import type { NestLayer, SleepImage } from './nest.js';
 import { applyBodyDeform, type BodyDeform } from '../pixelfx/pipeline.js';
 import {
   ACTOR_BASELINE,
@@ -55,6 +56,8 @@ export class Actor3dRuntime {
   readonly hands = new HandMotion();
   private readonly headPress = new HeadPress();
   private hanging?: GrabImage;
+  private nest?: NestLayer;
+  private sleeping?: SleepImage;
   private actorPx = DEFAULT_ACTOR_PX;
   private loadPromise: Promise<void> | null = null;
   private lastError: string | null = null;
@@ -99,15 +102,17 @@ export class Actor3dRuntime {
   get released() { return this.player?.released ?? false; }
   get shaken() { return this.player?.swing.dizzy ?? false; }
   get grabbedTail() { return this.player?.anchor.kind === 'tail'; }
-  get grabBounds() { return this.hanging?.bounds; }
+  get grabBounds() { return this.sleeping?.bounds ?? this.hanging?.bounds; }
 
   capture(point: Point, alignment: ActorAlignment): Anchor | null {
     if (!this.active || !this.frame || !this.data || !this.wide) return null;
-    const dx = this.hanging?.dx ?? 0, dy = this.hanging?.dy ?? 0;
-    const a = pick(this.data,this.hanging ? this.wide : this.frame,{
+    const wide = this.sleeping ?? this.hanging;
+    if (this.sleeping && !this.nest?.has(point.x-alignment.offsetX,point.y-alignment.offsetY)) return null;
+    const dx = wide?.dx ?? 0, dy = wide?.dy ?? 0;
+    const a = pick(this.data,wide ? this.wide : this.frame,{
       x:point.x-alignment.offsetX-dx, y:point.y-alignment.offsetY-dy,
     });
-    return a && { ...a, x:a.x+dx, y:a.y+dy, origin:{x:dx,y:dy} };
+    return a && { ...a, x:a.x+dx, y:a.y+dy, origin:{x:dx+(this.sleeping?48:0),y:dy+(this.sleeping?40:0)} };
   }
 
   beginGrab(a: Anchor, now: number, cursor: Point) {
@@ -152,7 +157,13 @@ export class Actor3dRuntime {
    * Returns `true` if drawn by 3D renderer, or `false` if caller should fall back to 2D atlas.
    */
   draw(params: Actor3dRuntimeDrawParams): boolean {
-    if (!this.player && !isActor3dSupportedAnim(params.anim)) {
+    const sleep = params.sleep && params.sleep.phase !== 'awake' && this.nest && this.wide ? params.sleep : undefined;
+    if (this.sleeping && !sleep) {
+      this.sleeping = undefined;
+      this.nest?.clear();
+      this.controller.invalidateCache();
+    }
+    if (!sleep && !this.player && !isActor3dSupportedAnim(params.anim)) {
       this.fx?.clear();
       this.hands.clear();
       this.headPress.clear();
@@ -168,7 +179,7 @@ export class Actor3dRuntime {
 
     if (!this.active) {
       const idle = params.anim === 'idle' || params.anim.startsWith('gaze_');
-      if (!idle || params.interacting || params.pet || params.restSide || params.grabPoint || params.rubPoint || params.impatience !== undefined) {
+      if (!sleep && (!idle || params.interacting || params.pet || params.restSide || params.grabPoint || params.rubPoint || params.impatience !== undefined)) {
         return false;
       }
       this.active = true;
@@ -179,7 +190,7 @@ export class Actor3dRuntime {
         params.reducedMotion);
     }
     const touch = this.headPress.update(params.now,this.player ? undefined : params.rubPoint,params.reducedMotion);
-    const target = this.player && this.wide ? this.wide : this.frame;
+    const target = (sleep || this.player) && this.wide ? this.wide : this.frame;
     const w = target.W || ACTOR_NATIVE_W;
     const h = target.H || ACTOR_NATIVE_H;
     this.ensureCanvases(w, h);
@@ -190,7 +201,13 @@ export class Actor3dRuntime {
 
     let rendered: { image: ImageData; redrawn: boolean };
     try {
-      if (this.player) {
+      if (sleep && this.nest && this.data) {
+        const light = mapLightStateToActorLight(params.light,params.bigNativeSize,params.bigLightPad);
+        const current = this.nest.render(this.data,target,sleep,params.now,params.reducedMotion,light,
+          this.player,params.grabPoint);
+        rendered = { image:current.image, redrawn:current !== this.sleeping };
+        this.sleeping = current;
+      } else if (this.player) {
         const light = mapLightStateToActorLight(params.light,params.bigNativeSize,params.bigLightPad);
         this.hanging = this.player.render(target,params.now,params.grabPoint ?? { x:0, y:0 },
           params.reducedMotion,light);
@@ -210,12 +227,13 @@ export class Actor3dRuntime {
     }
 
     const { ctx, x, y, scale, alignment, bodyDeform, reducedMotion } = params;
-    const dstX = Math.round(x + (alignment.offsetX + (this.hanging?.dx ?? 0)) * scale);
-    const dstY = Math.round(y + (alignment.offsetY + (this.hanging?.dy ?? 0)) * scale);
+    const wide = this.sleeping ?? this.hanging;
+    const dstX = Math.round(x + (alignment.offsetX + (wide?.dx ?? 0)) * scale);
+    const dstY = Math.round(y + (alignment.offsetY + (wide?.dy ?? 0)) * scale);
     const dstW = w * scale;
     const dstH = h * scale;
 
-    const hasDeform = !this.player &&
+    const hasDeform = !sleep && !this.player &&
       !reducedMotion &&
       (bodyDeform.squashRows !== 0 || bodyDeform.shearPerRow !== 0);
 
@@ -245,20 +263,24 @@ export class Actor3dRuntime {
     }
 
     ctx.imageSmoothingEnabled = false;
-    const stamps=this.hands.layout(this.hanging?.contacts);
+    const stamps=this.hands.layout(wide?.contacts);
     const ox=Math.round(x+alignment.offsetX*scale), oy=Math.round(y+alignment.offsetY*scale);
+    this.nest?.draw(ctx,this.sleeping?.bed,ox,oy,scale);
     this.handArt?.drawHands(ctx,stamps,'back',ox,oy,scale);
     ctx.drawImage(sourceCanvas, 0, 0, w, h, dstX, dstY, dstW, dstH);
     this.handArt?.drawHands(ctx,stamps,'front',ox,oy,scale);
     if(this.data && this.fx && this.fxInput)this.fx.draw(ctx,this.data,target,shiftedDeform ? this.deformImageData! : rendered.image,{
-      ...this.fxInput(params.now,this.controller,this.player),reduced:reducedMotion,
+      ...this.fxInput(params.now,this.controller,this.player),reduced:reducedMotion,sleep,
       rubbing:params.pet?.rubbing ?? params.impatience!==undefined,impatience:params.impatience,
-    },stamps,ox,oy,scale,this.hanging?.dx,this.hanging?.dy,shiftedDeform);
+    },stamps,ox,oy,scale,wide?.dx,wide?.dy,shiftedDeform);
     return true;
   }
 
   /** Pixel-accurate hit test in Big Cat native coordinates using `her.has(x, y)`. */
   has(bigNativeX: number, bigNativeY: number, alignment: ActorAlignment): boolean | null {
+    if (this.sleeping && this.nest) {
+      return this.nest.has(bigNativeX-alignment.offsetX,bigNativeY-alignment.offsetY);
+    }
     if (this.hanging && this.wide) {
       return this.wide.has(Math.floor(bigNativeX-alignment.offsetX-this.hanging.dx),
         Math.floor(bigNativeY-alignment.offsetY-this.hanging.dy));
@@ -313,6 +335,13 @@ export class Actor3dRuntime {
 
   private async loadArt(signal: AbortSignal) {
     try {
+      const nest = await import('./nest.js');
+      const layer = await nest.loadNest();
+      if (!signal.aborted) this.nest = layer;
+    } catch (error) {
+      if (!signal.aborted) console.warn('[actor3d] Nest unavailable', error);
+    }
+    try {
       const [hands, effects] = await Promise.all([import('./hand-art.js'), import('./fx-art.js')]);
       if (signal.aborted) return;
       await Promise.all([hands.loadHands(), effects.loadFx()]);
@@ -337,6 +366,7 @@ export class Actor3dRuntime {
     this.frame = null;
     this.wide = undefined;
     this.data = undefined;
+    this.nest = this.sleeping = undefined;
     this.player = this.hanging = undefined;
     this.hands.clear();
     this.headPress.clear();

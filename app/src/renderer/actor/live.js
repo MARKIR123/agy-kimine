@@ -187,9 +187,10 @@ const eyes=(mode,deg,face)=>{eyeB.fill(0);if(FC.surface)return onFace(mode,deg);
  if((mode===2||SM&&SM.always)&&near&&SM){const c=at('head',SM.at),dx=Math.round(px(c))-CW/2+SM.shift,y0=row(c),M_=SM.mouth.map(ci);for(let i=SM.rows[0];i<SM.rows[1];i++)for(let q=SM.cols[0];q<SM.cols[1];q++){const v=(mode===2?E.happy:mode===1?E.shut:E.open)[i]?.[q-C0];if(i<SM.blush_rows&&v===ci(SM.blush_on)&&(q<SM.blush_skip[0]||q>SM.blush_skip[1]))put(q+dx,y0+i,ci(SM.blush));if(i>SM.rows[0]&&q>=SM.mouth_cols[0]&&q<=SM.mouth_cols[1]&&M_.includes(v))put(q+dx,y0+i,v)}}
  gl.bindTexture(gl.TEXTURE_2D,eyeT);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,CW,CH,gl.RED,gl.UNSIGNED_BYTE,eyeB)};
 /* stamps: small ornaments (flowers, suns, stars, laces) are drawn dot by dot like the eyes. Each hangs on one point of the body, lands on whole dots, loses columns evenly as it turns away, and whatever is in front covers it */
-const stamps=h=>{stB.fill(0);const cs=Math.cos(h),sn=Math.sin(h);for(const s of STM){const p=[0,0,0],blend=new Array(9).fill(0),t=[0,0,0],u=[0,0,0];for(let j=0;j<4;j++){const w=s.w[j];if(w)for(let k=0;k<3;k++){const o=(s.b[j]*3+k)*4,B=q=>bone[o]*q[0]+bone[o+1]*q[1]+bone[o+2]*q[2];p[k]+=w*(B(s.p)+bone[o+3]);
+const stamps=(h,sideStars)=>{stB.fill(0);const cs=Math.cos(h),sn=Math.sin(h);for(const s of STM){const p=[0,0,0],blend=new Array(9).fill(0),t=[0,0,0],u=[0,0,0];for(let j=0;j<4;j++){const w=s.w[j];if(w)for(let k=0;k<3;k++){const o=(s.b[j]*3+k)*4,B=q=>bone[o]*q[0]+bone[o+1]*q[1]+bone[o+2]*q[2];p[k]+=w*(B(s.p)+bone[o+3]);
     for (let c = 0; c < 3; c++) blend[k*3+c] += w * bone[o+c];
     t[k]+=w*B(s.t);u[k]+=w*B(s.u)}}
+  if(sideStars && s.b[0]===id.hips)for(let k=0;k<3;k++) [t[k],u[k]]=[-u[k],t[k]];
   const n = transformNormal(blend, s.n);
   if(n[0]*cs+n[1]*sn<.16)continue;const f=s.s[0].length*Math.max(0,t[1]*cs-t[0]*sn),S=s.v?[s.s,...s.v].reduce((a,b)=>Math.abs(b[0].length-f)<Math.abs(a[0].length-f)?b:a):s.s,W=S[0].length,H=S.length,odd=W&1,m=s.v?W:odd?2*Math.round((f-1)/2)+1:2*Math.round(f/2),sp=s.s[0].length/W;if(m<1||f<.6)continue;
   const X=(p[1]*cs-p[0]*sn)/PX+CW/2,Y=(TOP-p[2])/PX+11,D=(p[0]*cs+p[1]*sn)/PX,td=t[0]*cs+t[1]*sn,ud=(u[0]*cs+u[1]*sn)/Math.max(.3,Math.abs(u[2])),x0=Math.round(X-m/2),y0=Math.round(Y-s.r-.5);
@@ -205,7 +206,7 @@ const render=(s,view,frameOnly=false)=>{pose(s);
    const r = M[id.head].r, angle = Math.atan2(-r[5], r[8]);
    faceRoll = { c: Math.cos(angle), s: Math.sin(angle), origin: worldAt('head', L.heads[id.head]) };
  }
- const h=view-s.yaw,deg=h/RAD;gl.disable(gl.BLEND);if(stT)stamps(h);const md=s.eye===1&&(s.mood===2||(FC.still||[]).includes(MOODS[s.mood]))?s.mood:s.eye||s.mood||0;if(BLU)blush(md===1?s.mood||0:md,deg);eyes(md,deg,deg-(s.look||0));
+ const h=view-s.yaw,deg=h/RAD;gl.disable(gl.BLEND);if(stT)stamps(h,s.sideStars);const md=s.eye===1&&(s.mood===2||(FC.still||[]).includes(MOODS[s.mood]))?s.mood:s.eye||s.mood||0;if(BLU)blush(md===1?s.mood||0:md,deg);eyes(md,deg,deg-(s.look||0));
  const uBristle=[s.bristle||0,s.tailBristle??s.bristle??0];
  P.geo.use({uB:bone,uBristle,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);gl.disable(gl.DEPTH_TEST);
  full(P.vote,B.a,{},{uA:B.g.t[0],uN:B.g.t[1]});full(P.tidy,B.b,{uFirst:1},{uA:B.a.t[0],uN:B.a.t[1]});full(P.tidy,B.a,{uFirst:0},{uA:B.b.t[0],uN:B.b.t[1]});full(P.tidy,B.b,{uFirst:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.ink,B.o,{uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});

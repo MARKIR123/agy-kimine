@@ -10,6 +10,8 @@ export type ActorTurn = [
 export type ActorScale = [bone: string, factors: [number, number, number], weight?: number];
 
 export interface ActorPose {
+  /** Turn the skirt ornament axes with a side-lying body. */
+  sideStars?: boolean;
   hanging?: boolean;
   /** Fur shape key, with a separate tail weight while settling. */
   bristle?: number;

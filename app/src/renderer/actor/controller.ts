@@ -1,4 +1,5 @@
 import { PetMotion } from './petting-pose.js';
+import type { Sleep } from '../stage/sleep.js';
 import { smooth, type Petting } from '../stage/petting.js';
 import { BristleResponse } from './bristle-response.js';
 import { touchPose, type Touch } from './hands.js';
@@ -98,6 +99,7 @@ export interface QuantizedActorFrame {
 }
 
 export interface Actor3dFrameInput {
+  sleep?: Sleep;
   pet?: Petting;
   restSide?: number;
   touch?: Touch;

@@ -178,6 +178,7 @@ export function liftOffset(anchor: Anchor, center: Point, seconds: number, reduc
 }
 
 export class GrabPlayer {
+  readonly origin: Point;
   readonly swing: Pendulum;
   readonly fur = new BristleResponse();
   private springs = new BoneSprings();
@@ -191,6 +192,7 @@ export class GrabPlayer {
   private releaseOffset?: Point;
   constructor(readonly data: ActorData, readonly anchor: Anchor, readonly start: number,
     point: Point, private pause = Math.random()*.95) {
+    this.origin = { ...point };
     this.swing = new Pendulum(anchor.rest,point,isLift(anchor.kind));
     this.lastAt = start;
     this.lastPoint = point;
@@ -215,7 +217,7 @@ export class GrabPlayer {
   }
 
   render(frame: ActorFrameInstance, now: number, point: Point, reduced = false,
-    light?: ActorLight, bristleOverride?: number): GrabImage {
+    light?: ActorLight, bristleOverride?: number, sleeping?: ActorPose): GrabImage {
     const age = Math.max(0,(now-this.start)/1000);
     const dt = Math.max(0,(now-this.lastAt)/1000);
     this.lastAt = now;
@@ -252,7 +254,11 @@ export class GrabPlayer {
       turns.push([bone,axis,bone.startsWith('skirt') ? d*.27 : d]);
     }
     const mood = m.dizzy ? 'dizzy' : act.mood;
-    const pose: ActorPose = {
+    const pose: ActorPose = sleeping ? {
+      ...sleeping,
+      turns: [...(sleeping.turns ?? []), ['hips',0,roll], ['head',0,follow*.65],
+        ...secondary.filter(([name])=>!name.startsWith('skirt'))],
+    } : {
       hanging:true, t:0, yaw:0, look:Math.round(act.look*(1-fall)),
       mood:Math.max(0,frame.moods.indexOf(mood)),
       turns:turns.map(([name,axis,d,up]):ActorTurn=>[name,axis,Math.round(d),up && Math.round(up*1000)/1000]).filter(t=>t[2] || t[3]),

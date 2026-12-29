@@ -73,10 +73,10 @@ describe('sleep animation', () => {
     }
   });
 
-  it('mirrors the pushing sleeve and cuts off zzz immediately on contact', () => {
+  it.each(['prone','side'] as const)('aims both ways from %s and stops zzz on contact', pose => {
     const sample = (side: -1 | 1) => {
       const s = new Sleep();
-      s.startAsleep(0);
+      s.startAsleep(0,pose);
       const fx = { anim: 'doze', started: 0, seed: 0, now: 1200, sleep: s };
       expect(cuesFor(fx).map(c => c.name)).toEqual(['zzz']);
       s.poke(1200, side);
@@ -84,8 +84,26 @@ describe('sleep animation', () => {
       return sleepFrame(data, s, 2800, false).pose;
     };
     const left = sample(-1), right = sample(1);
-    for (const bone of ['foreL','foreR','tail4']) {
+    // The lower arm stays under her cheek when curled on her side.
+    for (const bone of pose === 'side' ? ['foreL','tail4'] : ['foreL','foreR','tail4']) {
       expect(left.turns!.filter(t => t[0] === bone)).not.toEqual(right.turns!.filter(t => t[0] === bone));
     }
+  });
+
+  it.each([30_000,120_000])('keeps looking away and peeking during a %i ms sulk', grumpyMs => {
+    const s = new Sleep();
+    s.startAsleep(0);
+    for (let i=0; i<s.pokesNeeded; i++) s.poke(0,1);
+    const moods = new Set<string>();
+    let previous = sleepFrame(data,s,0,false);
+    for (let t=62.5; t<grumpyMs; t+=62.5) {
+      s.update(t,{...input,grumpyMs});
+      const f = sleepFrame(data,s,t,false);
+      continuous(previous,f);
+      if (t > grumpyMs-10_000) moods.add(f.mood);
+      previous = f;
+    }
+    expect(moods).toContain('sulk');
+    expect(moods).toContain('annoyed');
   });
 });
