@@ -5,6 +5,7 @@ import type { ActorData, ActorPose, ActorScale, ActorTurn } from './types.js';
 import { motion, rollMotion } from './library.js';
 import { sampleClip, durationMs, type MotionClip } from './clip.js';
 import { PoseTransition } from './transition.js';
+import { react } from './sleep-reaction.js';
 
 type Rotation = [axis: 0 | 1 | 2, angle: number];
 const x = (a: number): Rotation => [0, a];
@@ -381,15 +382,14 @@ const players = new WeakMap<Sleep,PoseTransition>();
 const cancel:ActorTurn[] = [['armL',1,7],['armL',0,63],['foreL',0,7],
   ['armR',1,7],['armR',0,-63],['foreR',0,-7]];
 
-function authored(data:ActorData,clip:MotionClip,age:number,wave:number,mirror=false,strength=1):SleepFrame {
-  const f = sampleClip(clip,age,{mirror,strength});
+function authored(data:ActorData,clip:MotionClip,age:number,wave:number,
+  f=sampleClip(clip,age),curl=clip.start==='curl'||clip.end==='curl'):SleepFrame {
   const breath = wave*f.breath;
   const turns:ActorTurn[] = [...cancel,...f.turns,['chest',0,0,data.px*.84*breath],
     ['head',0,.9*breath],['earL',0,.95*breath],['earR',0,-.95*breath]];
-  const curl=clip.start==='curl'||clip.end==='curl';
   const flat=1-(curl?f.seated:0);
   const fist=curl?0:f.seated;
-  turns.push([mirror?'hairL1':'hairR1',0,0,0,(-12*f.side-18*f.prone)*flat*data.px]);
+  turns.push(['hairR1',0,0,0,(-12*f.side-18*f.prone)*flat*data.px]);
   const entering = clip.start==='stand' && f.seated<.35;
   const entry = clip.events.find(([,name])=>name==='enter')?.[0];
   const step = clip.events.find(([n,name])=>name==='step' && n>=(entry??0))?.[0];
@@ -409,9 +409,11 @@ export function sleepFrame(data:ActorData,s:Sleep,now:number,reduced:boolean,fre
   const breathing = reduced ? 0 : wave(age/SLEEP.breath);
   let key = s.held && nest ? 'held' : 'fallback';
   let goal:SleepFrame|undefined;
-  function play(c:MotionClip,t:number,mirror=false,strength=1) {
-    key=c.name+'-'+Math.round(now-t)+'-'+mirror;
-    goal=authored(data,c,t,breathing,mirror,strength);
+  const restKey='rest-'+s.pose;
+  let directFrom:string|undefined;
+  function play(c:MotionClip,t:number) {
+    key=c.name+'-'+Math.round(now-t);
+    goal=authored(data,c,t,breathing);
   }
   if (!s.held && !reduced) {
     if (s.phase==='nesting' && nest) play(nest,age);
@@ -423,10 +425,23 @@ export function sleepFrame(data:ActorData,s:Sleep,now:number,reduced:boolean,fre
       const last = s.last;
       const roll = rollMotion(s.rolledFrom,s.pose);
       const swat = motion('swat');
-      if (swat && last?.kind==='swat' && last.at>=s.rolledAt && now-last.at<durationMs(swat)) {
-        play(swat,now-last.at,last.side>0,1-.36*s.depth+.26*s.pokes/s.pokesNeeded);
-      } else if (roll && now-s.rolledAt<durationMs(roll) && (!last || last.at<=s.rolledAt)) {
+      if (roll && now-s.rolledAt<durationMs(roll) && (!last || last.at<=s.rolledAt)) {
         play(roll,now-s.rolledAt);
+      } else if (swat) {
+        const rest=s.pose==='curl'?nest:s.pose==='prone'?swat:rollMotion('side','curl');
+        if (rest) {
+          const t=s.pose==='curl'?durationMs(rest):0;
+          const f=sampleClip(rest,t);
+          key=restKey;
+          let fists;
+          if (s.roused || (last && last.kind!=='roll' && now-last.at<Math.max(2000,durationMs(swat)))) {
+            fists=react(f,swat,s,now);
+            key=restKey+'-'+last?.at+'-'+s.roused;
+            directFrom=restKey;
+          }
+          goal=authored(data,rest,t,breathing,f,s.pose==='curl');
+          if(fists)goal.pose.fists=fists;
+        }
       }
     }
   }
@@ -445,5 +460,5 @@ export function sleepFrame(data:ActorData,s:Sleep,now:number,reduced:boolean,fre
   if (reduced) { players.delete(s); return goal; }
   let player=players.get(s);
   if (!player) players.set(s,player=new PoseTransition());
-  return player.step(now,key,goal);
+  return player.step(now,key,goal,directFrom);
 }

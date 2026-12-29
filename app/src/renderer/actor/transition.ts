@@ -39,11 +39,13 @@ export class PoseTransition {
   private key?:string;
   get active() { return !!this.source; }
 
-  step(time:number,key:string,goal:SleepFrame) {
+  step(time:number,key:string,goal:SleepFrame,directFrom?:string) {
     const last = this.last;
     if (!last || time<last.time || time-last.time>500) {
       this.source = this.previous = undefined;
-    } else if (key!==this.key) {
+    } else if (key!==this.key && (this.source || this.key!==directFrom)) {
+      // A reaction authored relative to this exact rest pose needs no fade-in.
+      // Keep inertia for cuts made during an earlier reaction or transition.
       const a = this.previous??last;
       this.source = {a,b:last,before:channels(a),from:channels(last)};
     }
