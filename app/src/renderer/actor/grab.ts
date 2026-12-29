@@ -228,7 +228,7 @@ export class GrabPlayer {
     const reaction = this.released ? 'fall_0' : this.anchor.kind === 'tail' ? 'grabTail' : 'dragged';
     const fur = this.fur.step(now, reaction, now-this.start, reduced);
     if (bristleOverride !== undefined) fur.bristle = fur.tailBristle = bristleOverride;
-    const secondary = reduced ? [] : this.springs.step(dt,{
+    const secondary = reduced || sleeping ? [] : this.springs.step(dt,{
       ...fur, yaw:0, roll, bodyRoll:roll,
       x:this.released ? 0 : point.x-this.lastPoint.x,
       up:this.released ? 0 : this.lastPoint.y-point.y,
@@ -256,8 +256,7 @@ export class GrabPlayer {
     const mood = m.dizzy ? 'dizzy' : act.mood;
     const pose: ActorPose = sleeping ? {
       ...sleeping,
-      turns: [...(sleeping.turns ?? []), ['hips',0,roll], ['head',0,follow*.65],
-        ...secondary.filter(([name])=>!name.startsWith('skirt'))],
+      turns: [...(sleeping.turns ?? []), ['hips',0,roll], ['head',0,follow*.65]],
     } : {
       hanging:true, t:0, yaw:0, look:Math.round(act.look*(1-fall)),
       mood:Math.max(0,frame.moods.indexOf(mood)),
@@ -268,6 +267,7 @@ export class GrabPlayer {
     const key = JSON.stringify([pose,light,fall]);
     if (!sliding && this.cached && key===this.key) return { ...this.cached, redrawn:false };
     pose.collision = { now, floating:true };
+    pose.noPhysics = reduced || sleeping?.noPhysics;
     const image = frame.draw(pose,light);
     const offset = lifting
       ? liftOffset(this.anchor,liftPoint(this.data,frame),age,reduced)

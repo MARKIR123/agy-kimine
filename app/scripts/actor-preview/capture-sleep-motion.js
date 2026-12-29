@@ -32,6 +32,39 @@ async function gazeOptions() {
   return sheet.toDataURL();
 }
 
+// Replay identical inputs at 16 Hz. Only the secondary dynamics change.
+async function compareSleepPhysics(){
+  const sheet=document.createElement('canvas'),pic=document.createElement('canvas');
+  const w=240,h=174;
+  sheet.width=8*w;sheet.height=12*h;
+  pic.width=wide.W;pic.height=wide.H;
+  const ctx=sheet.getContext('2d');
+  ctx.imageSmoothingEnabled=false;
+  for(const [index,key] of ['light','waking'].entries())for(const on of [0,1]){
+    const layer=await api.loadNest();
+    layer.physicsEnabled=!!on;
+    const sim=new api.SleepStage(data,wide,layer);
+    sim.jump(key,index?'prone':'side');
+    if(!index)sim.sleep.roll(0);
+    const start=index?28:25;
+    for(let i=0;i<start+24;i++){
+      sim.advance(i?62.5:0);
+      const o=sim.draw({x:0,y:0},false);
+      if(i<start)continue;
+      const n=i-start,x=n%8*w,y=(index*6+Math.floor(n/8)*2+on)*h;
+      ctx.save();ctx.beginPath();ctx.rect(x,y,w-2,h-2);ctx.clip();
+      ctx.fillStyle=on?'#ecfbf8':'#fff8f1';ctx.fillRect(x,y,w,h);
+      layer.draw(ctx,o.bed,x+56,y+22,1);
+      pic.getContext('2d').putImageData(o.image,0,0);
+      ctx.drawImage(pic,x+56+o.dx,y+22+o.dy);
+      ctx.fillStyle='#191932';ctx.font='bold 12px monospace';
+      ctx.fillText((index?'Sit':'Roll')+'  '+(i/16).toFixed(3)+'s   '+(on?'ON':'OFF'),x+6,y+14);
+      ctx.restore();
+    }
+  }
+  return sheet.toDataURL();
+}
+
 // Runs in the hidden preview, using the same simulation and 224-dot rig as the controls.
 async function captureSleep() {
   for (const key of ['drowsy','nesting','waking','packing','deep','light']) {
@@ -77,7 +110,7 @@ async function captureSleep() {
   image.width = wide.W;
   image.height = wide.H;
   const surface = image.getContext('2d');
-  const result = { 'gaze-options':await gazeOptions() };
+  const result = { 'gaze-options':await gazeOptions(),physics:await compareSleepPhysics() };
   const cases = [
     ['swat',4,'light','prone'], ['roll',4,'light','side'], ['grumpy',5,'light','prone'],
     ['wake',5,'waking','prone'], ['nest',6,'drowsy','side'], ['left',4,'light','side'],

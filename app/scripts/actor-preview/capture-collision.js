@@ -23,17 +23,19 @@ async function captureCollision(){
     const pose={...current,collision:{...current.collision,now}};
     lm.pose({...pose,probe});
     const {ms,before,after}=probe;
-    if((row.label==='Side left' || row.label==='Swat left') && frames===0 || row.label==='Grumpy 120s' && frames===128) {
-      row.sample=solver.volumes.map(v=>[v.name,...v.centre.map(Math.round),Math.round(v.radius)]);
-      row.contacts={before,after};
-    }
     const largest=values=>Math.max(0,...Object.values(values));
     const a=largest(before),b=largest(after);
     if(!shot || a>row.before) {
       const f=sim?api.sleepFrame(data,sim.sleep,sim.now,false):null;
-      shot={pose,matrices:probe.matrices,at:now,o:{...o},f,before:a,after:b};
+      shot={pose,matrices:probe.matrices,cuffs:probe.cuffs,at:now,o:{...o},f,before:a,after:b};
     }
     row.before=Math.max(row.before,a);
+    if(b>row.after){
+      row.worstAt=now;
+      row.contacts={before,after};
+      row.support=solver.snapshot().body;
+      row.sample=solver.volumes.map(v=>[v.name,...v.a.map(Math.round),...v.b.map(Math.round),Math.round(v.radius)]);
+    }
     row.after=Math.max(row.after,b);
     if(a>2)row.beforeOver2++;
     if(b>2)row.afterOver2++;
@@ -141,7 +143,7 @@ async function captureCollision(){
       const l=x+k*w;
       ctx.save();ctx.beginPath();ctx.rect(l+2,y+22,w-4,h-43);ctx.clip();
       ctx.fillStyle=k?'#f2faf7':'#fff7f1';ctx.fillRect(l,y,w,h);
-      const image=wide.draw({...pose,probe:k?{matrices}:{skip:true}});
+      const image=wide.draw({...pose,probe:{cuffs:entry.cuffs,...(k?{matrices}:{skip:true})}});
       const ox=l+36,oy=y+38,dx=o.dx??-48,dy=o.dy??-40;
       if(o.bed){
         layer.draw(ctx,o.bed,ox,oy,1);

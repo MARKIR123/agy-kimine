@@ -38,6 +38,7 @@ input[type=range]{width:100%;accent-color:var(--hot)}output{color:var(--dim);tex
   <label style="display:flex"><input id="colliders" type="checkbox">显示碰撞体（红色为穿入）</label>
   <section id="sleep-panel" hidden>
     <h2>睡觉</h2>
+    <label style="display:flex"><input id="physics" type="checkbox" checked>睡觉物理</label>
     <div class="row" id="sleep-jump"></div>
     <div class="row" id="sleep-speed"><button id="roll-over">翻身</button><button id="listen">半醒听你说</button></div>
     <label>记仇<input id="grudge" type="range" min="0" max="100" value="0"><output>0</output></label>
@@ -134,6 +135,11 @@ async function choose(i){
   resetGrip();
   wide=wides[i];
   bedLayer=wide && v.api.loadNest ? await v.api.loadNest() : null;
+  $('physics').onchange=()=>{
+    if(!bedLayer)return;
+    bedLayer.physicsEnabled=$('physics').checked;
+    if(napMode)advance(0);
+  };
   $('sleep-panel').hidden=!bedLayer;
   fxMode='auto';actorImage=null;
   fx=v.api.fx && new v.api.fx.FxLayer();

@@ -957,6 +957,7 @@ export class Actor3dController {
     if (this.shouldRedraw(input.now, q)) {
       const pose = buildActorPose(q);
       pose.collision={now:input.now};
+      pose.noPhysics=input.reducedMotion;
       if (input.touch) touchPose(pose,input.touch,input.px??DEFAULT_ACTOR_PX);
       const image = frame.draw(pose, q.light);
       this.cachedImage = image;

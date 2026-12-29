@@ -1,3 +1,4 @@
+import { cuffRig, CuffSprings } from './cuffs.js';
 import { Collision } from './collision.js';
 import { bristleTarget } from './bristle.js';
 import { composeBone, mul, scaleLayers, thickenSegment, transformNormal } from './rig.js';
@@ -15,7 +16,7 @@ precision highp float;precision highp int;`,isin=(v,l)=>l.length?'('+l.map(k=>`$
 const BLU=FC.blush,TINT=BLU?BLU.mix.map(k=>HX.map((h,i)=>{const rgb=q=>[0,2,4].map(j=>parseInt(q.slice(j,j+2),16)),a=rgb(h),b=rgb(BLU.colour);if(a[0]+a[1]+a[2]<390||(BLU.keep||[]).includes(h))return i;const m=a.map((v,j)=>v*(1-k)+b[j]*k);let o=i,q=1e9;HX.forEach((x,j)=>{const e=rgb(x).reduce((s,v,l)=>s+(v-m[l])**2,0);if(e<q){q=e;o=j}});return o})):[];
 // hair in front of an eye is see-through: lashes stay dark, the rest takes the colour between the eye and the hair (face.surface.through: {hair, mix, depth in dots})
 const THRU=FC.surface&&FC.surface.through,rgb_=h=>[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)),through=HX.map(h=>{if(!THRU||N_.skin.includes(h))return -1;if(h===N_.ink)return ci(h);const a=rgb_(h),b=rgb_(THRU.hair),m=a.map((v,i)=>v*(1-THRU.mix)+b[i]*THRU.mix);let k=0,q=1e9;HX.forEach((x,i)=>{const c=rgb_(x),e=.3*(c[0]-m[0])**2+.55*(c[1]-m[1])**2+.15*(c[2]-m[2])**2;if(e<q){q=e;k=i}});return k});
-const SKIN=`layout(location=0)in vec3 aP;layout(location=1)in float aK;layout(location=2)in vec3 aN;layout(location=3)in vec2 aT;layout(location=4)in uvec4 aI;layout(location=5)in vec4 aW;uniform vec4 uB[${NB*3}];
+const SKIN=`layout(location=0)in vec3 aP;layout(location=1)in float aK;layout(location=2)in vec3 aN;layout(location=3)in vec2 aT;layout(location=4)in uvec4 aI;layout(location=5)in vec4 aW;uniform vec4 uB[${(NB+2)*3}];
 layout(location=6)in vec4 aOffset;
 layout(location=7)in vec3 aNormalDelta;
 uniform vec2 uBristle;
@@ -83,7 +84,8 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
  oC=vec4(vec3(float(c+1)/255.),1);oN=vec4(n*.5+.5,1);oM=vec4(float(255-m)/255.,out_||e||eh?0.:texelFetch(uA,P,0).b,clamp((d/${PX}*2.+128.)/255.,.004,1.),float(p)/255.);}`)};
 await prog.ready?.();
 // ---- the body
-const vao=gl.createVertexArray();gl.bindVertexArray(vao);const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(raw,0,L.nv*24),gl.STATIC_DRAW);for(let i=0;i<6;i++)gl.enableVertexAttribArray(i);
+const cuffs=cuffRig(L,raw), cuffSprings=new CuffSprings();
+const vao=gl.createVertexArray();gl.bindVertexArray(vao);const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,cuffs.verts,gl.STATIC_DRAW);for(let i=0;i<6;i++)gl.enableVertexAttribArray(i);
 gl.vertexAttribPointer(0,3,gl.SHORT,true,24,0);gl.vertexAttribPointer(1,1,gl.UNSIGNED_SHORT,false,24,6);gl.vertexAttribPointer(2,3,gl.BYTE,true,24,8);gl.vertexAttribPointer(3,2,gl.UNSIGNED_SHORT,true,24,12);gl.vertexAttribIPointer(4,4,gl.UNSIGNED_BYTE,24,16);gl.vertexAttribPointer(5,4,gl.UNSIGNED_BYTE,true,24,20);
 const morphStart=performance.now();
 const morph=O.mesh?O.mesh.morph:bristleTarget(L,raw);
@@ -102,7 +104,7 @@ const target=(w,h,f,depth)=>{const b=gl.createFramebuffer(),t=[];gl.bindFramebuf
 const B={g:target(CW*SS,CH*SS,[gl.RGBA8,gl.RGBA16F],true),a:target(CW,CH,[gl.RGBA8,gl.RGBA16F]),b:target(CW,CH,[gl.RGBA8,gl.RGBA16F]),o:target(CW,CH,[gl.RGBA8,gl.RGBA8,gl.RGBA8]),s:target(CW*DIRS,CH,[gl.R8])};
 const eyeT=tex(null);gl.texStorage2D(gl.TEXTURE_2D,1,FC.surface?gl.RG8:gl.R8,CW,CH);const eyeB=new Uint8Array(CW*CH*(FC.surface?2:1));const bluT=BLU?tex(null):null,bluB=new Uint8Array(BLU?CW*CH*2:0);if(BLU)gl.texStorage2D(gl.TEXTURE_2D,1,gl.RG8,CW,CH);
 // ---- bones. Every turn is about a fixed direction of the model: x front, y her left, z up
-const id=Object.fromEntries(L.names.map((n,i)=>[n,i])),rot=[],mv=[],bone=new Float32Array(NB*12),order=[...L.names.keys()].sort((a,b)=>depth(a)-depth(b));function depth(i){let n=0;while((i=L.parents[i])>=0)n++;return n}
+const id=Object.fromEntries(L.names.map((n,i)=>[n,i])),rot=[],mv=[],bone=new Float32Array((NB+2)*12),order=[...L.names.keys()].sort((a,b)=>depth(a)-depth(b));function depth(i){let n=0;while((i=L.parents[i])>=0)n++;return n}
 const I3=()=>[1,0,0,0,1,0,0,0,1],RAD=Math.PI/180;
 const axis=(k,d)=>{const c=Math.cos(d*RAD),s=Math.sin(d*RAD);return k===0?[1,0,0,0,c,-s,0,s,c]:k===1?[c,0,s,0,1,0,-s,0,c]:[c,-s,0,s,c,0,0,0,1]};
 const turn=(b,k,d,z=0,x=0)=>{const i=id[b];if(i===undefined)return;if(d)rot[i]=mul(axis(k,d),rot[i]);mv[i][0]+=x;mv[i][2]+=z},clear=b=>{if(b in id)rot[id[b]]=I3()};
@@ -139,6 +141,8 @@ const finish = s => {
   }
   if(calibrating) { collision.calibrate(M); return; }
   const probe=s.probe;
+  const angles=probe?.cuffs??cuffSprings.step(cuffs.joints.map(j=>M[j.parent]),s.collision?.now,s.noPhysics);
+  if(probe?.measure)probe.cuffs=angles;
   if (probe?.measure) probe.before=collision.inspect(M,s);
   if (probe?.matrices) {
     for(const i of order) M[i]=probe.matrices[i];
@@ -152,7 +156,10 @@ const finish = s => {
     }
   }
   if(probe?.dry)return;
-  for(const i of order){
+  for(const [k,j] of cuffs.joints.entries()){
+    M[NB+k]=composeBone(M[j.parent],j.head,axis(0,angles[k]),[0,0,0]);
+  }
+  for(const i of [...order,NB,NB+1]){
     const name=L.names[i],h=L.heads[i],joint=M[i];
     let skinMatrix = joint;
     if (s.tailWidth && /^tail[0-9]+$/.test(name)) {

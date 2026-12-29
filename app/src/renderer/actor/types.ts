@@ -13,6 +13,7 @@ export interface ActorPose {
   /** Logical animation time and support in native dots, before canvas padding. */
   collision?: { now:number; floating?:boolean; floor?:number;
     nest?: { x:number; z:number; height:number } };
+  noPhysics?:boolean;
   /** Curl left/right palms into fists without stretching them along with the sleeves. */
   fists?: [number, number];
   /** Turn the skirt ornament axes with a side-lying body. */
@@ -79,6 +80,7 @@ export interface ActorData {
 }
 
 export interface LiveModelInstance {
+  collision?: { reset():void };
   CW: number;
   bone?: Float32Array;
   MOODS: string[];

@@ -20,6 +20,7 @@ export interface SleepFrame {
   nest: { x: number; y: number; open: number; squash: number; grip:number; reveal:number } | null;
   side: number;
   prone: number;
+  breath: number;
   outside: boolean;
 }
 
@@ -260,7 +261,7 @@ function rig(data: ActorData, a: Motion, prev?: SleepFrame, frames = Infinity): 
     const push = left ? a.pushL : a.pushR*(1-side);
     const reach = left ? a.reach : 0;
     const hand = left ? 0 : 1;
-    const curlHand = step(Math.max(push,across,stretch,reach),0,.35);
+    const curlHand = step(Math.max(push,across,stretch,reach,seat),0,.35);
     fists[hand] = bound(prev?.pose.fists?.[hand] ?? curlHand,curlHand,.33);
     const arm = left ? -32*side-18*prone : -8*side+34*prone;
     const fore = left ? -37*side+28*prone : 6*side+20*prone;
@@ -330,7 +331,7 @@ export function sleepFrame(data: ActorData, sleep: Sleep, now: number, reduced: 
   const pos = (target: number, previous = target) =>
     previous + Math.max(-8*frames,Math.min(8*frames,target-previous));
   const frame = {
-    pose, mood, side:a.side, prone:a.prone, outside:a.outside,
+    pose, mood, side:a.side, prone:a.prone, breath:a.breath, outside:a.outside,
     x:pos(a.dx+20*a.side+14*a.prone,old?.frame.x),
     y:pos(a.dy+a.side+2*a.prone+18*a.seat,old?.frame.y),
     nest:a.open > 0 && a.reveal > 0

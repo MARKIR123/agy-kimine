@@ -6,6 +6,7 @@ import type { GrabPlayer } from './grab.js';
 import type { Point } from './pendulum.js';
 import { smooth } from '../stage/petting.js';
 import { project } from './pickup.js';
+import { SleepPhysics } from './sleep-physics.js';
 
 const files = import.meta.glob<string>('./nest/*.png',{ query:'?inline', import:'default', eager:true });
 const { w, h, anchor } = manifest;
@@ -83,6 +84,9 @@ export interface SleepImage {
 }
 
 export class NestLayer {
+  physicsEnabled = true;
+  private physics = new SleepPhysics();
+  private enabled = true;
   private last?: SleepImage;
   private lastAt = -Infinity;
   private current?: Sleep;
@@ -92,21 +96,39 @@ export class NestLayer {
   constructor(private sprites: Awaited<ReturnType<typeof art>>) {}
 
   clear() {
+    this.physics.reset();
     this.current = this.last = this.grip = this.landing = undefined;
   }
 
   render(data: ActorData, frame: ActorFrameInstance, sleep: Sleep, now: number, reduced: boolean,
     light?: ActorLight, player?: GrabPlayer, point: Point = player?.origin ?? this.grip?.start ??
       this.landing?.from.start ?? { x:0,y:0 }): SleepImage {
-    if (this.current === sleep && !player && !this.grip && this.last && now >= this.lastAt &&
+    const enabled = this.physicsEnabled && !reduced;
+    if (this.current !== sleep || now<this.lastAt) {
+      this.clear();
+      frame.LM.collision?.reset();
+    }
+    if (this.enabled===enabled && this.current === sleep && !player && !this.grip && this.last && now >= this.lastAt &&
         now-this.lastAt < 62.5-1e-6) return this.last;
+    this.enabled=enabled;
+    if (!enabled) this.physics.reset();
     this.current = sleep;
     this.lastAt = now;
     const f = sleepFrame(data,sleep,now,reduced,player?.anchor.kind === 'handL' ? 'R' : 'L');
-    f.pose.mood = Math.max(0,frame.moods.indexOf(f.mood));
+    if (!player && this.grip && !reduced) this.landing = { at:now, from:this.grip };
+    const settle = !this.landing || reduced ? 1 : smooth((now-this.landing.at)/420);
+    const pin = this.landing?.from;
+    const motion = player ? {x:point.x-player.origin.x,y:point.y-player.origin.y,
+      roll:player.swing.angle,follow:player.swing.follow} : pin ? {
+        x:(point.x-pin.start.x)*(1-settle),y:(point.y-pin.start.y)*(1-settle),
+        roll:pin.roll*(1-settle),follow:pin.follow*(1-settle),
+      } : undefined;
+    const extra = enabled ? this.physics.step(f,sleep,now,motion) : [];
+    const base = {...f.pose, mood:Math.max(0,frame.moods.indexOf(f.mood)),noPhysics:!enabled,
+      turns:[...(f.pose.turns??[]),...extra]};
     let result: SleepImage;
     if (player) {
-      result = { ...player.render(frame,now,point,reduced,light,undefined,f.pose) };
+      result = { ...player.render(frame,now,point,reduced,light,undefined,base) };
       this.landing = undefined;
       this.grip = { offset:{ x:result.dx+point.x, y:result.dy+point.y },
         start:player.origin, roll:player.swing.angle, follow:player.swing.follow };
@@ -114,12 +136,11 @@ export class NestLayer {
       let dx = (128-frame.W)/2+f.x, dy = (144-frame.H)/2+f.y;
       // Carry the previous pin and pendulum into the settling motion, even
       // when the nest moves under a different release point.
-      if (this.grip && !reduced) this.landing = { at:now, from:this.grip };
       this.grip = undefined;
-      let pose = f.pose;
+      let pose:typeof f.pose = base;
       if (this.landing) {
-        const { at, from } = this.landing;
-        const k = reduced ? 1 : smooth((now-at)/420);
+        const { from } = this.landing;
+        const k = settle;
         dx = (from.offset.x-point.x)*(1-k) + dx*k;
         dy = (from.offset.y-point.y)*(1-k) + dy*k;
         const residual: ActorTurn[] = [['hips',0,from.roll*(1-k)],['head',0,from.follow*.65*(1-k)]];
@@ -130,7 +151,7 @@ export class NestLayer {
       pose.collision={now,floor};
       if(f.nest && !f.outside) {
         const height=Math.round(h*f.nest.open-f.nest.squash);
-        pose.collision.nest={x:f.nest.x-f.x,z:floor+anchor[1]*height/h,height};
+        pose.collision.nest={x:f.nest.x-dx+(128-frame.W)/2,z:floor+anchor[1]*height/h,height};
       }
       result = { image:frame.draw(pose,light), dx:Math.round(dx), dy:Math.round(dy) };
     }
