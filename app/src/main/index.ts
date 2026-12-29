@@ -23,6 +23,7 @@ import type {
   PerformResult,
   SessionsPayload,
   Settings,
+  TemperSave,
 } from '../shared/types.js';
 import { AcpManager } from './acp/manager.js';
 import { createBrainRunner } from './brain/heartbeat.js';
@@ -37,6 +38,7 @@ import { QUIT_CONFIRMED_CHANNEL } from './menu-actions.js';
 import { SessionRegistry } from './registry.js';
 import { disposeForegroundProbe, ScreenContext } from './screen-context.js';
 import { startStateServer, type StateServerHandle } from './state-server.js';
+import { TemperStore } from './temper-store.js';
 import {
   createPetWindow,
   goLookSession,
@@ -58,6 +60,8 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
+  const dir = path.join(os.homedir(), MASCOT_DATA_DIR);
+  const temperStore = new TemperStore(dir);
   let petWindow: PetWindowController | null = null;
   let stateServer: StateServerHandle | null = null;
   let acpManager: AcpManager | null = null;
@@ -90,6 +94,7 @@ if (!gotSingleInstanceLock) {
     } catch (err) {
       console.error('[main] Error during shutdown cleanup:', err);
     } finally {
+      temperStore.flush();
       cleanedUp = true;
     }
   };
@@ -207,7 +212,6 @@ if (!gotSingleInstanceLock) {
         onMemoryWrite: (revision) => brainRunner.syncMemoryRevision(revision),
       });
 
-      const dir = path.join(os.homedir(), MASCOT_DATA_DIR);
       const chatHistory = new ChatHistory({ file: path.join(dir, 'chat-history.jsonl') });
       const initialBubbles: MainBubble[] = [];
       let loaded = false;
@@ -355,6 +359,8 @@ if (!gotSingleInstanceLock) {
         },
       });
 
+      ipcMain.handle('pet:load-temper', () => temperStore.load());
+      ipcMain.on('pet:save-temper', (_event, value: TemperSave) => temperStore.save(value));
       ipcMain.handle('pet:get-chat-history', () => chatHistory.list());
       ipcMain.handle('pet:clear-chat-history', () => chatHistory.clear());
       registerMemoryIpc({

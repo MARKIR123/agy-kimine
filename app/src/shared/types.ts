@@ -333,6 +333,8 @@ export interface BigCatStageGeometry {
 }
 
 export interface PetApi {
+  loadTemper(): Promise<unknown>;
+  saveTemper(value: TemperSave): void;
   onSessions(cb: (v: SessionsPayload) => void): void;
   onMainBubble(cb: (message: MainBubble) => void): void;
   sendMain(id: string, text: string): Promise<void>;

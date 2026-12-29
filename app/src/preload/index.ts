@@ -25,6 +25,8 @@ import type {
 } from '../shared/types.js';
 
 const petApi: PetApi = {
+  loadTemper: () => ipcRenderer.invoke('pet:load-temper'),
+  saveTemper: value => ipcRenderer.send('pet:save-temper', value),
   onMainBubble(cb) {
     ipcRenderer.on('pet:main-bubble', (_event, message) => cb(message));
   },
