@@ -5,7 +5,7 @@ import type { ActorData, ActorPose, ActorScale, ActorTurn } from './types.js';
 import { motion, rollMotion } from './library.js';
 import { sampleClip, durationMs, type MotionClip } from './clip.js';
 import { PoseTransition } from './transition.js';
-import { react } from './sleep-reaction.js';
+import { react, riseFrom } from './sleep-reaction.js';
 
 type Rotation = [axis: 0 | 1 | 2, angle: number];
 const x = (a: number): Rotation => [0, a];
@@ -419,7 +419,20 @@ export function sleepFrame(data:ActorData,s:Sleep,now:number,reduced:boolean,fre
     if (s.phase==='nesting' && nest) play(nest,age);
     if (s.phase==='waking' || s.phase==='grumpy') {
       const c=motion(s.phase==='waking'?'wake':'grumpy');
-      if(c && age<durationMs(c)) play(c,age);
+      if(c && age<durationMs(c)) {
+        const curl=s.pose==='curl';
+        const rest=curl?nest:s.pose==='side'?rollMotion('side','curl'):undefined;
+        if (!rest) play(c,age);
+        else {
+          key=c.name+'-'+s.since;
+          const start=sampleClip(rest,curl?durationMs(rest):0);
+          const f=riseFrom(start,c,age);
+          goal=authored(data,c,age,breathing,f,curl);
+          // The rim and fist have different timing during a sideways rise.
+          const k=step(1-f.side,0,.35);
+          goal.pose.fists=[k,k];
+        }
+      }
     }
     if(s.sleeping) {
       const last = s.last;

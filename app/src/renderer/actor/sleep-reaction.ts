@@ -102,3 +102,42 @@ export function react(base:Sample, swat:MotionClip, s:Sleep, now:number):[number
     }
   }
 }
+
+/** Look up in place, then join the supporting arms late in the rise. Interpolating
+ * immediately toward the live clip would route the pelvis through prone first. */
+export function riseFrom(base:Sample, clip:MotionClip, age:number) {
+  const grumpy=clip.name==='grumpy';
+  const end=grumpy?82:69;
+  const frame=age*clip.fps/1000;
+  const u=ramp(frame,end-(grumpy?19:23),end);
+  const live=sampleClip(clip,age);
+  if (u===1) return live;
+  // Once the original spine starts rising, its local neck counter-rotation
+  // no longer applies to the still horizontal body.
+  const limit=grumpy?50:45;
+  const look=frame<=limit ? live : sampleClip(clip,limit*1000/clip.fps);
+  base.mood=live.mood;
+  overlay(base,sampleClip(clip,0),look,name=>{
+    if (name.startsWith('ear')||name==='ahoge')return 1;
+    if (name==='head')return grumpy ? .57 : .8;
+    return 0;
+  });
+  if (u===0)return base;
+  // Keep the seat and hands moving towards the seated section, even while the
+  // source is still lying down. The last few frames follow the original curve.
+  const join=end-4+Math.max(0,frame-end+8)**2/16;
+  const target=sampleClip(clip,join*1000/clip.fps);
+  const rest=rotations(base.turns),goal=rotations(target.turns);
+  base.turns=[];
+  for (const name of new Set([...rest.keys(),...goal.keys()])) {
+    append(base.turns,name,slerp(rest.get(name)??identity,goal.get(name)??identity,u));
+  }
+  const mix=(a:number,b:number)=>a+(b-a)*u;
+  for(const [bone,scale] of base.scales){
+    const next=target.scales.find(([n])=>n===bone);
+    for(let i=0;i<3;i++)scale[i]=mix(scale[i],next?.[1][i]??1);
+  }
+  for(const name of ['x','z','bedX','side','prone','seated','breath'] as const)
+    base[name]=mix(base[name],target[name]);
+  return base;
+}

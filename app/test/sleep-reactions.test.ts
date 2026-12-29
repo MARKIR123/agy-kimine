@@ -54,3 +54,33 @@ it.each(poses)('keeps %s planted through both poke directions, push and glare',p
       expect(angle(prev.get(b),start.get(b))).toBeLessThan(.01);
   }
 });
+
+it.each(poses)('wakes in %s before sitting up without first rolling prone',pose=>{
+  for(const grumpy of [false,true]){
+    const s=new Sleep();
+    s.startAsleep(-1000,pose);
+    const first=sample(s,0),start=joints(first);
+    if(grumpy)for(let i=0;i<3;i++)s.poke(0,1);
+    else s.update(0,{...input,energy:90});
+    let prev=start,peak=0,early=0,ear=0,begin=0,finish=0;
+    const moods=new Set<string>();
+    for(let i=1;i<300;i++){
+      const f=sample(s,i),q=joints(f);
+      if(i<=110){
+        early=Math.max(early,angle(start.get('hips'),q.get('hips')));
+        ear=Math.max(ear,angle(start.get('earR'),q.get('earR')));
+        moods.add(f.mood);
+      }
+      for(const b of ['hips','chest'])peak=Math.max(peak,angle(prev.get(b),q.get(b)));
+      if(!begin && angle(start.get('hips'),q.get('hips'))>.2)begin=i;
+      if(!finish && angle(identity,q.get('hips'))<.2)finish=i;
+      prev=q;
+    }
+    expect(early).toBeLessThan(.01);
+    expect(ear).toBeGreaterThan(4);
+    expect(moods.has(grumpy?'annoyed':'smile')).toBe(true);
+    expect(peak).toBeLessThanOrEqual(8*24/60);
+    expect((finish-begin)*dt).toBeGreaterThanOrEqual(grumpy?600:800);
+    expect(angle(prev.get('hips'))).toBeLessThan(.01);
+  }
+});
