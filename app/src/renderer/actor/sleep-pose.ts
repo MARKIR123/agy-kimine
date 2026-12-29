@@ -345,7 +345,7 @@ function fallbackFrame(data: ActorData, sleep: Sleep, now: number, reduced: bool
   const a = choreography(sleep,now,reduced,freeHand);
   const prior = history.get(sleep);
   const old = !reduced && prior && now >= prior.at ? prior : undefined;
-  const frames = old ? (now-old.at)/62.5 : Infinity;
+  const frames = old ? (now-old.at)*.016 : Infinity;
   const pose = rig(data,a,old?.frame,frames);
   pose.sideStars = a.side > .58;
   const goal = a.mood;

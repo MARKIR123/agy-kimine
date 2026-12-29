@@ -1,5 +1,6 @@
 import type { ActorData,ActorPose } from './types.js';
 import { dot,fitVolumes,length,plus,sub,unit,type Vec,type Shape } from './collision-fit.js';
+import { FPS } from './cadence.js';
 import bed from './nest/nest.json';
 
 export interface Joint { r:number[]; t:number[] }
@@ -333,7 +334,7 @@ export class Collision {
     return this.depths();
   }
   solve(matrices:Joint[],pose:ActorPose) {
-    const now=pose.collision?.now??(Number.isFinite(this.time)?this.time+62.5:0);
+    const now=pose.collision?.now??(Number.isFinite(this.time)?this.time+1000/FPS.active:0);
     if(now<this.time || now-this.time>300)this.reset();
     const elapsed=Number.isFinite(this.time)?now-this.time:Infinity;
     this.time=now;

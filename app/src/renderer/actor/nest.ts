@@ -1,3 +1,6 @@
+import { Cadence, FPS } from './cadence.js';
+import { motionLength, rollMotion } from './library.js';
+import { durationMs } from './clip.js';
 import manifest from './nest/nest.json';
 import type { ActorData, ActorFrameInstance, ActorLight, ActorTurn } from './types.js';
 import type { Sleep } from '../stage/sleep.js';
@@ -88,6 +91,7 @@ export class NestLayer {
   private physics = new SleepPhysics();
   private enabled = true;
   private last?: SleepImage;
+  private cadence=new Cadence();
   private lastAt = -Infinity;
   private current?: Sleep;
   private grip?: Grip;
@@ -96,6 +100,7 @@ export class NestLayer {
   constructor(private sprites: Awaited<ReturnType<typeof art>>) {}
 
   clear() {
+    this.cadence.reset();
     this.physics.reset();
     this.current = this.last = this.grip = this.landing = undefined;
   }
@@ -108,8 +113,14 @@ export class NestLayer {
       this.clear();
       frame.LM.collision?.reset();
     }
+    const roll = rollMotion(sleep.rolledFrom,sleep.pose);
+    const quiet = sleep.sleeping && !sleep.roused && !player && !this.grip && !this.landing &&
+      now-sleep.since>450 && now-sleep.rolledAt>(roll ? durationMs(roll)+400 : 4000) &&
+      (!sleep.last || now-sleep.last.at>Math.max(4200,motionLength('swat',0)+400));
+    const rate = quiet ? FPS.quiet : FPS.active;
     if (this.enabled===enabled && this.current === sleep && !player && !this.grip && this.last && now >= this.lastAt &&
-        now-this.lastAt < 62.5-1e-6) return this.last;
+        !this.cadence.due(now,rate)) return this.last;
+    this.cadence.mark(now,rate);
     this.enabled=enabled;
     if (!enabled) this.physics.reset();
     this.current = sleep;

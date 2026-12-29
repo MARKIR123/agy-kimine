@@ -63,7 +63,7 @@ export class CuffSprings {
         if(Math.abs(s.angle-goal)<.01 && Math.abs(s.speed)<.1){s.angle=goal;s.speed=0;}
       }
       s.height=height;
-      return Math.round(s.angle);
+      return s.angle;
     });
   }
 }

@@ -1633,6 +1633,7 @@ async function boot(): Promise<void> {
   };
 
   const drawStage = (heightAboveGround = 0): void => {
+    if (document.hidden) return;
     const scale = settings.scale;
     const hour = new Date().getHours();
     const bigLight = bigLightState(settings.lighting, hour, gazeCursor, bigLightPad);

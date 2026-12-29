@@ -34,6 +34,7 @@ input[type=range]{width:100%;accent-color:var(--hot)}output{color:var(--dim);tex
 <main><canvas id="view" aria-label="氖猫预览画面"></canvas><div id="now">正在加载模型…</div><small id="pet-info" style="position:absolute;top:42px;left:16px;pointer-events:none;text-shadow:0 1px 3px #000a"></small><div id="hint"></div></main>
 <aside>
   <h2>版本</h2><div class="row" id="versions"></div>
+  <h2>帧率</h2><div class="row"><button id="fps60" aria-pressed="true">60 fps</button><button id="fps16" aria-pressed="false">16 fps</button></div>
   <h2>鼠标</h2><div class="row" id="modes"></div>
   <label style="display:flex"><input id="colliders" type="checkbox">显示碰撞体（红色为穿入）</label>
   <section id="sleep-panel" hidden>
@@ -217,7 +218,7 @@ VERSIONS.forEach((v,i)=>button($('versions'),v.label,'ver',i,()=>choose(i).catch
 for(const k in MODES)button($('modes'),MODES[k][0],'mode',k,()=>{resetGrip();S.mode=k;play('idle')});
 for(const[title,list]of GROUPS){const h=document.createElement('h2'),r=document.createElement('div');h.textContent=title;r.className='row';$('groups').append(h,r);for(const[a,n]of list)button(r,n,'anim',a,()=>{resetGrip();petDemo=!!api.hands && /^(pet_|rub_)/.test(a);if(petDemo){S.mode='pet';S.pause=false;}play(a)})}
 for(const k of['loop','pause','light'])$(k).onclick=()=>{S[k]=!S[k];sync()};
-$('step').onclick=()=>{S.pause=true;sync();advance(62.5)};
+$('step').onclick=()=>{S.pause=true;sync();advance(1000/rate)};
 for(const k of['speed','yaw','zoom']){const show=()=>{S[k]=+$(k).value;$(k).nextElementSibling.textContent=k==='speed'?S[k].toFixed(1)+'×':k==='yaw'?S[k]+'°':S[k]+'×';if(k==='yaw')ctl?.invalidateCache()};$(k).oninput=show;show()}
 
 function previewFur(value){
@@ -410,7 +411,21 @@ function paint(height){
   }
 }
 function fail(e){$('err').textContent='出错了：'+(e?.message||e);console.error(e)}
-function tick(t){const dt=Math.min(250,t-last)*S.speed;last=t;if(ctl){try{if(!S.pause)advance(dt);else paint(ctl.currentQuantized?.shadowHeightDots||0)}catch(e){fail(e);return}}requestAnimationFrame(tick)}
+let rate=60,deadline=0;
+for(const fps of [60,16]) $('fps'+fps).onclick=()=>{
+  rate=fps;deadline=0;
+  for(const n of [60,16])$('fps'+n).setAttribute('aria-pressed',rate===n);
+};
+function tick(t){
+  if(document.hidden){last=t;deadline=0}
+  else if(t+.5>=deadline){
+    const dt=Math.min(250,t-last)*S.speed;
+    deadline=(deadline && t-deadline<1000/rate ? deadline : t)+1000/rate;
+    last=t;
+    if(ctl)try{if(!S.pause)advance(dt);else paint(ctl.currentQuantized?.shadowHeightDots||0)}catch(e){fail(e);return}
+  }
+  requestAnimationFrame(tick)
+}
 const ready=choose(0);
 ready.then(()=>requestAnimationFrame(t=>{last=t;tick(t)})).catch(fail);
 </script>

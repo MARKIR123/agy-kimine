@@ -38,6 +38,7 @@ export interface Motion {
   roll?: number; pitch?: number;
   bodyRoll?: number; bodyPitch?: number;
   sleeping?: boolean;
+  continuous?: boolean;
   side?: number; back?: number; flare?: number;  // optional authored impulses
 }
 
@@ -137,11 +138,11 @@ export class BoneSprings {
         }
       }
     }
-    // Whole degrees are the only values entering the pose cache.
+    // Preserve quiet quantization without stepping a moving silhouette.
     const turns: ActorTurn[] = [];
     for (const j of this.joints) {
-      const angle = Math.round(j.value);
-      if (angle) turns.push([j.bone, j.axis, angle]);
+      const angle = m.continuous ? j.value : Math.round(j.value);
+      if (Math.abs(angle)>.001) turns.push([j.bone, j.axis, angle]);
     }
     return turns;
   }

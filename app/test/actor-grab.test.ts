@@ -83,8 +83,8 @@ describe('grab attachment',()=>{
     const a:Anchor={kind:'head',joint:1,bind:data.heads[1],x:64,y:32,rest:0};
     const p=new GrabPlayer(data,a,0,origin,.7);
     for(let t=0;t<=3000;t+=10)p.render(frame,t,origin);
-    expect(calls.length).toBeGreaterThan(8);
-    expect(calls.length).toBeLessThanOrEqual(49);
+    expect(calls.length).toBeGreaterThan(100);
+    expect(calls.length).toBeLessThanOrEqual(181);
     const count=calls.length;
     for(let t=3010;t<3750;t+=10)p.render(frame,t,origin);
     expect(calls).toHaveLength(count);

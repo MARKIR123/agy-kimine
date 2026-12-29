@@ -52,13 +52,13 @@ export class SleepPhysics {
         bodyRoll:lerp('body'),bodyPitch:goal('hips',1),
         side:motion.follow*.7+breath*3,back:breath*3,flare:breath*3,
         brush:{left:sleep.last?.side===1?kick:0,right:sleep.last?.side===-1?-kick:0,tuft:0},
-        sleeping:true,
+        sleeping:true,continuous:true,
       });
     }
     // The authored sitting hem already covers bent legs. Only allow a small
     // extra flare, even when the pointer accelerates at the top of a swing.
     return turns.map(([name,axis,d]):ActorTurn=>[name,axis,
-      name.startsWith('skirt') ? limit(Math.round(d*.48),HEM_LIMIT) :
-      name.startsWith('tail') ? Math.round(d*.52) : d]).filter(t=>t[2]!==0);
+      name.startsWith('skirt') ? limit(d*.48,HEM_LIMIT) :
+      name.startsWith('tail') ? d*.52 : d]).filter(t=>t[2]!==0);
   }
 }
