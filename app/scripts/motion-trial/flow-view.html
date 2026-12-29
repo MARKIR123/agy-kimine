@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>氖猫 · 拖窝与入睡 / 动作对照 02</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#29263c;--purple:#6443ae;--line:#e1ddea}
+body{margin:0;background:#f2f0f6;color:var(--ink);font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1790px;width:96%;margin:clamp(12px,5vh,80px) auto 1rem}
+header,.settings,nav,figcaption,.controls,footer,section{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,figcaption,footer{justify-content:space-between}
+h1{margin:0;letter-spacing:.03em;font-size:clamp(19px,2vw,29px);font-weight:680}
+p{margin:5px 0 0;color:#726c83}
+small,output{font-size:13px;font-variant-numeric:tabular-nums;color:#756e86}
+.settings{gap:20px}
+nav{gap:2px;border:1px solid var(--line);background:#fff;padding:4px;border-radius:12px;flex-wrap:nowrap}
+button{font:inherit;font-weight:550;border:0;background:none;color:inherit;cursor:pointer;border-radius:8px;padding:7px 13px;white-space:nowrap}
+button:hover{background:#f2ecff}
+button[aria-pressed=true],#play{background:var(--purple);color:#fff}
+button:focus-visible,input:focus-visible{outline:3px solid #e59955}
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:24px 0 15px}
+figure,.panel{margin:0;background:white;box-shadow:0 3px 12px #30215808;border:1px solid var(--line);border-radius:16px;overflow:hidden;min-width:0}
+figure:last-child{border:2px solid #9774db}
+figcaption{height:53px;padding:0 16px;font-weight:660}
+figure:last-child figcaption{color:var(--purple);height:52px}
+figure label{font-size:13px;font-weight:500}
+input{accent-color:var(--purple);vertical-align:middle}
+canvas{display:block;width:100%;aspect-ratio:16/9;background:#f7f5ef}
+.panel{padding:16px 20px}
+.controls{gap:14px}
+#seek{display:block;width:100%;margin:16px 0 4px;cursor:ew-resize}
+#play{min-width:84px}
+#clock{font-size:17px;color:var(--ink);font-weight:600}
+#stamp{margin-right:auto}
+#loop{margin-right:6px}
+#chapters{justify-content:flex-start;gap:8px}
+#chapters button{font-size:13px;font-weight:500;color:#776c8e;padding:3px 12px}
+#chapters .active{color:var(--purple);background:#ede6fc}
+footer{margin:12px 3px;color:#645d74;font-size:13px}
+#grid.zoom{grid-template-columns:1fr 1fr}
+#grid.zoom figure:last-child{grid-column:1/-1;grid-row:1;width:min(100%,1000px);margin:auto}
+@media(max-width:1100px){
+  #grid{grid-template-columns:1fr 1fr;gap:7px}
+  #grid figure:last-child{grid-column:1/-1;width:75%;margin:auto}
+  main{margin-top:10px}
+  figcaption{height:auto;padding:8px;gap:4px}
+  .settings{gap:5px}
+  .panel{padding:10px}
+  .controls{gap:5px}
+  button{padding:6px 8px}
+}
+@media(max-width:620px){
+  body{font-size:13px}figcaption small,footer small{display:none}
+  #grid figure:last-child{width:100%}#grid{margin-top:10px}
+  #chapters button{font-size:12px;padding:4px}
+  .controls nav{order:4}#stamp{width:100%}
+}
+</style>
+<main>
+<header>
+<div><h1>氖猫 · 拖窝与入睡</h1><p>同步对照　/　7.50 秒</p></div>
+<div class="settings">
+<section><b>第 2 版帧率</b><nav id="rate" aria-label="第 2 版帧率">
+<button>16</button><button>24</button><button aria-pressed="true">30</button><button>60</button></nav>fps</section>
+<nav id="snap" aria-label="第 2 版位移模式"><button>整像素位移</button><button aria-pressed="true">平滑位移</button></nav>
+</div>
+</header>
+<div id="grid">
+<figure><figcaption>参考视频 <small>24 fps</small></figcaption><canvas></canvas></figure>
+<figure><figcaption><span id="baseline">第 1 版贴合</span><label><input id="hand" type="checkbox"> 手写版（真实 16 fps）</label></figcaption><canvas></canvas></figure>
+<figure><figcaption>第 2 版 <output id="mode">30 fps · 平滑位移</output></figcaption><canvas></canvas></figure>
+</div>
+<div class="panel">
+<section class="controls">
+<button id="play">播放</button>
+<button id="prev">上一帧</button><button id="next">下一帧</button>
+<output id="clock">0.000 s</output><output id="stamp">正在准备画面…</output>
+<nav id="speed" aria-label="播放速度"><button>0.25×</button><button>0.5×</button><button aria-pressed="true">1×</button></nav>
+<label><input type="checkbox" checked id="loop">循环</label>
+<button id="zoom">放大第 2 版</button>
+</section>
+<input type="range" min="0" max="7.49999" step="any" value="0" aria-label="播放进度" id="seek">
+<section id="chapters">
+<button data-t="0">打瞌睡</button><button data-t="1.25">探身</button><button data-t="2">抓沿拖窝</button>
+<button data-t="3.33">跨窝</button><button data-t="4.33">坐稳</button><button data-t="4.75">撑手趴下</button><button data-t="5.75">回弹与呼吸</button>
+</section>
+</div>
+<footer><span>各格按原速播放。参考视频与第 1 版在 6 秒后保留末帧。</span><small>空格播放或暂停　← → 按第 2 版帧率逐帧</small></footer>
+</main>
+<script>
+const assets=__ASSETS__
+const $=s=>document.querySelector(s)
+const canvas=Array.from(document.querySelectorAll('canvas'))
+const lists=Object.values(assets)
+const sheets=lists.flatMap(v=>v.sheets=v.urls.map(src=>Object.assign(new Image(),{src})))
+const duration=7.5
+let fps=30,smooth=true,speed=1,t=0,playing=false,start=0,origin=0,loaded=false
+let state=[]
+const idx=(rate,time=t)=>Math.floor(time*rate+1e-7)
+function blit(ctx,key,i,x,y,rx,ry){
+  const {sheets,w,h,cols,count}=assets[key]
+  const j=i%count
+  ctx.drawImage(sheets[Math.floor(i/count)],j%cols*w,Math.floor(j/cols)*h,w,h,x,y,Math.round(w*rx),Math.round(h*ry))
+}
+function paint(){
+  if(!loaded)return
+  const hand=$('#hand').checked
+  const keys=['video',hand?'hand':'first',String(fps)]
+  const ids=[Math.min(143,idx(24)),hand?idx(16):Math.min(143,idx(24)),idx(fps)]
+  canvas.forEach((c,j)=>{
+    const key=keys[j],i=ids[j],id=key+'/'+i+'/'+smooth
+    if(state[j]===id)return
+    state[j]=id
+    const ctx=c.getContext('2d')
+    ctx.imageSmoothingEnabled=j===0
+    ctx.fillStyle='#f7f5ef'
+    ctx.fillRect(0,0,c.width,c.height)
+    const rx=c.width/320,ry=c.height/180
+    if(j<2){blit(ctx,key,i,0,0,rx/(j===0?2:1),ry/(j===0?2:1));return}
+    const [x,y,b,h]=assets[key].pos[i]
+    // The same origin is used for both layers. Only the final composite is quantized.
+    const pixel=(u,k)=>Math.round((smooth?u:Math.round(u))*k)
+    const left=pixel(x,rx),top=pixel(y,ry)
+    // A parked basket must not inherit changes in the actor's rounding error.
+    const coupled=smooth && i*24/fps>=48 && i*24/fps<=80
+    const bx=coupled?left+Math.round((b-x)*rx):pixel(b,rx)
+    const by=coupled?top+Math.round((h-y)*ry):pixel(h,ry)
+    blit(ctx,'bed',0,bx,by,rx,ry)
+    blit(ctx,key,i,left,top,rx,ry)
+  })
+  $('#clock').textContent=t.toFixed(3)+' s'
+  $('#stamp').textContent='第 2 版 · 帧号 '+ids[2]+' / '+(assets[fps].pos.length-1)
+  $('#seek').value=t
+  const buttons=[...document.querySelectorAll('#chapters button')]
+  const section=buttons.filter(b=>+b.dataset.t<=t).pop()
+  buttons.forEach(b=>b.classList.toggle('active',b===section))
+}
+function resize(){
+  for(const c of canvas){
+    const w=Math.max(1,Math.round(c.getBoundingClientRect().width*devicePixelRatio))
+    c.width=w;c.height=Math.round(w*9/16)
+  }
+  state=[]
+  paint()
+}
+function resume(on){
+  playing=on
+  if(on && t>=duration-.00002)t=0
+  origin=t;start=performance.now()
+  $('#play').textContent=on?'暂停':'播放'
+}
+function seek(v){resume(false);t=Math.max(0,Math.min(duration-.00001,v));paint()}
+function step(dir){
+  let j=idx(fps)+dir
+  const length=assets[fps].pos.length
+  j=$('#loop').checked?(j+length)%length:Math.max(0,Math.min(length-1,j))
+  seek(j/fps)
+}
+function tick(now){
+  if(playing){
+    t=origin+Math.max(0,now-start)*speed/1000
+    if(t>=duration){
+      if($('#loop').checked)t%=duration
+      else return seek(duration-.00001),requestAnimationFrame(tick)
+    }
+    paint()
+  }
+  requestAnimationFrame(tick)
+}
+function group(name,change){
+  const buttons=document.querySelectorAll(name+' button')
+  buttons.forEach((b,i)=>b.onclick=()=>{
+    buttons.forEach(q=>q.setAttribute('aria-pressed',String(q===b)))
+    change(parseFloat(b.textContent),i)
+    $('#mode').textContent=fps+' fps · '+(smooth?'平滑位移':'整像素位移')
+    paint()
+  })
+}
+Promise.all(sheets.map(im=>im.decode())).then(()=>{
+  loaded=true
+  group('#rate',n=>fps=n)
+  group('#snap',(_,i)=>smooth=!!i)
+  group('#speed',n=>{speed=n;resume(playing)})
+  $('#play').onclick=()=>resume(!playing)
+  $('#next').onclick=()=>step(1)
+  $('#prev').onclick=()=>step(-1)
+  $('#seek').oninput=e=>seek(+e.target.value)
+  $('#hand').onchange=e=>{$('#baseline').textContent=e.target.checked?'手写版':'第 1 版贴合';paint()}
+  $('#zoom').onclick=e=>{const z=$('#grid').classList.toggle('zoom');e.target.textContent=z?'恢复三格':'放大第 2 版';resize()}
+  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>seek(+b.dataset.t))
+  document.onkeydown=e=>{
+    if(!['Space','ArrowLeft','ArrowRight'].includes(e.code))return
+    e.preventDefault()
+    if(e.code==='Space')resume(!playing)
+    else step(e.code==='ArrowLeft'?-1:1)
+  }
+  window.addEventListener('resize',resize)
+  resize();resume(true);requestAnimationFrame(tick)
+}).catch(()=>$('#stamp').textContent='图像解码失败，请重新打开此文件')
+</script>
+</html>
