@@ -413,7 +413,7 @@ async function boot(): Promise<void> {
     lighting: 'time',
     soundVolume: 0.5,
     soundMuted: false,
-    actor3d: false,
+    actor3d: true,
     screenBlacklist: [],
     meetingApps: [],
   };

@@ -468,7 +468,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     lighting: stored.lighting ?? 'time',
     soundVolume: stored.soundVolume ?? 0.5,
     soundMuted: stored.soundMuted ?? false,
-    actor3d: stored.actor3d ?? false,
+    actor3d: stored.actor3d ?? true,
     screenBlacklist: stored.screenBlacklist
       ? [...stored.screenBlacklist]
       : [...DEFAULT_SCREEN_BLACKLIST],
@@ -1115,7 +1115,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
         },
       },
       {
-        label: '3D 实时渲染（试验）',
+        label: '3D 实时渲染',
         type: 'checkbox',
         checked: state.actor3d,
         click: () => {

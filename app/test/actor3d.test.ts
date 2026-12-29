@@ -229,7 +229,7 @@ describe('actor3d toggle and fallback behavior', () => {
     }
   });
 
-  it('context menu shows 3D 实时渲染（试验） unchecked when off and checked when on', () => {
+  it('context menu shows 3D 实时渲染 unchecked when off and checked when on', () => {
     const offModel = buildContextMenuModel({
       visible: true,
       scale: 2,
@@ -243,7 +243,7 @@ describe('actor3d toggle and fallback behavior', () => {
     expect(offModel).toContainEqual(
       expect.objectContaining({
         id: 'actor3d',
-        label: '3D 实时渲染（试验）',
+        label: '3D 实时渲染',
         action: 'setActor3d:true',
         checked: false,
       }),
@@ -262,7 +262,7 @@ describe('actor3d toggle and fallback behavior', () => {
     expect(onModel).toContainEqual(
       expect.objectContaining({
         id: 'actor3d',
-        label: '3D 实时渲染（试验）',
+        label: '3D 实时渲染',
         action: 'setActor3d:false',
         checked: true,
       }),

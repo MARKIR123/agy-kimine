@@ -247,7 +247,7 @@ export function buildContextMenuModel(
     {
       kind: 'action',
       id: 'actor3d',
-      label: '3D 实时渲染（试验）',
+      label: '3D 实时渲染',
       icon: 'star',
       action: state.actor3d ? 'setActor3d:false' : 'setActor3d:true',
       checked: state.actor3d,
