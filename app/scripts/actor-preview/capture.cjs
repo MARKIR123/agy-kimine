@@ -24,27 +24,39 @@ if (!process.versions.electron) {
     const win = new BrowserWindow({show:false,width:1400,height:900,webPreferences:{backgroundThrottling:false}});
     const wc = win.webContents;
     wc.on('console-message',event=>console.log(event.message));
-    await win.loadFile(path.join(dest,'preview.html'));
+    await win.loadFile(path.join(dest,process.argv.includes('--next')?'preview-next.html':'preview.html'));
     if(collisions) {
       const scene=fs.readFileSync(path.join(__dirname,'capture-collision.js'),'utf8');
       const result=await wc.executeJavaScript(`(async()=>{await ready; S.pause=true; ${scene}
         return captureCollision();})()`);
       fs.writeFileSync(path.join(dest,'collision-compare.png'),Buffer.from(result.sheet.split(',')[1],'base64'));
+      fs.writeFileSync(path.join(dest,'collision-remaining.png'),Buffer.from(result.remaining.split(',')[1],'base64'));
       fs.writeFileSync(path.join(dest,'collision-report.json'),JSON.stringify(result.report,null,2));
       const {timing,actions,fps}=result.report;
       const rows=['# 碰撞扫描','',
         `每秒 ${fps} 帧，共 ${timing.frames} 帧。比较同一帧进入碰撞层前后的最大穿入深度，单位为原生点。已扣除绑定和站立时的正常重叠。`,
-        `求解耗时平均 ${timing.mean.toFixed(3)} ms，P95 为 ${timing.p95.toFixed(2)} ms，最高 ${timing.max.toFixed(2)} ms。`,
+        `求解耗时平均 ${timing.mean.toFixed(3)} ms，P95 为 ${timing.p95.toFixed(2)} ms，P99 为 ${timing.p99.toFixed(2)} ms，最高 ${timing.max.toFixed(2)} ms。`,
+        '','首次扫描最慢的五帧以及同一动作从头重放三次的用时（毫秒）。各动作从第 0 帧开始，帧号按 16 帧每秒计。',
+        '','|动作|帧号|首轮|复测 1|复测 2|复测 3|','|---|---:|---:|---:|---:|---:|',
+        ...result.report.peaks.slice(0,5).map(p=>'|'+[p.label,p.frame,...[p.first,...p.repeats].map(v=>v.toFixed(2))].join('|')+'|'),
         '','末列列出超限部位、最大深度和超限帧数。窝与头部接触限 3 点，其余限 2 点。gaze 表示遮挡脸部的投影。',
-        '','|动作|总帧数|修正前最大|前 >2 帧数|修正后最大|后 >2 帧数|仍超限|','|---|---:|---:|---:|---:|---:|---|'];
+        '','|动作|总帧数|修正前最大|前 >2 帧数|修正后最大|后 >2 帧数|P99 (ms)|仍超限|','|---|---:|---:|---:|---:|---:|---:|---|'];
       for (const r of actions) {
         const failures=Object.keys(r.exceed).sort((a,b)=>r.worst[b]-r.worst[a])
           .map(k=>`${k} ${r.worst[k].toFixed(2)}（${r.exceed[k]} 帧）`);
         rows.push('|'+[r.label,r.frames,r.before.toFixed(2),r.beforeOver2,r.after.toFixed(2),r.afterOver2,
-          failures.join('、')||'—'].join('|')+'|');
+          r.p99.toFixed(2),failures.join('、')||'—'].join('|')+'|');
       }
+      const total=actions.reduce((sum,r)=>sum+r.failures.length,0);
+      rows.push('','## 逐帧超限记录','');
+      if(total){
+        rows.push(`共 ${total} 帧超限，对应画面见 [超限帧图](collision-remaining.png)。帧号除以 16 得到秒数。`,'',
+          '|动作|帧号|部位和深度|','|---|---:|---|');
+      }else rows.push('本次扫描中，所有动作均在各自的接触限值内。');
+      for(const r of actions)for(const f of r.failures)rows.push('|'+[r.label,f.frame,
+        Object.entries(f.violations).map(([k,d])=>k+' '+d.toFixed(3)).join('、')].join('|')+'|');
       fs.writeFileSync(path.join(dest,'collision-report.md'),rows.join('\n')+'\n');
-      app.exit(0);
+      app.exit(process.argv.includes('--verify') && total ? 1 : 0);
       return;
     }
     if(sleep) {

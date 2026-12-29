@@ -5,24 +5,34 @@ async function captureCollision(){
   const blank=new ImageData(wide.W,wide.H);
   const layer=await api.loadNest();
   const report={fps:16,actions:[],volumes:solver.volumes.map(v=>v.name)};
-  const times=[],worst=[];
-  let row,shot,current,now,frames;
+  const times=[],worst=[],takes=[],exceptions=[];
+  let row,shot,current,now,frames,heldProbe;
   const base={reducedMotion:false,cursor:null,light:{mode:'off'},bigNativeSize:big,
     bigLightPad:{x:0,top:0},moods:her.moods,px:data.px};
   const frame={W:wide.W,H:wide.H,LM:lm,moods:wide.moods,draw(p){
     current={t:0,yaw:0,...p};
+    // The pin is projected inside GrabPlayer.render immediately after draw.
+    // Populate the posed bones before that projection, even with a blank GPU
+    // image, so the landing starts at the actual moving head.
+    if(p.collision?.floating && row.label==='Lift asleep'){
+      heldProbe={measure:true};
+      lm.pose({...current,probe:heldProbe});
+    }
     return blank;
   }};
   function start(label) {
     solver.reset();
     current=null;shot=null;frames=0;
-    row={label,frames:0,before:0,after:0,beforeOver2:0,afterOver2:0,over3:0,ms:0,worst:{},exceed:{}};
+    row={label,frames:0,before:0,after:0,beforeOver2:0,afterOver2:0,over3:0,ms:0,worst:{},exceed:{},failures:[]};
+    takes.push([]);
   }
   function count(o,sim) {
-    const probe={measure:true,dry:true};
+    const probe=heldProbe??{measure:true,dry:true};
     const pose={...current,collision:{...current.collision,now}};
-    lm.pose({...pose,probe});
+    if(!heldProbe)lm.pose({...pose,probe});
+    heldProbe=undefined;
     const {ms,before,after}=probe;
+    takes.at(-1).push({pose,ms});
     const largest=values=>Math.max(0,...Object.values(values));
     const a=largest(before),b=largest(after);
     if(!shot || a>row.before) {
@@ -40,15 +50,25 @@ async function captureCollision(){
     if(a>2)row.beforeOver2++;
     if(b>2)row.afterOver2++;
     if(b>3)row.over3++;
+    const violations={};
     for(const [key,d] of Object.entries(after)) {
       row.worst[key]=Math.max(d,row.worst[key]??0);
       const contact=/\/(nest|head)$/.test(key);
-      if(d>(contact?3:2))row.exceed[key]=(row.exceed[key]??0)+1;
+      if(d>(contact?3:2)){
+        row.exceed[key]=(row.exceed[key]??0)+1;
+        violations[key]=Number(d.toFixed(3));
+      }
+    }
+    if(Object.keys(violations).length){
+      row.failures.push({frame:frames,ms:now,violations});
+      const f=sim?api.sleepFrame(data,sim.sleep,sim.now,false):null;
+      exceptions.push({pose,matrices:probe.matrices,cuffs:probe.cuffs,o:{...o},f,label:row.label,frame:frames});
     }
     times.push(ms);row.ms+=ms;frames++;
   }
   function finish(){
     row.frames=frames;row.ms/=frames;
+    row.p99=times.slice(-frames).sort((a,b)=>a-b)[Math.ceil(.99*frames)-1];
     const max=Object.entries(row.worst).sort((a,b)=>b[1]-a[1])[0];
     console.log([row.label,frames,row.before.toFixed(1),row.beforeOver2,row.after.toFixed(1),row.afterOver2,max?.[0]??'-',row.ms.toFixed(3)].join(' '));
     report.actions.push(row);
@@ -125,7 +145,27 @@ async function captureCollision(){
   }
   times.sort((a,b)=>a-b);
   report.timing={frames:times.length,mean:times.reduce((a,b)=>a+b,0)/times.length,
-    p95:times[Math.floor(.95*times.length)],max:times.at(-1)};
+    p95:times[Math.ceil(.95*times.length)-1],p99:times[Math.ceil(.99*times.length)-1],max:times.at(-1)};
+  // Replay the identical sequence, preserving the history leading into
+  // each peak. No GPU draws, capture or renderer timers enter these values.
+  const costs=[];
+  for(let pass=0;pass<3;pass++){
+    for(const [j,take] of takes.entries()){
+      solver.reset();
+      for(const [i,sample] of take.entries()){
+        const probe={dry:true,measure:true};
+        lm.pose({...sample.pose,probe});
+        if(!pass){
+          sample.cost={label:report.actions[j].label,frame:i,first:sample.ms,repeats:[]};
+          costs.push(sample.cost);
+        }
+        sample.cost.repeats.push(probe.ms);
+      }
+    }
+  }
+  report.peaks=costs.sort((a,b)=>b.first-a.first).slice(0,10);
+  const median=a=>a.repeats.slice().sort((x,y)=>x-y)[1];
+  report.sustained=costs.sort((a,b)=>median(b)-median(a)).slice(0,5);
   console.log('Time '+JSON.stringify(report.timing));
   const cv=document.createElement('canvas'),w=200,h=208,cols=4;
   cv.width=cols*w*2;cv.height=Math.ceil(worst.length/cols)*h;
@@ -156,5 +196,25 @@ async function captureCollision(){
       ctx.fillText((k?'After  ':'Before ')+(k?after:before).toFixed(2)+' px',l+9,y+h-6);
     }
   }
-  return {sheet:cv.toDataURL(),report};
+  const remaining=document.createElement('canvas');
+  remaining.width=w*6;remaining.height=h*Math.max(1,Math.ceil(exceptions.length/6));
+  const out=remaining.getContext('2d');
+  for(const [i,entry] of exceptions.entries()){
+    const {pose,matrices,cuffs,o,f,label,frame}=entry;
+    const x=i%6*w,y=Math.floor(i/6)*h;
+    out.save();out.beginPath();out.rect(x,y,w-2,h-2);out.clip();
+    out.fillStyle='#fff7f1';out.fillRect(x,y,w,h);
+    const image=wide.draw({...pose,probe:{matrices,cuffs}});
+    const ox=x+36,oy=y+35,dx=o.dx??-48,dy=o.dy??-40;
+    if(o.bed){
+      layer.draw(out,o.bed,ox,oy,1);
+      if(!f.outside && !o.bed.folded)layer.mask(data,wide,{image,dx,dy},f,o.bed);
+    }
+    pic.getContext('2d').putImageData(image,0,0);
+    out.drawImage(pic,ox+dx,oy+dy);
+    out.fillStyle='#161932';out.font='bold 12px monospace';
+    out.fillText(label+' #'+frame,x+5,y+16);
+    out.restore();
+  }
+  return {sheet:cv.toDataURL(),remaining:remaining.toDataURL(),report};
 }
