@@ -233,14 +233,14 @@ function rig(data: ActorData, a: Motion, prev?: SleepFrame, frames = Infinity): 
     const k = s === 1 ? 'L' : 'R';
     turn('ear'+k,x(((-14*flat+(s < 0 ? 8*side : 0))+a.twitch+.95*breath)*s),y(-6*flat+a.twitch*.35));
     const knee = Math.max(0,s*a.step);
-    turn('thigh'+k,y(-33*side-14*prone-68*seat-44*knee-(8+4*s)*a.lifted),x(s*(3*seat+4*a.lifted)));
-    turn('shin'+k,y(142*side+37*prone+96*seat+65*knee+(29+12*s)*a.lifted));
+    turn('thigh'+k,y(-33*side-14*prone-87*seat-44*knee-(8+4*s)*a.lifted),x(s*(13*seat+4*a.lifted)));
+    turn('shin'+k,y(107*side+37*prone+6*seat+65*knee+(29+12*s)*a.lifted),x(-s*85*seat));
     turn('lock'+k,x(9*s*flat));
     // Cancel default sleeve pose before aiming the upper arm and forearm.
     turn('arm'+k,y(7),x(63*s));
     turn('fore'+k,x(7*s));
   }
-  turn('hairL1',x(-16*side+6*prone),y(21*side+34*prone));
+  turn('hairL1',x(-16*side+8*prone),y(21*side+83*prone));
   turn('hairL2',x(18*side+29*prone),y(42*side+26*prone));
   offset('hairR1',0,(-12*side-18*prone)*data.px);
   const curl = aim('hairR1',head,x(18*flat+lean),y(-134*side-100*prone),z(-8*flat+a.turn*.3));
@@ -264,23 +264,23 @@ function rig(data: ActorData, a: Motion, prev?: SleepFrame, frames = Infinity): 
     fists[hand] = bound(prev?.pose.fists?.[hand] ?? curlHand,curlHand,.33);
     const arm = left ? -32*side-18*prone : -8*side+34*prone;
     const fore = left ? -37*side+28*prone : 6*side+20*prone;
-    const rise = stretch*111 + reach*(8-lean+13*a.tug-14*a.press);
+    const rise = stretch*111 + reach*(8-lean+13*a.tug-14*a.press)-12*a.grip*reach;
     const cross = 61*seat + 16*brace - 57*stretch;
     const target = aim('arm'+k,chest,
       x(mix(arm+s*(-63*upright+rise+14*seat)+lean+9*across, s*(9+31*a.lifted),push)),
       z(mix(left ? -72*side-54*prone-cross-15*reach-41*across : 70*side+59*prone+cross,-s*37,push)-s*24*a.pat));
     const folded = left ? -135*side-217*prone : 24*side+164*prone;
     aim('fore'+k,target,
-      x(mix(fore+s*(-70*upright+117*stretch+reach*(29-lean+5*a.tug-18*a.press)+25*seat)+lean+66*across, s*(43+23*a.lifted),push)+s*18*a.pat),
+      x(mix(fore+s*(-70*upright+117*stretch+reach*(29-lean+5*a.tug-18*a.press-15*a.grip)+25*seat)+lean+66*across, s*(43+23*a.lifted),push)+s*18*a.pat),
       z(mix(folded-s*(88*seat-72*stretch-21*brace)+11*across,-s*(a.lifted ? 114 : left ? 26 : 18),push)-s*106*a.pat));
-    scale('arm'+k,[1,1+(left ? .18*reach+.13*a.press : .25*prone)+.58*stretch+.21*push+.45*across,1]);
-    scale('fore'+k,[1,1+(left ? .2*prone+.14*a.press : .458*prone)+.52*stretch+.29*push+.48*across,1]);
+    scale('arm'+k,[1,1+(left ? .18*reach+.13*a.press+.17*a.grip : .25*prone)+.58*stretch+.21*push+.45*across,1]);
+    scale('fore'+k,[1,1+(left ? .2*prone+.14*a.press+.16*a.grip : .458*prone)+.52*stretch+.29*push+.48*across,1]);
   }
 
   // Each target is a world-space tangent. Sweep the base first and let
   // the tuft follow on its own arc, without summing seven yaw rotations.
-  const sideways = [[74,13],[65,11],[48,-5],[9,-24],[-39,-36],[-72,-48],[-89,-38]];
-  const belly = [[76,12],[79,15],[67,10],[46,-20],[19,-38],[-22,-60],[-64,-55]];
+  const sideways = [[153,13],[117,11],[75,-5],[35,-24],[-9,-36],[-50,-48],[-80,-38]];
+  const belly = [[139,58],[99,38],[67,10],[46,-20],[19,-38],[-22,-60],[-64,-55]];
   let parent = hips;
   const deg = 180/Math.PI;
   for (let i = 0; i < 7; i++) {
@@ -289,13 +289,13 @@ function rig(data: ActorData, a: Motion, prev?: SleepFrame, frames = Infinity): 
     const next = data.heads[data.names.indexOf('tail'+(i+2))];
     const [u,v,w] = next && h ? next.map((n,j)=>n-h[j]) : [-1,1,8];
     const az = Math.atan2(v,u)*deg, el = Math.atan2(w, Math.hypot(u,v))*deg;
-    const heading = az*upright + sideways[i][0]*side + belly[i][0]*prone + (100-az)*seat;
-    const pitch = el*upright + sideways[i][1]*side + belly[i][1]*prone + (12-el)*seat;
+    const heading = az*upright + sideways[i][0]*side + belly[i][0]*prone + ([163,142,107,68,42,48,82][i]-az)*seat;
+    const pitch = el*upright + sideways[i][1]*side + belly[i][1]*prone + ((i===0?-14:20)-el)*seat;
     const tip = i/6;
     parent = aim(name,parent,z(-az),
       y(el-pitch - a.swish*(29+24*tip) - breath*tip*4 - seat*(16-24*tip)
-        + Math.max(0,-a.sweep)*(45-79*tip)),
-      z(heading + a.sweep*(a.sweep < 0 ? 103-58*tip : 43+28*tip)+a.wrap*32+breath*tip*3+58*a.reach));
+        + Math.max(0,-a.sweep)*(45-79*tip)*step(i,0,2)),
+      z(heading + a.sweep*(a.sweep < 0 ? 103-58*tip : 43+28*tip)*step(i,0,2)+a.wrap*32+breath*tip*3+58*a.reach));
   }
   return { hanging:true, turns, scales, fists, tailWidth:1+.13*flat, t:0 };
 }

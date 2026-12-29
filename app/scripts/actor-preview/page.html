@@ -35,6 +35,7 @@ input[type=range]{width:100%;accent-color:var(--hot)}output{color:var(--dim);tex
 <aside>
   <h2>版本</h2><div class="row" id="versions"></div>
   <h2>鼠标</h2><div class="row" id="modes"></div>
+  <label style="display:flex"><input id="colliders" type="checkbox">显示碰撞体（红色为穿入）</label>
   <section id="sleep-panel" hidden>
     <h2>睡觉</h2>
     <div class="row" id="sleep-jump"></div>
@@ -382,6 +383,10 @@ function paint(height){
   api.hands?.drawHands(ctx,stamps,'back',g.x,g.y,g.z,color);
   const offset=napMode?nap.output:shown;
   ctx.drawImage(cell,g.x+(offset?.dx??0)*g.z,g.y+(offset?.dy??0)*g.z,cell.width*g.z,cell.height*g.z);
+  if($('colliders').checked){
+    const frame=offset?wide:her;
+    if(frame?.LM.collision)api.drawVolumes(ctx,frame,data,g.x+(offset?.dx??0)*g.z,g.y+(offset?.dy??0)*g.z,g.z);
+  }
   api.hands?.drawHands(ctx,stamps,'front',g.x,g.y,g.z,color);
   if(napMode){
     fx?.draw(ctx,data,wide,actorImage,{now:nap.now,anim:'doze',started:nap.sleep.since,

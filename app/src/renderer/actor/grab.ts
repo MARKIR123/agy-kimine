@@ -267,6 +267,7 @@ export class GrabPlayer {
     };
     const key = JSON.stringify([pose,light,fall]);
     if (!sliding && this.cached && key===this.key) return { ...this.cached, redrawn:false };
+    pose.collision = { now, floating:true };
     const image = frame.draw(pose,light);
     const offset = lifting
       ? liftOffset(this.anchor,liftPoint(this.data,frame),age,reduced)

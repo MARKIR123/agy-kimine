@@ -71,7 +71,7 @@ export async function loadNest() {
   return new NestLayer(await (loaded ??= art()));
 }
 
-type Bed = { x:number; y:number; width:number; height:number; hidden:number; folded:boolean };
+type Bed = { x:number; y:number; width:number; height:number; hidden:number; folded:boolean; lift:number };
 type Grip = { offset:Point; start:Point; roll:number; follow:number };
 export interface SleepImage {
   image: ImageData;
@@ -126,6 +126,12 @@ export class NestLayer {
         pose = { ...pose, turns:[...(pose.turns ?? []), ...residual] };
         if (k===1) this.landing = undefined;
       }
+      const floor=data.top/data.px+11+dy+(frame.H-144)/2-141;
+      pose.collision={now,floor};
+      if(f.nest && !f.outside) {
+        const height=Math.round(h*f.nest.open-f.nest.squash);
+        pose.collision.nest={x:f.nest.x-f.x,z:floor+anchor[1]*height/h,height};
+      }
       result = { image:frame.draw(pose,light), dx:Math.round(dx), dy:Math.round(dy) };
     }
     if (f.nest) {
@@ -135,7 +141,7 @@ export class NestLayer {
       const bed = result.bed = {
         x:Math.round(64+x-anchor[0]+offset.x-point.x),
         y:Math.round(141+y-anchor[1]*height/h+offset.y-point.y),
-        width:w, height, hidden:0, folded:open<1,
+        width:w, height, hidden:0, folded:open<1, lift:0,
       };
       if (grip && frame.LM.bone) {
         // Pin the same seam to the posed palm through both weight shifts.
@@ -143,7 +149,7 @@ export class NestLayer {
         const palm=project(data,frame,{joint:data.names.indexOf('foreL'),
           bind:[7.45,43,31].map(n=>n*data.px)});
         result.dx+=Math.round((Math.max(bed.x,0)+35-palm.x-result.dx)*grip*reveal);
-        bed.y+=Math.round((palm.y+result.dy-6-bed.y)*grip);
+        bed.lift=Math.min(4,Math.max(0,Math.round((bed.y+6-palm.y-result.dy)*grip)));
       }
       if (reveal<1) bed.hidden=Math.min(w,Math.max(0,Math.round(result.dx+frame.W/2-bed.x)));
       if (!player && !f.outside && open === 1) this.mask(data,frame,result,f,bed);
@@ -205,7 +211,15 @@ export class NestLayer {
       }
       return;
     }
-    ctx.drawImage(this.sprites.folded(height),hidden,0,w-hidden,height,
-      Math.round(x+(bed.x+hidden)*scale),Math.round(y+bed.y*scale),(w-hidden)*scale,height*scale);
+    const img=this.sprites.folded(height);
+    for(let i=hidden;i<w;){
+      const rise=(c:number)=>Math.round(bed.lift*(1-smooth((c-35)/38)));
+      const up=rise(i);
+      let end=i+1;
+      while(end<w && rise(end)===up)end++;
+      ctx.drawImage(img,i,0,end-i,height,Math.round(x+(bed.x+i)*scale),
+        Math.round(y+(bed.y-up)*scale),(end-i)*scale,height*scale);
+      i=end;
+    }
   }
 }

@@ -1,3 +1,4 @@
+import { Collision } from './collision.js';
 import { bristleTarget } from './bristle.js';
 import { composeBone, mul, scaleLayers, thickenSegment, transformNormal } from './rig.js';
 /* An actor as a live 3D model; everything about one actor comes from its data (O.live), nothing here names a colour or a piece of a certain actor. 
@@ -44,7 +45,9 @@ void pose(out vec3 p,out vec3 n){vec4 a=vec4(0),b=vec4(0),c=vec4(0);for(int i=0;
     vec3 up = normalize(cross(basis[0],basis[1]));
     vec3 along = axis*side;
     vec3 radial = normalize(mat3(cross(along,up),along,up)*r);
-    p = mix(p,cuff+(axis*2.85+radial*3.32)*${PX},fist);
+    // Close the visible cuff with the palm when a sleeve points at the camera.
+    float front = smoothstep(.24,.72,axis.x);
+    p = mix(p,cuff+(axis*2.85+radial*mix(3.32,7.5,front))*${PX},fist);
     n = normalize(mix(n,radial,fist));
   }
 }`;
@@ -125,12 +128,32 @@ const pose=s=>{for(let i=0;i<NB;i++){rot[i]=I3();mv[i]=[0,0,0]}
  finish(s)};
 const WR=window.WR||{arm:[['armL',Z,-38],['armR',Z,38],['foreL',Z,-52],['foreR',Z,52],['armL',Y,-14],['armR',Y,-14],['foreL',Y,-22],['foreR',Y,-24]],book:[[Z,18],[Y,-34]],at:[-.015,.145,.135],hinge:[Z,-150],pen:[.02,-.03,.10],tilt:[[X,25]]};
 const M = [];
+const collision = Collision.fit(L,raw);
+let calibrating=true;
 const finish = s => {
   const scales = s.scales?.length ? scaleLayers(s.scales) : null;
   for (const i of order) {
     const name = L.names[i], h = L.heads[i];
     const joint = composeBone(M[L.parents[i]], h, rot[i], mv[i], scales?.get(name));
     M[i] = joint;
+  }
+  if(calibrating) { collision.calibrate(M); return; }
+  const probe=s.probe;
+  if (probe?.measure) probe.before=collision.inspect(M,s);
+  if (probe?.matrices) {
+    for(const i of order) M[i]=probe.matrices[i];
+  } else if(!s.tpose && !probe?.skip) {
+    const start=probe?.measure?performance.now():0;
+    collision.solve(M,s);
+    if(probe?.measure) {
+      probe.ms=performance.now()-start;
+      probe.after=collision.depths();
+      probe.matrices=M.slice();
+    }
+  }
+  if(probe?.dry)return;
+  for(const i of order){
+    const name=L.names[i],h=L.heads[i],joint=M[i];
     let skinMatrix = joint;
     if (s.tailWidth && /^tail[0-9]+$/.test(name)) {
       const next = id['tail' + (Number(name.slice(4)) + 1)];
@@ -147,6 +170,8 @@ const finish = s => {
     }
   }
 };
+pose({t:0});
+calibrating=false;
 const worldAt=(b,p)=>{const m=M[id[b]];return[0,1,2].map(k=>m.r[k*3]*p[0]+m.r[k*3+1]*p[1]+m.r[k*3+2]*p[2]+m.t[k])};
 // ---- her eyes are always the artist's own dots; turning away takes columns out one at a time
 // Eyes and blush are pixel art mapped onto the curved head. During a
@@ -236,4 +261,4 @@ const render=(s,view,frameOnly=false)=>{pose(s);
 // which dots are hers, a frame late, without waiting for the card
 const poll=()=>{if(!fence)return;const r=gl.clientWaitSync(fence,0,0);if(r===gl.ALREADY_SIGNALED||r===gl.CONDITION_SATISFIED){gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,seen);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);gl.deleteSync(fence);fence=null}};
 const wb=Uint8Array.from(atob(O.walk||''),c=>c.charCodeAt(0)),[WX,WY]=O.walkDim||[0,0],wall=(i,j)=>i<0||j<0||i>=WX||j>=WY||(wb[(j*WX+i)>>3]>>(7-((j*WX+i)&7))&1)===1;
-return{bristleMs,CW,MOODS,render,poll,wall,WX,WY,cast:B.o.t[0],nor:B.o.t[1],mask:B.o.t[2],sil:B.s.t[0],B,hits:(u,v)=>u>=0&&v>=0&&u<CW&&v<CH&&seen[(v*CW+u)*4]>0,bone}};
+return{bristleMs,CW,MOODS,collision,pose,render,poll,wall,WX,WY,cast:B.o.t[0],nor:B.o.t[1],mask:B.o.t[2],sil:B.s.t[0],B,hits:(u,v)=>u>=0&&v>=0&&u<CW&&v<CH&&seen[(v*CW+u)*4]>0,bone}};

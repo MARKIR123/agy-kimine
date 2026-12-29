@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const dest = path.resolve('../art/source/actor-live');
 const pet = process.argv.includes('--pet');
-const sleep = process.argv.includes('--sleep');
+const collisions = process.argv.includes('--collision');
+const sleep = collisions || process.argv.includes('--sleep');
 const effects = process.argv.includes('--fx');
 const bristle = process.argv.includes('--bristle');
 const merged = process.argv.includes('--merged');
@@ -24,6 +25,28 @@ if (!process.versions.electron) {
     const wc = win.webContents;
     wc.on('console-message',event=>console.log(event.message));
     await win.loadFile(path.join(dest,'preview.html'));
+    if(collisions) {
+      const scene=fs.readFileSync(path.join(__dirname,'capture-collision.js'),'utf8');
+      const result=await wc.executeJavaScript(`(async()=>{await ready; S.pause=true; ${scene}
+        return captureCollision();})()`);
+      fs.writeFileSync(path.join(dest,'collision-compare.png'),Buffer.from(result.sheet.split(',')[1],'base64'));
+      fs.writeFileSync(path.join(dest,'collision-report.json'),JSON.stringify(result.report,null,2));
+      const {timing,actions,fps}=result.report;
+      const rows=['# 碰撞扫描','',
+        `每秒 ${fps} 帧，共 ${timing.frames} 帧。比较同一帧进入碰撞层前后的最大穿入深度，单位为原生点。已扣除绑定和站立时的正常重叠。`,
+        `求解耗时平均 ${timing.mean.toFixed(3)} ms，P95 为 ${timing.p95.toFixed(2)} ms，最高 ${timing.max.toFixed(2)} ms。`,
+        '','末列列出超限部位、最大深度和超限帧数。窝与头部接触限 3 点，其余限 2 点。gaze 表示遮挡脸部的投影。',
+        '','|动作|总帧数|修正前最大|前 >2 帧数|修正后最大|后 >2 帧数|仍超限|','|---|---:|---:|---:|---:|---:|---|'];
+      for (const r of actions) {
+        const failures=Object.keys(r.exceed).sort((a,b)=>r.worst[b]-r.worst[a])
+          .map(k=>`${k} ${r.worst[k].toFixed(2)}（${r.exceed[k]} 帧）`);
+        rows.push('|'+[r.label,r.frames,r.before.toFixed(2),r.beforeOver2,r.after.toFixed(2),r.afterOver2,
+          failures.join('、')||'—'].join('|')+'|');
+      }
+      fs.writeFileSync(path.join(dest,'collision-report.md'),rows.join('\n')+'\n');
+      app.exit(0);
+      return;
+    }
     if(sleep) {
       const scene = fs.readFileSync(path.join(__dirname,'capture-sleep-motion.js'),'utf8');
       const result = await wc.executeJavaScript(`(async()=>{await ready; S.pause=true; ${scene}
