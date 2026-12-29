@@ -498,3 +498,46 @@ describe('state-server', () => {
     expect(fs.existsSync(infoPath)).toBe(true);
   });
 });
+
+it('authenticates main routes, injects only at root, and cancels disconnected polls', async () => {
+  const steps = [{ userMessage: '测试' }];
+  const takeInjection = vi.fn((e: BridgeEvent) => e.conversationId === 'a' ? steps : []);
+  const say = vi.fn();
+  const knockResult = vi.fn();
+  let aborted = false;
+  const nextKnock = vi.fn((signal: AbortSignal) => new Promise<null>(resolve => {
+    signal.addEventListener('abort', () => { aborted = true; resolve(null); });
+  }));
+  const srv = await startStateServer({
+    port: 0, homeDir: makeTempHome(), onHook: vi.fn(), brain: makeBrainStub(),
+    main: { takeInjection, say, knockResult, nextKnock,
+      look: async () => ({ ok: true, png: Buffer.from('abc'), app: 'a', title: 't' }) },
+  });
+  cleanups.push(() => srv.close());
+  const post = (route: string, data = {}, token = srv.token, signal?: AbortSignal) =>
+    fetch('http://127.0.0.1:' + srv.port + route, {
+      method: 'POST', headers: token ? { [SERVER_TOKEN_HEADER]: token } : {},
+      body: JSON.stringify(data), signal,
+    });
+  for (const url of ['/hook', '/sidecar/next', '/sidecar/result', '/pet/say', '/pet/look']) {
+    expect((await post(url, {}, '')).status).toBe(401);
+  }
+  const e = { ev: 'PreInvocation', conversationId: 'a' };
+  expect((await post('/hook', { ...e, rootConversationId: 'b' })).status).toBe(204);
+  expect((await post('/hook', { ...e, ev: 'Stop' })).status).toBe(204);
+  expect(takeInjection).not.toHaveBeenCalled();
+  expect((await post('/hook', { ...e, conversationId: 'b' })).status).toBe(204);
+  expect(await (await post('/hook', e)).json()).toEqual({ injectSteps: steps });
+  expect((await post('/pet/say', { kind: 'bad', text: 'x' })).status).toBe(400);
+  expect((await post('/pet/say', { kind: 'os', text: '猫'.repeat(125) })).ok).toBe(true);
+  expect(say).toHaveBeenCalledWith({ kind: 'os', text: '猫'.repeat(120) });
+  expect(await (await post('/pet/look')).json()).toEqual({ ok: true, app: 'a', title: 't', png: 'YWJj' });
+  await post('/sidecar/result', { id: '1', ok: true });
+  expect(knockResult).toHaveBeenCalledWith({ id: '1', ok: true });
+  const ac = new AbortController();
+  const poll = post('/sidecar/next', {}, srv.token, ac.signal).catch(() => null);
+  await vi.waitFor(() => expect(nextKnock).toHaveBeenCalled());
+  ac.abort();
+  await poll;
+  await vi.waitFor(() => expect(aborted).toBe(true));
+});

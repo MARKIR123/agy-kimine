@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
+import type { InjectStep } from './main-session/outbox.js';
 import { DEFAULT_PORT, SERVER_TOKEN_HEADER } from '../shared/config.js';
 import type { BrainHttpHandlers, BridgeEvent, Mood, PerformAction } from '../shared/types.js';
 import {
@@ -23,7 +24,20 @@ class InvalidJsonError extends Error {
   }
 }
 
+export type LookResult = { ok: true; png: Buffer; app: string; title: string } | { ok: false; reason: string };
+export type Knock = { id: string; conversationId: string };
+export type PetSpeech = { kind: 'os' | 'say'; text: string; face?: string };
+
+export interface MainHandlers {
+  takeInjection(e: BridgeEvent): InjectStep[];
+  nextKnock(signal: AbortSignal): Promise<Knock | null>;
+  knockResult(r: { id: string; ok: boolean; error?: string }): void;
+  say(m: PetSpeech): void;
+  look(): Promise<LookResult>;
+}
+
 export interface StateServerOptions {
+  main?: MainHandlers;
   port?: number;
   onHook(e: BridgeEvent): void;
   brain: BrainHttpHandlers;
@@ -297,7 +311,8 @@ export async function startStateServer(
     const isHook = urlPath === '/hook';
     const isBrain = urlPath.startsWith('/brain/');
 
-    if (!isHook && !isBrain) {
+    const isMain = opts.main && ['/sidecar/next', '/sidecar/result', '/pet/say', '/pet/look'].includes(urlPath);
+    if (!isHook && !isBrain && !isMain) {
       req.resume();
       sendJson(res, 404, { error: 'Not found' });
       return;
@@ -325,15 +340,48 @@ export async function startStateServer(
       return;
     }
 
-    if (isHook) {
-      opts.onHook(body as unknown as BridgeEvent);
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-
     const brainAction = urlPath.slice('/brain/'.length);
     try {
+      if (isHook) {
+        const event = body as unknown as BridgeEvent;
+        opts.onHook(event);
+        if (event.ev === 'PreInvocation' && event.conversationId &&
+          (event.rootConversationId === undefined || event.rootConversationId === event.conversationId)) {
+          const injectSteps = opts.main?.takeInjection(event);
+          if (injectSteps?.length) return sendJson(res, 200, { injectSteps });
+        }
+        res.writeHead(204).end();
+        return;
+      }
+      if (isMain && opts.main) {
+        const main = opts.main;
+        if (urlPath === '/sidecar/next') {
+          const poll = new AbortController();
+          res.once('close', () => poll.abort());
+          const result = await main.nextKnock(poll.signal);
+          if (!res.destroyed) sendJson(res, 200, result);
+          return;
+        }
+        if (urlPath === '/pet/look') {
+          const result = await main.look();
+          return sendJson(res, 200, result.ok ? { ...result, png: result.png.toString('base64') } : result);
+        }
+        if (urlPath === '/pet/say') {
+          const { kind, text, face } = body;
+          if ((kind !== 'os' && kind !== 'say') || typeof text !== 'string' || !text.trim()) {
+            return sendJson(res, 400, { error: '说话参数无效' });
+          }
+          main.say({ kind, text: Array.from(text).slice(0, 120).join(''), face: typeof face === 'string' ? face : undefined });
+        } else {
+          const { id, ok, error } = body;
+          if (typeof id !== 'string' || !id || typeof ok !== 'boolean') {
+            return sendJson(res, 400, { error: '敲门结果无效' });
+          }
+          main.knockResult({ id, ok, error: typeof error === 'string' ? error : undefined });
+        }
+        res.writeHead(204).end();
+        return;
+      }
       await handleBrainRoute(brainAction, body, opts.brain, res);
     } catch (err) {
       if (!res.headersSent) {

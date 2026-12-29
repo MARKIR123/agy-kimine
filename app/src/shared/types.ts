@@ -7,6 +7,8 @@ export type HookEventName =
   | 'Stop';
 
 export interface BridgeEvent {
+  rootConversationId?: string;
+  invocationNum?: number;
   ev: HookEventName;
   conversationId: string;
   t: number; // t = Date.now() at bridge
