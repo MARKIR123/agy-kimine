@@ -161,7 +161,7 @@ it('fails a timed-out injection once, even if older history has the same words',
   expect(c.takeInjection(event('PreInvocation'))).not.toContainEqual({ userMessage: '相同' });
 });
 
-it('filters foreground desktop replies and completes when no children remain', async () => {
+it('filters foreground desktop replies and speaks once per turn while children run', async () => {
   const { c } = ready();
   foreground = true;
   row(0, 'USER_INPUT', '看', 'USER_EXPLICIT');
@@ -174,7 +174,8 @@ it('filters foreground desktop replies and completes when no children remain', a
   registry.applyHook(event('PreInvocation', { conversationId: 'child', rootConversationId: 'a' }));
   row(2, 'PLANNER_RESPONSE', '后台');
   await c.onHook(event('Stop', { fullyIdle: false }));
-  expect(bubble).not.toHaveBeenCalled();
+  // 子代理还在跑，先把派活的话说出来。
+  expect(bubble).toHaveBeenCalledExactlyOnceWith({ kind: 'reply', text: '后台' });
   registry.applyHook(event('Stop', { conversationId: 'child', rootConversationId: 'a' }));
   await c.onHook(event('Stop', { fullyIdle: false }));
   expect(bubble).toHaveBeenCalledExactlyOnceWith({ kind: 'reply', text: '后台' });
@@ -228,4 +229,27 @@ it('does not treat a wake-up turn as a user request to look at the screen', () =
   expect(c.askedByUser()).toBe(false);
   row(4, 'USER_INPUT', '帮我看看屏幕', 'USER_EXPLICIT');
   expect(c.askedByUser()).toBe(true);
+});
+
+it('waits for the follow-up turn when a message missed the busy one', async () => {
+  const { c } = ready();
+  registry.applyHook(event('PreToolUse'));
+  c.send('插话');
+  vi.advanceTimersByTime(20000);
+  expect(c.state().delivery).toBe('waiting-busy');
+  registry.applyHook(event('Stop'));
+  await c.onHook(event('Stop'));
+  expect(c.state().delivery).toBe('sending');
+  expect(c.takeInjection(event('PreInvocation'))).toContainEqual({ userMessage: '插话' });
+});
+
+it('fails a busy message when no follow-up turn picks it up', async () => {
+  const { c } = ready();
+  registry.applyHook(event('PreToolUse'));
+  c.send('插话');
+  vi.advanceTimersByTime(20000);
+  registry.applyHook(event('Stop'));
+  await c.onHook(event('Stop'));
+  vi.advanceTimersByTime(20000);
+  expect(c.state().delivery).toBe('failed');
 });

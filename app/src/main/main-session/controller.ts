@@ -118,12 +118,17 @@ export class MainSessionController implements MainHandlers {
       return;
     }
     if (!this.knock) {
-      const timer = setTimeout(() => this.checkTimeout(), 20000);
-      timer.unref();
-      this.knock = { id: randomUUID(), conversationId: this.bound!.conversationId, sent: false, busy: false, timer };
+      this.knock = { id: randomUUID(), conversationId: this.bound!.conversationId, sent: false, busy: false,
+        timer: this.startTimeout() };
     }
     this.dispatch();
     this.deps.changed();
+  }
+
+  private startTimeout() {
+    const timer = setTimeout(() => this.checkTimeout(), 20000);
+    timer.unref();
+    return timer;
   }
 
   private dispatch() {
@@ -250,8 +255,14 @@ export class MainSessionController implements MainHandlers {
 
   async onHook(e: BridgeEvent) {
     if (e.ev !== 'Stop' || !this.matches(e)) return;
-    if (e.fullyIdle === false && this.deps.registry.hasRunningChildren(e.conversationId)) return;
-    if (this.knock?.busy) this.failQueued('没送到');
+    // 子代理还在跑也先把这一轮的话说出来，它们回来后会另开一轮。
+    // 忙时的敲门可能没赶上这一轮，Antigravity 会接着开新一轮来接，所以重新计时，不当场判失败。
+    if (this.knock?.busy) {
+      this.knock.busy = false;
+      clearTimeout(this.knock.timer);
+      this.knock.timer = this.startTimeout();
+      this.deps.changed();
+    }
     const turn = this.turn;
     if (!turn || e.t < turn.started || (e.invocationNum !== undefined && turn.invocation !== undefined
       && e.invocationNum < turn.invocation)) return;
