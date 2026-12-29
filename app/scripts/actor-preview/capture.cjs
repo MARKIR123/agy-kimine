@@ -4,15 +4,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const dest = path.resolve('../art/source/actor-live');
 const pet = process.argv.includes('--pet');
+const sleep = process.argv.includes('--sleep');
 const effects = process.argv.includes('--fx');
 const bristle = process.argv.includes('--bristle');
 const merged = process.argv.includes('--merged');
 const hands = merged || process.argv.includes('--hands');
-const tmp = path.resolve(pet ? 'out/petting' : effects ? 'out/fx' : bristle ? 'out/bristle' : merged ? 'out/merged' : hands ? 'out/hands' : 'out/grab');
+const tmp = path.resolve(sleep ? 'out/sleep' : pet ? 'out/petting' : effects ? 'out/fx' : bristle ? 'out/bristle' : merged ? 'out/merged' : hands ? 'out/hands' : 'out/grab');
 fs.mkdirSync(tmp,{ recursive:true });
 if (!process.versions.electron) {
   execFileSync(require('electron'),[__filename,...process.argv.slice(2)],{stdio:'inherit'});
-  if (!merged) execFileSync('ffmpeg',['-y','-v','error','-framerate',pet?'17':'16','-i',path.join(tmp,'f%d.png'),
+  if (!merged && !sleep) execFileSync('ffmpeg',['-y','-v','error','-framerate',pet?'17':'16','-i',path.join(tmp,'f%d.png'),
     '-filter_complex','split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none',
     '-loop','0',path.join(dest,pet ? 'petting.gif' : effects ? 'fx.gif' : bristle ? 'bristle.gif' : hands ? 'hands.gif' : 'grab-swing.gif')],{stdio:'inherit'});
 } else {
@@ -23,6 +24,16 @@ if (!process.versions.electron) {
     const wc = win.webContents;
     wc.on('console-message',event=>console.log(event.message));
     await win.loadFile(path.join(dest,'preview.html'));
+    if(sleep) {
+      const scene = fs.readFileSync(path.join(__dirname,'capture-sleep-motion.js'),'utf8');
+      const result = await wc.executeJavaScript(`(async()=>{await ready; S.pause=true; ${scene}
+        return captureSleep();})()`);
+      for(const [name,url] of Object.entries(result)) {
+        fs.writeFileSync(path.join(dest,'sleep-'+name+'.png'),Buffer.from(url.split(',')[1],'base64'));
+      }
+      app.exit(0);
+      return;
+    }
     // Use the pre-morph baseline for both bristle sizes and the pre-grab baseline elsewhere.
     const old = pet || effects ? '' : ['rig','live','frame'].map(file => execFileSync('git',
       ['show',(bristle?'a116a9c':'f9a1852')+':app/src/renderer/actor/'+file+'.js'],{encoding:'utf8'})

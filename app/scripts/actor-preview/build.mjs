@@ -8,7 +8,7 @@ import { build } from 'vite';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [out = resolve(here, '../../../art/source/actor-live/preview.html'), ...sources] = process.argv.slice(2);
-if (!sources.length) sources.push('连续抚摸=' + resolve(here, '../..'));
+if (!sources.length) sources.push('氖猫 · 睡觉与抚摸=' + resolve(here, '../..'));
 if (!out || !sources.length) throw new Error('usage: build.mjs <out.html> "<label>=<app dir>" ...');
 const safe = (s) => s.replace(/<\/(script)/gi, '<\\/$1');
 
