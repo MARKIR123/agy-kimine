@@ -3,6 +3,7 @@ import { it, expect, vi } from 'vitest';
 import { InputBubble } from '../src/renderer/ui/input.js';
 import { SpeechBubble } from '../src/renderer/ui/speech.js';
 import { buildContextMenuModel } from '../src/renderer/ui/context-menu.js';
+import { plainText } from '../src/renderer/ui/plain-text.js';
 import type { MenuState } from '../src/shared/types.js';
 
 it('routes literal @ text to the binding alone and exposes retry', () => {
@@ -38,4 +39,10 @@ it('lists candidates and unbind in the pixel menu', () => {
   expect(model.find(e => e.id === 'mainSession')).toMatchObject({ children: [
     { action: 'bindMain:x', label: expect.stringContaining('标题') }, { label: '不绑定', action: 'bindMain:' },
   ] });
+});
+
+it('drops markdown marks but keeps code and ordinary symbols', () => {
+  expect(plainText('## 结果\n- 数字 `7`\n- **重点** [链接](https://a.b)')).toBe('结果\n· 数字 7\n· 重点 链接');
+  expect(plainText('看\n```ts\nconst a = `**x**`;\n```\n好')).toBe('看\nconst a = `**x**`;\n好');
+  expect(plainText('2 * 3 * 4，a_b_c，100% <标签>')).toBe('2 * 3 * 4，a_b_c，100% <标签>');
 });

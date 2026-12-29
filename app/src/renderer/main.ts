@@ -92,6 +92,7 @@ import {
   type StageBounds,
 } from './ui/layout.js';
 import { QuitPleaBubble } from './ui/quit-plea.js';
+import { plainText } from './ui/plain-text.js';
 import { SpeechBubble } from './ui/speech.js';
 import { SessionTray } from './ui/tray.js';
 
@@ -2773,7 +2774,8 @@ async function boot(): Promise<void> {
   if (window.pet) {
     window.pet.onSettings(applySettings);
     window.pet.onSessions(applySessions);
-    window.pet.onMainBubble(({ kind, text, retryId }) => {
+    window.pet.onMainBubble(({ kind, text: raw, retryId }) => {
+      const text = plainText(raw);
       if (inputBubble.isOpen && kind !== 'notice') {
         inputBubble.setPreviewReply(kind === 'os' ? '（心声）' + text : text);
         return;

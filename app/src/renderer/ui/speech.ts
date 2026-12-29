@@ -62,7 +62,6 @@ export class SpeechBubble {
     this.streaming = false;
     this.mainAction = action;
     if (kind === 'os') {
-      this.element.style.fontStyle = 'italic';
       this.element.style.border = '2px dashed currentColor';
       text = '（心声）' + text;
     }
