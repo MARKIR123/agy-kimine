@@ -1,3 +1,5 @@
+export { FrameBudget, FPS } from '../../src/renderer/actor/cadence.ts';
+export { placeImage, screenPixel, visiblePixel } from '../../src/renderer/actor/placement.ts';
 export { PetStage } from './petting.js';
 export { SleepStage, loadNest } from './sleep-stage.js';
 export { drawVolumes } from './volumes.js';

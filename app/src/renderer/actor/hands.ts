@@ -106,7 +106,7 @@ export class HandMotion {
       const mirror=i===1;
       const dx=pose==='lift' ? (mirror?1:-1) : 0;
       const dy=pose==='lift' ? 1 : -1;
-      return {pose,mirror,frame:0,x:Math.round(x+dx*this.distance),y:Math.round(y+dy*this.distance)};
+      return {pose,mirror,frame:0,x:x+dx*this.distance,y:y+dy*this.distance};
     });
   }
 }

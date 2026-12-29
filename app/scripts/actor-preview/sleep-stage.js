@@ -1,3 +1,4 @@
+import { visiblePixel } from '../../src/renderer/actor/placement.ts';
 import { Sleep, SLEEP } from '../../src/renderer/stage/sleep.ts';
 import { Temper } from '../../src/renderer/stage/temper.ts';
 import { MoodEngine } from '../../src/renderer/stage/mood.ts';
@@ -21,7 +22,7 @@ export class SleepStage {
     this.jump('light');
   }
 
-  jump(key, pose = 'side') {
+  jump(key, pose = 'curl') {
     const s = this.sleep = new Sleep();
     const t = this.now;
     this.player = this.press = this.output = null;
@@ -60,7 +61,7 @@ export class SleepStage {
   get status() {
     const s = this.sleep;
     if (!s.sleeping) return names[s.phase];
-    const pose = s.pose === 'side' ? '侧蜷' : '趴睡';
+    const pose = s.pose === 'side' ? '侧蜷' : s.pose==='curl' ? '蜷睡' : '趴睡';
     return (s.held ? '被拎起' : s.roused ? '半醒' : s.depth >= 1 ? '沉睡' : '浅睡')
       + ' · ' + pose + ' · 再戳 ' + (s.pokesNeeded-s.pokes) + ' 下会醒';
   }
@@ -75,13 +76,13 @@ export class SleepStage {
   }
 
   down(x,y,point) {
-    if (!this.output || !this.layer.has(x,y)) return false;
+    if (!this.output || !visiblePixel(this.output,x,y)) return false;
     const { dx,dy } = this.output;
     const a = pick(this.data,this.frame,{x:x-dx,y:y-dy});
     if (!a) return false;
     const s = this.sleep;
-    if (!s.sleeping) {
-      if (s.phase === 'drowsy' || s.phase === 'nesting') s.interrupt(this.now);
+    if (!s.inNest) {
+      if (s.phase === 'drowsy') s.interrupt(this.now);
       this.touched = this.now;
       return false;
     }
@@ -95,7 +96,7 @@ export class SleepStage {
     const { anchor,point,side } = this.press;
     if (this.player) return;
     const d = Math.hypot(dx,dy);
-    if (Math.abs(dy)>10 || (d>12 && !this.layer.has(anchor.x+dx,anchor.y+dy))) {
+    if (Math.abs(dy)>10 || (d>12 && !visiblePixel(this.output,anchor.x+dx,anchor.y+dy))) {
       this.sleep.lift(this.now);
       this.player = new GrabPlayer(this.data,anchor,this.now,point);
     } else if (d>3) {
@@ -111,6 +112,7 @@ export class SleepStage {
     } else if (!cancel && this.press && !this.press.stroked) {
       this.sleep.poke(this.now,this.press.side);
     }
+    if (this.sleep.phase==='nesting' && this.press && !cancel) this.sleep.interrupt(this.now);
     this.press = null;
     this.advance(0);
   }

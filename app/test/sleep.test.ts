@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Sleep } from '../src/renderer/stage/sleep.js';
+import { Sleep, SLEEP } from '../src/renderer/stage/sleep.js';
 
 const idle = { energy: 59, idleMs: 300_000, blocked: false, grumpyMs: 4_000 };
 function asleep(random = 0) {
@@ -32,8 +32,8 @@ describe('Sleep', () => {
     expect(s.phase).toBe('drowsy');
     s.update(90_010, idle);
     expect(s.phase).toBe('nesting');
-    s.update(94_010, idle);
-    s.update(94_011, idle);
+    s.update(90_010+SLEEP.nesting, idle);
+    s.update(90_011+SLEEP.nesting, idle);
     expect(s.sleeping).toBe(true);
     expect(s.takeEvents()).toEqual([{ kind: 'fell_asleep' }]);
     expect(s.takeEvents()).toEqual([]);
@@ -130,9 +130,9 @@ describe('Sleep', () => {
     s.update(150_000, { ...idle, energy: 90 });
     expect(s.phase).toBe('waking');
     expect(s.takeEvents()).toEqual([{ kind: 'woke', cause: 'rested', depth: .5 }]);
-    s.update(156_000, idle);
+    s.update(150_000+SLEEP.waking, idle);
     expect(s.phase).toBe('packing');
-    s.update(158_500, idle);
+    s.update(150_000+SLEEP.waking+SLEEP.packing, idle);
     expect(s.phase).toBe('awake');
     expect(s.inNest).toBe(false);
   });
@@ -158,7 +158,7 @@ describe('Sleep', () => {
     if (phase === 'packing') {
       s.startAsleep(94_000);
       s.update(95_000, { ...idle, energy: 90 });
-      s.update(101_000, idle);
+      s.update(95_000+SLEEP.waking, idle);
     }
     expect(s.phase).toBe(phase);
     s.lift(101_001);
@@ -170,21 +170,23 @@ describe('Sleep', () => {
   it.each([[0, 120_000], [1, 300_000]])('rolls at the chosen interval (random %f)', (random, ms) => {
     const s = asleep(random);
     s.update(ms - 1, idle);
-    expect(s.pose).toBe('side');
+    expect(s.pose).toBe('curl');
     s.update(ms, idle);
     expect(s.pose).toBe('prone');
     s.update(ms * 2, idle);
     expect(s.pose).toBe('side');
+    s.update(ms * 3, idle);
+    expect(s.pose).toBe('curl');
   });
 
   it('does not roll when held or listening', () => {
     const s = asleep();
     s.lift(119_999);
     s.update(120_000, idle);
-    expect(s.pose).toBe('side');
+    expect(s.pose).toBe('curl');
     s.putDown(120_001, false);
     s.talk(120_001, true);
     s.update(240_000, idle);
-    expect(s.pose).toBe('side');
+    expect(s.pose).toBe('curl');
   });
 });

@@ -1,3 +1,4 @@
+import { screenPixel } from './placement.js';
 import manifest from './hands/hands.json';
 import type { HandPose, HandStamp } from './hands.js';
 
@@ -54,7 +55,7 @@ export function drawHands(ctx: CanvasRenderingContext2D, stamps: HandStamp[],
     const {x,y,w,h}=handRect(hand);
     ctx.save();
     ctx.imageSmoothingEnabled=false;
-    ctx.translate(ox+(x+(hand.mirror?w:0))*scale,oy+y*scale);
+    ctx.translate(screenPixel(ox+(x+(hand.mirror?w:0))*scale),screenPixel(oy+y*scale));
     if(hand.mirror)ctx.scale(-1,1);
     ctx.drawImage(image,0,0,w*scale,h*scale);
     ctx.restore();

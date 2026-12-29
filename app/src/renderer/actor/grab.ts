@@ -1,3 +1,4 @@
+import { Cadence, FPS } from './cadence.js';
 import { BristleResponse } from './bristle-response.js';
 import type { ActorData, ActorFrameInstance, ActorLight, ActorPose, ActorScale, ActorTurn } from './types.js';
 import { Pendulum, SWING, type Point } from './pendulum.js';
@@ -167,17 +168,18 @@ export interface GrabImage {
 // Offset relative to the original 128x144 cell. Translation stays outside
 // WebGL so pointer following never waits for a new quantized animation frame.
 export function pin(anchor: Point, screen: Point) {
-  return { dx: Math.round(anchor.x-screen.x), dy: Math.round(anchor.y-screen.y) };
+  return { dx: anchor.x-screen.x, dy: anchor.y-screen.y };
 }
 
 export function liftOffset(anchor: Anchor, center: Point, seconds: number, reduced: boolean) {
   const k = reduced ? 1 : ease(seconds/.15);
   const x = (128-GRAB_SIZE.width)/2 + (anchor.origin?.x ?? 0);
   const y = (144-GRAB_SIZE.height)/2 + (anchor.origin?.y ?? 0);
-  return {dx:Math.round(x+(anchor.x-center.x-x)*k),dy:Math.round(y+(anchor.y-center.y-y)*k)};
+  return {dx:x+(anchor.x-center.x-x)*k,dy:y+(anchor.y-center.y-y)*k};
 }
 
 export class GrabPlayer {
+  readonly cadence = new Cadence();
   readonly origin: Point;
   readonly swing: Pendulum;
   readonly fur = new BristleResponse();
@@ -213,6 +215,7 @@ export class GrabPlayer {
     this.releaseOffset = center;
     this.key = '';
     this.previousDraw = -Infinity;
+    this.cadence.reset();
     return shift;
   }
 
@@ -229,7 +232,7 @@ export class GrabPlayer {
     const fur = this.fur.step(now, reaction, now-this.start, reduced);
     if (bristleOverride !== undefined) fur.bristle = fur.tailBristle = bristleOverride;
     const secondary = reduced || sleeping ? [] : this.springs.step(dt,{
-      ...fur, yaw:0, roll, bodyRoll:roll,
+      ...fur, continuous:true, yaw:0, roll, bodyRoll:roll,
       x:this.released ? 0 : point.x-this.lastPoint.x,
       up:this.released ? 0 : this.lastPoint.y-point.y,
       side: follow*1.7,
@@ -239,7 +242,7 @@ export class GrabPlayer {
     const sliding = lifting && !reduced && !this.released && this.previousDraw-this.start < 150;
     const changedFur = bristleOverride !== this.lastOverride;
     this.lastOverride = bristleOverride;
-    if (!sliding && !changedFur && this.cached && now-this.previousDraw < 62.5-1e-6) return { ...this.cached, redrawn:false };
+    if (!changedFur && this.cached && !this.cadence.due(now,FPS.active)) return { ...this.cached, redrawn:false };
     const fall = reduced || this.releaseAt === undefined ? 0 : ease((now-this.releaseAt)/310);
     const act = performancePose(this.anchor.kind,reduced ? .46 : age,this.pause,m.quiet>SWING.quietSeconds,1-fall);
     const turns: ActorTurn[] = [['hips',0,roll],['head',0,follow*.65]];
@@ -258,10 +261,10 @@ export class GrabPlayer {
       ...sleeping,
       turns: [...(sleeping.turns ?? []), ['hips',0,roll], ['head',0,follow*.65]],
     } : {
-      hanging:true, t:0, yaw:0, look:Math.round(act.look*(1-fall)),
+      hanging:true, t:0, yaw:0, look:act.look*(1-fall),
       mood:Math.max(0,frame.moods.indexOf(mood)),
-      turns:turns.map(([name,axis,d,up]):ActorTurn=>[name,axis,Math.round(d),up && Math.round(up*1000)/1000]).filter(t=>t[2] || t[3]),
-      scales:act.scales.map(([n,f,w])=>[n,f,Math.round((w??1)*(1-fall)*50)/50]),
+      turns:turns.filter(t=>t[2] || t[3]),
+      scales:act.scales.map(([n,f,w])=>[n,f,(w??1)*(1-fall)]),
       ...fur,
     };
     const key = JSON.stringify([pose,light,fall]);
@@ -285,6 +288,7 @@ export class GrabPlayer {
       const x = (i>>2)%frame.W, y = Math.floor((i>>2)/frame.W);
       x0=Math.min(x0,x); x1=Math.max(x1,x); y0=Math.min(y0,y); y1=Math.max(y1,y);
     }
+    this.cadence.mark(now,FPS.active);
     this.previousDraw=now;
     this.key=key;
     return this.cached = { image,contacts,...offset,pose,redrawn:true,

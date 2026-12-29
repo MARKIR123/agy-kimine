@@ -1,3 +1,7 @@
+import { Cadence, FPS } from './cadence.js';
+import { motionLength, rollMotion } from './library.js';
+import { durationMs } from './clip.js';
+import { screenPixel, visiblePixel } from './placement.js';
 import manifest from './nest/nest.json';
 import type { ActorData, ActorFrameInstance, ActorLight, ActorTurn } from './types.js';
 import type { Sleep } from '../stage/sleep.js';
@@ -72,9 +76,10 @@ export async function loadNest() {
   return new NestLayer(await (loaded ??= art()));
 }
 
-type Bed = { x:number; y:number; width:number; height:number; hidden:number; folded:boolean; lift:number };
+type Bed = { opacity?:number; x:number; y:number; width:number; height:number; hidden:number; folded:boolean; lift:number };
 type Grip = { offset:Point; start:Point; roll:number; follow:number };
 export interface SleepImage {
+  redrawn?:boolean;
   image: ImageData;
   dx: number;
   dy: number;
@@ -85,9 +90,15 @@ export interface SleepImage {
 
 export class NestLayer {
   physicsEnabled = true;
+  showCollisions = false;
   private physics = new SleepPhysics();
   private enabled = true;
+  private frozen?:string;
+  private breathKey?:string;
   private last?: SleepImage;
+  private pending?: { f:SleepFrame; dx:number; dy:number };
+  readonly cadence=new Cadence();
+  cadenceRate:number=FPS.active;
   private lastAt = -Infinity;
   private current?: Sleep;
   private grip?: Grip;
@@ -96,6 +107,8 @@ export class NestLayer {
   constructor(private sprites: Awaited<ReturnType<typeof art>>) {}
 
   clear() {
+    this.pending=this.breathKey=this.frozen=undefined;
+    this.cadence.reset();
     this.physics.reset();
     this.current = this.last = this.grip = this.landing = undefined;
   }
@@ -108,13 +121,22 @@ export class NestLayer {
       this.clear();
       frame.LM.collision?.reset();
     }
+    const frozen = reduced && !player && !this.grip ? JSON.stringify([sleep.phase,sleep.pose,light]) : undefined;
+    if (frozen && frozen===this.frozen && this.last) return this.last;
+    this.frozen=frozen;
+    const roll = rollMotion(sleep.rolledFrom,sleep.pose);
+    const quiet = sleep.sleeping && !sleep.roused && !player && !this.grip && !this.landing &&
+      now-sleep.since>450 && now-sleep.rolledAt>(roll ? durationMs(roll)+400 : 4000) &&
+      (!sleep.last || now-sleep.last.at>Math.max(4200,motionLength('swat',0)+400));
+    const rate = this.cadenceRate = quiet ? FPS.quiet : FPS.active;
     if (this.enabled===enabled && this.current === sleep && !player && !this.grip && this.last && now >= this.lastAt &&
-        now-this.lastAt < 62.5-1e-6) return this.last;
+        !this.cadence.due(now,rate)) return this.last;
+    this.cadence.mark(now,rate);
     this.enabled=enabled;
     if (!enabled) this.physics.reset();
     this.current = sleep;
     this.lastAt = now;
-    const f = sleepFrame(data,sleep,now,reduced,player?.anchor.kind === 'handL' ? 'R' : 'L');
+    let f = sleepFrame(data,sleep,now,reduced,player?.anchor.kind === 'handL' ? 'R' : 'L');
     if (!player && this.grip && !reduced) this.landing = { at:now, from:this.grip };
     const settle = !this.landing || reduced ? 1 : smooth((now-this.landing.at)/420);
     const pin = this.landing?.from;
@@ -124,11 +146,19 @@ export class NestLayer {
         roll:pin.roll*(1-settle),follow:pin.follow*(1-settle),
       } : undefined;
     const extra = enabled ? this.physics.step(f,sleep,now,motion) : [];
+    // In a settled pose the only driver is breathing. Keep the physics clock
+    // running, but reuse the entire masked frame between sub-pixel changes.
+    const breathKey = quiet && !reduced && !this.showCollisions
+      ? JSON.stringify([sleep.pose,enabled,light,Math.round(f.breath*5)]) : undefined;
+    if (breathKey && breathKey===this.breathKey && this.last) return this.last;
+    this.breathKey=breathKey;
     const base = {...f.pose, mood:Math.max(0,frame.moods.indexOf(f.mood)),noPhysics:!enabled,
       turns:[...(f.pose.turns??[]),...extra]};
     let result: SleepImage;
     if (player) {
-      result = { ...player.render(frame,now,point,reduced,light,undefined,base) };
+      this.pending=undefined;
+      const held=player.render(frame,now,point,reduced,light,undefined,base);
+      result = {...held};
       this.landing = undefined;
       this.grip = { offset:{ x:result.dx+point.x, y:result.dy+point.y },
         start:player.origin, roll:player.swing.angle, follow:player.swing.follow };
@@ -149,31 +179,53 @@ export class NestLayer {
       }
       const floor=data.top/data.px+11+dy+(frame.H-144)/2-141;
       pose.collision={now,floor};
-      if(f.nest && !f.outside) {
+      if(breathKey)pose.loopKey=breathKey;
+      if(f.nest && !f.outside && !f.beforeContact) {
         const height=Math.round(h*f.nest.open-f.nest.squash);
         pose.collision.nest={x:f.nest.x-dx+(128-frame.W)/2,z:floor+anchor[1]*height/h,height};
       }
-      result = { image:frame.draw(pose,light), dx:Math.round(dx), dy:Math.round(dy) };
+      // Input-driven frames and the first frame after a reset stay synchronous.
+      // Keep the bed, rim and wrist projection on the displayed pose as well.
+      if (frame.queue && frame.present && this.last && !motion && !light && !reduced && !quiet && !this.showCollisions) {
+        const previous=this.pending;
+        const image=previous && frame.present();
+        frame.queue(pose);
+        this.pending={f,dx,dy};
+        if (!previous || !image) return this.last;
+        f=previous.f;
+        result={image,dx:previous.dx,dy:previous.dy};
+      } else {
+        this.pending=undefined;
+        result = { image:frame.draw(pose,light), dx, dy };
+      }
     }
     if (f.nest) {
       const { x, y, open, squash, grip, reveal } = f.nest;
       const height = Math.round(h*open-squash);
       const offset = player?.origin ?? point;
-      const bed = result.bed = {
-        x:Math.round(64+x-anchor[0]+offset.x-point.x),
-        y:Math.round(141+y-anchor[1]*height/h+offset.y-point.y),
+      const bed:Bed = result.bed = {
+        x:64+x-anchor[0]+offset.x-point.x,
+        y:141+y-anchor[1]*height/h+offset.y-point.y,
         width:w, height, hidden:0, folded:open<1, lift:0,
       };
-      if (grip && frame.LM.bone) {
+      if (grip && frame.LM.bone && f.nest.palm && !player) {
+        const sign = f.nest.palm==='L' ? 1 : -1;
+        const palm=project(data,frame,{joint:data.names.indexOf('fore'+f.nest.palm),
+          bind:[7.45,43*sign,31].map(n=>n*data.px)});
+        bed.x+=(result.dx+palm.x-64+sign*50-bed.x)*grip;
+        bed.y+=(result.dy+palm.y-17-bed.y)*grip;
+      } else if (grip && frame.LM.bone && !player) {
         // Pin the same seam to the posed palm through both weight shifts.
         // The back edge at column 35 is six dots below the folded top.
         const palm=project(data,frame,{joint:data.names.indexOf('foreL'),
           bind:[7.45,43,31].map(n=>n*data.px)});
-        result.dx+=Math.round((Math.max(bed.x,0)+35-palm.x-result.dx)*grip*reveal);
+        result.dx+=(Math.max(bed.x,0)+35-palm.x-result.dx)*grip*reveal;
         bed.lift=Math.min(4,Math.max(0,Math.round((bed.y+6-palm.y-result.dy)*grip)));
       }
-      if (reveal<1) bed.hidden=Math.min(w,Math.max(0,Math.round(result.dx+frame.W/2-bed.x)));
-      if (!player && !f.outside && open === 1) this.mask(data,frame,result,f,bed);
+      if (f.nest.palm) bed.opacity=reveal;
+      else if (reveal<1) bed.hidden=Math.min(w,Math.max(0,Math.round(result.dx+frame.W/2-bed.x)));
+      if (!player && !f.outside && open === 1) this.mask(data,frame,
+        {...result,dx:0,dy:0},f,{...bed,x:Math.round(bed.x-result.dx),y:Math.round(bed.y-result.dy)});
     }
     this.last = result;
     return result;
@@ -217,10 +269,7 @@ export class NestLayer {
   }
 
   has(x: number, y: number) {
-    if (!this.last) return false;
-    const { image, dx, dy } = this.last;
-    const u = Math.floor(x-dx), v = Math.floor(y-dy);
-    return u>=0 && v>=0 && u<image.width && v<image.height && !!image.data[(v*image.width+u)*4+3];
+    return !!this.last && visiblePixel(this.last,x,y);
   }
 
   draw(ctx: CanvasRenderingContext2D, bed: Bed | undefined, x: number, y: number, scale: number) {
@@ -229,9 +278,12 @@ export class NestLayer {
     const { hidden, height }=bed;
     // Keep the original two-layer raster for the small bounce during rolls.
     if (!bed.folded) {
+      ctx.save();
+      ctx.globalAlpha*=bed.opacity??1;
       for (const img of [this.sprites.back,this.sprites.front]) {
-        ctx.drawImage(img,Math.round(x+bed.x*scale),Math.round(y+bed.y*scale),w*scale,height*scale);
+        ctx.drawImage(img,screenPixel(x+bed.x*scale),screenPixel(y+bed.y*scale),w*scale,height*scale);
       }
+      ctx.restore();
       return;
     }
     const img=this.sprites.folded(height);
@@ -240,8 +292,8 @@ export class NestLayer {
       const up=rise(i);
       let end=i+1;
       while(end<w && rise(end)===up)end++;
-      ctx.drawImage(img,i,0,end-i,height,Math.round(x+(bed.x+i)*scale),
-        Math.round(y+(bed.y-up)*scale),(end-i)*scale,height*scale);
+      ctx.drawImage(img,i,0,end-i,height,screenPixel(x+(bed.x+i)*scale),
+        screenPixel(y+(bed.y-up)*scale),(end-i)*scale,height*scale);
       i=end;
     }
   }

@@ -1,14 +1,18 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {SleepPhysics,HEM_LIMIT} from '../src/renderer/actor/sleep-physics.js';
 import {sleepFrame} from '../src/renderer/actor/sleep-pose.js';
 import {CuffSprings} from '../src/renderer/actor/cuffs.js';
 import {Sleep,SLEEP} from '../src/renderer/stage/sleep.js';
 import type {ActorData,ActorTurn} from '../src/renderer/actor/types.js';
 
+vi.mock('../src/renderer/actor/library.js',()=>({
+  motion:()=>undefined, rollMotion:()=>undefined, motionLength:(_:string,ms:number)=>ms,
+}));
+
 const data={px:.01,names:[],heads:[]} as unknown as ActorData;
 function setup(){
   const sleep=new Sleep(()=>.5);
-  sleep.startAsleep(0,'side');
+  sleep.startAsleep(0,'curl');
   return {sleep,physics:new SleepPhysics()};
 }
 function angle(turns:ActorTurn[],name:string){

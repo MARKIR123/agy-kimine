@@ -1,3 +1,5 @@
+import { screenPixel } from '../actor/placement.js';
+
 /**
  * Pure layout & mutual-exclusion helpers for agy-mascot floating UI panels and toasts.
  * Zero DOM dependencies so every invariant (exclusivity, non-overlap, bounds clamping,
@@ -122,7 +124,7 @@ export function fitsInBounds(
 
 function clampCoord(val: number, min: number, max: number): number {
   if (max < min) return min;
-  return Math.round(Math.min(max, Math.max(min, val)));
+  return screenPixel(Math.min(max, Math.max(min, val)));
 }
 
 function candidateForSide(
@@ -141,7 +143,7 @@ function candidateForSide(
     case 'top':
       return {
         left: clampCoord(anchorCenterX - panel.width / 2, bounds.margin, maxLeft),
-        top: Math.round(anchor.y - gap - panel.height),
+        top: screenPixel(anchor.y - gap - panel.height),
         width: panel.width,
         height: panel.height,
         placement: 'top',
@@ -149,14 +151,14 @@ function candidateForSide(
     case 'bottom':
       return {
         left: clampCoord(anchorCenterX - panel.width / 2, bounds.margin, maxLeft),
-        top: Math.round(anchor.y + anchor.height + gap),
+        top: screenPixel(anchor.y + anchor.height + gap),
         width: panel.width,
         height: panel.height,
         placement: 'bottom',
       };
     case 'right':
       return {
-        left: Math.round(anchor.x + anchor.width + gap),
+        left: screenPixel(anchor.x + anchor.width + gap),
         top: clampCoord(anchorCenterY - panel.height / 2, bounds.margin, maxTop),
         width: panel.width,
         height: panel.height,
@@ -164,7 +166,7 @@ function candidateForSide(
       };
     case 'left':
       return {
-        left: Math.round(anchor.x - gap - panel.width),
+        left: screenPixel(anchor.x - gap - panel.width),
         top: clampCoord(anchorCenterY - panel.height / 2, bounds.margin, maxTop),
         width: panel.width,
         height: panel.height,

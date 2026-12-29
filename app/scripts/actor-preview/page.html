@@ -34,6 +34,7 @@ input[type=range]{width:100%;accent-color:var(--hot)}output{color:var(--dim);tex
 <main><canvas id="view" aria-label="氖猫预览画面"></canvas><div id="now">正在加载模型…</div><small id="pet-info" style="position:absolute;top:42px;left:16px;pointer-events:none;text-shadow:0 1px 3px #000a"></small><div id="hint"></div></main>
 <aside>
   <h2>版本</h2><div class="row" id="versions"></div>
+  <h2>帧率</h2><div class="row"><button id="fps60" aria-pressed="true">60 fps</button><button id="fps16" aria-pressed="false">16 fps</button></div>
   <h2>鼠标</h2><div class="row" id="modes"></div>
   <label style="display:flex"><input id="colliders" type="checkbox">显示碰撞体（红色为穿入）</label>
   <section id="sleep-panel" hidden>
@@ -74,7 +75,7 @@ const NAME=Object.fromEntries(GROUPS.flatMap(g=>g[1]));
 const MODES={look:['看鼠标','移动鼠标，她站着时会看过来。'],pet:['撸猫','在她身上按住并来回揉：头、下巴、肚子的反应不同。揉太久她会不耐烦。'],drag:['拎起来','按住她拖动，再甩一甩，看头发、尾巴和裙子。松手会落下。']};
 const big={w:89,h:130},off={x:-20,y:-12},FOOT=141;
 const data=JSON.parse($('actor').textContent),view=$('view'),ctx=view.getContext('2d');
-const cell=document.createElement('canvas');cell.width=128;cell.height=144;const cellCtx=cell.getContext('2d');
+const cell=document.createElement('canvas');cell.width=128;cell.height=144;const cellCtx=cell.getContext('2d',{willReadFrequently:true});
 const S={ver:0,anim:'idle',mode:'look',loop:true,pause:false,light:false,speed:1,yaw:0,zoom:4,clock:0,start:0,restart:true,down:false,mx:null,my:null,px:0,py:0,vy:0,air:false};
 const loaded=[];let her,api,ctl,last=0,wide,player,shown,auto;
 const wides=[];
@@ -194,7 +195,7 @@ function sync(){
 let sleepSpeed=1;
 function sleepJump(key){
   if(!bedLayer)return;
-  const pose=nap?.sleep.pose??'side';
+  const pose=nap?.sleep.pose??'curl';
   resetGrip();
   S.mode='look';S.pause=false;
   nap=new api.SleepStage(data,wide,bedLayer,+$('grudge').value);
@@ -217,7 +218,7 @@ VERSIONS.forEach((v,i)=>button($('versions'),v.label,'ver',i,()=>choose(i).catch
 for(const k in MODES)button($('modes'),MODES[k][0],'mode',k,()=>{resetGrip();S.mode=k;play('idle')});
 for(const[title,list]of GROUPS){const h=document.createElement('h2'),r=document.createElement('div');h.textContent=title;r.className='row';$('groups').append(h,r);for(const[a,n]of list)button(r,n,'anim',a,()=>{resetGrip();petDemo=!!api.hands && /^(pet_|rub_)/.test(a);if(petDemo){S.mode='pet';S.pause=false;}play(a)})}
 for(const k of['loop','pause','light'])$(k).onclick=()=>{S[k]=!S[k];sync()};
-$('step').onclick=()=>{S.pause=true;sync();advance(62.5)};
+$('step').onclick=()=>{S.pause=true;sync();advance(1000/rate)};
 for(const k of['speed','yaw','zoom']){const show=()=>{S[k]=+$(k).value;$(k).nextElementSibling.textContent=k==='speed'?S[k].toFixed(1)+'×':k==='yaw'?S[k]+'°':S[k]+'×';if(k==='yaw')ctl?.invalidateCache()};$(k).oninput=show;show()}
 
 function previewFur(value){
@@ -233,7 +234,7 @@ $('burst').onclick=()=>{
   play('hiss');
 };
 function geo(){const r=view.getBoundingClientRect(),z=(napMode||S.mode==='drag')&&wide
-    ? Math.min(S.zoom,Math.max(1,Math.floor(Math.min(r.width/250,r.height/240)))) : S.zoom;return{r,z,x:Math.round(r.width/2-64*z+S.px*z),y:Math.round(r.height*.5+72*z-144*z+S.py*z)}}
+    ? Math.min(S.zoom,Math.max(1,Math.floor(Math.min(r.width/250,r.height/240)))) : S.zoom;return{r,z,x:api.screenPixel(r.width/2-64*z+S.px*z),y:api.screenPixel(r.height*.5-72*z+S.py*z)}}
 function track(e){const g=geo();S.mx=(e.clientX-g.r.left-g.x)/g.z;S.my=(e.clientY-g.r.top-g.y)/g.z}
 const over=()=>shown ? wide.has(Math.floor(S.mx-shown.dx),Math.floor(S.my-shown.dy))
   : her?.has(Math.floor(S.mx),Math.floor(S.my));
@@ -308,22 +309,30 @@ function rubbing(){
   }
 }
 let walked=0;
+let drewActor=false,lastComposite;
 function advance(dt){
+  drewActor=false;
   if(napMode){
+    bedLayer.showCollisions=$('colliders').checked;
     nap.advance(dt);
+    const previous=bedLayer.last;
     const o=nap.draw({x:S.px,y:S.py},reduced.matches,S.light&&S.mx!=null?
       api.lightFor({mode:'mouse',mouse:{x:S.mx+off.x,y:S.my+off.y}},big,{x:0,top:0}):undefined);
     if(cell.width!==wide.W){cell.width=wide.W;cell.height=wide.H}
-    actorImage=o.image;cellCtx.putImageData(actorImage,0,0);
+    const g=geo();nap.output=api.placeImage(o,g.x,g.y,g.z);
+    actorImage=o.image;
+    drewActor=previous!==o && o.redrawn!==false;
+    if(drewActor)cellCtx.putImageData(actorImage,0,0);
     hands?.update(nap.now,nap.player?.anchor.kind,reduced.matches);
-    stamps=hands?.layout(o.contacts)??[];
+    stamps=hands?.layout(nap.output.contacts)??[];
     if($('now').textContent!==nap.status){
       sync();$('now').textContent=nap.status;
     }
-    $('sleep-status').textContent=nap.status+' · 精力 '+Math.round(nap.mood.mood.energy);
-    $('grudge').value=Math.round(nap.temper.grudge);
-    $('grudge').nextElementSibling.textContent=$('grudge').value;
-    paint(0);return;
+    const label=nap.status+' · 精力 '+Math.round(nap.mood.mood.energy);
+    if($('sleep-status').textContent!==label)$('sleep-status').textContent=label;
+    const value=String(Math.round(nap.temper.grudge));
+    if($('grudge').value!==value)$('grudge').value=$('grudge').nextElementSibling.textContent=value;
+    paint(0,nap.sleep.sleeping&&!nap.player);return;
   }
   S.clock+=dt;const spec=api.getSpec(S.anim),dur=spec?.durationMs??(S.anim.startsWith('hiss')?1650:0),age=S.clock-S.start;
   if(auto){
@@ -356,25 +365,38 @@ function advance(dt){
       ?api.lightFor({mode:'mouse',mouse:cursor},big,{x:0,top:0}):undefined,S.bristle);
     if(S.bristle==null)$('bristle').value=shown.pose.bristle??0;
     actorImage=shown.image;
+    drewActor=shown.redrawn;
     if(shown.redrawn){
       if(cell.width!==wide.W){cell.width=wide.W;cell.height=wide.H}
       cellCtx.putImageData(shown.image,0,0);
     }
+    const g=geo();shown=api.placeImage(shown,g.x,g.y,g.z);
     stamps=hands?.layout(shown.contacts)??[];
     paint(0);return;
   }
   if(cell.width!==her.W){cell.width=her.W;cell.height=her.H;ctl.invalidateCache()}
   const manual=S.bristle==null?{}:{bristle:S.bristle,tailBristle:S.bristle};
-  const proxy={draw:(p,l)=>her.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180},l)};
+  const proxy={draw:(p,l)=>her.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180,
+    loopKey:S.bristle==null&&!S.yaw&&!$('colliders').checked?p.loopKey:undefined},l)};
   const out=ctl.render(proxy,{now:S.clock,anim,touch,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,...(livePet?S.sample:{}),moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px+walked,S.py],bodyShear:0});
-  if(S.bristle==null)$('bristle').value=out.quantized.bristle??0;
+  drewActor=out.redrawn;
+  if(S.bristle==null && drewActor)$('bristle').value=out.quantized.bristle??0;
   actorImage=out.image;
   S.restart=false;if(out.redrawn)cellCtx.putImageData(out.image,0,0);
   stamps=hands?.layout()??[];
-  paint(out.quantized.shadowHeightDots||0);
+  paint(out.quantized.shadowHeightDots||0,anim==='idle'&&S.mode==='look');
 }
-function paint(height){
-  const g=geo(),w=Math.round(g.r.width),h=Math.round(g.r.height);if(view.width!==w||view.height!==h){view.width=w;view.height=h}
+function paint(height,quiet=false){
+  const g=geo(),w=Math.round(g.r.width*devicePixelRatio),h=Math.round(g.r.height*devicePixelRatio);
+  // With no pointer or overlay, only the 100 ms sleep sprite clock can
+  // change a cached frame. Include the viewport so resizing always repaints.
+  const key=quiet&&!S.down&&!stamps.length&&fxMode==='auto'&&!$('colliders').checked
+    ? [napMode,w,h,g.x,g.y,g.z,height,devicePixelRatio,reduced.matches,
+      napMode?Math.floor((nap.now-nap.sleep.since)/100):0].join('|') : undefined;
+  if(key && !drewActor && key===lastComposite)return;
+  lastComposite=key;
+  if(view.width!==w||view.height!==h){view.width=w;view.height=h}
+  ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
   ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;
   const ground=g.y-Math.round(S.py*g.z)+(FOOT+1)*g.z;
   ctx.fillStyle='#ffffff22';ctx.fillRect(0,ground,w,1);
@@ -410,8 +432,42 @@ function paint(height){
   }
 }
 function fail(e){$('err').textContent='出错了：'+(e?.message||e);console.error(e)}
-function tick(t){const dt=Math.min(250,t-last)*S.speed;last=t;if(ctl){try{if(!S.pause)advance(dt);else paint(ctl.currentQuantized?.shadowHeightDots||0)}catch(e){fail(e);return}}requestAnimationFrame(tick)}
+let rate=60,deadline=0,budget;
+for(const fps of [60,16]) $('fps'+fps).onclick=()=>{
+  rate=fps;deadline=0;budget=undefined;$('fps60').textContent='60 fps';
+  for(const n of [60,16])$('fps'+n).setAttribute('aria-pressed',rate===n);
+};
+// Advance by elapsed time. Only sample quiet standing between the 200 ms
+// tail phases and blink boundaries. Tilt easing and interaction use full rate.
+function playbackRate(){
+  const limit=Math.min(rate,budget?.rate??rate);
+  if(S.down||S.mx!=null||S.speed!==1||(S.restart&&!napMode)||fxMode!=='auto'||$('colliders').checked)return limit;
+  if(napMode)return Math.min(limit,bedLayer.cadenceRate??limit);
+  if(S.anim==='idle'&&S.mode==='look'&&ctl?.currentQuantized?.targetFps===api.FPS.quiet)
+    return Math.min(limit,15);
+  return limit;
+}
+function tick(t){
+  if(document.hidden){last=t;deadline=0}
+  else if(t+.5>=deadline || t-last+.5>=1000/playbackRate()){
+    budget??=new api.FrameBudget();
+    const dt=Math.min(250,t-last)*S.speed;
+    last=t;
+    if(ctl)try{
+      if(!S.pause){
+        const before=performance.now();
+        advance(dt);
+        if(drewActor && rate===api.FPS.active)budget.record(t,performance.now()-before);
+        const caption=budget.rate===api.FPS.quiet?'60 fps（当前 30）':'60 fps';
+        if($('fps60').textContent!==caption)$('fps60').textContent=caption;
+      } else paint(ctl.currentQuantized?.shadowHeightDots||0);
+    }catch(e){fail(e);return}
+    const interval=1000/playbackRate();
+    deadline=(Math.abs(t-deadline)<interval?deadline:t)+interval;
+  }
+  requestAnimationFrame(tick)
+}
 const ready=choose(0);
-ready.then(()=>requestAnimationFrame(t=>{last=t;tick(t)})).catch(fail);
+if(!new URLSearchParams(location.search).has('capture'))ready.then(()=>requestAnimationFrame(t=>{last=t;tick(t)})).catch(fail);
 </script>
 </html>

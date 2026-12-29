@@ -14,6 +14,8 @@ export interface ActorPose {
   collision?: { now:number; floating?:boolean; floor?:number;
     nest?: { x:number; z:number; height:number } };
   noPhysics?:boolean;
+  /** Reusable unlit sample of an undisturbed sleep or idle cycle. */
+  loopKey?:string;
   /** Curl left/right palms into fists without stretching them along with the sleeves. */
   fists?: [number, number];
   /** Turn the skirt ornament axes with a side-lying body. */
@@ -104,6 +106,9 @@ export interface ActorFrameInstance {
   readonly names: readonly string[];
   readonly LM: LiveModelInstance;
   draw(pose: ActorPose, light?: ActorLight): ImageData;
+  /** One outstanding unlit frame. Present commits pixels and picking data together. */
+  queue?(pose: ActorPose): void;
+  present?(): ImageData;
   has(x: number, y: number): boolean;
   sample?(x: number, y: number): { part: number; depth: number; yaw: number } | null;
 }
