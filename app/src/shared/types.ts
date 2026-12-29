@@ -135,6 +135,15 @@ export type MoodKey = 'boredom' | 'curiosity' | 'energy' | 'affection';
 
 export type Mood = Record<MoodKey, number>;
 
+export interface TemperSave {
+  version: 1;
+  savedAt: number;
+  mood: Mood;
+  grudge: number;
+  woken: { date: string; count: number };
+  lastWokeAt: number | null;
+}
+
 export type PerformAction =
   | { kind: 'emote'; face: string }
   | { kind: 'pose'; name: string; ms?: number }

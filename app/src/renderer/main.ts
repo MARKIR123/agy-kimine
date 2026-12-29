@@ -2890,6 +2890,7 @@ async function boot(): Promise<void> {
     mood.tick(now, {
       hour: new Date().getHours(),
       interacting: isUserInteracting(),
+      asleep: devPreviewAnim === null && lastBigAnimName === 'doze',
     });
     bigCat.setMood(mood.mood, now);
     if (window.pet && talkScheduler.due(now, {
@@ -2905,7 +2906,6 @@ async function boot(): Promise<void> {
   }, 1000);
 
   let lastCardSweepAt = 0;
-  let dozeStartedAt: number | null = null;
   let lastPerformanceSequence = bigCat.performanceSequence;
   let wasLooking = false;
   let lastGazeRewardAt = -Infinity;
@@ -3028,20 +3028,6 @@ async function boot(): Promise<void> {
       bigCat.setMood(mood.mood, now);
     }
     wasLooking = looking;
-    if (devPreviewAnim === null) {
-      if (rawBigAnim === 'doze') {
-        if (dozeStartedAt === null) {
-          dozeStartedAt = now;
-        }
-      } else if (dozeStartedAt !== null) {
-        const sleptMinutes = (now - dozeStartedAt) / 60_000;
-        dozeStartedAt = null;
-        if (sleptMinutes > 0) {
-          mood.apply({ kind: 'slept', minutes: sleptMinutes }, now);
-          bigCat.setMood(mood.mood, now);
-        }
-      }
-    }
     const sel = selectBigPlayback(bigAtlas, rawBigAnim);
     const restart = lastPerformanceSequence !== bigCat.performanceSequence;
     lastPerformanceSequence = bigCat.performanceSequence;

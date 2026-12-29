@@ -1,6 +1,5 @@
-export type MoodKey = 'boredom' | 'curiosity' | 'energy' | 'affection';
-
-export type Mood = Record<MoodKey, number>;
+import type { Mood, MoodKey } from '../../shared/types.js';
+export type { Mood, MoodKey } from '../../shared/types.js';
 
 export type MoodEvent =
   | { kind: 'pet_enjoy' }
@@ -11,7 +10,6 @@ export type MoodEvent =
   | { kind: 'screen_changed' }
   | { kind: 'agent_event' }
   | { kind: 'dizzy' }
-  | { kind: 'slept'; minutes: number }
   | { kind: 'delta'; delta: Partial<Mood> };
 
 export const DIZZY_MOOD_DELTA: Readonly<Partial<Mood>> = {
@@ -30,6 +28,7 @@ export interface MoodOptions {
 export interface MoodTickContext {
   hour: number;
   interacting: boolean;
+  asleep?: boolean;
 }
 
 const MOOD_KEYS: readonly MoodKey[] = ['boredom', 'curiosity', 'energy', 'affection'];
@@ -48,6 +47,7 @@ const DEFAULT_CURIOSITY_DECAY_PER_MIN = 6;
 const DEFAULT_AFFECTION_DECAY_PER_HOUR = 5;
 
 const SLEEP_ENERGY_PER_MIN = 3;
+const NIGHT_SLEEP_ENERGY_PER_MIN = 1;
 const MAX_DELTA = 30;
 const MS_PER_MIN = 60_000;
 const MS_PER_HOUR = 3_600_000;
@@ -58,6 +58,15 @@ function clamp(value: number, min: number, max: number): number {
 
 function isNightHour(hour: number): boolean {
   return hour >= 22 || hour < 6;
+}
+
+export function normalizeMood(input: Partial<Mood>): Mood {
+  const mood = { ...INITIAL_MOOD };
+  for (const key of MOOD_KEYS) {
+    const value = input[key];
+    if (typeof value === 'number' && Number.isFinite(value)) mood[key] = clamp(value, 0, 100);
+  }
+  return mood;
 }
 
 export class MoodEngine {
@@ -84,6 +93,16 @@ export class MoodEngine {
     return { ...this.state };
   }
 
+  restore(mood: Mood): void {
+    this.state = normalizeMood(mood);
+  }
+
+  rest(minutes: number, night: boolean): void {
+    if (!Number.isFinite(minutes) || minutes <= 0) return;
+    this.adjust('energy', minutes * (night ? NIGHT_SLEEP_ENERGY_PER_MIN : SLEEP_ENERGY_PER_MIN));
+    this.adjust('curiosity', -this.curiosityDecayPerMin * minutes);
+  }
+
   setBoredom(value: number): void {
     if (!Number.isFinite(value)) return;
     this.state.boredom = clamp(value, 0, 100);
@@ -100,8 +119,15 @@ export class MoodEngine {
       return;
     }
     this.lastTickAt = now;
+    this.advance(dtMs, ctx);
+  }
 
+  advance(dtMs: number, ctx: MoodTickContext): void {
     const dtMin = dtMs / MS_PER_MIN;
+    if (ctx.asleep) {
+      this.rest(dtMin, isNightHour(ctx.hour));
+      return;
+    }
     const dtHour = dtMs / MS_PER_HOUR;
 
     if (!ctx.interacting) {
@@ -142,11 +168,6 @@ export class MoodEngine {
         break;
       case 'dizzy':
         this.apply({ kind: 'delta', delta: DIZZY_MOOD_DELTA }, _now);
-        break;
-      case 'slept':
-        if (Number.isFinite(ev.minutes) && ev.minutes > 0) {
-          this.adjust('energy', SLEEP_ENERGY_PER_MIN * ev.minutes);
-        }
         break;
       case 'delta':
         for (const key of MOOD_KEYS) {

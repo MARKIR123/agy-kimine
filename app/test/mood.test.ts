@@ -107,8 +107,15 @@ describe('MoodEngine', () => {
     expect(engine.mood.boredom).toBe(20);
     expect(engine.mood.energy).toBe(75);
 
-    engine.apply({ kind: 'slept', minutes: 5 }, 9000);
-    expect(engine.mood.energy).toBe(90);
+  });
+
+  it.each([[14, 30], [22, 10], [5, 10], [6, 30]])('rests at hour %i for ten minutes', (hour, gain) => {
+    const engine = new MoodEngine({ now: 0 });
+    const saved = { ...engine.mood, energy: 20 };
+    engine.restore(saved);
+    engine.tick(10 * MIN, { hour, interacting: false, asleep: true });
+    expect(engine.mood).toEqual({ ...saved, energy: 20 + gain, curiosity: 0 });
+    expect(saved.energy).toBe(20);
   });
 
   it('delta is clamped to ±30 and values to 0..100', () => {
