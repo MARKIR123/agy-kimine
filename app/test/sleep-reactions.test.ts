@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import { sleepFrame, type SleepFrame } from '../src/renderer/actor/sleep-pose.js';
-import { identity, inverse, product, rotations, type Quat } from '../src/renderer/actor/rotation.js';
+import { axisAngle, identity, inverse, product, rotations, type Quat } from '../src/renderer/actor/rotation.js';
+import { BODY } from '../src/renderer/actor/clip.js';
+import { speedLimit } from '../src/renderer/actor/transition.js';
 import { Sleep, type SleepPose } from '../src/renderer/stage/sleep.js';
 import type { ActorData } from '../src/renderer/actor/types.js';
 
@@ -82,5 +84,48 @@ it.each(poses)('wakes in %s before sitting up without first rolling prone',pose=
     expect(peak).toBeLessThanOrEqual(8*24/60);
     expect((finish-begin)*dt).toBeGreaterThanOrEqual(grumpy?600:800);
     expect(angle(prev.get('hips'))).toBeLessThan(.01);
+  }
+});
+
+it.each(['L','R'] as const)('keeps the lifted %s fist oblique during both reaches',hand=>{
+  const s=new Sleep();
+  s.startAsleep(-1000);
+  sample(s,0);
+  s.lift(0);
+  const sign=hand==='L'?1:-1;
+  const arm=product(axisAngle(1,-7),axisAngle(0,-63*sign));
+  const fore=axisAngle(0,-7*sign);
+  let peak=0,closed=0;
+  for(let i=1;i<=170;i++){
+    const f=sleepFrame(data,s,i*dt,false,hand);
+    if(i<30 || (f.pose.fists?.[hand==='L'?0:1]??0)<.9)continue;
+    closed++;
+    const q=joints(f);
+    // Include the arm rotations applied by live.js stand() before pose.turns.
+    const world=[q.get('hips')!,q.get('chest')!,q.get('arm'+hand)!,arm,
+      q.get('fore'+hand)!,fore].reduce(product);
+    const axis=product(product(world,[0,sign,0,0]),inverse(world));
+    peak=Math.max(peak,axis[0]);
+  }
+  expect(closed).toBeGreaterThan(40);
+  expect(peak).toBeLessThan(.8);
+});
+
+it.each(poses)('limits interrupted reaches, rolls, lifts and releases from %s',pose=>{
+  const s=new Sleep();
+  s.startAsleep(-1000,pose);
+  s.since=-300000;
+  let prev=joints(sample(s,0));
+  for(let i=1;i<240;i++){
+    if(i===1||i===37||i===64)s.poke(i*dt,i===37?1:-1);
+    if(i===98)s.lift(i*dt);
+    if(i===142)s.putDown(i*dt,false);
+    if(i===171)s.poke(i*dt,-1);
+    const next=joints(sample(s,i));
+    for(const bone of BODY){
+      const degrees=angle(prev.get(bone),next.get(bone));
+      if(degrees>speedLimit(bone)*dt+1e-5)throw Error([i,bone,degrees].join(' '));
+    }
+    prev=next;
   }
 });
