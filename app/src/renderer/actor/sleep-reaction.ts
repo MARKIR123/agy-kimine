@@ -31,6 +31,25 @@ function flick(base:Sample,lift:number) {
   append(base.turns,'tail1',product(inverse(hips),product(axisAngle(0,lift),hips)));
 }
 
+// Rotate each link in the camera plane. Subtract the parent's swing so the
+// lag travels down the tail without adding up seven rotations at the tip.
+function swish(base:Sample,side:boolean,t:number) {
+  const rest=rotations(base.turns);
+  let parent=rest.get('hips')!,swing=0;
+  const bends=side ? [18,31,69,108,180,214,220] : [24,57,56,60,101,136,159];
+  for(const [i,bend] of bends.entries()){
+    const time=t-i*.022;
+    const second=side ? .93 : .58;
+    const up=ramp(time,0,.21)-.60*ramp(time,.21,.49)
+      +(second-.40)*ramp(time,.49,.74)-second*ramp(time,.74,1.21);
+    const name='tail'+(i+1);
+    const angle=bend*up;
+    append(base.turns,name,product(inverse(parent),product(axisAngle(0,angle-swing),parent)));
+    parent=product(parent,rest.get(name)??identity);
+    swing=angle;
+  }
+}
+
 // Raise the cheek first, then slide the shoulder forward as the paw comes
 // out from under it. The wrist dips just after each outward stroke.
 function paw(base:Sample,t:number,push:boolean,side:boolean,px:number):[number,number] {
@@ -97,12 +116,14 @@ export function react(base:Sample, swat:MotionClip, s:Sleep, now:number,px:numbe
       if (name.startsWith('ear')||name==='ahoge') return amount;
       if (name==='chest') return .16*amount;
       if (name==='head') return .55*amount;
-      if (name.startsWith('tail') && (rear || s.pose==='curl')) return (s.pose==='prone' ? .87 : .18)*amount;
+      if (name.startsWith('tail')) {
+        if (rear) return s.pose==='prone' ? .87*amount : 0;
+        return s.pose==='curl' ? .18*amount : 0;
+      }
       return 0;
     });
     if (rear) {
-      const up=pulse(.07,.29,.34,.68)-.25*pulse(.45,.74,.8,1.24);
-      flick(base,(s.pose==='prone'?0:80)*strength*up);
+      if(s.pose!=='prone')swish(base,s.pose==='side',t);
       base.turns.push(['earL',2,24*pulse(0,.1,.32,.65)],['head',1,-7*pulse(.04,.32,.5,.94)]);
     } else {
       return paw(base,t,last.kind==='push',s.pose==='side',px);
