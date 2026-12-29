@@ -84,11 +84,12 @@ function support(a:Volume,s:Support):Contact|null {
   if (s.rim) {
     const {y,z,scale}=s.rim;
     const {depthRadius:rx,widthRadius:ry,rimRadius:r}=bed.collision;
+    if (low[2]>=z+r*scale+a.radius && depth<=0) return null;
     if ((low[0]/rx)**2+((low[1]-y)/ry)**2>1) depth-=bed.h*scale*(1-bed.collision.cushionRow/bed.h);
     // Sample the cylindrical shaft as well as both caps against the ring.
-    const steps=Math.max(1,Math.ceil((a.reach-a.radius)/3));
+    const steps=Math.max(1,Math.ceil((a.reach-a.radius)/3)),shaft=sub(a.b,a.a);
     for(let i=0;i<=steps;i++){
-      const v=plus(a.a,sub(a.b,a.a),i/steps);
+      const v=plus(a.a,shaft,i/steps);
       const x=v[0],dy=v[1]-y,dz=v[2]-z;
       const rho=Math.sqrt((x/rx)**2+(dy/ry)**2);
       if(rho<.01 || dz>r*scale+a.radius) continue;
@@ -97,7 +98,7 @@ function support(a:Volume,s:Support):Contact|null {
       const l=length(offset), overlap=r*scale+a.radius-l;
       if(overlap>depth){
         depth=overlap;p=v;
-        n=dz>-.5*r*scale ? unit([offset[0],offset[1],Math.max(dz,r*scale*.7)]) :
+        n=dz>-.8*r*scale ? unit([offset[0],offset[1],Math.max(dz,r*scale*.9)]) :
           l>.001?unit(offset):[0,0,1];
       }
     }
@@ -116,7 +117,7 @@ function face(a:Volume,head:Volume,yaw:number):Contact|null {
   const p=plus(a.a,v,t);
   if ((p[0]-centre[0])*c-(p[1]-centre[1])*s<h[0]*.42) return null;
   const x=side+du*t,z=p[2]-centre[2],l=Math.sqrt(x*x+z*z);
-  const depth=a.radius+h[1]*.57-l;
+  const depth=a.radius+h[1]*(a.group===2?.74:.57)-l;
   return depth>0?{p,n:l>.001?[s*x/l,c*x/l,z/l]:[0,0,-1],depth}:null;
 }
 
@@ -219,7 +220,9 @@ export class Collision {
         if(a.group===4)a.radius*=pose.tailWidth??1;
         if(a.name.startsWith('hand')){
           const k=pose.fists?.[a.name.endsWith('L')?0:1]??0;
-          a.radius+=(3.32-a.radius)*k;
+          const facing=clamp(((a.name.endsWith('L')?1:-1)*unit(col(j.r,1))[0]-.24)/.48);
+          const radius=3.32+4.18*facing*facing*(3-2*facing);
+          a.radius+=(radius-a.radius)*k;
           a.a=plus(a.a,sub(a.centre,a.a),k);
           a.b=plus(a.b,sub(a.centre,a.b),k);
         }
@@ -292,7 +295,10 @@ export class Collision {
         const from=sub(this.previous[this.volumes.indexOf(a)],this.previous[this.volumes.indexOf(b)]);
         if(dot(h.n,from)<0 && dot(from,from)>1)h.n=unit(from);
       }
-      apply(a,b.name,h,allowance,b.name==='head' && a.group===2?1.4:.75);
+      // With a fluffed tail, two caps sharing the intervening link already
+      // touch when straight. Don't spend the next pass pushing along the link.
+      const adjacentCaps=a.group===4 && b.group===4 && a.joint-b.joint===2;
+      apply(a,b.name,h,allowance,adjacentCaps?1.8:b.name==='head' && a.group===2?1.4:.75);
     }
     for(const a of this.volumes){
       if(!a.group)continue;
@@ -347,6 +353,7 @@ export class Collision {
     }
     const decay=Math.exp(-elapsed/175);
     const target=matrices.slice();
+    let excess=0;
     for(let k=1;k<=steps;k++){
       if(k>1) {
         for(const j of this.joints)matrices[j]=target[j];
@@ -366,9 +373,33 @@ export class Collision {
           if(theta>.02)this.turn(i,plus(zero(),unit(axis),theta*blend));
         }
       }
-      for(let pass=0;pass<(k===steps?6:2);pass++)if(this.contacts()<.09)break;
+      for(let pass=0;pass<(k===steps?9:2);pass++){
+        excess=this.contacts();
+        if(excess<.09 || (pass>=4 && excess<1)) break;
+      }
       if(blend>0) {
         for(const i of this.joints)start[i]=plus(start[i],sub(this.correction[i],start[i]),.2);
+      }
+    }
+    // In a tight pinch (e.g. hair against the rim), cached bends can keep
+    // pressing into the opposite surface. Retry from a lighter bend using
+    // the same side constraints, accepting only a close, better solution.
+    if(excess>1.25 && this.previous.length){
+      const saved=matrices.slice(),bends=this.correction;
+      const worst=Math.max(0,...Object.values(this.depths()));
+      if(worst>2.05){
+        const centres=this.volumes.map(v=>v.centre);
+        this.correction=[];
+        for(const i of this.joints){matrices[i]=target[i];this.correction[i]=zero();}
+        this.place(matrices,pose);
+        for(const i of this.joints)this.turn(i,plus(zero(),bends[i],.5));
+        for(let pass=0;pass<5;pass++)if(this.contacts()<.14)break;
+        const improved=Math.max(0,...Object.values(this.depths()))<worst-.2;
+        if(!improved || this.volumes.some((v,i)=>length(sub(v.centre,centres[i]))>8)){
+          for(const i of this.joints)matrices[i]=saved[i];
+          this.correction=bends;
+          this.place(matrices,pose);
+        }
       }
     }
     this.last=this.correction;
