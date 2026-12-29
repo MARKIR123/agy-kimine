@@ -1,7 +1,5 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { hookReply, toBridgeEvent } from './bridge-core.mjs';
+import { hookReply, isMain, toBridgeEvent } from './bridge-core.mjs';
+import { readData, post } from './local.mjs';
 
 const STDIN_TIMEOUT_MS = 1000;
 const HTTP_TIMEOUT_MS = 300;
@@ -44,57 +42,8 @@ function readStdin(timeoutMs = STDIN_TIMEOUT_MS) {
   });
 }
 
-/**
- * Reads ~/.agy-mascot/server.json if present and valid.
- * @returns {{ port: number, token: string } | null}
- */
-function readServerInfo() {
-  try {
-    const infoPath = path.join(os.homedir(), '.agy-mascot', 'server.json');
-    const raw = fs.readFileSync(infoPath, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      typeof parsed.port === 'number' &&
-      Number.isInteger(parsed.port) &&
-      parsed.port > 0 &&
-      parsed.port <= 65535 &&
-      typeof parsed.token === 'string' &&
-      parsed.token.length > 0
-    ) {
-      return { port: parsed.port, token: parsed.token };
-    }
-  } catch {
-    // Missing or unreadable server.json -> silent no-op
-  }
-  return null;
-}
-
-/**
- * Reads ~/.agy-mascot/brain.json if present and valid.
- * @returns {string | null}
- */
-function readBrainId() {
-  try {
-    const brainPath = path.join(os.homedir(), '.agy-mascot', 'brain.json');
-    const raw = fs.readFileSync(brainPath, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      typeof parsed.sessionId === 'string' &&
-      parsed.sessionId.trim().length > 0
-    ) {
-      return parsed.sessionId.trim();
-    }
-  } catch {
-    // Missing or unreadable brain.json -> no brain session guard
-  }
-  return null;
-}
-
 async function main() {
+  const started = performance.now();
   const ev = process.argv[2] || '';
   const raw = await readStdin(STDIN_TIMEOUT_MS);
 
@@ -108,26 +57,24 @@ async function main() {
   }
 
   const event = toBridgeEvent(ev, payload, Date.now());
-  const serverInfo = event ? readServerInfo() : null;
-
-  if (event && serverInfo) {
+  const mainId = readData('main-session.json')?.conversationId;
+  const brainId = ev === 'PreToolUse' ? readData('brain.json')?.sessionId : null;
+  let injectSteps;
+  if (event) {
+    const mainHook = ev === 'PreInvocation' && isMain(payload, mainId);
+    const timeout = mainHook ? 850 : HTTP_TIMEOUT_MS;
+    const remaining = Math.floor(timeout - (performance.now() - started));
     try {
-      await fetch(`http://127.0.0.1:${serverInfo.port}/hook`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-agy-mascot-token': serverInfo.token,
-        },
-        body: JSON.stringify(event),
-        signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
-      });
-    } catch {
-      // Swallow all network and timeout errors so hooks never block Antigravity
-    }
+      if (remaining > 0) {
+        const response = await post('/hook', event, remaining);
+        if (mainHook && readData('main-session.json')?.conversationId === mainId) {
+          injectSteps = response?.injectSteps;
+        }
+      }
+    } catch { /* 桌宠离线或超时，保留默认回复。 */ }
   }
 
-  const brainId = ev === 'PreToolUse' && payload ? readBrainId() : null;
-  const reply = JSON.stringify(hookReply(ev, payload, brainId)) + '\n';
+  const reply = JSON.stringify(hookReply(ev, payload, { brainId, mainId, injectSteps })) + '\n';
   process.stdout.write(reply, () => {
     process.exit(0);
   });

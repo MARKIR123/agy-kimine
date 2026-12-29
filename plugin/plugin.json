@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "agy-mascot",
   "displayName": "Agy Mascot (氖猫桌宠)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Antigravity 氖猫桌宠钩子桥插件，将对话与工具状态实时推送到本机桌宠。",
   "license": "MIT"
 }

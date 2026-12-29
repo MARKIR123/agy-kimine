@@ -158,17 +158,24 @@ export function isBrainToolAllowed(toolCall) {
   return typeof toolCall.name === 'string' && BRAIN_ALLOWED_TOOLS.has(toolCall.name);
 }
 
-/**
- * Returns the JSON reply required by Antigravity hooks.
- * Pass-through for all normal conversations; only denies non-pet tools
- * during PreToolUse when `payload.conversationId === brainId`.
- * @param {string} ev
- * @param {Record<string, any> | null | undefined} [payload]
- * @param {string | null | undefined} [brainId]
- * @returns {Record<string, string>}
- */
-export function hookReply(ev, payload, brainId) {
+export function isMain(payload, mainId) {
+  return typeof mainId === 'string' && !!mainId && payload?.conversationId === mainId &&
+    (payload.rootConversationId === undefined || payload.rootConversationId === mainId);
+}
+
+/** @param {string | { brainId?: string | null, mainId?: string | null, injectSteps?: unknown[] } | null} [options] */
+export function hookReply(ev, payload, options) {
+  const { brainId, mainId, injectSteps } = typeof options === 'string' ? { brainId: options } : options ?? {};
+  const main = isMain(payload, mainId);
+  if (main && ev === 'PreInvocation' && Array.isArray(injectSteps) && injectSteps.length) {
+    return { injectSteps };
+  }
   if (ev === 'PreToolUse') {
+    const tool = payload?.toolCall;
+    if (!main && (/^mcp_agy-mascot_pet_/.test(tool?.name) ||
+        (tool?.name === 'call_mcp_tool' && String(tool.args?.ServerName).includes('agy-mascot')))) {
+      return { decision: 'deny', reason: '这是氖猫主会话专用的工具' };
+    }
     if (
       typeof brainId === 'string' &&
       brainId.length > 0 &&
@@ -214,6 +221,8 @@ export function toBridgeEvent(ev, payload, now = Date.now()) {
     store: detectStore(payload.artifactDirectoryPath),
   };
 
+  if (payload.rootConversationId !== undefined) event.rootConversationId = payload.rootConversationId;
+  if (Number.isInteger(payload.invocationNum)) event.invocationNum = payload.invocationNum;
   if (typeof payload.transcriptPath === 'string' && payload.transcriptPath.length > 0) {
     event.transcriptPath = payload.transcriptPath;
   }

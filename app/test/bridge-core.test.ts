@@ -275,3 +275,20 @@ describe('isBrainToolAllowed', () => {
     expect(isBrainToolAllowed(undefined as unknown as { name: string; args: object })).toBe(false);
   });
 });
+
+it('limits injection and both pet tool call formats to the main root', () => {
+  const options = { mainId: 'm', injectSteps: [{ userMessage: 'hi' }] };
+  expect(toBridgeEvent('Stop', { conversationId: 'c', rootConversationId: 'm', invocationNum: 2 }))
+    .toMatchObject({ rootConversationId: 'm', invocationNum: 2 });
+  expect(hookReply('PreInvocation', { conversationId: 'm' }, options)).toEqual({ injectSteps: options.injectSteps });
+  for (const payload of [{ conversationId: 'c', rootConversationId: 'm' }, { conversationId: 'x' },
+    { conversationId: 'm', rootConversationId: 'x' }]) {
+    expect(hookReply('PreInvocation', payload, options)).toEqual({});
+    for (const toolCall of [{ name: 'mcp_agy-mascot_pet_neon_look' },
+      { name: 'call_mcp_tool', args: { ServerName: 'agy-mascot_pet' } }]) {
+      expect(hookReply('PreToolUse', { ...payload, toolCall }, options))
+        .toEqual({ decision: 'deny', reason: '这是氖猫主会话专用的工具' });
+      expect(hookReply('PreToolUse', { conversationId: 'm', toolCall }, options)).toEqual({ decision: 'allow' });
+    }
+  }
+});

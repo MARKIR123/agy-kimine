@@ -314,3 +314,29 @@ describe('hook-bridge.mjs', () => {
     expect(allowOtherRes.elapsedMs).toBeLessThan(bridgeElapsedCeiling());
   }, TEST_TIMEOUT_MS);
 });
+
+it('keeps all six replies offline and limits a stalled main hook', async () => {
+  const home = makeTempHome();
+  const input = JSON.stringify({ conversationId: 'main' });
+  for (const ev of ['PreInvocation', 'PostInvocation', 'PreToolUse', 'PostToolUse', 'Stop', 'SessionStart']) {
+    expect(JSON.parse((await runBridge(ev, input, home)).stdout)).toEqual(
+      ev === 'Stop' ? { decision: 'stop' } : ev === 'PreToolUse' ? { decision: 'allow' } : {});
+  }
+  const injectSteps = [{ userMessage: '文字' }];
+  let stall = false;
+  const server = http.createServer((req, res) => {
+    req.resume();
+    if (!stall) res.end(JSON.stringify({ injectSteps }));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    writeServerJson(home, { port: (server.address() as import('node:net').AddressInfo).port, token: 'fake', pid: 1 });
+    fs.writeFileSync(path.join(home, MASCOT_DATA_DIR, 'main-session.json'), input);
+    expect(JSON.parse((await runBridge('PreInvocation', input, home)).stdout)).toEqual({ injectSteps });
+    expect(JSON.parse((await runBridge('PreInvocation', '{"conversationId":"other"}', home)).stdout)).toEqual({});
+    stall = true;
+    const timed = await runBridge('PreInvocation', input, home);
+    expect(JSON.parse(timed.stdout)).toEqual({});
+    expect(timed.elapsedMs - nodeStartupMs).toBeLessThan(1000);
+  } finally { server.closeAllConnections(); server.close(); }
+}, TEST_TIMEOUT_MS);
