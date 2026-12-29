@@ -21,44 +21,46 @@ export function sleepPose(data: ActorData, kind: 'side' | 'prone'): ActorPose {
     return target;
   }
 
-  const hips = side ? [x(95), z(27)] : [y(97), z(-46)];
+  const hips = side ? [x(91), z(26)] : [y(97), z(-46)];
   turn('hips', ...hips);
   const chest = side ? aim('chest', hips, x(83), z(30)) : aim('chest', hips, y(84), z(-31));
-  aim('head', chest, z(side ? 4 : 3), y(3), x(side ? 51 : 18));
+  const head = aim('head', chest, z(side ? 4 : 3), y(3), x(side ? 51 : 18));
   for (const s of [1, -1]) {
     const k = s === 1 ? 'L' : 'R';
     turn('ear'+k, x((side && s < 0 ? -6 : -14)*s), y(-6));
-    turn('thigh'+k, y(side ? (s === 1 ? -145 : -147) : -14));
-    turn('shin'+k, y(side ? (s === 1 ? 129 : 121) : 37));
+    turn('thigh'+k, y(side ? -33 : -14));
+    turn('shin'+k, y(side ? 142 : 37));
     turn('lock'+k, x(9*s));
-    // Fold the long curls back into the cushion, clear of the face.
-    turn('hair'+k+'1', x(side ? (s === 1 ? -27 : 41) : 16*s), y(side ? (s === 1 ? 22 : 62) : 46));
-    turn('hair'+k+'2', x(side ? (s === 1 ? 18 : -50) : 42*s), y(42));
-    scales.push(['hair'+k+'2', [1,1,.55]]);
     // Cancel the standing sleeve angles at idle phase zero.
     turn('arm'+k, y(7), x(63*s));
     turn('fore'+k, x(7*s));
   }
+  // One curl falls behind the shoulder. The other bends towards us and
+  // turns along the rim, keeping the full length of both hair segments.
+  turn('hairL1', x(side ? -16 : 6), y(side ? 21 : 34));
+  turn('hairL2', x(side ? 18 : 29), y(side ? 42 : 26));
+  const curl = aim('hairR1', head, x(side ? 20 : 16), y(side ? -76 : -56));
+  aim('hairR2', curl, z(side ? 20 : 7), x(side ? -102 : -109), z(side ? 39 : 25));
   turn('hairC1', x(side ? 15 : -9), y(55));
   if (side) {
     // Wrap the skirt around both knees. Rest the cheek on the lower sleeve.
-    turn('skirtL', y(8));
-    turn('skirtB', y(-15));
-    turn('skirtR', y(-27));
-    turn('skirtF', y(-102));
-    scales.push(['skirtF', [1,1,1.24]], ['hairR1', [1,1,.77]]);
+    turn('skirtL', y(-15), x(-23));
+    turn('skirtB', y(3));
+    turn('skirtR', y(-6));
+    turn('skirtF', y(-15));
+    scales.push(['skirtF', [1,1,1.15]]);
     const upper = aim('armL', chest, x(-32), z(-72));
     aim('foreL', upper, x(-37), z(-135));
     const lower = aim('armR', chest, x(-8), z(70));
     aim('foreR', lower, x(6), z(24));
   } else {
-    // Extend the sleeves past the cheeks and cross them over the rim.
+    // Tuck the left hand beneath the cheek and rest the right on the rim.
     turn('skirtF', y(-2));
     scales.push(['foreL', [1,1.2,1]], ['armR', [1,1.25,1]], ['foreR', [1,1.458,1]]);
     const left = aim('armL', chest, x(-18), z(-54));
-    aim('foreL', left, x(-7), z(-173));
+    aim('foreL', left, x(28), z(-220));
     const right = aim('armR', chest, x(34), z(59));
-    aim('foreR', right, x(17), z(145));
+    aim('foreR', right, x(20), z(157));
     turn('foreR', z(7));
     turn('foreL', z(3));
   }
@@ -66,7 +68,7 @@ export function sleepPose(data: ActorData, kind: 'side' | 'prone'): ActorPose {
   // Sweep out, towards the viewer, then down. Each pair gives heading
   // from the camera towards screen right and elevation above the cushion.
   const path = side
-    ? [[78,14], [76,17], [68,3], [39,-23], [4,-42], [-48,-64], [-79,-47]]
+    ? [[74,13], [65,11], [48,-5], [9,-24], [-39,-36], [-72,-48], [-89,-38]]
     : [[76,12], [79,15], [67,10], [46,-20], [19,-38], [-22,-60], [-64,-55]];
   let parent = hips;
   const deg = 180 / Math.PI;
