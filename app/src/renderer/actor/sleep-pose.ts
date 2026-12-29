@@ -39,8 +39,11 @@ export function sleepPose(data: ActorData, kind: 'side' | 'prone'): ActorPose {
   // turns along the rim, keeping the full length of both hair segments.
   turn('hairL1', x(side ? -16 : 6), y(side ? 21 : 34));
   turn('hairL2', x(side ? 18 : 29), y(side ? 42 : 26));
-  const curl = aim('hairR1', head, x(side ? 20 : 16), y(side ? -76 : -56));
-  aim('hairR2', curl, z(side ? 20 : 7), x(side ? -102 : -109), z(side ? 39 : 25));
+  // Keep the root behind the ear, then roll the tapered end outwards
+  // so its natural curl hangs over the top half of the rim.
+  turns.push(['hairR1', 0, 0, 0, (side ? -12 : -18)*data.px]);
+  const curl = aim('hairR1', head, x(18), y(side ? -134 : -100), z(-8));
+  aim('hairR2', curl, z(side ? 49 : 45), x(side ? -18 : -9), y(-39), z(12));
   turn('hairC1', x(side ? 15 : -9), y(55));
   if (side) {
     // Wrap the skirt around both knees. Rest the cheek on the lower sleeve.

@@ -6,7 +6,7 @@ const dest = path.resolve(__dirname, '../../../art/source/actor-live');
 const nest = path.resolve(dest, '../nest');
 
 if (!process.versions.electron) {
-  execFileSync(require('electron'), [__filename], { stdio:'inherit' });
+  execFileSync(require('electron'), [__filename, ...process.argv.slice(2)], { stdio:'inherit' });
 } else {
   const { app, BrowserWindow } = require('electron');
   app.setPath('userData', path.resolve(__dirname, '../../out/sleep/profile'));
@@ -25,7 +25,8 @@ if (!process.versions.electron) {
     await win.loadURL('about:blank');
     const actor = fs.readFileSync(path.resolve(__dirname,'../../src/renderer/actor/actor.json'),'utf8');
     const png = file => 'data:image/png;base64,'+fs.readFileSync(path.join(nest,file)).toString('base64');
-    const layers = fs.existsSync(path.join(nest,'nest.json'))
+    const complete = ['nest.json', 'nest_back.png', 'nest_front.png'].every(file => fs.existsSync(path.join(nest,file)));
+    const layers = complete && !process.argv.includes('--placeholder')
       ? { ...JSON.parse(fs.readFileSync(path.join(nest,'nest.json'),'utf8')),
         back:png('nest_back.png'), front:png('nest_front.png') } : null;
     const images = await wc.executeJavaScript(code+'\nSleep.capture('+actor+','+JSON.stringify(layers)+')');
