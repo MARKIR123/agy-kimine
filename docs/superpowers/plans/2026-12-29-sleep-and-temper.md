@@ -171,3 +171,48 @@ export class TemperStore { constructor(dir: string); load(): unknown; save(t: Te
 - [ ] **Step 2：运行**，应失败。 **Step 3：实现。** 启动时先 `loadTemper` 再开始计时；每 30 秒和每次事件后 `saveTemper`。
 - [ ] **Step 4：**`npx tsc --noEmit -p .`、`npx vitest run`、`npm run build` 全过。
 - [ ] **Step 5：提交** `feat(pet): she naps in her nest and holds a grudge`
+
+### Task 6：长期羁绊 `app/src/renderer/stage/bond.ts`
+
+**Spec:** `docs/superpowers/specs/2026-12-29-bond-design.md`。在 Task 3 之后做，不依赖参考视频。
+
+**Files:** Create `app/src/renderer/stage/bond.ts`；Modify `app/src/shared/types.ts`、`app/src/renderer/stage/temper.ts`；Test `app/test/bond.test.ts`、`app/test/temper.test.ts`
+
+**Interfaces — Produces:**
+```ts
+export type BondSource = 'chat'|'pet'|'sleep'|'makeup'|'visit';
+export interface BondSave { points:number; day:string; dayGain:number; sources:Record<BondSource,number>;
+  lastPetAt:number|null; grudgeSince:number|null; lastSeenDay:string }
+export class Bond {
+  constructor(save: unknown, wallNow: number);
+  readonly tier: 0|1|2|3;
+  readonly effects: { calm:number; resist:number; peek:number };   // 1/1.1/1.25/1.4；1/.9/.8/.7；.16/.2/.25/.3
+  chatted(wallNow: number): void; petted(wallNow: number): void; rested(wallNow: number): void;
+  opened(wallNow: number): void;                      // 启动时调用；5 分钟内没惹她生气才记重逢
+  grudgeChanged(grudge: number, wallNow: number): void;
+  tick(wallNow: number): void; toSave(): BondSave;
+}
+// TemperSave 增加 bond?: BondSave；Temper 持有 bond，并把 effects.calm 用在「哄好」的减少量上
+```
+
+- [ ] **Step 1：写失败的测试**：设计第 7 节的 5 条验收各一条；每个来源的日上限；总上限 6；段位边界 19/20/49/50/79/80；跨日清零；`bond` 缺失或单个字段损坏时只修该字段，不影响心情和记仇。
+- [ ] **Step 2：运行**，应失败。 **Step 3：实现。** **Step 4：运行**，应全过。
+- [ ] **Step 5：提交** `feat(bond): a quiet long-term bond that never drops`
+
+### Task 7：新的说话方式
+
+**Spec:** `docs/superpowers/specs/2026-12-29-persona-voice-design.md` 第 6 节。在 Task 6 之后做，不依赖参考视频。
+
+**Files:** Modify `app/src/main/main-session/persona.ts`、`controller.ts`、`app/src/main/index.ts`；Create `app/src/main/main-session/pet-state.ts`；Test 现有 main-session 测试、`app/test/pet-state.test.ts`
+
+**Interfaces — Consumes:** `TemperStore` 里最新的 `TemperSave`。**Produces:** `petState(save: TemperSave | null, wallNow: number, asleep: boolean): string | null`。记仇按 `savedAt` 到现在的时间衰减后再分档。
+
+- [ ] **Step 1：写失败的测试**：
+  - 三档记仇、四段关系、深夜、今日第几次被吵醒，各输出设计 6.2 的短句；句子里没有任何分数。没有存档 → `null`。
+  - 状态句只走 `systemMessage`，只给主会话；子代理和其他会话没有。
+  - 状态没变时下一轮不重复注入；变了或上下文压缩后再注入。
+  - 仅有状态变化、没有用户消息时，不会主动敲门打扰主会话。
+- [ ] **Step 2：运行**，应失败。
+- [ ] **Step 3：实现**，`MAIN_PERSONA` 用设计 6.1 的原文，`PERSONA_VERSION` 改为 2。示范台词不写进提示词。`asleep` 先传 `false`，Task 5 接上真实值。
+- [ ] **Step 4：**`npx tsc --noEmit -p .`、`npx vitest run` 全过。
+- [ ] **Step 5：提交** `feat(session): persona v2 and quiet pet-state notes`
