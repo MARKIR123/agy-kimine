@@ -77,7 +77,13 @@ async function render(clip){
     const points=[point('head',26,0,50),point('hips',7,0,9.7),palm,point('foreR',7.45,-43,31),
       point('shinL',10,8,-30),point('shinR',10,-8,-30),point('tail7',-28,34,2)]
       .map(([u,v,d])=>[u+x,v+z,d])
-    result.push({png:frame.toDataURL(),points,depths:lm.collision.depths()})
+    // Match the skin shader's forearm axis after collision corrections.
+    const cuffs=['foreL','foreR'].map((bone,j)=>{
+      const k=12*data.names.indexOf(bone)+1,m=lm.bone
+      const front=(j?-1:1)*m[k]/Math.hypot(m[k],m[k+4],m[k+8])
+      return [front,pose.fists[j]]
+    })
+    result.push({png:frame.toDataURL(),points,cuffs,depths:lm.collision.depths()})
   }
   return result
 }

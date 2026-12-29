@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from clips import reference, folder, out, check
+from clips import reference, folder, out, check, curve, swat_sync
 from package_flow import atlas
 
 labels = dict(grab='抓窝沿',step='换脚',release='松手',enter='进窝',sit='坐稳',brace='撑起',
@@ -16,7 +16,7 @@ labels = dict(grab='抓窝沿',step='换脚',release='松手',enter='进窝',sit
               sulk='鼓腮',turn='扭头',tuck='缩肩',roll='翻身')
 items = [
     ('nest','入窝','5-nest','保留第二版的节奏，左侧原片按对应动作时刻同步。'),
-    ('swat','赶人','1-swat','先动耳、摆尾，再推两次。原片多出一条尾巴，成品保留模型原有的一条。'),
+    ('swat','赶人','1-swat','剪掉开头的等待，动耳、摆尾后连推两次，落手后慢慢放松。左侧按关键动作时刻同步。'),
     ('wake','自然醒','4-wake','趴着看一会儿，眨两次眼，再起身伸懒腰、打哈欠。'),
     ('grumpy','起床气','3-grumpy','用侧脸露出一只眯起的眼睛，撑起坐稳，鼓腮扭头。'),
     ('roll-side-curl','侧睡 → 蜷睡','2-roll','沿用侧睡开头和翻身节奏，收势改接入窝后的蜷睡。'),
@@ -55,6 +55,8 @@ def pack():
         if key=='nest':
             points = [d['source'] for d in json.loads(Path('take2.json').read_text())['frames']]
             clock = np.interp(clock,np.arange(len(points)),points)
+        elif key=='swat':
+            clock = curve(clock,*swat_sync)
         elif source=='2-roll':
             clock += 24
             note += '左侧为原片第 24–95 帧。'

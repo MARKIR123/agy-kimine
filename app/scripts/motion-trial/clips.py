@@ -247,6 +247,12 @@ def palm_guide(source,keys):
     return np.array(xy)
 
 
+# Dissociate the initial startle and the slower arm release from the camera clock.
+# Each pair is (24 Hz output frame, fitted source frame).
+swat_sync = [(0,0),(2,14),(5,24),(9,35),(12,40),(16,46),(19,52),(22,59),
+             (29,67),(35,73),(42,80),(48,84),(60,90),(71,95)]
+
+
 def swat():
     video = reference('1-swat')
     c = Clip('swat',len(video),'prone','prone')
@@ -314,8 +320,26 @@ def swat():
     a = mix(a,landing,release[:,None])
     for b,j in [('armR',0),('foreR',2)]:
         c.aim(b,axis(2,a[:,j+1])@axis(0,a[:,j]))
-    c.events = [(14,'ear'),(24,'tail'),(40,'lift'),(59,'push'),(73,'push'),(80,'land')]
-    c.save()
+    fast = Clip('swat',72,'prone','prone')
+    t = fast.f
+    clock = curve(t,*swat_sync)
+    ear_time = curve(t,(0,10),(2,14),(4,17),(7,21),(10,25),(71,95))
+    tail_time = curve(t,(0,10),(4,14),(10,23),(16,32),(23,48),(35,73),(42,80),(71,95))
+    for n,m in c.r.items():
+        source = (ear_time if n.startswith('ear') or n=='ahoge' else
+                  tail_time if n.startswith('tail') else clock)
+        fast.r[n] = RotationSpline(f,Rotation.from_matrix(m))(source).as_matrix()
+    # Sweep past the cheek in an arc. Let the elbow drop before the wrist
+    # so the mouth of the sleeve never points straight at the camera.
+    bend = curve(t,(0,0),(9,0),(11,-26),(13,-39),(14,-40),(16,-33),(21,0),
+                 (34,0),(41,-66),(46,-48),(56,0))
+    elbow = curve(t,(0,0),(9,0),(11,8),(14,9),(19,0),(35,0),(41,22),(46,22),(56,0))
+    fore = fast.world('foreR')
+    fast.aim('armR',axis(1,elbow)@fast.world('armR'))
+    fast.aim('foreR',axis(1,bend)@fore)
+    fast.p = PchipInterpolator(f,c.p)(clock)
+    fast.events = [(2,'ear'),(5,'tail'),(10,'lift'),(22,'push'),(35,'push'),(42,'land')]
+    fast.save()
 
 
 def lift_track(video,clicks):
@@ -344,6 +368,12 @@ def blend_pose(c,progress):
         c.scale[name] = mix(c.scale[name],s[name],progress[:,None])
 
 
+def close_fists(seat):
+    # For non-curl clips the seat blend also rounds the palms. Keep the .35
+    # rim mask transition, closing the fingers before the sleeve faces out.
+    return mix(seat,1,step(seat,.35,.55))
+
+
 def rise(grumpy):
     video = reference('3-grumpy' if grumpy else '4-wake')
     c = Clip('grumpy' if grumpy else 'wake',len(video),'prone','sit')
@@ -369,7 +399,7 @@ def rise(grumpy):
           curve(f,(0,0),(16,1),(28,-5),(44,-2),(64,2),(83,9),(100,6),(119,0)))
     head = c.world('head')
     blend_pose(c,up)
-    c.track.update(prone=1-up,seated=up,breath=1-.8*4*up*(1-up))
+    c.track.update(prone=1-up,seated=close_fists(up),breath=1-.8*4*up*(1-up))
     c.p[:,0] += .30*lean
     c.p[:,1] += (curve(f,(0,0),(10,0),(14,-2),(23,2),(39,-1),(50,0),(61,2),(72,-2),
                     (82,1),(91,0),(105,1),(119,0)) if grumpy else
@@ -414,8 +444,8 @@ def rise(grumpy):
         c.events = [(12,'ear'),(18,'glare'),(34,'blink'),(46,'look'),(55,'brace'),
                     (84,'sit'),(87,'sulk'),(105,'turn')]
     else:
-        c.moods = [(0,'shut'),(16,'sleepy'),(21,'open'),(32,'shut'),(34,'open'),
-                   (44,'shut'),(46,'open'),(69,'shut'),(76,'yawn'),(105,'happy'),(115,'smile')]
+        c.moods = [(0,'shut'),(16,'sleepy'),(21,'smile'),(32,'shut'),(34,'smile'),
+                   (44,'shut'),(46,'smile'),(69,'shut'),(76,'yawn'),(105,'happy'),(115,'smile')]
         c.events = [(12,'ear'),(18,'look'),(32,'blink'),(44,'blink'),(50,'brace'),
                     (61,'stretch'),(72,'sit'),(76,'yawn'),(105,'relax')]
     c.save()
@@ -442,6 +472,8 @@ def roll(name):
     t0,t1,t2 = [np.array(pose_tracks(k)) for k in (origin,'sit',end)]
     tracks = mix(mix(t0,t1,a[:,None]),t2,b[:,None])
     c.track.update(zip(['side','prone','seated','bedX'],tracks.T))
+    if 'curl' not in (origin,end):
+        c.track['seated'] = close_fists(c.track['seated'])
     c.track['breath'] = 1-.85*pivot
     c.p = mix(mix(p0,p1,a[:,None]),p2,b[:,None])
     c.p[:,0] += curve(f,(0,0),(9,2),(17,-2),(24,-6),(30,0),(39,7),(50,2),(61,0))
@@ -475,6 +507,22 @@ def roll(name):
         fold = step(f,9,28)*(1-step(f,32,53))
         c.turn('arm'+k,0,s*38*fold)
         c.turn('fore'+k,0,s*47*fold)
+        if 'curl' in (origin,end):
+            # The curl style has open hands. Fold the elbow towards the sleeve
+            # instead of using the grip track, which would drag the bed.
+            n = 'fore'+k
+            tilt = step(f,6,22)*(1-step(f,40,56))
+            if end=='prone' and s<0:
+                bend = curve(f,(0,0),(6,0),(22,43),(36,53),(45,37),(56,0))
+                turn = curve(f,(0,0),(6,0),(23,-24),(31,-9),(41,30),(56,0))
+            else:
+                bend = (-14 if end=='curl' and s>0 else 19)*tilt
+                turn = (-73 if s>0 else -64)*tilt
+            c.aim(n,axis(2,turn)@axis(1,bend)@c.world(n))
+        elif k=='L':
+            # Slide this sleeve under the cheek on its side as the fist opens.
+            edge = step(f,48,55)*(1-step(f,60,68))
+            c.aim('foreL',axis(2,-15*edge)@c.world('foreL'))
     # Keep the tuft outside the knees during the pivot, curl it back last.
     h = np.vstack([np.array(actor['heads'][-7:])/actor['px'],[-28,34,2]])
     goal = {}
