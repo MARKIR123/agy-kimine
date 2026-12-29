@@ -32,6 +32,8 @@ import { createBrainHandlers, formatPerformAppendix, type BrainAcpClient } from 
 import { ChatHistory } from './chat-history.js';
 import { MainSessionController } from './main-session/controller.js';
 import { createLook } from './main-session/look.js';
+import { petState } from './main-session/pet-state.js';
+import { parseTemper } from '../renderer/stage/temper.js';
 import { getMemoryStore } from './memory-instance.js';
 import { MEMORY_IPC_CHANNELS, registerMemoryIpc } from './memory-ipc.js';
 import { QUIT_CONFIRMED_CHANNEL } from './menu-actions.js';
@@ -222,6 +224,10 @@ if (!gotSingleInstanceLock) {
       });
       const main: MainSessionController = new MainSessionController({
         dir, registry, look, faces: () => performCatalog.faces,
+        petState() {
+          const now = Date.now();
+          return petState(parseTemper(temperStore.load(), now), now, false);
+        },
         changed: () => pushSessions(),
         foreground: async () => /antigravity/i.test((await screenContext.foreground())?.app ?? ''),
         bubble(message) {

@@ -24,6 +24,14 @@ function clamp(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
+export function decayedGrudge(grudge: number, elapsedMs: number): number {
+  return grudge * 2 ** (-Math.max(0, elapsedMs) / TEMPER.halfLife);
+}
+
+export function grudgeLevel(grudge: number): 0 | 1 | 2 {
+  return grudge < 25 ? 0 : grudge <= 60 ? 1 : 2;
+}
+
 export function parseTemper(raw: unknown, wallNow: number): TemperSave | null {
   if (!record(raw) || raw.version !== 1 || !record(raw.mood)) return null;
   const date = localDate(wallNow);
@@ -67,14 +75,13 @@ export class Temper {
     }
   }
 
-  get level(): 0 | 1 | 2 { return this.grudge < 25 ? 0 : this.grudge <= 60 ? 1 : 2; }
+  get level() { return grudgeLevel(this.grudge); }
   get grumpyMs() { return TEMPER.grumpyMs[this.level]; }
   get wokenToday() { return this.woken.count; }
 
   private decay(now: number) {
-    const dt = Math.max(0, now - this.lastDecay);
+    this.grudge = decayedGrudge(this.grudge, now - this.lastDecay);
     this.lastDecay = now;
-    this.grudge *= 2 ** (-dt / TEMPER.halfLife);
     this.bond.grudgeChanged(this.grudge, now, 'passive');
     const date = localDate(now);
     if (this.woken.date !== date) this.woken = { date, count: 0 };

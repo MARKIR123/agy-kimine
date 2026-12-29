@@ -16,6 +16,7 @@ interface Dependencies {
   chat(role: 'user' | 'cat', text: string): void;
   foreground(): Promise<boolean>;
   faces(): string[];
+  petState(): string | null;
   look: MainHandlers['look'];
 }
 
@@ -227,14 +228,10 @@ export class MainSessionController implements MainHandlers {
     turn.asked ||= boundary.hasNewInput;
     turn.file ||= file;
     turn.invocation = e.invocationNum ?? turn.invocation;
-    const persona = readJson(this.personaFile);
-    const steps: InjectStep[] = [];
-    if (persona?.conversationId !== e.conversationId || persona.version !== PERSONA_VERSION ||
-        boundary.checkpoint > persona.step) {
-      steps.push({ systemMessage: { systemMessage: MAIN_PERSONA + '\n可用表情：' + this.deps.faces().join('、') } });
-      writeJson(this.personaFile, { conversationId: e.conversationId, version: PERSONA_VERSION, step: boundary.lastStep });
-    }
     if (!this.state().online && this.knock) this.failQueued(OFFLINE);
+    // 只随现有用户输入或待发消息附带，不为状态变化安排新一轮敲门。
+    if (!boundary.hasNewInput && !this.pending().some(item => item.state === 'queued')) return [];
+    const steps = this.contextSteps(e.conversationId, boundary);
     const { ids, steps: queued } = this.outbox.take(e.conversationId);
     if (ids.length) {
       turn.items.push(...this.pending().filter(i => ids.includes(i.id)));
@@ -243,6 +240,24 @@ export class MainSessionController implements MainHandlers {
       this.deps.changed();
     }
     return [...steps, ...queued];
+  }
+
+  private contextSteps(conversationId: string, boundary: ReturnType<typeof turnBoundary>): InjectStep[] {
+    const previous = readJson(this.personaFile);
+    const refresh = previous?.conversationId !== conversationId || previous.version !== PERSONA_VERSION ||
+      boundary.checkpoint > previous.step;
+    const note = this.deps.petState();
+    const steps: InjectStep[] = [];
+    if (refresh) {
+      steps.push({ systemMessage: { systemMessage: MAIN_PERSONA + '\n可用表情：' + this.deps.faces().join('、') } });
+    }
+    if (note && (refresh || previous.note !== note)) {
+      steps.push({ systemMessage: { systemMessage: note } });
+    }
+    if (steps.length) {
+      writeJson(this.personaFile, { conversationId, version: PERSONA_VERSION, step: boundary.lastStep, note });
+    }
+    return steps;
   }
 
   askedByUser() {

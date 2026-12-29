@@ -3,13 +3,15 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MainSessionController } from '../src/main/main-session/controller.js';
+import { MAIN_PERSONA } from '../src/main/main-session/persona.js';
 import { SessionRegistry } from '../src/main/registry.js';
 import type { BridgeEvent } from '../src/shared/types.js';
 
 let dir: string, file: string, registry: SessionRegistry;
 const bubble = vi.fn(), chat = vi.fn();
 let foreground = false;
-const create = () => new MainSessionController({ dir, registry, bubble, chat, changed: vi.fn(),
+const petState = vi.fn<() => string | null>(() => null);
+const create = () => new MainSessionController({ dir, registry, bubble, chat, petState, changed: vi.fn(),
   faces: () => ['happy'], foreground: async () => foreground, look: async () => ({ ok: false, reason: '拒绝' }) });
 const event = (ev: BridgeEvent['ev'], overrides: Partial<BridgeEvent> = {}): BridgeEvent =>
   ({ ev, store: 'desktop', conversationId: 'a', t: Date.now(), transcriptPath: file, ...overrides });
@@ -26,6 +28,7 @@ function ready() {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  petState.mockReturnValue(null);
   foreground = false;
   dir = mkdtempSync(join(tmpdir(), 'controller-'));
   file = join(dir, 'fake.jsonl');
@@ -184,6 +187,7 @@ it('filters foreground desktop replies and speaks once per turn while children r
 it('refreshes persona after checkpoints and version changes and validates expressions', () => {
   const { c } = ready();
   const pre = event('PreInvocation');
+  row(0, 'USER_INPUT', '你好', 'USER_EXPLICIT');
   expect(c.takeInjection(pre)[0]).toHaveProperty('systemMessage.systemMessage');
   expect(create().takeInjection(pre)).toEqual([]);
   row(1, 'CHECKPOINT');
@@ -194,6 +198,39 @@ it('refreshes persona after checkpoints and version changes and validates expres
   c.say({ kind: 'os', text: '想法', face: 'bad' });
   c.say({ kind: 'say', text: '说话', face: 'happy' });
   expect(bubble.mock.calls.map(([m]) => m.face)).toEqual([undefined, 'happy']);
+});
+
+it('piggybacks persona and changed state only on real main input, including after compaction', async () => {
+  const { c, poll } = ready();
+  const pre = event('PreInvocation');
+  const note = '[pet-state] 时段：深夜';
+  const changed = '[pet-state] 时段：白天';
+  const system = (text: string) => ({ systemMessage: { systemMessage: text } });
+  const persona = system(MAIN_PERSONA + '\n可用表情：happy');
+  petState.mockReturnValue(note);
+  expect(c.takeInjection(pre)).toEqual([]);
+  expect(petState).not.toHaveBeenCalled();
+  c.send('一');
+  expect(await poll).toMatchObject({ conversationId: 'a' });
+  expect(c.takeInjection({ ...pre, conversationId: 'b' })).toEqual([]);
+  expect(c.takeInjection({ ...pre, conversationId: 'child', rootConversationId: 'a' })).toEqual([]);
+  expect(c.takeInjection({ ...pre, store: 'cli' })).toEqual([]);
+  expect(petState).not.toHaveBeenCalled();
+  expect(c.takeInjection(pre)).toEqual([persona, system(note), { userMessage: '一' }]);
+  c.send('二');
+  expect(c.takeInjection(pre)).toEqual([{ userMessage: '二' }]);
+  petState.mockReturnValue(changed);
+  const quiet = next(c);
+  expect(c.takeInjection(pre)).toEqual([]);
+  vi.advanceTimersByTime(25_000);
+  expect(await quiet).toBeNull();
+  c.send('三');
+  expect(c.takeInjection(pre)).toEqual([system(changed), { userMessage: '三' }]);
+  row(1, 'CHECKPOINT');
+  expect(c.takeInjection(pre)).toEqual([]);
+  row(2, 'USER_INPUT', '桌面输入', 'USER_EXPLICIT');
+  expect(c.takeInjection(pre)).toEqual([persona, system(changed)]);
+  expect(create().takeInjection(pre)).toEqual([]);
 });
 
 it('settles a pending Stop before a second knock can hide its delivery and reply', async () => {
