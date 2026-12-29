@@ -1,14 +1,16 @@
+import { motionLength } from '../actor/library.js';
+
 export const SLEEP = {
   drowsyEnergy: 60, drowsyIdle: 300_000, tiredEnergy: 25, tiredIdle: 60_000,
-  nod: 90_000, nesting: 4_000, deepen: 300_000, wakeEnergy: 90,
+  nod: 90_000, nesting: motionLength('nest',4_000), deepen: 300_000, wakeEnergy: 90,
   pokesLight: 3, pokesDeep: 6, pokeForget: 20_000,
-  liftWake: 3_000, talkRest: 60_000, waking: 6_000, packing: 2_500,
+  liftWake: 3_000, talkRest: 60_000, waking: motionLength('wake',6_000), packing: 2_500,
   rollMin: 120_000, rollMax: 300_000,
   breath: 3_800, rollDuration: 4_000,
 };
 
 export type SleepPhase = 'awake' | 'drowsy' | 'nesting' | 'asleep' | 'waking' | 'grumpy' | 'packing';
-export type SleepPose = 'side' | 'prone';
+export type SleepPose = 'curl' | 'side' | 'prone';
 export type PokeReaction = 'swat' | 'push' | 'roll' | 'glare' | 'wake';
 type WakeCause = 'rested' | 'poked' | 'lifted' | 'shaken' | 'dropped';
 export type SleepEvent = { kind: 'fell_asleep' } | { kind: 'woke'; cause: WakeCause; depth: number };
@@ -18,7 +20,8 @@ export class Sleep {
   phase: SleepPhase = 'awake';
   since = 0;
   depth = 0;
-  pose: SleepPose = 'side';
+  pose: SleepPose = 'curl';
+  rolledFrom: SleepPose = 'curl';
   rolledAt = -Infinity;
   grumpyMs = 4_000;
   pokes = 0;
@@ -52,7 +55,8 @@ export class Sleep {
   roll(now: number) {
     if (!this.sleeping || this.held || this.roused) return;
     this.rolledAt = now;
-    this.pose = this.pose === 'side' ? 'prone' : 'side';
+    this.rolledFrom = this.pose;
+    this.pose = this.pose==='curl' ? 'prone' : this.pose==='prone' ? 'side' : 'curl';
     this.scheduleRoll(now);
   }
 
@@ -91,7 +95,7 @@ export class Sleep {
         break;
       case 'waking':
       case 'grumpy':
-        if (!this.held && age >= (this.phase === 'waking' ? SLEEP.waking : input.grumpyMs)) {
+        if (!this.held && age >= (this.phase === 'waking' ? SLEEP.waking : Math.max(input.grumpyMs,motionLength('grumpy',0)))) {
           this.enter('packing', now);
         }
         break;
@@ -101,7 +105,7 @@ export class Sleep {
     }
   }
 
-  startAsleep(now: number, pose: SleepPose = 'side') {
+  startAsleep(now: number, pose: SleepPose = 'curl') {
     this.interrupt(now);
     this.enter('asleep', now);
     this.pose = pose;

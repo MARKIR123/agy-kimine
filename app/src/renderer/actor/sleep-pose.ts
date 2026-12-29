@@ -2,6 +2,10 @@ import { SLEEP, type Sleep, type SleepPose } from '../stage/sleep.js';
 import { smooth } from '../stage/petting.js';
 import type { ActorData, ActorPose, ActorScale, ActorTurn } from './types.js';
 
+import { motion, rollMotion } from './library.js';
+import { sampleClip, durationMs, type MotionClip } from './clip.js';
+import { PoseTransition } from './transition.js';
+
 type Rotation = [axis: 0 | 1 | 2, angle: number];
 const x = (a: number): Rotation => [0, a];
 const y = (a: number): Rotation => [1, a];
@@ -17,7 +21,7 @@ export interface SleepFrame {
   mood: string;
   x: number;
   y: number;
-  nest: { x: number; y: number; open: number; squash: number; grip:number; reveal:number } | null;
+  nest: { x: number; y: number; open: number; squash: number; grip:number; reveal:number; palm?:'L'|'R' } | null;
   side: number;
   prone: number;
   breath: number;
@@ -40,7 +44,7 @@ function choreography(s: Sleep, now: number, reduced: boolean, freeHand: 'L'|'R'
   const t = reduced ? 0 : (now-s.since)/1000;
   const { phase } = s;
   if (reduced) {
-    if (s.inNest) { a.open = 1; a[s.pose] = 1; a.mood = 'shut'; }
+    if (s.inNest) { a.open = 1; a[s.pose==='curl'?'side':s.pose] = 1; a.mood = 'shut'; }
     else if (phase === 'drowsy') { a.nod = 8; a.mood = 'sleepy'; }
     return a;
   }
@@ -55,7 +59,7 @@ function choreography(s: Sleep, now: number, reduced: boolean, freeHand: 'L'|'R'
     a.mood = dip > .67 ? 'shut' : snap > .6 ? 'open' : 'sleepy';
     return a;
   }
-  if (!s.inNest) return a;
+  if (!s.inNest && !s.held) return a;
   a.open = 1;
   a.mood = 'shut';
   a.breath = wave((now-s.since)/SLEEP.breath);
@@ -105,11 +109,11 @@ function choreography(s: Sleep, now: number, reduced: boolean, freeHand: 'L'|'R'
     a.mood = t < 1.93 ? 'calm' : 'open';
   } else if (phase === 'asleep') {
     const r = (now-s.rolledAt)/1000;
-    const roll = r < SLEEP.rollDuration/1000;
+    const roll = !rollMotion(s.rolledFrom,s.pose) && r < SLEEP.rollDuration/1000;
     const curl = roll ? hold(r,0,.96,1.43,1.94) : 0;
     const rollUp = roll ? hold(r,1.32,2.13,2.18,3.08) : 0;
     const prone = roll ? step(r,1.67,2.67) : 1;
-    a.prone = (s.pose === 'prone' ? prone : 1-prone)*(1-.89*rollUp);
+    a.prone = (s.pose === 'prone' ? prone : s.rolledFrom==='prone' ? 1-prone : 0)*(1-.89*rollUp);
     a.side = 1-.89*rollUp-a.prone;
     a.seat = rollUp;
     a.rolling = roll ? hold(r,1.14,1.52,3.4,3.83) : 0;
@@ -153,7 +157,7 @@ function choreography(s: Sleep, now: number, reduced: boolean, freeHand: 'L'|'R'
     const mad = phase === 'grumpy';
     const level = s.grumpyMs > 30_000 ? 2 : s.grumpyMs > 4_000 ? 1 : 0;
     const up = mad ? step(t,2.29,3.39) : step(t,1.86,2.96);
-    a[s.pose] = 1-up;
+    a[s.pose==='curl'?'side':s.pose] = 1-up;
     a.seat = up;
     a.brace = mad ? hold(t,1.94,2.51,3.51,4.1) : hold(t,1.75,2.43,2.63,3.26);
     a.twitch = 13*hold(t,0,.27,1.14,2.37);
@@ -184,6 +188,7 @@ function choreography(s: Sleep, now: number, reduced: boolean, freeHand: 'L'|'R'
   }
   if (s.held) {
     const held = (now-s.liftedAt)/1000;
+    if (!s.inNest) a.open=0;
     a.side = a.prone = a.seat = a.brace = a.sweep = a.swish = 0;
     a.lifted = 1;
     a.tip = 14;
@@ -327,11 +332,15 @@ function rig(data: ActorData, a: Motion, prev?: SleepFrame, frames = Infinity): 
 
 export function sleepPose(data: ActorData, kind: SleepPose): ActorPose {
   const a = channels();
-  a[kind] = 1;
+  if(kind==='curl' && motion('nest')) {
+    const clip=motion('nest')!;
+    return authored(data,clip,durationMs(clip),0).pose;
+  }
+  a[kind==='curl'?'side':kind] = 1;
   return { ...rig(data,a), eye:1 };
 }
 
-export function sleepFrame(data: ActorData, sleep: Sleep, now: number, reduced: boolean,
+function fallbackFrame(data: ActorData, sleep: Sleep, now: number, reduced: boolean,
   freeHand: 'L'|'R' = 'L'): SleepFrame {
   const a = choreography(sleep,now,reduced,freeHand);
   const prior = history.get(sleep);
@@ -365,4 +374,68 @@ export function sleepFrame(data: ActorData, sleep: Sleep, now: number, reduced: 
   if (reduced) history.delete(sleep);
   else history.set(sleep,{at:now,frame,goal,faceAt,opening});
   return frame;
+}
+
+const players = new WeakMap<Sleep,PoseTransition>();
+const cancel:ActorTurn[] = [['armL',1,7],['armL',0,63],['foreL',0,7],
+  ['armR',1,7],['armR',0,-63],['foreR',0,-7]];
+
+function authored(data:ActorData,clip:MotionClip,age:number,wave:number,mirror=false,strength=1):SleepFrame {
+  const f = sampleClip(clip,age,{mirror,strength});
+  const breath = wave*f.breath;
+  const turns:ActorTurn[] = [...cancel,...f.turns,['chest',0,0,data.px*.84*breath],
+    ['head',0,.9*breath],['earL',0,.95*breath],['earR',0,-.95*breath]];
+  for(let i=1;i<=7;i++) turns.push(['tail'+i,1,-.55*i*breath]);
+  const entering = clip.start==='stand' && f.seated<.35;
+  const step = clip.events.find(([,name])=>name==='step')?.[0];
+  const outside = entering && (step===undefined ? f.side+f.prone+f.seated===0 : age*clip.fps/1000<step);
+  return {x:f.x,y:-f.z,mood:f.mood,side:f.side,prone:f.prone,seated:f.seated>.35,breath,entering,outside,
+    pose:{turns,scales:f.scales,fists:[f.gripL,f.gripR],t:0,hanging:true,eye:f.mood==='shut'?1:0},
+    nest:f.bedVisible ? {x:f.bedX,y:0,open:1,squash:0,reveal:f.bedVisible,
+      grip:Math.max(f.gripL,f.gripR),palm:f.gripR>f.gripL?'R':'L'} : null};
+}
+
+export function sleepFrame(data:ActorData,s:Sleep,now:number,reduced:boolean,freeHand:'L'|'R'='L'):SleepFrame {
+  const nest = motion('nest');
+  const age = now-s.since;
+  const breathing = reduced ? 0 : wave(age/SLEEP.breath);
+  let key = s.held && nest ? 'held' : 'fallback';
+  let goal:SleepFrame|undefined;
+  function play(c:MotionClip,t:number,mirror=false,strength=1) {
+    key=c.name+'-'+Math.round(now-t)+'-'+mirror;
+    goal=authored(data,c,t,breathing,mirror,strength);
+  }
+  if (!s.held && !reduced) {
+    if (s.phase==='nesting' && nest) play(nest,age);
+    if (s.phase==='waking' || s.phase==='grumpy') {
+      const c=motion(s.phase==='waking'?'wake':'grumpy');
+      if(c && age<durationMs(c)) play(c,age);
+    }
+    if(s.sleeping) {
+      const last = s.last;
+      const roll = rollMotion(s.rolledFrom,s.pose);
+      const swat = motion('swat');
+      if (swat && last?.kind==='swat' && last.at>=s.rolledAt && now-last.at<durationMs(swat)) {
+        play(swat,now-last.at,last.side<0,1-.36*s.depth+.26*s.pokes/s.pokesNeeded);
+      } else if (roll && now-s.rolledAt<durationMs(roll) && (!last || last.at<=s.rolledAt)) {
+        play(roll,now-s.rolledAt);
+      }
+    }
+  }
+  if (!goal && s.sleeping && !s.held && s.pose==='curl' && nest) {
+    // Keep the authored end pose alive, including breathing, until the next reaction.
+    const last = s.last;
+    const reacting = last && last.kind!=='roll' && now-last.at<3600 &&
+      !(last.kind==='swat' && motion('swat'));
+    if (reduced || (!reacting && !s.roused && (rollMotion(s.rolledFrom,s.pose) || now-s.rolledAt>=SLEEP.rollDuration))) {
+      goal=authored(data,nest,durationMs(nest),breathing);
+      key='curl';
+    }
+  }
+  if (goal) history.delete(s);
+  else goal=fallbackFrame(data,s,now,reduced,freeHand);
+  if (reduced) { players.delete(s); return goal; }
+  let player=players.get(s);
+  if (!player) players.set(s,player=new PoseTransition());
+  return player.step(now,key,goal);
 }

@@ -1,9 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sleepFrame, type SleepFrame } from '../src/renderer/actor/sleep-pose.js';
 import { cuesFor } from '../src/renderer/actor/manga-fx.js';
 import { NestLayer } from '../src/renderer/actor/nest.js';
 import type { ActorData, ActorFrameInstance } from '../src/renderer/actor/types.js';
 import { Sleep, SLEEP } from '../src/renderer/stage/sleep.js';
+
+// Exercise the hand-authored fallback independently of which assets have arrived.
+vi.mock('../src/renderer/actor/library.js',()=>({
+  motion:()=>undefined, rollMotion:()=>undefined, motionLength:(_:string,ms:number)=>ms,
+}));
 
 // Synthetic bind chain keeps this test independent of private actor art.
 const data = {

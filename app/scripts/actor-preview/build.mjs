@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
+import { take2 } from './take2.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [out = resolve(here, '../../../art/source/actor-live/preview.html'), ...sources] = process.argv.slice(2);
@@ -17,6 +18,14 @@ for (const [i, source] of sources.entries()) {
   const cut = source.indexOf('=');
   const actor = resolve(source.slice(cut + 1), 'src/renderer/actor');
   const result = await build({
+    // Only the offline preview may use the private trial while waiting for nest.json.
+    plugins: process.env.ACTOR_TAKE2 && !existsSync(resolve(actor,'clips/nest.json')) ? [{
+      name:'preview-nest',
+      transform(source,id) {
+        if (!id.endsWith('/actor/library.ts')) return;
+        return source.replace('Object.values(assets)',()=>`[...Object.values(assets),${JSON.stringify(take2(process.env.ACTOR_TAKE2))}]`);
+      },
+    }] : [],
     configFile: false, logLevel: 'warn', root: here,
     resolve: { alias: { '@actor': actor,
       '@fx': resolve(here, existsSync(resolve(actor,'fx-art.ts')) ? 'fx-api.js' : 'no-fx.js'),

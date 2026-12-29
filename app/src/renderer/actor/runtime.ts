@@ -157,7 +157,11 @@ export class Actor3dRuntime {
    * Returns `true` if drawn by 3D renderer, or `false` if caller should fall back to 2D atlas.
    */
   draw(params: Actor3dRuntimeDrawParams): boolean {
-    const sleep = params.sleep && params.sleep.phase !== 'awake' && this.nest && this.wide ? params.sleep : undefined;
+    // A lift or click can cancel nesting before the next render. Keep the
+    // same wide rig alive until the outgoing motion and release have settled.
+    const leaving = this.sleeping && params.sleep && (params.sleep.held || params.now-params.sleep.since<850);
+    const sleep = params.sleep && (params.sleep.phase !== 'awake' || leaving) && this.nest && this.wide
+      ? params.sleep : undefined;
     if (this.sleeping && !sleep) {
       this.sleeping = undefined;
       this.nest?.clear();

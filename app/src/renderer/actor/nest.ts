@@ -164,7 +164,13 @@ export class NestLayer {
         y:Math.round(141+y-anchor[1]*height/h+offset.y-point.y),
         width:w, height, hidden:0, folded:open<1, lift:0,
       };
-      if (grip && frame.LM.bone) {
+      if (grip && frame.LM.bone && f.nest.palm && !player) {
+        const sign = f.nest.palm==='L' ? 1 : -1;
+        const palm=project(data,frame,{joint:data.names.indexOf('fore'+f.nest.palm),
+          bind:[7.45,43*sign,31].map(n=>n*data.px)});
+        bed.x+=Math.round((result.dx+palm.x-64-sign*50-bed.x)*grip);
+        bed.y+=Math.round((result.dy+palm.y-17-bed.y)*grip);
+      } else if (grip && frame.LM.bone && !player) {
         // Pin the same seam to the posed palm through both weight shifts.
         // The back edge at column 35 is six dots below the folded top.
         const palm=project(data,frame,{joint:data.names.indexOf('foreL'),

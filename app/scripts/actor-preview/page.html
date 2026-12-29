@@ -194,7 +194,7 @@ function sync(){
 let sleepSpeed=1;
 function sleepJump(key){
   if(!bedLayer)return;
-  const pose=nap?.sleep.pose??'side';
+  const pose=nap?.sleep.pose??'curl';
   resetGrip();
   S.mode='look';S.pause=false;
   nap=new api.SleepStage(data,wide,bedLayer,+$('grudge').value);
