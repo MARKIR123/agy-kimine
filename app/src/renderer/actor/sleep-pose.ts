@@ -448,7 +448,7 @@ export function sleepFrame(data:ActorData,s:Sleep,now:number,reduced:boolean,fre
           key=restKey;
           let fists;
           if (s.roused || (last && last.kind!=='roll' && now-last.at<Math.max(2000,durationMs(swat)))) {
-            fists=react(f,swat,s,now);
+            fists=react(f,swat,s,now,data.px);
             key=restKey+'-'+last?.at+'-'+s.roused;
             directFrom=restKey;
           }

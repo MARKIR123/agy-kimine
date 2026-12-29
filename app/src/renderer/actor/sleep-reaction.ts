@@ -31,27 +31,42 @@ function flick(base:Sample,lift:number) {
   append(base.turns,'tail1',product(inverse(hips),product(axisAngle(0,lift),hips)));
 }
 
-// The right arm is trapped under the cheek in both curls. Transfer the clip's
-// reach to the free arm, aiming across the body in camera space.
-function reach(base:Sample,first:Sample,frame:Sample,k:number) {
-  const start=rotations(first.turns),current=rotations(frame.turns);
+// Raise the cheek first, then slide the shoulder forward as the paw comes
+// out from under it. The wrist dips just after each outward stroke.
+function paw(base:Sample,t:number,push:boolean,side:boolean,px:number):[number,number] {
+  const reach=ramp(t,.06,.51)-.46*ramp(t,.51,.79)+.32*ramp(t,.79,1.04)-.86*ramp(t,1.04,1.68);
+  const tap=ramp(t,.32,.57)-ramp(t,.57,.8)+.72*(ramp(t,.86,1.1)-ramp(t,1.1,1.46));
+  const k=reach*(push ? 1 : .94);
   const pose=rotations(base.turns);
-  let parent=product(pose.get('hips')!,pose.get('chest')!);
-  for (const part of ['arm','fore']) {
-    const arm=part==='arm',src=part+'R',name=part+'L';
-    const delta=product(current.get(src)!,inverse(start.get(src)!));
-    const rest=pose.get(name)!;
-    const target=product(axisAngle(2,arm?-135:-163),axisAngle(0,arm?-9:21));
-    const local=slerp(rest,product(inverse(parent),target),k);
-    const q=product(power(delta,arm ? .33 : .15),local);
-    append(base.turns,name,product(q,inverse(rest)));
-    parent=product(parent,q);
+  const hips=pose.get('hips')!;
+  const chest=product(hips,pose.get('chest')!);
+  const early=ramp(t,0,.24)-ramp(t,1.17,1.53);
+  const lift=axisAngle(0,side ? -18*early-6*k : -10*k);
+  append(base.turns,'chest',product(inverse(hips),product(lift,hips)));
+  base.turns.push(['chest',0,0,px*(push ? 13 : 11)*k],
+    ['armR',0,0,px*(side ? 20 : 16)*k,px*(side ? -6 : 18)*k],
+    ['head',1,(push ? 15 : 4)*tap-4*k]);
+
+  // Aim in camera space. Undo the moving parent separately at each joint
+  // so the elbow stays folded and the paw passes below the mouth.
+  let parent=product(lift,chest),original=chest;
+  for(const name of ['armR','foreR']){
+    const arm=name==='armR';
+    const local=pose.get(name)!;
+    original=product(original,local);
+    const yaw=arm ? (side ? 68 : 70) : 16;
+    const pitch=arm ? (side ? -5 : 32) : (side ? -15 : -26)+38*tap;
+    const target=product(axisAngle(2,yaw),axisAngle(0,pitch));
+    const aimed=slerp(original,target,reach);
+    append(base.turns,name,product(inverse(parent),product(aimed,inverse(local))));
+    parent=aimed;
     const scale=base.scales.find(([b])=>b===name);
-    if(scale)scale[1][1]+=(arm ? .68 : .61)*k;
+    if(scale)scale[1][1]+=(arm ? .24 : .11)*k;
   }
+  return [0,ramp(t,.14,.27)-ramp(t,1.18,1.36)];
 }
 
-export function react(base:Sample, swat:MotionClip, s:Sleep, now:number):[number,number]|undefined {
+export function react(base:Sample, swat:MotionClip, s:Sleep, now:number,px:number):[number,number]|undefined {
   const last=s.last;
   if (s.roused) {
     base.mood='sleepy';
@@ -70,7 +85,8 @@ export function react(base:Sample, swat:MotionClip, s:Sleep, now:number):[number
   const rear=last.side>0;
   if (last.kind==='swat'||last.kind==='push') {
     if (age>=durationMs(swat)) return;
-    const amount=strength*(last.kind==='push' ? .85 : 1);
+    const fade=rear || s.pose==='prone' ? 1 : 1-ramp(t,1.42,1.68);
+    const amount=strength*(last.kind==='push' ? .85 : 1)*fade;
     if (!rear && s.pose==='prone') {
       Object.assign(base,sampleClip(swat,age,{strength:amount}));
       return [0,amount<.95 ? pulse(.28,.48,1.78,2.2) : 0];
@@ -81,7 +97,7 @@ export function react(base:Sample, swat:MotionClip, s:Sleep, now:number):[number
       if (name.startsWith('ear')||name==='ahoge') return amount;
       if (name==='chest') return .16*amount;
       if (name==='head') return .55*amount;
-      if (name.startsWith('tail')) return (rear && s.pose==='prone' ? .87 : .18)*amount;
+      if (name.startsWith('tail') && (rear || s.pose==='curl')) return (s.pose==='prone' ? .87 : .18)*amount;
       return 0;
     });
     if (rear) {
@@ -89,9 +105,7 @@ export function react(base:Sample, swat:MotionClip, s:Sleep, now:number):[number
       flick(base,(s.pose==='prone'?0:80)*strength*up);
       base.turns.push(['earL',2,24*pulse(0,.1,.32,.65)],['head',1,-7*pulse(.04,.32,.5,.94)]);
     } else {
-      const extend=pulse(.30,.79,1.53,2.13)-.22*pulse(.93,1.14,1.19,1.42);
-      reach(base,first,frame,Math.min(1,amount*extend));
-      return [0,0];
+      return paw(base,t,last.kind==='push',s.pose==='side',px);
     }
   } else {
     base.turns.push(['earL',0,13*pulse(0,.08,.1,.32)],['earR',0,-8*pulse(0,.1,.12,.36)]);
