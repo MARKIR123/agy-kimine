@@ -31,6 +31,15 @@ describe('posed collision volumes',()=>{
     expect(s.solve(raw,{collision:{now:0}})).toEqual(pose(.15));
     expect(s.depths()).toEqual({});
   });
+  it('does not retain interpolation bends after a fast unobstructed swing',()=>{
+    const s=rig();
+    drive(s,.35,0);
+    const target=pose(-.55);
+    expect(s.inspect(target,{})).toEqual({});
+    const result=s.solve(target,{collision:{now:62.5}});
+    expect(s.depths()).toEqual({});
+    expect(result).toEqual(pose(-.55));
+  });
   it('rotates out of an embedded target without stretching or moving the chest',()=>{
     const s=rig(),m=pose(1.46);
     expect(s.inspect(m,{})['tail2/chest']).toBeGreaterThan(3);

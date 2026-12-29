@@ -347,9 +347,11 @@ export class Collision {
     this.priorInput=raw;
     const steps=Math.min(8,Math.max(1,Math.ceil(Math.sqrt(travel)/6)));
     const start:Vec[]=[];
+    let constrained=false;
     for(const i of this.joints){
       this.correction[i]=zero();
       start[i]=this.last[i];
+      if(dot(start[i],start[i])>1e-7)constrained=true;
     }
     const decay=Math.exp(-elapsed/175);
     const target=matrices.slice();
@@ -375,9 +377,12 @@ export class Collision {
       }
       for(let pass=0;pass<(k===steps?9:2);pass++){
         excess=this.contacts();
+        if(excess>0)constrained=true;
         if(excess<.09 || (pass>=4 && excess<1)) break;
       }
-      if(blend>0) {
+      // Interpolation alone is not a contact correction. Only carry it
+      // while following an existing surface or after hitting a new one.
+      if(blend>0 && constrained) {
         for(const i of this.joints)start[i]=plus(start[i],sub(this.correction[i],start[i]),.2);
       }
     }
