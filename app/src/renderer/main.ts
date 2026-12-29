@@ -432,6 +432,7 @@ async function boot(): Promise<void> {
     sfx.purr(shouldPurr(pet), 1-pet.release);
   };
   let lastReducedMotion = settings.reducedMotion || reducedMotionQuery.matches;
+  let stageRatio = 1;
   let lastStageW = 0;
   let lastStageH = 0;
   let lastStageScale = settings.scale;
@@ -1729,12 +1730,15 @@ async function boot(): Promise<void> {
     const pixelW = Math.max(1, Math.ceil(nativeW * scale));
     const pixelH = Math.max(1, Math.ceil(nativeH * scale));
 
-    const sizeChanged = pixelW !== lastStageW || pixelH !== lastStageH;
+    const ratio=window.devicePixelRatio||1;
+    const sizeChanged = pixelW !== lastStageW || pixelH !== lastStageH || ratio!==stageRatio;
     if (sizeChanged) {
       lastStageW = pixelW;
       lastStageH = pixelH;
-      canvas.width = pixelW;
-      canvas.height = pixelH;
+      stageRatio = ratio;
+      canvas.width = Math.round(pixelW*ratio);
+      canvas.height = Math.round(pixelH*ratio);
+      ctx.setTransform(ratio,0,0,ratio,0,0);
       canvas.style.width = `${pixelW}px`;
       canvas.style.height = `${pixelH}px`;
       uiRoot.style.width = `${pixelW}px`;
@@ -1898,8 +1902,9 @@ async function boot(): Promise<void> {
       margin,
     };
     const bounds3d = actor3d.grabBounds;
-    const bigX = (stagePad.x + (bounds3d ? actorAlignment.offsetX + bounds3d.x : 0))*scale;
-    const bigY = stageOffsetY + (stagePad.top + (bounds3d ? actorAlignment.offsetY + bounds3d.y : 0))*scale;
+    const sleeping = actor3d.sleepOffset;
+    const bigX = (stagePad.x + (bounds3d ? actorAlignment.offsetX + bounds3d.x : sleeping?.x??0))*scale;
+    const bigY = stageOffsetY + (stagePad.top + (bounds3d ? actorAlignment.offsetY + bounds3d.y : sleeping?.y??0))*scale;
     const bigW = (bounds3d?.w ?? bigAtlas.nativeSize.w)*scale;
     const bigH = (bounds3d?.h ?? bigAtlas.nativeSize.h)*scale;
     const bigCenterX = bigX + bigW / 2;
@@ -2917,6 +2922,7 @@ async function boot(): Promise<void> {
   let wasInDizzySequence = false;
 
   const renderLoop = (now: number): void => {
+    if ((window.devicePixelRatio||1)!==stageRatio) syncStageDimensions();
     const reduced = isReducedMotion();
     advanceBody(now);
 
@@ -3090,7 +3096,7 @@ async function boot(): Promise<void> {
       dragPhase === 'land';
     drawStage(hideShadow ? -1 : 0);
     updateGrabStage();
-    if (actor3d.grabBounds) positionUiElements();
+    if (actor3d.grabBounds || actor3d.sleepOffset) positionUiElements();
     lastWalkDeltaNative = 0;
 
     requestAnimationFrame(renderLoop);

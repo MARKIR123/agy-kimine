@@ -167,14 +167,14 @@ export interface GrabImage {
 // Offset relative to the original 128x144 cell. Translation stays outside
 // WebGL so pointer following never waits for a new quantized animation frame.
 export function pin(anchor: Point, screen: Point) {
-  return { dx: Math.round(anchor.x-screen.x), dy: Math.round(anchor.y-screen.y) };
+  return { dx: anchor.x-screen.x, dy: anchor.y-screen.y };
 }
 
 export function liftOffset(anchor: Anchor, center: Point, seconds: number, reduced: boolean) {
   const k = reduced ? 1 : ease(seconds/.15);
   const x = (128-GRAB_SIZE.width)/2 + (anchor.origin?.x ?? 0);
   const y = (144-GRAB_SIZE.height)/2 + (anchor.origin?.y ?? 0);
-  return {dx:Math.round(x+(anchor.x-center.x-x)*k),dy:Math.round(y+(anchor.y-center.y-y)*k)};
+  return {dx:x+(anchor.x-center.x-x)*k,dy:y+(anchor.y-center.y-y)*k};
 }
 
 import { Cadence, FPS } from './cadence.js';

@@ -37,7 +37,7 @@ describe('grab attachment',()=>{
       bone.set([1,0,0,0,0,c,-s*1.35,.1,0,s,c*1.35,-.08],24);
       const projected=project(data,wide,anchor);
       const {dx,dy}=pin(anchor,projected);
-      expect(Math.hypot(projected.x+dx-anchor.x,projected.y+dy-anchor.y)).toBeLessThan(2);
+      expect(Math.hypot(projected.x+dx-anchor.x,projected.y+dy-anchor.y)).toBeLessThan(1e-8);
     }
   });
 

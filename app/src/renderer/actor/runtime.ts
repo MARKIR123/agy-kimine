@@ -1,3 +1,4 @@
+import { placeImage, visiblePixel } from './placement.js';
 import { prepareActor } from './prepare.js';
 import { HandMotion, HeadPress, type RubPoint } from './hands.js';
 import { GrabPlayer, type GrabImage } from './grab.js';
@@ -58,6 +59,7 @@ export class Actor3dRuntime {
   private hanging?: GrabImage;
   private nest?: NestLayer;
   private sleeping?: SleepImage;
+  private placed?: SleepImage;
   private actorPx = DEFAULT_ACTOR_PX;
   private loadPromise: Promise<void> | null = null;
   private lastError: string | null = null;
@@ -102,12 +104,17 @@ export class Actor3dRuntime {
   get released() { return this.player?.released ?? false; }
   get shaken() { return this.player?.swing.dizzy ?? false; }
   get grabbedTail() { return this.player?.anchor.kind === 'tail'; }
-  get grabBounds() { return this.sleeping?.bounds ?? this.hanging?.bounds; }
+  get grabBounds() { return this.placed?.bounds; }
+  get sleepOffset() {
+    if (this.sleeping && this.placed && !this.placed.bounds) {
+      return {x:this.placed.dx+(this.placed.image.width-128)/2,y:this.placed.dy+(this.placed.image.height-144)/2};
+    }
+  }
 
   capture(point: Point, alignment: ActorAlignment): Anchor | null {
     if (!this.active || !this.frame || !this.data || !this.wide) return null;
-    const wide = this.sleeping ?? this.hanging;
-    if (this.sleeping && !this.nest?.has(point.x-alignment.offsetX,point.y-alignment.offsetY)) return null;
+    const wide = this.placed;
+    if (wide && !visiblePixel(wide,point.x-alignment.offsetX,point.y-alignment.offsetY)) return null;
     const dx = wide?.dx ?? 0, dy = wide?.dy ?? 0;
     const a = pick(this.data,wide ? this.wide : this.frame,{
       x:point.x-alignment.offsetX-dx, y:point.y-alignment.offsetY-dy,
@@ -128,7 +135,7 @@ export class Actor3dRuntime {
   endGrab() {
     if (!this.player) return;
     this.controller.reset(this.player.fur);
-    this.player = this.hanging = undefined;
+    this.player = this.hanging = this.placed = undefined;
   }
 
   ensureLoaded(): void {
@@ -231,9 +238,11 @@ export class Actor3dRuntime {
     }
 
     const { ctx, x, y, scale, alignment, bodyDeform, reducedMotion } = params;
-    const wide = this.sleeping ?? this.hanging;
-    const dstX = Math.round(x + (alignment.offsetX + (wide?.dx ?? 0)) * scale);
-    const dstY = Math.round(y + (alignment.offsetY + (wide?.dy ?? 0)) * scale);
+    const ox=x+alignment.offsetX*scale, oy=y+alignment.offsetY*scale;
+    const source = this.sleeping ?? this.hanging;
+    const wide = this.placed = source && placeImage(source,ox,oy,scale);
+    const dstX = ox+(wide?.dx??0)*scale;
+    const dstY = oy+(wide?.dy??0)*scale;
     const dstW = w * scale;
     const dstH = h * scale;
 
@@ -268,7 +277,6 @@ export class Actor3dRuntime {
 
     ctx.imageSmoothingEnabled = false;
     const stamps=this.hands.layout(wide?.contacts);
-    const ox=Math.round(x+alignment.offsetX*scale), oy=Math.round(y+alignment.offsetY*scale);
     this.nest?.draw(ctx,this.sleeping?.bed,ox,oy,scale);
     this.handArt?.drawHands(ctx,stamps,'back',ox,oy,scale);
     ctx.drawImage(sourceCanvas, 0, 0, w, h, dstX, dstY, dstW, dstH);
@@ -282,13 +290,7 @@ export class Actor3dRuntime {
 
   /** Pixel-accurate hit test in Big Cat native coordinates using `her.has(x, y)`. */
   has(bigNativeX: number, bigNativeY: number, alignment: ActorAlignment): boolean | null {
-    if (this.sleeping && this.nest) {
-      return this.nest.has(bigNativeX-alignment.offsetX,bigNativeY-alignment.offsetY);
-    }
-    if (this.hanging && this.wide) {
-      return this.wide.has(Math.floor(bigNativeX-alignment.offsetX-this.hanging.dx),
-        Math.floor(bigNativeY-alignment.offsetY-this.hanging.dy));
-    }
+    if (this.placed) return visiblePixel(this.placed,bigNativeX-alignment.offsetX,bigNativeY-alignment.offsetY);
     if (!this.isReady || !this.frame || !this.controller.currentImage) {
       return null;
     }
@@ -371,7 +373,7 @@ export class Actor3dRuntime {
     this.wide = undefined;
     this.data = undefined;
     this.nest = this.sleeping = undefined;
-    this.player = this.hanging = undefined;
+    this.player = this.hanging = this.placed = undefined;
     this.hands.clear();
     this.headPress.clear();
     this.fx?.clear();

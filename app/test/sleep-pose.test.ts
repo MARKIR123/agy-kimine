@@ -77,7 +77,7 @@ describe('sleep animation', () => {
       const frame={W:width,H:height,moods:['shut'],LM:{},sample:()=>({part,depth:30,yaw:0}),
         draw:()=>({width,height,data:new Uint8ClampedArray(4*width*height).fill(255)})} as unknown as ActorFrameInstance;
       const {image,bed,dx,dy}=layer.render(model,frame,s,at,false);
-      return image.data[4*((bed!.y+54-dy)*width+bed!.x+64-dx)+3];
+      return image.data[4*((Math.round(bed!.y-dy)+54)*width+Math.round(bed!.x-dx)+64)+3];
     }
     for(const part of [g.cuff,g.tail,g.top,g.hand])expect(alpha('nesting',2625,part)).toBe(0);
     expect(alpha('waking',3125,g.tail)).toBe(0);

@@ -234,7 +234,7 @@ $('burst').onclick=()=>{
   play('hiss');
 };
 function geo(){const r=view.getBoundingClientRect(),z=(napMode||S.mode==='drag')&&wide
-    ? Math.min(S.zoom,Math.max(1,Math.floor(Math.min(r.width/250,r.height/240)))) : S.zoom;return{r,z,x:Math.round(r.width/2-64*z+S.px*z),y:Math.round(r.height*.5+72*z-144*z+S.py*z)}}
+    ? Math.min(S.zoom,Math.max(1,Math.floor(Math.min(r.width/250,r.height/240)))) : S.zoom;return{r,z,x:api.screenPixel(r.width/2-64*z+S.px*z),y:api.screenPixel(r.height*.5-72*z+S.py*z)}}
 function track(e){const g=geo();S.mx=(e.clientX-g.r.left-g.x)/g.z;S.my=(e.clientY-g.r.top-g.y)/g.z}
 const over=()=>shown ? wide.has(Math.floor(S.mx-shown.dx),Math.floor(S.my-shown.dy))
   : her?.has(Math.floor(S.mx),Math.floor(S.my));
@@ -315,9 +315,10 @@ function advance(dt){
     const o=nap.draw({x:S.px,y:S.py},reduced.matches,S.light&&S.mx!=null?
       api.lightFor({mode:'mouse',mouse:{x:S.mx+off.x,y:S.my+off.y}},big,{x:0,top:0}):undefined);
     if(cell.width!==wide.W){cell.width=wide.W;cell.height=wide.H}
+    const g=geo();nap.output=api.placeImage(o,g.x,g.y,g.z);
     actorImage=o.image;cellCtx.putImageData(actorImage,0,0);
     hands?.update(nap.now,nap.player?.anchor.kind,reduced.matches);
-    stamps=hands?.layout(o.contacts)??[];
+    stamps=hands?.layout(nap.output.contacts)??[];
     if($('now').textContent!==nap.status){
       sync();$('now').textContent=nap.status;
     }
@@ -361,6 +362,7 @@ function advance(dt){
       if(cell.width!==wide.W){cell.width=wide.W;cell.height=wide.H}
       cellCtx.putImageData(shown.image,0,0);
     }
+    const g=geo();shown=api.placeImage(shown,g.x,g.y,g.z);
     stamps=hands?.layout(shown.contacts)??[];
     paint(0);return;
   }
@@ -375,7 +377,9 @@ function advance(dt){
   paint(out.quantized.shadowHeightDots||0);
 }
 function paint(height){
-  const g=geo(),w=Math.round(g.r.width),h=Math.round(g.r.height);if(view.width!==w||view.height!==h){view.width=w;view.height=h}
+  const g=geo(),w=Math.round(g.r.width*devicePixelRatio),h=Math.round(g.r.height*devicePixelRatio);
+  if(view.width!==w||view.height!==h){view.width=w;view.height=h}
+  ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
   ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;
   const ground=g.y-Math.round(S.py*g.z)+(FOOT+1)*g.z;
   ctx.fillStyle='#ffffff22';ctx.fillRect(0,ground,w,1);

@@ -24,7 +24,7 @@ describe('two-handed lift',()=>{
     const center={x:112,y:125};
     const ys=Array.from({length:16},(_,i)=>liftOffset(anchor,center,i/100,false).dy);
     expect(ys[0]).toBe(-40);
-    expect(ys[15]).toBe(11);
+    expect(ys[15]).toBe(anchor.y-center.y);
     expect(ys[1]-ys[0]).toBeLessThan(ys[8]-ys[7]);
     expect(ys[15]-ys[14]).toBeLessThan(ys[8]-ys[7]);
     expect(ys).toEqual([...ys].sort((a,b)=>a-b));

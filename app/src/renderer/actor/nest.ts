@@ -1,6 +1,7 @@
 import { Cadence, FPS } from './cadence.js';
 import { motionLength, rollMotion } from './library.js';
 import { durationMs } from './clip.js';
+import { screenPixel, visiblePixel } from './placement.js';
 import manifest from './nest/nest.json';
 import type { ActorData, ActorFrameInstance, ActorLight, ActorTurn } from './types.js';
 import type { Sleep } from '../stage/sleep.js';
@@ -164,33 +165,34 @@ export class NestLayer {
         const height=Math.round(h*f.nest.open-f.nest.squash);
         pose.collision.nest={x:f.nest.x-dx+(128-frame.W)/2,z:floor+anchor[1]*height/h,height};
       }
-      result = { image:frame.draw(pose,light), dx:Math.round(dx), dy:Math.round(dy) };
+      result = { image:frame.draw(pose,light), dx, dy };
     }
     if (f.nest) {
       const { x, y, open, squash, grip, reveal } = f.nest;
       const height = Math.round(h*open-squash);
       const offset = player?.origin ?? point;
       const bed = result.bed = {
-        x:Math.round(64+x-anchor[0]+offset.x-point.x),
-        y:Math.round(141+y-anchor[1]*height/h+offset.y-point.y),
+        x:64+x-anchor[0]+offset.x-point.x,
+        y:141+y-anchor[1]*height/h+offset.y-point.y,
         width:w, height, hidden:0, folded:open<1, lift:0,
       };
       if (grip && frame.LM.bone && f.nest.palm && !player) {
         const sign = f.nest.palm==='L' ? 1 : -1;
         const palm=project(data,frame,{joint:data.names.indexOf('fore'+f.nest.palm),
           bind:[7.45,43*sign,31].map(n=>n*data.px)});
-        bed.x+=Math.round((result.dx+palm.x-64-sign*50-bed.x)*grip);
-        bed.y+=Math.round((result.dy+palm.y-17-bed.y)*grip);
+        bed.x+=(result.dx+palm.x-64-sign*50-bed.x)*grip;
+        bed.y+=(result.dy+palm.y-17-bed.y)*grip;
       } else if (grip && frame.LM.bone && !player) {
         // Pin the same seam to the posed palm through both weight shifts.
         // The back edge at column 35 is six dots below the folded top.
         const palm=project(data,frame,{joint:data.names.indexOf('foreL'),
           bind:[7.45,43,31].map(n=>n*data.px)});
-        result.dx+=Math.round((Math.max(bed.x,0)+35-palm.x-result.dx)*grip*reveal);
+        result.dx+=(Math.max(bed.x,0)+35-palm.x-result.dx)*grip*reveal;
         bed.lift=Math.min(4,Math.max(0,Math.round((bed.y+6-palm.y-result.dy)*grip)));
       }
       if (reveal<1) bed.hidden=Math.min(w,Math.max(0,Math.round(result.dx+frame.W/2-bed.x)));
-      if (!player && !f.outside && open === 1) this.mask(data,frame,result,f,bed);
+      if (!player && !f.outside && open === 1) this.mask(data,frame,
+        {...result,dx:0,dy:0},f,{...bed,x:Math.round(bed.x-result.dx),y:Math.round(bed.y-result.dy)});
     }
     this.last = result;
     return result;
@@ -234,10 +236,7 @@ export class NestLayer {
   }
 
   has(x: number, y: number) {
-    if (!this.last) return false;
-    const { image, dx, dy } = this.last;
-    const u = Math.floor(x-dx), v = Math.floor(y-dy);
-    return u>=0 && v>=0 && u<image.width && v<image.height && !!image.data[(v*image.width+u)*4+3];
+    return !!this.last && visiblePixel(this.last,x,y);
   }
 
   draw(ctx: CanvasRenderingContext2D, bed: Bed | undefined, x: number, y: number, scale: number) {
@@ -247,7 +246,7 @@ export class NestLayer {
     // Keep the original two-layer raster for the small bounce during rolls.
     if (!bed.folded) {
       for (const img of [this.sprites.back,this.sprites.front]) {
-        ctx.drawImage(img,Math.round(x+bed.x*scale),Math.round(y+bed.y*scale),w*scale,height*scale);
+        ctx.drawImage(img,screenPixel(x+bed.x*scale),screenPixel(y+bed.y*scale),w*scale,height*scale);
       }
       return;
     }
@@ -257,8 +256,8 @@ export class NestLayer {
       const up=rise(i);
       let end=i+1;
       while(end<w && rise(end)===up)end++;
-      ctx.drawImage(img,i,0,end-i,height,Math.round(x+(bed.x+i)*scale),
-        Math.round(y+(bed.y-up)*scale),(end-i)*scale,height*scale);
+      ctx.drawImage(img,i,0,end-i,height,screenPixel(x+(bed.x+i)*scale),
+        screenPixel(y+(bed.y-up)*scale),(end-i)*scale,height*scale);
       i=end;
     }
   }

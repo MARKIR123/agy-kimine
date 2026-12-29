@@ -1,3 +1,4 @@
+import { visiblePixel } from '../../src/renderer/actor/placement.ts';
 import { Sleep, SLEEP } from '../../src/renderer/stage/sleep.ts';
 import { Temper } from '../../src/renderer/stage/temper.ts';
 import { MoodEngine } from '../../src/renderer/stage/mood.ts';
@@ -75,7 +76,7 @@ export class SleepStage {
   }
 
   down(x,y,point) {
-    if (!this.output || !this.layer.has(x,y)) return false;
+    if (!this.output || !visiblePixel(this.output,x,y)) return false;
     const { dx,dy } = this.output;
     const a = pick(this.data,this.frame,{x:x-dx,y:y-dy});
     if (!a) return false;
@@ -95,7 +96,7 @@ export class SleepStage {
     const { anchor,point,side } = this.press;
     if (this.player) return;
     const d = Math.hypot(dx,dy);
-    if (Math.abs(dy)>10 || (d>12 && !this.layer.has(anchor.x+dx,anchor.y+dy))) {
+    if (Math.abs(dy)>10 || (d>12 && !visiblePixel(this.output,anchor.x+dx,anchor.y+dy))) {
       this.sleep.lift(this.now);
       this.player = new GrabPlayer(this.data,anchor,this.now,point);
     } else if (d>3) {
