@@ -9,7 +9,7 @@ from scipy.optimize import least_squares
 from scipy.interpolate import PchipInterpolator, CubicSpline
 from scipy.spatial.transform import Rotation, RotationSpline
 
-from vision import actor, app, bind, names, heads, parents, fk, out
+from vision import actor, app, bind, names, heads, fk, out
 
 folder = app/'src/renderer/actor/clips'
 poses = json.loads(Path('clip-poses.json').read_text())
@@ -128,6 +128,12 @@ def check(d):
     f = np.array(d['frames'])
     assert f.shape[1]==38 and d['bones']==names
     assert all(len(v)==len(f) for v in d['tracks'].values())
+    assert all(0<=min(v)<=max(v)<=1 for k,v in d['tracks'].items() if k!='bedX')
+    assert all(len(v)==len(f) for _,_,v in d['secondary'])
+    assert all(np.shape(v)==(len(f),3) and np.min(v)>0 for _,v in d['scales'])
+    for k in ['events','moods']:
+        frames = [i for i,_ in d[k]]
+        assert frames==sorted(frames) and 0<=min(frames)<=max(frames)<len(f)
     assert all(q in poses['moods'] for _,q in d['moods'])
     r = matrix(f[:,2:].reshape(len(f),12,3))
     speed = np.degrees(Rotation.from_matrix((r[1:]@r[:-1].transpose(0,1,3,2)).reshape(-1,3,3)).magnitude())
@@ -146,6 +152,7 @@ def check(d):
         assert err<=1 and errors[-1][1]<=.5,(key,d[key],errors)
     print(d['name'],len(f),'max speeds',peaks.round(2),'end errors',np.round(errors,4).ravel())
     assert np.all(peaks<=np.array([0,8,8,8,11,13,11,13,11,13,11,13])*(1.5 if d['name']=='swat' else 1))
+    return peaks,np.max(errors,axis=0)
 
 
 def sample(d):
@@ -311,6 +318,185 @@ def swat():
     c.save()
 
 
+def lift_track(video,clicks):
+    """Measure the rise of the face against the fixed camera. Clicks are on a
+    210 × 168 proxy crop. Recenter each sample on the light skin beside the eyes."""
+    anchors = []
+    for frame,x,y in clicks:
+        u,v = 120+round(x/0.525),30+round(y/0.525)
+        b,g,r = cv2.split(video[frame,v-16:v+17,u-26:u+27].astype(float))
+        mask = (r>194)&(r-b>9)&(r-g>7)&(g>b-12)&(b>151)
+        rows,cols = np.where(mask)
+        if len(rows)>48:
+            v += .55*(np.median(rows)-16)
+        anchors.append((frame,v))
+    anchor_y = np.array([y for _,y in anchors])
+    return curve(np.arange(len(video)),*zip([t for t,_ in anchors],
+            np.clip((anchor_y[0]-anchor_y)/(anchor_y[0]-anchor_y[-1]),0,1)))
+
+
+def blend_pose(c,progress):
+    p,r,s = static(c.end)
+    c.p = mix(c.p,p,progress[:,None])
+    for name in c.r:
+        c.r[name] = spin(c.r[name],r[name],progress)
+    for name in scaled:
+        c.scale[name] = mix(c.scale[name],s[name],progress[:,None])
+
+
+def rise(grumpy):
+    video = reference('3-grumpy' if grumpy else '4-wake')
+    c = Clip('grumpy' if grumpy else 'wake',len(video),'prone','sit')
+    f = c.f
+    measure = lift_track(video,[(51,96,112),(54,96,110),(60,97,101),(66,99,91),
+        (72,101,84),(78,100,75),(84,101,70)] if grumpy else
+        [(46,95,110),(48,95,109),(54,98,98),(60,101,84),(66,104,70),(72,108,65)])
+    up = .38*measure+.62*step(f,50 if grumpy else 45,85 if grumpy else 72)
+    arm = step(f,50 if grumpy else 44,78 if grumpy else 68)
+    stretch = np.zeros_like(up) if grumpy else curve(f,(58,0),(64,.35),(74,.84),(83,1),
+                     (93,.97),(100,.92),(106,.68),(112,.25),(117,0))
+    lean = (curve(f,(0,0),(11,0),(15,-2),(25,3),(33,2),(39,-3),(45,0),(57,2),
+        (68,-4),(78,4),(87,-2),(97,0),(105,-8),(111,-7),(119,0)) if grumpy else
+        curve(f,(0,0),(12,2),(26,-3),(38,-1),(50,1),(61,-4),(70,0),(83,-6),
+              (91,-7),(100,-4),(109,1),(114,3),(119,0)))
+    nod = (curve(f,(0,0),(10,0),(15,5),(23,-4),(30,-3),(39,9),(48,2),(58,3),
+           (68,14),(76,11),(85,2),(93,5),(101,2),(107,-5),(114,-4),(119,0))
+           if grumpy else curve(f,(0,0),(15,0),(22,-4),(32,-4),(47,1),(58,4),
+            (67,1),(77,-6),(91,-9),(102,-5),(112,6),(119,0)))
+    # With no independent eyelid layer, turn far enough to hide the far slit.
+    yaw = (curve(f,(0,0),(9,0),(17,32),(22,51),(28,50),(40,0),(52,-5),(69,3),
+          (84,0),(97,-3),(106,34),(111,35),(119,0)) if grumpy else
+          curve(f,(0,0),(16,1),(28,-5),(44,-2),(64,2),(83,9),(100,6),(119,0)))
+    head = c.world('head')
+    blend_pose(c,up)
+    c.track.update(prone=1-up,seated=up,breath=1-.8*4*up*(1-up))
+    c.p[:,0] += .30*lean
+    c.p[:,1] += (curve(f,(0,0),(10,0),(14,-2),(23,2),(39,-1),(50,0),(61,2),(72,-2),
+                    (82,1),(91,0),(105,1),(119,0)) if grumpy else
+                curve(f,(0,0),(15,-1),(23,1),(46,0),(57,2),(67,0),(83,4),(98,3),
+                      (112,-1.2),(119,0)))
+    c.turn('chest',0,.28*lean)
+    c.aim('head',axis(2,yaw)@axis(1,nod)@axis(0,lean)@spin(head,np.eye(3),up))
+    if grumpy:
+        # Keep the back locks trailing while the head turns to look out.
+        glance = step(f,10,21)*(1-step(f,28,41))
+        for lock in ['hairL1','hairC1']:
+            c.aim(lock,axis(2,-34*glance)@c.world(lock))
+    # Keep the hands in front as the chest unrolls. Uncross the forearms
+    # before lifting them, then leave the wrists behind on the descent.
+    for s,k in [(1,'L'),(-1,'R')]:
+        lag = np.interp(f-1.3,f,stretch)
+        upper = mix(-18 if s>0 else 34,-49*s,arm)+s*111*stretch
+        elbow = mix(28 if s>0 else 20,-45*s,arm)+s*117*lag
+        lateral = mix(-54 if s>0 else 59,-61*s,arm)+s*57*stretch
+        fore = mix(-217 if s>0 else 164,-88*s,arm)+s*72*lag
+        c.aim('arm'+k,axis(2,lateral)@axis(0,upper))
+        c.aim('fore'+k,axis(2,fore)@axis(0,elbow))
+        c.scale['arm'+k][:,1] += .48*stretch
+        c.scale['fore'+k][:,1] += .42*stretch
+        ear = (curve(f,(9,0),(14,19),(19,13),(32,10),(46,17),(69,10),(83,-4),
+                (90,8),(103,14),(109,-7),(119,0)) if grumpy else
+               curve(f,(1,0),(8,8),(13,-15),(18,-7),(27,0),(66,-5),(76,11),(101,9),(119,0)))
+        c.turn('ear'+k,0,s*ear)
+        c.turn('hair'+k+'2',0,s*(stretch*10+6*np.sin(f*.32)*up*(1-up)))
+    c.turn('ahoge',0,-lean*1.6)
+    tail = ([(7,0),(18,1),(26,.6),(34,-.45),(43,0),(61,.2),(70,.75),(78,.6),
+             (87,.05),(98,-.46),(105,.4),(113,0)] if grumpy else
+            [(2,0),(17,.66),(25,1),(35,.7),(46,.1),(55,-.24),(63,.55),(71,.15),
+             (83,-.22),(91,-.5),(99,.12),(108,.28),(114,0)])
+    for j in range(7):
+        n = 'tail'+str(j+1)
+        wave = curve(f-j*.76,*tail)
+        c.aim(n,axis(0,(6+j*3.7)*wave)@c.world(n) if j==0 else
+              axis(0,4*wave)@c.world(n))
+    if grumpy:
+        c.moods = [(0,'shut'),(18,'annoyed'),(34,'shut'),(46,'sleepy'),(58,'annoyed'),(87,'sulk')]
+        c.events = [(12,'ear'),(18,'glare'),(34,'blink'),(46,'look'),(55,'brace'),
+                    (84,'sit'),(87,'sulk'),(105,'turn')]
+    else:
+        c.moods = [(0,'shut'),(16,'sleepy'),(21,'open'),(32,'shut'),(34,'open'),
+                   (44,'shut'),(46,'open'),(69,'shut'),(76,'yawn'),(105,'happy'),(115,'smile')]
+        c.events = [(12,'ear'),(18,'look'),(32,'blink'),(44,'blink'),(50,'brace'),
+                    (61,'stretch'),(72,'sit'),(76,'yawn'),(105,'relax')]
+    c.save()
+
+
+def roll(name):
+    _,origin,end = name.split('-')
+    # Frames 24–95 include the tuck, rise, weight transfer, landing and tail rebound.
+    video = reference('2-roll')[24:]
+    c = Clip(name,len(video),origin,end)
+    f = c.f
+    h = lift_track(video,[(12,87,115),(18,92,103),(24,97,88),(30,105,85)])
+    down = lift_track(video,[(30,105,85),(36,124,96),(42,141,108),(48,142,111)])
+    # Slow the fast rise and cushion impact to fit the local angular speed budget.
+    a = .85*step(f,5,31)+.15*h
+    b = .86*step(f,31,58)+.14*down
+    pivot = a-b
+    source,middle,target = [static(k) for k in (origin,'sit',end)]
+    p0,r0,s0 = source
+    p1,r1,s1 = middle
+    p2,r2,s2 = target
+    def pose_tracks(k):
+        return {'side':[1,0,0,0],'prone':[0,1,0,0],'curl':[1,.6,1,4],'sit':[0,0,1,0]}[k]
+    t0,t1,t2 = [np.array(pose_tracks(k)) for k in (origin,'sit',end)]
+    tracks = mix(mix(t0,t1,a[:,None]),t2,b[:,None])
+    c.track.update(zip(['side','prone','seated','bedX'],tracks.T))
+    c.track['breath'] = 1-.85*pivot
+    c.p = mix(mix(p0,p1,a[:,None]),p2,b[:,None])
+    c.p[:,0] += curve(f,(0,0),(9,2),(17,-2),(24,-6),(30,0),(39,7),(50,2),(61,0))
+    c.p[:,1] += curve(f,(0,0),(10,-1.2),(15,-2),(25,1),(31,3),(40,0),(51,-3),(57,.7),(67,0))
+    for n in scaled:
+        c.scale[n] = mix(mix(s0[n],s1[n],a[:,None]),s2[n],b[:,None])
+    for n in c.r:
+        early,late = a,b
+        if n.startswith('tail'):
+            lag = 2+int(n[-1])*1.22
+            early,late = np.interp(f-lag,f,a),np.interp(f-lag,f,b)
+        c.r[n] = spin(spin(r0[n],r1[n],early),r2[n],late)
+    # Tuck her chin into the sleeve and let the shoulders lead the hips.
+    lean = curve(f,(0,0),(11,2),(19,8),(25,5),(31,-5),(39,-21),(46,-18),
+                 (54,2),(60,-2),(67,0))
+    # The leftward return rolls back into the sleeve. The other two
+    # travel over the opposite shoulder with a deeper dip on the way down.
+    direction = -1 if end=='side' else 1
+    lean *= direction
+    lean += {'curl':5,'prone':-8,'side':-4}[origin]*pivot
+    c.p[:,1] -= (3 if origin=='side' else 4)*pivot
+    c.p[:,0] += direction*curve(f,(0,0),(20,-2),(32,3),(41,7),(52,0))
+    c.turn('chest',0,.67*lean)
+    c.turn('chest',2,direction*curve(f,(0,0),(18,-5),(32,10),(41,13),(53,0)))
+    c.turn('head',0,.65*lean)
+    c.turn('head',1,curve(f,(0,0),(11,9),(18,10),(31,2),(43,8),(52,6),(64,0)))
+    c.turn('head',2,direction*curve(f,(0,0),(15,-6),(29,2),(39,12),(53,3),(64,0)))
+    for s,k in [(1,'L'),(-1,'R')]:
+        c.turn('ear'+k,0,s*curve(f,(0,0),(11,12),(30,3),(45,9),(53,-5),(64,0)))
+        c.turn('hair'+k+'2',0,-lean*.36)
+        fold = step(f,9,28)*(1-step(f,32,53))
+        c.turn('arm'+k,0,s*38*fold)
+        c.turn('fore'+k,0,s*47*fold)
+    # Keep the tuft outside the knees during the pivot, curl it back last.
+    h = np.vstack([np.array(actor['heads'][-7:])/actor['px'],[-28,34,2]])
+    goal = {}
+    for j in range(7):
+        n = 'tail'+str(j+1)
+        heading = [154,128,108,91,72,55,42][j]
+        pitch = [27,39,34,20,16,6,-5][j]
+        u,v,w = h[j+1]-h[j]
+        az,el = np.degrees([np.arctan2(v,u),np.arctan2(w,np.hypot(u,v))])
+        wave = curve(f-j*.73,(0,0),(17,8),(28,4),(42,-6),(51,-9),(57,13),(63,-4),(66,0))
+        weight = step(f,5+j,25+j)*(1-step(f,38+j,59+j))
+        m = axis(2,heading)@axis(1,el-pitch-wave)@axis(2,-az)
+        goal[n] = spin(c.world(n),m,weight)
+    for n,m in goal.items():
+        c.aim(n,m)
+    c.events = [(9,'tuck'),(16,'brace'),(30,'roll'),(51,'land'),(61,'tail'),(66,'relax')]
+    c.save()
+
+
 if __name__=='__main__':
     for name in sys.argv[1:]:
-        {'nest':nest,'swat':swat}[name]()
+        if name.startswith('roll-'):
+            roll(name)
+        else:
+            {'nest':nest,'swat':swat,'grumpy':lambda:rise(True),'wake':lambda:rise(False)}[name]()
