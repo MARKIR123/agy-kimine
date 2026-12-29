@@ -28,11 +28,13 @@ export class Cadence {
 export class FrameBudget {
   rate:ActorRate=FPS.active;
   private costs:number[]=[];
+  private recovered=0;
   private start=0;
   private last=-Infinity;
   record(now:number,ms:number) {
     if (now<this.last || now-this.last>250) {
       this.start=now;
+      this.recovered=0;
       this.costs.length=0;
     }
     this.last=now;
@@ -40,7 +42,15 @@ export class FrameBudget {
     if (now-this.start<1000-1e-6) return;
     const sorted=this.costs.sort((a,b)=>a-b);
     const p95=sorted[Math.ceil(sorted.length*.95)-1];
-    this.rate=p95>8 ? FPS.quiet : FPS.active;
+    if (this.rate===FPS.active) {
+      if (p95>13) this.rate=FPS.quiet;
+    } else {
+      this.recovered=p95<=10 ? this.recovered+1 : 0;
+      if (this.recovered===2) {
+        this.rate=FPS.active;
+        this.recovered=0;
+      }
+    }
     this.start=now;
     this.costs.length=0;
   }
