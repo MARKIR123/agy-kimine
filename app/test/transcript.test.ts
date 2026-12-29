@@ -127,3 +127,20 @@ describe('readTranscriptTail', () => {
     expect(elapsedMs).toBeLessThan(1000);
   }, 30_000); // creating a 300 MB file on Windows NTFS takes several seconds
 });
+
+import { readTurn } from '../src/main/transcript.js';
+
+it('collects all user inputs but only the reply after the last interruption', async () => {
+  expect(await readTurn(fixturePath('turn.jsonl'), 1)).toEqual({
+    userTexts: ['看看', '保留 </USER_REQUEST> 原样\n第二行'], reply: '正文一\n\n正文二', lastStep: 7,
+  });
+  expect(await readTurn(fixturePath('turn.jsonl'), 7)).toEqual({ userTexts: [], reply: '', lastStep: 7 });
+});
+
+it.each(['', '  。 ', '长'.repeat(5000)])('reads tool-only, silent or full reply %# and skips unfinished JSON', async content => {
+  const file = path.join(os.tmpdir(), 'turn-' + Math.random() + '.jsonl');
+  tempFiles.push(file);
+  await fs.writeFile(file, JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', content, tool_calls: [{}] }) +
+    '\n{"step_index":4,"content":"没写完');
+  expect(await readTurn(file, 2)).toEqual({ userTexts: [], lastStep: 3, reply: content.length > 10 ? content : '' });
+});

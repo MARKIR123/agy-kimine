@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { promises as fs, openSync, fstatSync, readSync, closeSync } from 'node:fs';
 
 export type TranscriptRole = 'user' | 'agent' | 'tool';
 
@@ -97,12 +97,27 @@ export async function readTranscriptTail(
     return [];
   }
 
+  const items: TranscriptItem[] = [];
+  for (const entry of parseLines(await readTail(filePath, maxBytes))) {
+    items.push(...mapTranscriptRecord(entry));
+  }
+  return items.slice(-maxItems);
+}
+
+function* parseLines(chunk: string) {
+  for (const line of chunk.split(/\r?\n/)) {
+    if (!line) continue;
+    try { yield JSON.parse(line); } catch { /* 半行或无效记录 */ }
+  }
+}
+
+async function readTail(filePath: string, maxBytes: number): Promise<string> {
   let handle: fs.FileHandle | undefined;
   try {
     handle = await fs.open(filePath, 'r');
     const { size } = await handle.stat();
     if (size <= 0) {
-      return [];
+      return '';
     }
 
     const start = Math.max(0, size - maxBytes);
@@ -125,28 +140,67 @@ export async function readTranscriptTail(
     if (start > 0) {
       const firstNewline = chunk.indexOf('\n');
       if (firstNewline === -1) {
-        return [];
+        return '';
       }
       chunk = chunk.slice(firstNewline + 1);
     }
 
-    const items: TranscriptItem[] = [];
-    for (const rawLine of chunk.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line) continue;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      items.push(...mapTranscriptRecord(parsed));
-    }
-
-    return items.slice(-maxItems);
+    return chunk;
   } catch {
-    return [];
+    return '';
   } finally {
     await handle?.close().catch(() => {});
   }
+}
+
+const TURN_BYTES = 4 * 1024 * 1024;
+export interface TurnRead { userTexts: string[]; reply: string; lastStep: number }
+
+// PreInvocation 必须在返回注入内容之前记录分界，避免把上一轮同文消息当作送达凭据。
+export function turnBoundary(file: string) {
+  let lastStep = -1, checkpoint = -1;
+  let lastInput = -1, lastResponse = -1;
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, 'r');
+    const size = fstatSync(fd).size;
+    const buffer = Buffer.allocUnsafe(Math.min(size, TURN_BYTES));
+    const length = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+    for (const row of parseLines(buffer.toString('utf8', 0, length))) {
+      if (!Number.isInteger(row?.step_index)) continue;
+      lastStep = row.step_index;
+      if (row.type === 'CHECKPOINT') checkpoint = lastStep;
+      if (row.type === 'USER_INPUT') lastInput = lastStep;
+      if (row.type === 'PLANNER_RESPONSE') lastResponse = lastStep;
+    }
+  } catch { /* 新会话的文件可能还不存在。 */ }
+  finally { if (fd !== undefined) closeSync(fd); }
+  return { lastStep, checkpoint, hasNewInput: lastInput > lastResponse };
+}
+
+export async function readTurnDetails(file: string, afterStep: number) {
+  const userTexts: string[] = [];
+  const injected: string[] = [];
+  const paragraphs: string[] = [];
+  let lastStep = afterStep;
+  for (const row of parseLines(await readTail(file, TURN_BYTES))) {
+    if (!Number.isInteger(row?.step_index) || row.step_index <= afterStep) continue;
+    lastStep = Math.max(lastStep, row.step_index);
+    const content = typeof row.content === 'string' ? row.content : '';
+    if (row.type === 'USER_INPUT') {
+      paragraphs.length = 0;
+      const text = /<USER_REQUEST>\r?\n([\s\S]*)\r?\n<\/USER_REQUEST>\s*(?:<ADDITIONAL_METADATA>|$)/.exec(content)?.[1] ?? content;
+      userTexts.push(text);
+      if (row.source === 'SYSTEM_SDK') injected.push(text);
+    } else if (row.type === 'PLANNER_RESPONSE' && content.trim()) {
+      paragraphs.push(content);
+    }
+  }
+  const body = paragraphs.join('\n\n');
+  return { userTexts, injected, reply: body.trim() === '。' ? '' : body, lastStep };
+}
+
+export async function readTurn(file: string, afterStep: number): Promise<TurnRead> {
+  const { userTexts, reply, lastStep } = await readTurnDetails(file, afterStep);
+  return { userTexts, reply, lastStep };
 }
