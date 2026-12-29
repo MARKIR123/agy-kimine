@@ -41,7 +41,7 @@ function reach(base:Sample,first:Sample,frame:Sample,k:number) {
     const arm=part==='arm',src=part+'R',name=part+'L';
     const delta=product(current.get(src)!,inverse(start.get(src)!));
     const rest=pose.get(name)!;
-    const target=product(axisAngle(2,arm?-110:-161),axisAngle(0,arm?-9:21));
+    const target=product(axisAngle(2,arm?-135:-163),axisAngle(0,arm?-9:21));
     const local=slerp(rest,product(inverse(parent),target),k);
     const q=product(power(delta,arm ? .33 : .15),local);
     append(base.turns,name,product(q,inverse(rest)));
@@ -86,10 +86,10 @@ export function react(base:Sample, swat:MotionClip, s:Sleep, now:number):[number
     });
     if (rear) {
       const up=pulse(.07,.29,.34,.68)-.25*pulse(.45,.74,.8,1.24);
-      flick(base,(s.pose==='prone'?0:45)*strength*up);
+      flick(base,(s.pose==='prone'?0:80)*strength*up);
       base.turns.push(['earL',2,24*pulse(0,.1,.32,.65)],['head',1,-7*pulse(.04,.32,.5,.94)]);
     } else {
-      const extend=pulse(.35,.79,1.53,2.13)-.22*pulse(.93,1.14,1.19,1.42);
+      const extend=pulse(.30,.79,1.53,2.13)-.22*pulse(.93,1.14,1.19,1.42);
       reach(base,first,frame,Math.min(1,amount*extend));
       return [0,0];
     }

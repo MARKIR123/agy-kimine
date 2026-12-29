@@ -298,11 +298,11 @@ function rig(data: ActorData, a: Motion, prev?: SleepFrame, frames = Infinity): 
     // Open the elbow before the palm turns toward the viewer.
     const outward = left ? 0 : step(push,0,.35)*prone;
     const target = aim('arm'+k,chest,
-      x(mix(arm+s*(-63*upright+rise+14*seat)+lean+9*across, s*(9+31*a.lifted),push)-20*outward),
+      x(mix(arm+s*(-63*upright+rise+14*seat)+lean+9*across, s*(9+53*a.lifted),push)-20*outward),
       z(mix(left ? -72*side-54*prone-cross-15*reach-41*across : 70*side+59*prone+cross,-s*37,push)-s*24*a.pat-38*outward));
     const folded = left ? -135*side-217*prone : 24*side+164*prone;
     aim('fore'+k,target,
-      x(mix(fore+s*(-70*upright+117*stretch+reach*(29-lean+5*a.tug-18*a.press-15*a.grip)+25*seat)+lean+66*across, s*(43+23*a.lifted),push)+s*18*a.pat),
+      x(mix(fore+s*(-70*upright+117*stretch+reach*(29-lean+5*a.tug-18*a.press-15*a.grip)+25*seat)+lean+66*across, s*(43+52*a.lifted),push)+s*18*a.pat),
       z(mix(folded-s*(88*seat-72*stretch-21*brace)+11*across,-s*(a.lifted ? 37 : left ? 26 : 18),push)-s*106*a.pat+(left?0:30*a.rolling)));
     scale('arm'+k,[1,1+(left ? .18*reach+.13*a.press+.17*a.grip : .25*prone)+.58*stretch+.21*push+.45*across,1]);
     scale('fore'+k,[1,1+(left ? .2*prone+.14*a.press+.16*a.grip : .458*prone)+.52*stretch+.29*push+.48*across,1]);
