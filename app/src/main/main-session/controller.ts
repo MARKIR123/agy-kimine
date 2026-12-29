@@ -216,10 +216,10 @@ export class MainSessionController implements MainHandlers {
     }
     if (!this.turn) {
       this.turn = { file, after: boundary.lastStep, items: [], thoughts: 0, started: e.t,
-        asked: boundary.hasNewInput || Boolean(e.lastUserInput), invocation: e.invocationNum };
+        asked: boundary.hasNewInput, invocation: e.invocationNum };
     }
     const turn = this.turn;
-    turn.asked ||= boundary.hasNewInput || Boolean(e.lastUserInput);
+    turn.asked ||= boundary.hasNewInput;
     turn.file ||= file;
     turn.invocation = e.invocationNum ?? turn.invocation;
     const persona = readJson(this.personaFile);
@@ -240,7 +240,13 @@ export class MainSessionController implements MainHandlers {
     return [...steps, ...queued];
   }
 
-  askedByUser() { return this.turn?.asked ?? false; }
+  askedByUser() {
+    const turn = this.turn;
+    if (!turn) return false;
+    // 钩子的 lastUserInput 会一直保留上一句话，不能说明这一轮由用户发起，只看记录里的新输入。
+    turn.asked ||= Boolean(turnBoundary(turn.file, turn.after).previous?.userTexts.length);
+    return turn.asked;
+  }
 
   async onHook(e: BridgeEvent) {
     if (e.ev !== 'Stop' || !this.matches(e)) return;

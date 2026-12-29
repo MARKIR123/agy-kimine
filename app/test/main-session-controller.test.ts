@@ -164,6 +164,7 @@ it('fails a timed-out injection once, even if older history has the same words',
 it('filters foreground desktop replies and completes when no children remain', async () => {
   const { c } = ready();
   foreground = true;
+  row(0, 'USER_INPUT', '看', 'USER_EXPLICIT');
   c.takeInjection(event('PreInvocation', { lastUserInput: '看' }));
   expect(c.askedByUser()).toBe(true);
   row(1, 'PLANNER_RESPONSE', '前台');
@@ -216,4 +217,15 @@ it('recovers an interrupted turn when Antigravity disappears before Stop', () =>
   void next(c);
   expect(c.state().delivery).toBe('failed');
   expect(c.takeInjection(event('PreInvocation'))).not.toContainEqual({ userMessage: '消息' });
+});
+
+it('does not treat a wake-up turn as a user request to look at the screen', () => {
+  const { c } = ready();
+  row(1, 'USER_INPUT', '派个子代理', 'USER_EXPLICIT');
+  row(2, 'PLANNER_RESPONSE', '派出去了');
+  row(3, 'SYSTEM_MESSAGE', '子代理完成', 'SYSTEM');
+  c.takeInjection(event('PreInvocation', { lastUserInput: '派个子代理' }));
+  expect(c.askedByUser()).toBe(false);
+  row(4, 'USER_INPUT', '帮我看看屏幕', 'USER_EXPLICIT');
+  expect(c.askedByUser()).toBe(true);
 });
