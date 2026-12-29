@@ -214,18 +214,21 @@ export class ScreenContext {
     const currentFg = fg === undefined ? await this.foreground() : fg;
     if (this.isBlocked(currentFg, s)) return null;
 
-    const now = this.deps.now();
-    if (
-      this.captureInProgress ||
-      (this.lastCaptureAt !== null && now - this.lastCaptureAt < CAPTURE_COOLDOWN_MS)
-    ) {
-      return null;
-    }
+    return this.captureForLook(false, () => {});
+  }
+
+  coolingDown(): boolean {
+    return this.lastCaptureAt !== null && this.deps.now() - this.lastCaptureAt < CAPTURE_COOLDOWN_MS;
+  }
+
+  async captureForLook(asked: boolean, onLook: () => void): Promise<Buffer | null> {
+    if (this.captureInProgress || (!asked && this.coolingDown())) return null;
 
     this.captureInProgress = true;
     try {
+      onLook();
       const buf = await this.deps.capture(CAPTURE_MAX_SIDE_PX);
-      if (!buf) return null;
+      if (!buf?.length) return null;
       this.lastCaptureAt = this.deps.now();
       return buf;
     } catch {

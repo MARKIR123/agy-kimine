@@ -338,3 +338,11 @@ describe('ScreenContext', () => {
     expect(capture).not.toHaveBeenCalled();
   });
 });
+
+it('shares cooldown with main session and only bypasses it for user requests', async () => {
+  const screen = new ScreenContext(makeDeps());
+  await screen.maybeCapture(makeSettings({ screenWatch: 'watch' }), 'heartbeat');
+  expect(screen.coolingDown()).toBe(true);
+  expect(await screen.captureForLook(false, vi.fn())).toBeNull();
+  expect(await screen.captureForLook(true, vi.fn())).toEqual(Buffer.from('fake-png'));
+});
