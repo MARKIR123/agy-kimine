@@ -1,7 +1,7 @@
 # 氖猫的人设与说话方式
 
 日期：2026-12-29
-状态：草案（已按 Claude 审阅意见修订，待复核与用户定稿）
+状态：用户已确认（2026-12-29）
 配合文档：`2026-12-28-main-session-plugin-design.md`、`2026-12-29-sleep-and-temper-design.md`、`2026-12-29-bond-design.md`
 
 ## 1. 为什么做
