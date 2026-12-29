@@ -1,3 +1,4 @@
+import { FrameBudget } from './cadence.js';
 import { placeImage, visiblePixel } from './placement.js';
 import { prepareActor } from './prepare.js';
 import { HandMotion, HeadPress, type RubPoint } from './hands.js';
@@ -60,6 +61,7 @@ export class Actor3dRuntime {
   private nest?: NestLayer;
   private sleeping?: SleepImage;
   private placed?: SleepImage;
+  private budget = new FrameBudget();
   private actorPx = DEFAULT_ACTOR_PX;
   private loadPromise: Promise<void> | null = null;
   private lastError: string | null = null;
@@ -210,13 +212,17 @@ export class Actor3dRuntime {
       return false;
     }
 
+    const started=performance.now();
+    this.controller.cadence.ceiling=this.budget.rate;
+    if(this.nest) this.nest.cadence.ceiling=this.budget.rate;
+    if(this.player) this.player.cadence.ceiling=this.budget.rate;
     let rendered: { image: ImageData; redrawn: boolean };
     try {
       if (sleep && this.nest && this.data) {
         const light = mapLightStateToActorLight(params.light,params.bigNativeSize,params.bigLightPad);
         const current = this.nest.render(this.data,target,sleep,params.now,params.reducedMotion,light,
           this.player,params.grabPoint);
-        rendered = { image:current.image, redrawn:current !== this.sleeping };
+        rendered = { image:current.image, redrawn:current !== this.sleeping && current.redrawn!==false };
         this.sleeping = current;
       } else if (this.player) {
         const light = mapLightStateToActorLight(params.light,params.bigNativeSize,params.bigLightPad);
@@ -285,6 +291,7 @@ export class Actor3dRuntime {
       ...this.fxInput(params.now,this.controller,this.player),reduced:reducedMotion,sleep,
       rubbing:params.pet?.rubbing ?? params.impatience!==undefined,impatience:params.impatience,
     },stamps,ox,oy,scale,wide?.dx,wide?.dy,shiftedDeform);
+    if (rendered.redrawn) this.budget.record(params.now,performance.now()-started);
     return true;
   }
 
@@ -364,6 +371,7 @@ export class Actor3dRuntime {
     this.session?.abort();
     this.session = undefined;
     this.loadPromise = null;
+    this.budget = new FrameBudget();
     this.status = 'idle';
     this.lastError = null;
     this.active = false;

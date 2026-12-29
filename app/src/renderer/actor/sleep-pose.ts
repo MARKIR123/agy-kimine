@@ -28,6 +28,7 @@ export interface SleepFrame {
   seated: boolean;
   entering: boolean;
   outside: boolean;
+  beforeContact?:boolean;
 }
 
 // Motion channels are additive, so a stroke or ear twitch never replaces breathing.
@@ -385,12 +386,19 @@ function authored(data:ActorData,clip:MotionClip,age:number,wave:number,mirror=f
   const breath = wave*f.breath;
   const turns:ActorTurn[] = [...cancel,...f.turns,['chest',0,0,data.px*.84*breath],
     ['head',0,.9*breath],['earL',0,.95*breath],['earR',0,-.95*breath]];
-  for(let i=1;i<=7;i++) turns.push(['tail'+i,1,-.55*i*breath]);
+  const curl=clip.start==='curl'||clip.end==='curl';
+  const flat=1-(curl?f.seated:0);
+  const fist=curl?0:f.seated;
+  turns.push([mirror?'hairL1':'hairR1',0,0,0,(-12*f.side-18*f.prone)*flat*data.px]);
   const entering = clip.start==='stand' && f.seated<.35;
-  const step = clip.events.find(([,name])=>name==='step')?.[0];
-  const outside = entering && (step===undefined ? f.side+f.prone+f.seated===0 : age*clip.fps/1000<step);
-  return {x:f.x,y:-f.z,mood:f.mood,side:f.side,prone:f.prone,seated:f.seated>.35,breath,entering,outside,
-    pose:{turns,scales:f.scales,fists:[f.gripL,f.gripR],t:0,hanging:true,eye:f.mood==='shut'?1:0},
+  const entry = clip.events.find(([,name])=>name==='enter')?.[0];
+  const step = clip.events.find(([n,name])=>name==='step' && n>=(entry??0))?.[0];
+  const frame=age*clip.fps/1000;
+  const outside = entering && frame<(entry??step??0);
+  const beforeContact = entering && frame<(step??entry??0);
+  return {x:f.x,y:-f.z,mood:f.mood,side:f.side,prone:f.prone,seated:f.seated>.35,breath,entering,outside,beforeContact,
+    pose:{turns,scales:f.scales,sideStars:f.side*flat>.58,tailWidth:1+.13*flat*Math.min(1,f.side+f.prone),
+      fists:[Math.max(fist,f.gripL),Math.max(fist,f.gripR)],t:0,hanging:true,eye:f.mood==='shut'?1:0},
     nest:f.bedVisible ? {x:f.bedX,y:0,open:1,squash:0,reveal:f.bedVisible,
       grip:Math.max(f.gripL,f.gripR),palm:f.gripR>f.gripL?'R':'L'} : null};
 }
@@ -416,7 +424,7 @@ export function sleepFrame(data:ActorData,s:Sleep,now:number,reduced:boolean,fre
       const roll = rollMotion(s.rolledFrom,s.pose);
       const swat = motion('swat');
       if (swat && last?.kind==='swat' && last.at>=s.rolledAt && now-last.at<durationMs(swat)) {
-        play(swat,now-last.at,last.side<0,1-.36*s.depth+.26*s.pokes/s.pokesNeeded);
+        play(swat,now-last.at,last.side>0,1-.36*s.depth+.26*s.pokes/s.pokesNeeded);
       } else if (roll && now-s.rolledAt<durationMs(roll) && (!last || last.at<=s.rolledAt)) {
         play(roll,now-s.rolledAt);
       }

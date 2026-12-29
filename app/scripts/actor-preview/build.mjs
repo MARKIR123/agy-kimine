@@ -1,7 +1,7 @@
 // Builds one self-contained preview page (double-click to open, no server needed).
 // node scripts/actor-preview/build.mjs <out.html> "<label>=<app dir>" ["<label>=<app dir>" ...]
 // The page embeds actor.json (derived from private character art): keep the output under art/source/ and never publish it.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
@@ -17,13 +17,23 @@ const versions = [];
 for (const [i, source] of sources.entries()) {
   const cut = source.indexOf('=');
   const actor = resolve(source.slice(cut + 1), 'src/renderer/actor');
+  const extra = [];
+  const dir = process.env.ACTOR_CLIPS;
+  if (dir) for (const file of readdirSync(dir)) {
+    if (file.endsWith('.json') && !existsSync(resolve(actor,'clips',file))) {
+      extra.push(JSON.parse(readFileSync(resolve(dir,file),'utf8')));
+    }
+  }
+  if(process.env.ACTOR_TAKE2 && !existsSync(resolve(actor,'clips/nest.json')) && !extra.some(c=>c.name==='nest')) {
+    extra.push(take2(process.env.ACTOR_TAKE2));
+  }
   const result = await build({
     // Only the offline preview may use the private trial while waiting for nest.json.
-    plugins: process.env.ACTOR_TAKE2 && !existsSync(resolve(actor,'clips/nest.json')) ? [{
+    plugins: extra.length ? [{
       name:'preview-nest',
       transform(source,id) {
         if (!id.endsWith('/actor/library.ts')) return;
-        return source.replace('Object.values(assets)',()=>`[...Object.values(assets),${JSON.stringify(take2(process.env.ACTOR_TAKE2))}]`);
+        return source.replace('Object.values(assets)',()=>`[...Object.values(assets),...${JSON.stringify(extra)}]`);
       },
     }] : [],
     configFile: false, logLevel: 'warn', root: here,

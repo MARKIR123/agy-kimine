@@ -312,19 +312,21 @@ let walked=0;
 function advance(dt){
   if(napMode){
     nap.advance(dt);
+    const previous=bedLayer.last;
     const o=nap.draw({x:S.px,y:S.py},reduced.matches,S.light&&S.mx!=null?
       api.lightFor({mode:'mouse',mouse:{x:S.mx+off.x,y:S.my+off.y}},big,{x:0,top:0}):undefined);
     if(cell.width!==wide.W){cell.width=wide.W;cell.height=wide.H}
     const g=geo();nap.output=api.placeImage(o,g.x,g.y,g.z);
-    actorImage=o.image;cellCtx.putImageData(actorImage,0,0);
+    actorImage=o.image;if(previous!==o && o.redrawn!==false)cellCtx.putImageData(actorImage,0,0);
     hands?.update(nap.now,nap.player?.anchor.kind,reduced.matches);
     stamps=hands?.layout(nap.output.contacts)??[];
     if($('now').textContent!==nap.status){
       sync();$('now').textContent=nap.status;
     }
-    $('sleep-status').textContent=nap.status+' · 精力 '+Math.round(nap.mood.mood.energy);
-    $('grudge').value=Math.round(nap.temper.grudge);
-    $('grudge').nextElementSibling.textContent=$('grudge').value;
+    const label=nap.status+' · 精力 '+Math.round(nap.mood.mood.energy);
+    if($('sleep-status').textContent!==label)$('sleep-status').textContent=label;
+    const value=String(Math.round(nap.temper.grudge));
+    if($('grudge').value!==value)$('grudge').value=$('grudge').nextElementSibling.textContent=value;
     paint(0);return;
   }
   S.clock+=dt;const spec=api.getSpec(S.anim),dur=spec?.durationMs??(S.anim.startsWith('hiss')?1650:0),age=S.clock-S.start;
@@ -415,22 +417,32 @@ function paint(height){
   }
 }
 function fail(e){$('err').textContent='出错了：'+(e?.message||e);console.error(e)}
-let rate=60,deadline=0;
+let rate=60,deadline=0,budget;
 for(const fps of [60,16]) $('fps'+fps).onclick=()=>{
-  rate=fps;deadline=0;
+  rate=fps;deadline=0;budget=undefined;$('fps60').textContent='60 fps';
   for(const n of [60,16])$('fps'+n).setAttribute('aria-pressed',rate===n);
 };
 function tick(t){
   if(document.hidden){last=t;deadline=0}
   else if(t+.5>=deadline){
+    budget??=new api.FrameBudget();
+    const hz=Math.min(rate,budget.rate);
     const dt=Math.min(250,t-last)*S.speed;
-    deadline=(deadline && t-deadline<1000/rate ? deadline : t)+1000/rate;
+    deadline=(deadline && t-deadline<1000/hz ? deadline : t)+1000/hz;
     last=t;
-    if(ctl)try{if(!S.pause)advance(dt);else paint(ctl.currentQuantized?.shadowHeightDots||0)}catch(e){fail(e);return}
+    if(ctl)try{
+      if(!S.pause){
+        const before=performance.now();
+        advance(dt);
+        if(rate===api.FPS.active)budget.record(t,performance.now()-before);
+        const caption=budget.rate===api.FPS.quiet?'60 fps（当前 30）':'60 fps';
+        if($('fps60').textContent!==caption)$('fps60').textContent=caption;
+      } else paint(ctl.currentQuantized?.shadowHeightDots||0);
+    }catch(e){fail(e);return}
   }
   requestAnimationFrame(tick)
 }
 const ready=choose(0);
-ready.then(()=>requestAnimationFrame(t=>{last=t;tick(t)})).catch(fail);
+if(!new URLSearchParams(location.search).has('capture'))ready.then(()=>requestAnimationFrame(t=>{last=t;tick(t)})).catch(fail);
 </script>
 </html>

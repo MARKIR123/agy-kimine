@@ -559,7 +559,7 @@ export class Actor3dController {
   private petSessionLastSeenAt: number | null = null;
   private petSessionSeed = 0.6;
 
-  private cadence = new Cadence();
+  readonly cadence = new Cadence();
   private lastPoseKey: string | null = null;
   private lastUrgentKey: string | null = null;
   private lastQuantized: QuantizedActorFrame | null = null;

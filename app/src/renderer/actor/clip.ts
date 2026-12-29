@@ -1,4 +1,4 @@
-import { angles, inverse, power, product, slerp, xyz, type Quat } from './rotation.js';
+import { nearKnot, inverse, tangent, product, slerp, xyz, type Quat } from './rotation.js';
 import type { ActorScale, ActorTurn } from './types.js';
 
 export const BODY = ['root','hips','chest','head','armL','foreL','armR','foreR','thighL','shinL','thighR','shinR'];
@@ -63,8 +63,7 @@ function curve(clip:MotionClip) {
     const control = q.map((v,i)=>{
       const back = product(inverse(v),q[i-1]??v);
       const ahead = product(inverse(v),q[i+1]??v);
-      // The midpoint of the two half-rotations in the local tangent space.
-      return product(v,slerp(power(back,-.5),power(ahead,-.5),.5));
+      return product(v,tangent(back,ahead));
     });
     return {q,control};
   });
@@ -95,7 +94,7 @@ export function sampleClip(clip:MotionClip,ms:number,{mirror=false,strength=1}={
     const rot:Quat = t ? slerp(slerp(q[i],q[j],t),slerp(control[i],control[j],t),2*t*(1-t)) : q[i];
     const offset = 2+3*index;
     const v = !t && (k===1 || !i) ? rows[i].slice(offset,offset+3)
-      : angles(k===1 ? rot : slerp(q[0],rot,k));
+      : nearKnot(k===1 ? rot : slerp(q[0],rot,k),rows[i],offset);
     for (const axis of [0,1,2] as const) turns.push([side(name),axis,v[axis]*(axis===1?1:sign)]);
   }
   for(const [bone,axis,a] of clip.secondary) turns.push([side(bone),axis,value(n=>a[n])*(axis===1?1:sign)]);

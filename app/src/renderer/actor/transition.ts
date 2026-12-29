@@ -1,6 +1,6 @@
 import type { SleepFrame } from './sleep-pose.js';
 import type { ActorScale, ActorTurn } from './types.js';
-import { angles, identity, inverse, power, product, rotations, slerp, type Quat } from './rotation.js';
+import { nearKnot, identity, inverse, power, product, rotations, slerp, type Quat } from './rotation.js';
 
 export function speedLimit(name:string) {
   const limit = /^(fore|shin)/.test(name) ? 13 : /^(arm|thigh)/.test(name) ? 11 :
@@ -76,7 +76,9 @@ export class PoseTransition {
           limited = true;
           value = product(cur,power(product(inverse(cur),value),max/distance));
         }
-        const d = angles(value);
+        const axes = last.frame.pose.turns?.filter(turn=>turn[0]===name);
+        const reference = [0,1,2].map(axis=>axes?.find(t=>t[1]===axis)?.[2]??0);
+        const d = nearKnot(value,reference,0);
         const offset = (i:number)=>mix(before.offsets.get(name)?.[i]??0,from.offsets.get(name)?.[i]??0,next.offsets.get(name)?.[i]??0);
         turns.push([name,0,d[0],offset(0),offset(1)],[name,1,d[1]],[name,2,d[2]]);
       }

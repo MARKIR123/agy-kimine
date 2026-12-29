@@ -76,9 +76,10 @@ export async function loadNest() {
   return new NestLayer(await (loaded ??= art()));
 }
 
-type Bed = { x:number; y:number; width:number; height:number; hidden:number; folded:boolean; lift:number };
+type Bed = { opacity?:number; x:number; y:number; width:number; height:number; hidden:number; folded:boolean; lift:number };
 type Grip = { offset:Point; start:Point; roll:number; follow:number };
 export interface SleepImage {
+  redrawn?:boolean;
   image: ImageData;
   dx: number;
   dy: number;
@@ -91,8 +92,9 @@ export class NestLayer {
   physicsEnabled = true;
   private physics = new SleepPhysics();
   private enabled = true;
+  private frozen?:string;
   private last?: SleepImage;
-  private cadence=new Cadence();
+  readonly cadence=new Cadence();
   private lastAt = -Infinity;
   private current?: Sleep;
   private grip?: Grip;
@@ -114,6 +116,9 @@ export class NestLayer {
       this.clear();
       frame.LM.collision?.reset();
     }
+    const frozen = reduced && !player && !this.grip ? JSON.stringify([sleep.phase,sleep.pose,light]) : undefined;
+    if (frozen && frozen===this.frozen && this.last) return this.last;
+    this.frozen=frozen;
     const roll = rollMotion(sleep.rolledFrom,sleep.pose);
     const quiet = sleep.sleeping && !sleep.roused && !player && !this.grip && !this.landing &&
       now-sleep.since>450 && now-sleep.rolledAt>(roll ? durationMs(roll)+400 : 4000) &&
@@ -140,7 +145,8 @@ export class NestLayer {
       turns:[...(f.pose.turns??[]),...extra]};
     let result: SleepImage;
     if (player) {
-      result = { ...player.render(frame,now,point,reduced,light,undefined,base) };
+      const held=player.render(frame,now,point,reduced,light,undefined,base);
+      result = {...held};
       this.landing = undefined;
       this.grip = { offset:{ x:result.dx+point.x, y:result.dy+point.y },
         start:player.origin, roll:player.swing.angle, follow:player.swing.follow };
@@ -161,7 +167,7 @@ export class NestLayer {
       }
       const floor=data.top/data.px+11+dy+(frame.H-144)/2-141;
       pose.collision={now,floor};
-      if(f.nest && !f.outside) {
+      if(f.nest && !f.outside && !f.beforeContact) {
         const height=Math.round(h*f.nest.open-f.nest.squash);
         pose.collision.nest={x:f.nest.x-dx+(128-frame.W)/2,z:floor+anchor[1]*height/h,height};
       }
@@ -171,7 +177,7 @@ export class NestLayer {
       const { x, y, open, squash, grip, reveal } = f.nest;
       const height = Math.round(h*open-squash);
       const offset = player?.origin ?? point;
-      const bed = result.bed = {
+      const bed:Bed = result.bed = {
         x:64+x-anchor[0]+offset.x-point.x,
         y:141+y-anchor[1]*height/h+offset.y-point.y,
         width:w, height, hidden:0, folded:open<1, lift:0,
@@ -180,7 +186,7 @@ export class NestLayer {
         const sign = f.nest.palm==='L' ? 1 : -1;
         const palm=project(data,frame,{joint:data.names.indexOf('fore'+f.nest.palm),
           bind:[7.45,43*sign,31].map(n=>n*data.px)});
-        bed.x+=(result.dx+palm.x-64-sign*50-bed.x)*grip;
+        bed.x+=(result.dx+palm.x-64+sign*50-bed.x)*grip;
         bed.y+=(result.dy+palm.y-17-bed.y)*grip;
       } else if (grip && frame.LM.bone && !player) {
         // Pin the same seam to the posed palm through both weight shifts.
@@ -190,7 +196,8 @@ export class NestLayer {
         result.dx+=(Math.max(bed.x,0)+35-palm.x-result.dx)*grip*reveal;
         bed.lift=Math.min(4,Math.max(0,Math.round((bed.y+6-palm.y-result.dy)*grip)));
       }
-      if (reveal<1) bed.hidden=Math.min(w,Math.max(0,Math.round(result.dx+frame.W/2-bed.x)));
+      if (f.nest.palm) bed.opacity=reveal;
+      else if (reveal<1) bed.hidden=Math.min(w,Math.max(0,Math.round(result.dx+frame.W/2-bed.x)));
       if (!player && !f.outside && open === 1) this.mask(data,frame,
         {...result,dx:0,dy:0},f,{...bed,x:Math.round(bed.x-result.dx),y:Math.round(bed.y-result.dy)});
     }
@@ -245,9 +252,12 @@ export class NestLayer {
     const { hidden, height }=bed;
     // Keep the original two-layer raster for the small bounce during rolls.
     if (!bed.folded) {
+      ctx.save();
+      ctx.globalAlpha*=bed.opacity??1;
       for (const img of [this.sprites.back,this.sprites.front]) {
         ctx.drawImage(img,screenPixel(x+bed.x*scale),screenPixel(y+bed.y*scale),w*scale,height*scale);
       }
+      ctx.restore();
       return;
     }
     const img=this.sprites.folded(height);

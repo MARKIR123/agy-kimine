@@ -32,6 +32,15 @@ it('reflects both sides, axial rotations, scales and props reversibly',()=>{
   for (const [name,axis,d] of twice.turns.slice(0,36)) expect(d).toBe(raw.frames[1][2+3*BODY.indexOf(name)+axis]);
 });
 
+it('keeps spring inputs on the authored side of the pitch singularity',()=>{
+  const clip=structuredClone(raw);
+  for(const row of clip.frames) row.splice(5,3,0,97,-46);
+  const hips=sampleClip(clip,20).turns.slice(3,6);
+  expect(hips[0][2]).toBeCloseTo(0);
+  expect(hips[1][2]).toBeCloseTo(97);
+  expect(hips[2][2]).toBeCloseTo(-46);
+});
+
 it('rejects invalid versions, bone order, dimensions, ranges and event times',()=>{
   for (const bad of [{fps:60},{bones:[...BODY].reverse()},{frames:[[NaN]]},{secondary:[['tail',4,[]]]},
     {tracks:{...raw.tracks,gripR:[0,1,2]}},{events:[[3,'oops']]},{scales:[null]}]) {

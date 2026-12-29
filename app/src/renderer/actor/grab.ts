@@ -1,3 +1,4 @@
+import { Cadence, FPS } from './cadence.js';
 import { BristleResponse } from './bristle-response.js';
 import type { ActorData, ActorFrameInstance, ActorLight, ActorPose, ActorScale, ActorTurn } from './types.js';
 import { Pendulum, SWING, type Point } from './pendulum.js';
@@ -177,10 +178,8 @@ export function liftOffset(anchor: Anchor, center: Point, seconds: number, reduc
   return {dx:x+(anchor.x-center.x-x)*k,dy:y+(anchor.y-center.y-y)*k};
 }
 
-import { Cadence, FPS } from './cadence.js';
-
 export class GrabPlayer {
-  private cadence = new Cadence();
+  readonly cadence = new Cadence();
   readonly origin: Point;
   readonly swing: Pendulum;
   readonly fur = new BristleResponse();

@@ -32,6 +32,30 @@ export function slerp(a:Quat,b:Quat,t:number):Quat {
   return product(a,power(product(inverse(a),b),t));
 }
 
+// SQUAD control in the tangent space of the current rotation.
+export function tangent(back:Quat,ahead:Quat):Quat {
+  const v=[0,0,0];
+  for (const q of [back,ahead]) {
+    const r=Math.hypot(q[0],q[1],q[2]);
+    if (r<1e-12) continue;
+    const scale=(q[3]<0 ? .25 : -.25)*Math.atan2(r,Math.abs(q[3]))/r;
+    for(let i=0;i<3;i++)v[i]+=q[i]*scale;
+  }
+  const r=Math.hypot(...v);
+  const scale=r ? Math.sin(r)/r : 1;
+  return [v[0]*scale,v[1]*scale,v[2]*scale,Math.cos(r)];
+}
+
+// The spring drivers read individual angles. Pick the equivalent xyz branch
+// closest to the authored knot, including beyond +/-90 degrees of pitch.
+export function nearKnot(q:Quat,row:number[],offset:number) {
+  const a=angles(q);
+  const near=(v:number,i:number)=>v+360*Math.round((row[offset+i]-v)/360);
+  const left=a.map(near), right=[a[0]+180,180-a[1],a[2]+180].map(near);
+  const error=(v:number[])=>v.reduce((sum,n,i)=>sum+(n-row[offset+i])**2,0);
+  return error(left)<=error(right)?left:right;
+}
+
 export function angles([x,y,z,w]:Quat):number[] {
   const sin = 2*(w*y-z*x);
   if (Math.abs(sin)>=1-1e-12) return [Math.atan2(x,w)/half,Math.sign(sin)*90,0];

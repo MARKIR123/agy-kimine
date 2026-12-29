@@ -166,6 +166,7 @@ export class Sleep {
   putDown(now: number, hard: boolean) {
     if (!this.held) return;
     this.held = false;
+    if (this.phase==='awake') this.since=now;
     if (!this.sleeping) return;
     if (hard) this.wake(now, 'dropped');
     else if (now - this.liftedAt >= SLEEP.liftWake) this.wake(now, 'lifted');
