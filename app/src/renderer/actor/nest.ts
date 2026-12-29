@@ -5,6 +5,7 @@ import { sleepFrame, type SleepFrame } from './sleep-pose.js';
 import type { GrabPlayer } from './grab.js';
 import type { Point } from './pendulum.js';
 import { smooth } from '../stage/petting.js';
+import { project } from './pickup.js';
 
 const files = import.meta.glob<string>('./nest/*.png',{ query:'?inline', import:'default', eager:true });
 const { w, h, anchor } = manifest;
@@ -22,14 +23,47 @@ async function art() {
   const cv = document.createElement('canvas');
   cv.width = w;
   cv.height = h;
-  const ctx = cv.getContext('2d')!;
+  const ctx = cv.getContext('2d',{willReadFrequently:true})!;
   ctx.drawImage(front,0,0);
   const pixels = ctx.getImageData(0,0,w,h).data;
   const edge = Array.from({ length:w }, (_,x) => {
     for (let y=0; y<h; y++) if (pixels[4*(y*w+x)+3]) return y;
     return Infinity;
   });
-  return { back, front, edge };
+  ctx.clearRect(0,0,w,h);
+  ctx.drawImage(back,0,0);
+  ctx.drawImage(front,0,0);
+  const source = ctx.getImageData(0,0,w,h);
+  const rows = new Map<number,HTMLCanvasElement>([[h,cv]]);
+  // Keep each column intact horizontally. At the two silhouette boundaries
+  // preserve the original outline even if its one source row was skipped.
+  function folded(height:number) {
+    const cached=rows.get(height);
+    if (cached) return cached;
+    const sheet=document.createElement('canvas');
+    sheet.width=w;
+    sheet.height=height;
+    const out=sheet.getContext('2d')!;
+    const img=out.createImageData(w,height);
+    const src=new Uint32Array(source.data.buffer);
+    const dst=new Uint32Array(img.data.buffer);
+    for (let y=0; y<height; y++) {
+      const row=Math.floor((y+.5)*h/height);
+      dst.set(src.subarray(row*w,(row+1)*w),y*w);
+    }
+    for (let x=0; x<w; x++) {
+      let top=0,bottom=h-1;
+      while (top<h && !src[top*w+x]) top++;
+      if (top===h) continue;
+      while (!src[bottom*w+x]) bottom--;
+      dst[Math.floor(top*height/h)*w+x]=src[top*w+x];
+      dst[Math.floor(bottom*height/h)*w+x]=src[bottom*w+x];
+    }
+    out.putImageData(img,0,0);
+    rows.set(height,sheet);
+    return sheet;
+  }
+  return { back,front,folded,edge };
 }
 
 let loaded: ReturnType<typeof art> | undefined;
@@ -37,7 +71,7 @@ export async function loadNest() {
   return new NestLayer(await (loaded ??= art()));
 }
 
-type Bed = { x:number; y:number; width:number; height:number };
+type Bed = { x:number; y:number; width:number; height:number; hidden:number; folded:boolean };
 type Grip = { offset:Point; start:Point; roll:number; follow:number };
 export interface SleepImage {
   image: ImageData;
@@ -95,15 +129,24 @@ export class NestLayer {
       result = { image:frame.draw(pose,light), dx:Math.round(dx), dy:Math.round(dy) };
     }
     if (f.nest) {
-      const { x, y, open, squash } = f.nest;
-      const height = Math.max(1,Math.round(h*open-squash));
-      const width = Math.max(1,Math.round(w*open));
+      const { x, y, open, squash, grip, reveal } = f.nest;
+      const height = Math.round(h*open-squash);
       const offset = player?.origin ?? point;
-      result.bed = {
-        x:Math.round(64+x-anchor[0]*open+offset.x-point.x),
-        y:Math.round(141+y-anchor[1]*height/h+offset.y-point.y), width, height,
+      const bed = result.bed = {
+        x:Math.round(64+x-anchor[0]+offset.x-point.x),
+        y:Math.round(141+y-anchor[1]*height/h+offset.y-point.y),
+        width:w, height, hidden:0, folded:open<1,
       };
-      if (!player && !f.outside && open === 1) this.mask(data,frame,result,f,result.bed);
+      if (grip && frame.LM.bone) {
+        // Pin the same seam to the posed palm through both weight shifts.
+        // The back edge at column 35 is six dots below the folded top.
+        const palm=project(data,frame,{joint:data.names.indexOf('foreL'),
+          bind:[7.45,43,31].map(n=>n*data.px)});
+        result.dx+=Math.round((Math.max(bed.x,0)+35-palm.x-result.dx)*grip*reveal);
+        bed.y+=Math.round((palm.y+result.dy-6-bed.y)*grip);
+      }
+      if (reveal<1) bed.hidden=Math.min(w,Math.max(0,Math.round(result.dx+frame.W/2-bed.x)));
+      if (!player && !f.outside && open === 1) this.mask(data,frame,result,f,bed);
     }
     this.last = result;
     return result;
@@ -152,10 +195,17 @@ export class NestLayer {
   }
 
   draw(ctx: CanvasRenderingContext2D, bed: Bed | undefined, x: number, y: number, scale: number) {
-    if (!bed) return;
+    if (!bed || bed.hidden>=w) return;
     ctx.imageSmoothingEnabled = false;
-    for (const img of [this.sprites.back,this.sprites.front]) {
-      ctx.drawImage(img,Math.round(x+bed.x*scale),Math.round(y+bed.y*scale),bed.width*scale,bed.height*scale);
+    const { hidden, height }=bed;
+    // Keep the original two-layer raster for the small bounce during rolls.
+    if (!bed.folded) {
+      for (const img of [this.sprites.back,this.sprites.front]) {
+        ctx.drawImage(img,Math.round(x+bed.x*scale),Math.round(y+bed.y*scale),w*scale,height*scale);
+      }
+      return;
     }
+    ctx.drawImage(this.sprites.folded(height),hidden,0,w-hidden,height,
+      Math.round(x+(bed.x+hidden)*scale),Math.round(y+bed.y*scale),(w-hidden)*scale,height*scale);
   }
 }

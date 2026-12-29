@@ -39,13 +39,43 @@ describe('sleep animation', () => {
       s.update(t, { ...input, energy: t >= 96_000 ? 90 : 35 });
       const f = sleepFrame(data, s, t, false);
       if (last) continuous(last, f);
-      if (f.nest) expect(Math.abs(f.nest.x) + 64 * f.nest.open).toBeLessThanOrEqual(112);
+      if (f.nest) {
+        // Folding only removes rows. The entire 128-dot width must fit.
+        expect(Math.abs(f.nest.x) + 64).toBeLessThanOrEqual(112);
+        expect(f.nest.open).toBeGreaterThanOrEqual(1/3-1e-6);
+      }
       faces.add(f.mood);
       last = f;
     }
     expect(s.phase).toBe('awake');
     expect(last?.nest).toBeNull();
     for (const mood of ['sleepy', 'shut', 'yawn', 'calm']) expect(faces.has(mood)).toBe(true);
+  });
+
+  it('holds the folded rim for two pulls, then pops up by three dots', () => {
+    const s = new Sleep();
+    s.phase = 'nesting';
+    const sample = (at:number) => sleepFrame(data,s,at,false);
+    const pulls = [500,1100,1750].map(sample);
+    expect(pulls.map(f=>f.nest!.x)).toEqual([46,24,expect.closeTo(0,0)]);
+    for (const f of pulls) {
+      expect(f.nest!.grip).toBe(1);
+      expect(f.nest!.open).toBeCloseTo(1/3);
+      expect(f.pose.fists).toEqual([1,0]);
+    }
+    expect(sample(2100).nest!.squash).toBe(-3);
+    expect(sample(2350).nest!.squash).toBe(0);
+  });
+
+  it('wakes with a smile between blinks and raises two fists for the yawn', () => {
+    const s = new Sleep();
+    s.startAsleep(0,'prone');
+    s.update(0,{...input, energy:SLEEP.wakeEnergy});
+    const frames=Array.from({length:65},(_,i)=>sleepFrame(data,s,i*62.5,false));
+    for (const i of [12,23,32]) expect(frames[i].mood).toBe('smile');
+    for (const i of [19,28]) expect(frames[i].mood).toBe('shut');
+    expect(frames[64].mood).toBe('yawn');
+    expect(frames[64].pose.fists).toEqual([1,1]);
   });
 
   it('can interrupt a swat, a roll and a lift with no pose reset', () => {

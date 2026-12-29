@@ -1,3 +1,37 @@
+// Compare expressions with the same head angle, light, timing and background.
+async function gazeOptions() {
+  const options = ['open','sleepy','calm','moved','shy','smile','happy','sulk','smug'];
+  const sheet = document.createElement('canvas');
+  const w=480,h=348;
+  sheet.width=w*3; sheet.height=h*3;
+  const ctx=sheet.getContext('2d');
+  ctx.imageSmoothingEnabled=false;
+  const cv=document.createElement('canvas');
+  cv.width=wide.W;cv.height=wide.H;
+  const layer=await api.loadNest();
+  for (const [i,name] of options.entries()) {
+    const mood=wide.moods.indexOf(name);
+    if(mood<0)throw Error('Unknown expression '+name);
+    const frame=Object.create(wide);
+    frame.draw=(pose,light)=>wide.draw({...pose,eye:0,mood},light);
+    const sim=new api.SleepStage(data,frame,layer);
+    sim.jump('waking','prone');
+    sim.advance(750);
+    const out=sim.draw({x:0,y:0},false);
+    const x=(i%3)*w,y=Math.floor(i/3)*h;
+    ctx.save();
+    ctx.beginPath();ctx.rect(x,y,w-3,h-3);ctx.clip();
+    ctx.fillStyle='#fbf7ef';ctx.fillRect(x,y,w,h);
+    ctx.fillStyle='#191932';ctx.font='bold 20px monospace';ctx.fillText(name,x+16,y+27);
+    cv.getContext('2d').putImageData(out.image,0,0);
+    const u=x-40,v=y-266;
+    layer.draw(ctx,out.bed,u,v,5);
+    ctx.drawImage(cv,u+5*out.dx,v+5*out.dy,5*wide.W,5*wide.H);
+    ctx.restore();
+  }
+  return sheet.toDataURL();
+}
+
 // Runs in the hidden preview, using the same simulation and 224-dot rig as the controls.
 async function captureSleep() {
   for (const key of ['drowsy','nesting','waking','packing','deep','light']) {
@@ -43,7 +77,7 @@ async function captureSleep() {
   image.width = wide.W;
   image.height = wide.H;
   const surface = image.getContext('2d');
-  const result = {};
+  const result = { 'gaze-options':await gazeOptions() };
   const cases = [
     ['swat',4,'light','prone'], ['roll',4,'light','side'], ['grumpy',5,'light','prone'],
     ['wake',5,'waking','prone'], ['nest',6,'drowsy','side'], ['left',4,'light','side'],

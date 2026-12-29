@@ -10,6 +10,8 @@ export type ActorTurn = [
 export type ActorScale = [bone: string, factors: [number, number, number], weight?: number];
 
 export interface ActorPose {
+  /** Curl left/right palms into fists without stretching them along with the sleeves. */
+  fists?: [number, number];
   /** Turn the skirt ornament axes with a side-lying body. */
   sideStars?: boolean;
   hanging?: boolean;
