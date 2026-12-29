@@ -302,5 +302,5 @@ describe('createBrainHandlers & ProposalQueue', () => {
 
     const items = await handlers.recall({ query: '项目进展' });
     expect(items).toHaveLength(20);
-  });
+  }, 20000); // 连续写 25 次文件，全量并行时会很慢
 });
