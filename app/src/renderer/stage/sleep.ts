@@ -4,6 +4,7 @@ export const SLEEP = {
   pokesLight: 3, pokesDeep: 6, pokeForget: 20_000,
   liftWake: 3_000, talkRest: 60_000, waking: 6_000, packing: 2_500,
   rollMin: 120_000, rollMax: 300_000,
+  breath: 3_800, rollDuration: 4_000,
 };
 
 export type SleepPhase = 'awake' | 'drowsy' | 'nesting' | 'asleep' | 'waking' | 'grumpy' | 'packing';
@@ -18,6 +19,8 @@ export class Sleep {
   since = 0;
   depth = 0;
   pose: SleepPose = 'side';
+  rolledAt = -Infinity;
+  grumpyMs = 4_000;
   pokes = 0;
   held = false;
   roused = false;
@@ -25,7 +28,7 @@ export class Sleep {
 
   private events: SleepEvent[] = [];
   private lastPoke = -Infinity;
-  private liftedAt = 0;
+  liftedAt = 0;
   private quietAt = 0;
   private rollAt = 0;
 
@@ -46,7 +49,9 @@ export class Sleep {
     this.rollAt = now + SLEEP.rollMin + this.random() * (SLEEP.rollMax - SLEEP.rollMin);
   }
 
-  private roll(now: number) {
+  roll(now: number) {
+    if (!this.sleeping || this.held || this.roused) return;
+    this.rolledAt = now;
     this.pose = this.pose === 'side' ? 'prone' : 'side';
     this.scheduleRoll(now);
   }
@@ -58,6 +63,7 @@ export class Sleep {
   }
 
   update(now: number, input: SleepInput) {
+    this.grumpyMs = input.grumpyMs;
     const age = now - this.since;
     switch (this.phase) {
       case 'awake':
@@ -95,10 +101,10 @@ export class Sleep {
     }
   }
 
-  startAsleep(now: number) {
+  startAsleep(now: number, pose: SleepPose = 'side') {
     this.interrupt(now);
     this.enter('asleep', now);
-    this.pose = 'side';
+    this.pose = pose;
     this.scheduleRoll(now);
     this.events.push({ kind: 'fell_asleep' });
   }
@@ -164,6 +170,7 @@ export class Sleep {
   interrupt(now: number) {
     this.enter('awake', now);
     this.pokes = this.depth = this.quietAt = 0;
+    this.rolledAt = -Infinity;
     this.held = this.roused = false;
     this.last = undefined;
   }

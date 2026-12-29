@@ -1,89 +1,308 @@
+import { SLEEP, type Sleep, type SleepPose } from '../stage/sleep.js';
+import { smooth } from '../stage/petting.js';
 import type { ActorData, ActorPose, ActorScale, ActorTurn } from './types.js';
 
 type Rotation = [axis: 0 | 1 | 2, angle: number];
 const x = (a: number): Rotation => [0, a];
 const y = (a: number): Rotation => [1, a];
 const z = (a: number): Rotation => [2, a];
+const step = (t: number, a: number, b: number) => smooth((t-a)/(b-a));
+const hold = (t: number, a: number, b: number, c: number, d: number) =>
+  step(t,a,b) * (1-step(t,c,d));
+const wave = (t: number) => Math.sin(t * Math.PI * 2);
+const mix = (a: number, b: number, u: number) => a + (b-a)*u;
 
-/** Static poses for the preview only. X is towards us, Y screen right and Z up. */
-export function sleepPose(data: ActorData, kind: 'side' | 'prone'): ActorPose {
-  const side = kind === 'side';
+export interface SleepFrame {
+  pose: ActorPose;
+  mood: string;
+  x: number;
+  y: number;
+  nest: { x: number; y: number; open: number; squash: number } | null;
+  side: number;
+  prone: number;
+}
+
+// Motion channels are additive, so a stroke or ear twitch never replaces breathing.
+function channels() {
+  return { side:0, prone:0, seat:0, turn:0, lean:0, nod:0, tip:0, breath:0, twitch:0,
+    sweep:0, swish:0, wrap:0, reach:0, pushL:0, pushR:0, stretch:0, step:0, brace:0,
+    dx:0, dy:0, open:0, bed:0, squash:0, look:0, mood:'open', lifted:0 };
+}
+type Motion = ReturnType<typeof channels>;
+
+function choreography(s: Sleep, now: number, reduced: boolean) {
+  const a = channels();
+  const t = reduced ? 0 : (now-s.since)/1000;
+  const { phase } = s;
+  if (reduced) {
+    if (s.inNest) { a.open = 1; a[s.pose] = 1; a.mood = 'shut'; }
+    else if (phase === 'drowsy') { a.nod = 8; a.mood = 'sleepy'; }
+    return a;
+  }
+  if (phase === 'drowsy') {
+    const u = (t + 2) % 6;
+    const dip = hold(u,0,.38,.46,.68) + hold(u,.72,1.07,1.16,1.4);
+    const snap = hold(u,1.18,1.42,1.54,1.92);
+    a.nod = 5 + 12*dip - 11*snap + 3*wave(t/3);
+    a.lean = 2*wave(t/5);
+    a.dy = 3*dip;
+    a.twitch = 9*snap;
+    a.mood = dip > .67 ? 'shut' : snap > .6 ? 'open' : 'sleepy';
+    return a;
+  }
+  if (!s.inNest) return a;
+  a.open = 1;
+  a.mood = 'shut';
+  a.breath = wave((now-s.since)/SLEEP.breath);
+
+  if (phase === 'nesting') {
+    // Two pulls with a pause for the weight to catch up, then step over the rim.
+    const reach = hold(t,0,.5,1.52,2.15);
+    const tug = hold(t,.46,.84,.94,1.22) + hold(t,1.14,1.47,1.62,1.96);
+    a.open = step(t,.1,.58);
+    a.bed = 46 - 20*step(t,.64,1) - 26*step(t,1.35,1.89);
+    a.dx = -24*step(t,0,.46) - 23*step(t,.56,1) - 11*step(t,1.33,1.7) + 58*step(t,1.8,2.73);
+    a.dy = -11*hold(t,1.72,2.12,2.28,2.65) + 4*tug;
+    a.lean = -18*reach + 31*tug;
+    a.reach = reach;
+    a.step = -hold(t,.2,.55,.66,1) + hold(t,1.59,1.94,2.08,2.36) - hold(t,2.05,2.4,2.55,2.8);
+    a.turn = 31*hold(t,1.6,2.14,2.24,2.64) - 32*hold(t,2.26,2.66,2.79,3.45);
+    a.seat = hold(t,2.33,2.81,2.89,3.93);
+    a.side = step(t,2.72,3.89);
+    a.squash = 3*hold(t,2.51,2.79,2.85,3.08) + 4*hold(t,3.5,3.8,3.82,4);
+    a.wrap = -hold(t,2.55,3.25,3.5,4);
+    a.nod = 5 + 8*reach - 5*step(t,2.45,3.4);
+    a.mood = t < 2.74 ? 'sleepy' : 'shut';
+  } else if (phase === 'packing') {
+    a.seat = 1-step(t,0,.78);
+    a.step = -hold(t,.42,.76,.94,1.23);
+    a.dx = -33*hold(t,.55,1.16,1.81,2.5);
+    a.dy = -10*hold(t,.58,.84,.95,1.19);
+    a.reach = hold(t,.75,1.28,1.75,2.3);
+    a.lean = -14*a.reach + 13*hold(t,1.5,1.89,1.94,2.26);
+    a.bed = 46*step(t,1.28,1.99);
+    a.open = 1-step(t,1.68,2.29);
+    a.mood = t < 1.93 ? 'calm' : 'open';
+  } else if (phase === 'asleep') {
+    const r = (now-s.rolledAt)/1000;
+    const roll = r < SLEEP.rollDuration/1000;
+    const curl = roll ? hold(r,0,.96,1.43,1.94) : 0;
+    const rollUp = roll ? hold(r,1.32,2.13,2.18,3.08) : 0;
+    const prone = roll ? step(r,1.67,2.67) : 1;
+    a.prone = (s.pose === 'prone' ? prone : 1-prone)*(1-.89*rollUp);
+    a.side = 1-.89*rollUp-a.prone;
+    a.seat = rollUp;
+    a.turn = roll ? 31*wave((r-1.6)/1.65)*rollUp : 0;
+    a.wrap = roll ? hold(r,1.54,2.45,2.83,3.63) : 0;
+    a.swish = roll ? hold(r,2.53,3.17,3.25,3.91) : 0;
+    a.squash = roll ? 5*hold(r,2.56,2.99,3.06,3.38) - 2*hold(r,3.06,3.38,3.41,3.7) : 0;
+    a.nod = 8*curl + 11*rollUp;
+    a.dy = 3*curl + a.squash;
+    a.brace = rollUp;
+    if (s.roused) { a.mood = 'sleepy'; a.dy -= 3; a.nod -= 5; }
+    const last = s.last;
+    if (last) {
+      const u = (now-last.at)/1000 / (1+.23*s.depth);
+      const strength = 1 - .36*s.depth + .26*s.pokes/s.pokesNeeded;
+      const hand = last.side === 1 ? 'pushL' : 'pushR';
+      if (last.kind === 'nuzzle') {
+        const rub = 1-step(u,.24,.94);
+        a.tip = 8*last.side*rub;
+        a.dx += 3*last.side*rub;
+        a.breath *= 1+rub;
+      } else {
+        a.twitch = strength*(15*hold(u,.05,.18,.21,.4)-6*hold(u,.25,.42,.48,.64));
+        if (last.kind === 'swat' || last.kind === 'push') {
+          const p = u + (last.kind === 'push' ? .52 : 0);
+          a.sweep = last.side*strength*hold(u,.13,.62,.89,1.68);
+          a.swish += strength*(hold(u,.18,.56,.75,1.45)+hold(u,1.79,2.56,2.85,3.6));
+          a[hand] = strength*(.64*hold(p,.75,1.4,2.44,2.98) +
+            .36*hold(p,1.09,1.39,1.5,1.87) + .36*hold(p,1.83,2.16,2.26,2.55));
+          a.nod += 5*a[hand];
+        }
+        if (last.kind === 'glare') {
+          a.mood = u > .12 && u < 1.46 ? 'sleepy' : 'shut';
+          a.look = 12*last.side*hold(u,.02,.49,1.44,1.95);
+          a.swish += hold(u,.12,.55,.63,1.15);
+        }
+      }
+    }
+  } else {
+    const mad = phase === 'grumpy';
+    const level = s.grumpyMs > 30_000 ? 2 : s.grumpyMs > 4_000 ? 1 : 0;
+    const up = mad ? step(t,2.29,3.39) : step(t,1.86,2.96);
+    a[s.pose] = 1-up;
+    a.seat = up;
+    a.brace = mad ? hold(t,1.94,2.51,3.51,4.1) : hold(t,1.75,2.43,2.63,3.26);
+    a.twitch = 13*hold(t,0,.27,1.14,2.37);
+    if (mad) {
+      const peek = hold((t-4.6)%8.2,3.3,3.96,4.55,5.22);
+      const avert = step(t,level ? 4.3 : 3.53,level ? 5.1 : 3.99)*(1-peek);
+      a.swish = hold(t,.2,.7,.91,1.57) + up*hold(t%3.8,.1,.61,.79,1.32);
+      a.nod = 14*hold(t,1.59,2.68,2.92,3.59) + 4*peek;
+      a.look = -(15+level*10)*avert + 10*peek;
+      a.turn = -(5+level*12)*avert;
+      a.tip = -5*avert + 2*wave(t/4);
+      a.mood = t < .28 || (t > 1 && t < 1.76) ? 'shut' : t < 3 ? 'sleepy'
+        : peek > .6 ? 'annoyed' : 'sulk';
+    } else {
+      a.stretch = hold(t,2.65,3.65,4.67,5.74);
+      a.swish = hold(t,.07,.64,.86,1.61) + .35*a.stretch;
+      a.nod = -10*a.stretch - 5*hold(t,.23,.58,1.61,2.45);
+      a.dy = -3*hold(t,.15,.55,1.74,2.39);
+      a.mood = t < .31 || (t > .98 && t < 1.14) || (t > 1.45 && t < 1.61) ? 'shut'
+        : t < 2.85 ? 'open' : t < 4.91 ? 'yawn' : 'calm';
+    }
+  }
+  if (s.held) {
+    const held = (now-s.liftedAt)/1000;
+    a.side = a.prone = a.seat = a.brace = a.sweep = a.swish = 0;
+    a.lifted = 1;
+    a.tip = 14;
+    a.nod = 11;
+    a.pushL = .78*hold(held,.12,.65,.8,1.24) + .84*hold(held,1.3,1.8,1.91,2.55);
+    a.pushR = 0;
+    a.mood = s.sleeping ? 'shut' : 'sulk';
+  }
+  return a;
+}
+
+// Each Sleep has its own animation history. Never interpolate from a canned
+// beginning after a mid-motion event. Time reversal starts a new preview take.
+interface History { at: number; frame: SleepFrame; faceAt: number; goal: string }
+const history = new WeakMap<Sleep, History>();
+
+function rig(data: ActorData, a: Motion, prev?: SleepFrame, frames = Infinity): ActorPose {
   const turns: ActorTurn[] = [];
   const scales: ActorScale[] = [];
+  const { side, prone, seat, stretch, breath, lean, nod, brace } = a;
+  const flat = side + prone;
+  const upright = 1-flat;
+  const bound = (from: number, to: number, limit: number) =>
+    from + Math.max(-limit*frames, Math.min(limit*frames, to-from));
+  // Constrain camera-space targets first, then undo their actual parent turns.
+  // The eye line stays stable even when a hand reaches across a rolling chest.
   function turn(bone: string, ...rotation: Rotation[]) {
-    for (const [axis, degrees] of rotation) turns.push([bone, axis, degrees]);
+    for (const [axis, target] of rotation) {
+      const old = prev?.pose.turns?.[turns.length]?.[2] ?? target;
+      const limit = axis === 0 && ['head','chest','hips'].includes(bone) ? 5 : 8;
+      turns.push([bone, axis, bound(old, target, limit)]);
+    }
+    return turns.slice(-rotation.length).map(([,axis,d]): Rotation => [axis,d]);
   }
-  // live.js pre-multiplies successive turns, then applies the parent.
-  // Undo the parent's rotation so the target is in camera space.
   function aim(bone: string, parent: Rotation[], ...target: Rotation[]) {
-    turn(bone, ...target);
-    for (const [axis, degrees] of parent.slice().reverse()) turns.push([bone, axis, -degrees]);
-    return target;
+    const result = turn(bone, ...target);
+    for (const [axis,d] of [...parent].reverse()) turns.push([bone,axis,-d]);
+    return result;
   }
-
-  const hips = side ? [x(91), z(26)] : [y(97), z(-46)];
-  turn('hips', ...hips);
-  const chest = side ? aim('chest', hips, x(83), z(30)) : aim('chest', hips, y(84), z(-31));
-  const head = aim('head', chest, z(side ? 4 : 3), y(3), x(side ? 51 : 18));
-  for (const s of [1, -1]) {
+  function offset(bone: string, up: number, forward: number) {
+    const old = prev?.pose.turns?.[turns.length];
+    turns.push([bone,0,0,bound(old?.[3] ?? up,up,data.px*2),bound(old?.[4] ?? forward,forward,data.px*2)]);
+  }
+  function scale(bone: string, factors: [number,number,number]) {
+    const before = prev?.pose.scales?.[scales.length]?.[1];
+    scales.push([bone, factors.map((f,i)=>bound(before?.[i] ?? f,f,.065)) as typeof factors]);
+  }
+  const hips = turn('hips',x(91*side + lean*.36),y(97*prone),z(26*side-46*prone+a.turn));
+  const chest = aim('chest',hips,x(83*side+lean),y(84*prone+nod*.29-3*stretch),
+    z(30*side-31*prone+a.turn));
+  offset('chest',data.px*breath*.84,0);
+  const head = aim('head',chest,z(4*side+3*prone+a.turn*.45+a.look),
+    y(3*flat+nod),x(51*side+18*prone+lean+a.tip+breath*.9));
+  for (const s of [1,-1]) {
     const k = s === 1 ? 'L' : 'R';
-    turn('ear'+k, x((side && s < 0 ? -6 : -14)*s), y(-6));
-    turn('thigh'+k, y(side ? -33 : -14));
-    turn('shin'+k, y(side ? 142 : 37));
-    turn('lock'+k, x(9*s));
-    // Cancel the standing sleeve angles at idle phase zero.
-    turn('arm'+k, y(7), x(63*s));
-    turn('fore'+k, x(7*s));
+    turn('ear'+k,x(((-14*flat+(s < 0 ? 8*side : 0))+a.twitch+.95*breath)*s),y(-6*flat+a.twitch*.35));
+    const knee = Math.max(0,s*a.step);
+    turn('thigh'+k,y(-33*side-14*prone-68*seat-44*knee-(8+4*s)*a.lifted),x(s*(3*seat+4*a.lifted)));
+    turn('shin'+k,y(142*side+37*prone+96*seat+65*knee+(29+12*s)*a.lifted));
+    turn('lock'+k,x(9*s*flat));
+    // Cancel default sleeve pose before aiming the upper arm and forearm.
+    turn('arm'+k,y(7),x(63*s));
+    turn('fore'+k,x(7*s));
   }
-  // One curl falls behind the shoulder. The other bends towards us and
-  // turns along the rim, keeping the full length of both hair segments.
-  turn('hairL1', x(side ? -16 : 6), y(side ? 21 : 34));
-  turn('hairL2', x(side ? 18 : 29), y(side ? 42 : 26));
-  // Keep the root behind the ear, then roll the tapered end outwards
-  // so its natural curl hangs over the top half of the rim.
-  turns.push(['hairR1', 0, 0, 0, (side ? -12 : -18)*data.px]);
-  const curl = aim('hairR1', head, x(18), y(side ? -134 : -100), z(-8));
-  aim('hairR2', curl, z(side ? 49 : 45), x(side ? -18 : -9), y(-39), z(12));
-  turn('hairC1', x(side ? 15 : -9), y(55));
-  if (side) {
-    // Wrap the skirt around both knees. Rest the cheek on the lower sleeve.
-    turn('skirtL', y(-15), x(-23));
-    turn('skirtB', y(3));
-    turn('skirtR', y(-6));
-    turn('skirtF', y(-15));
-    scales.push(['skirtF', [1,1,1.15]]);
-    const upper = aim('armL', chest, x(-32), z(-72));
-    aim('foreL', upper, x(-37), z(-135));
-    const lower = aim('armR', chest, x(-8), z(70));
-    aim('foreR', lower, x(6), z(24));
-  } else {
-    // Tuck the left hand beneath the cheek and rest the right on the rim.
-    turn('skirtF', y(-2));
-    scales.push(['foreL', [1,1.2,1]], ['armR', [1,1.25,1]], ['foreR', [1,1.458,1]]);
-    const left = aim('armL', chest, x(-18), z(-54));
-    aim('foreL', left, x(28), z(-220));
-    const right = aim('armR', chest, x(34), z(59));
-    aim('foreR', right, x(20), z(157));
-    turn('foreR', z(7));
-    turn('foreL', z(3));
+  turn('hairL1',x(-16*side+6*prone),y(21*side+34*prone));
+  turn('hairL2',x(18*side+29*prone),y(42*side+26*prone));
+  offset('hairR1',0,(-12*side-18*prone)*data.px);
+  const curl = aim('hairR1',head,x(18*flat+lean),y(-134*side-100*prone),z(-8*flat+a.turn*.3));
+  aim('hairR2',curl,z(49*side+45*prone),x(-18*side-9*prone+lean),y(-39*flat),z(12*flat));
+  turn('hairC1',x(15*side-9*prone),y(55*flat));
+  turn('skirtL',y(-15*side),x(-23*side+8*seat));
+  turn('skirtB',y(3*side-6*seat));
+  turn('skirtR',y(-6*side),x(-8*seat));
+  turn('skirtF',y(-15*side-2*prone-48*seat-23*Math.abs(a.step)-6*a.lifted));
+  scale('skirtF',[1,1,1+.15*side+.14*seat]);
+
+  for (const s of [1,-1]) {
+    const left = s > 0, k = left ? 'L' : 'R';
+    const push = left ? a.pushL : a.pushR;
+    const reach = left ? a.reach : 0;
+    const arm = left ? -32*side-18*prone : -8*side+34*prone;
+    const fore = left ? -37*side+28*prone : 6*side+20*prone;
+    const rise = stretch*111 + reach*38;
+    const cross = 61*seat + 16*brace - 57*stretch;
+    const target = aim('arm'+k,chest,
+      x(mix(arm+s*(-63*upright+rise+14*seat)+lean, s*(9+13*a.lifted),push)),
+      z(mix(left ? -72*side-54*prone-cross-15*reach : 70*side+59*prone+cross,-s*37,push)));
+    const folded = left ? -135*side-217*prone : 24*side+164*prone;
+    aim('fore'+k,target,
+      x(mix(fore+s*(-70*upright+130*stretch+58*reach+25*seat)+lean, s*(43+23*a.lifted),push)),
+      z(mix(folded-s*(88*seat-72*stretch-21*brace),-s*(left ? 26 : 18),push)));
+    scale('arm'+k,[1,1+(left ? .22*reach : .25*prone)+.18*stretch+.21*push,1]);
+    scale('fore'+k,[1,1+(left ? .2 : .458)*prone+.2*stretch+.29*push,1]);
   }
 
-  // Sweep out, towards the viewer, then down. Each pair gives heading
-  // from the camera towards screen right and elevation above the cushion.
-  const path = side
-    ? [[74,13], [65,11], [48,-5], [9,-24], [-39,-36], [-72,-48], [-89,-38]]
-    : [[76,12], [79,15], [67,10], [46,-20], [19,-38], [-22,-60], [-64,-55]];
+  // Each target is a world-space tangent. Sweep the base first and let
+  // the tuft follow on its own arc, without summing seven yaw rotations.
+  const sideways = [[74,13],[65,11],[48,-5],[9,-24],[-39,-36],[-72,-48],[-89,-38]];
+  const belly = [[76,12],[79,15],[67,10],[46,-20],[19,-38],[-22,-60],[-64,-55]];
   let parent = hips;
-  const deg = 180 / Math.PI;
-  path.forEach(([heading, elevation], i) => {
+  const deg = 180/Math.PI;
+  for (let i = 0; i < 7; i++) {
     const name = 'tail'+(i+1);
     const h = data.heads[data.names.indexOf(name)];
     const next = data.heads[data.names.indexOf('tail'+(i+2))];
-    // The final tuft has no child pivot. Its bind tangent points almost straight up.
-    const [a,b,c] = next ? next.map((v,j) => v-h[j]) : [-1,1,8];
-    parent = aim(name, parent, z(-Math.atan2(b,a)*deg),
-      y(Math.atan2(c,Math.hypot(a,b))*deg-elevation), z(heading));
-  });
-  // hanging enables the renderer's roll correction for the eyes and blush.
-  return { hanging:true, turns, scales, eye:1, tailWidth:1.13, t:0 };
+    const [u,v,w] = next && h ? next.map((n,j)=>n-h[j]) : [-1,1,8];
+    const az = Math.atan2(v,u)*deg, el = Math.atan2(w, Math.hypot(u,v))*deg;
+    const heading = az*upright + sideways[i][0]*side + belly[i][0]*prone;
+    const pitch = el*upright + sideways[i][1]*side + belly[i][1]*prone;
+    const tip = i/6;
+    parent = aim(name,parent,z(-az),
+      y(el-pitch - a.swish*(29+24*tip) - breath*tip*4 - seat*(23-16*tip)),
+      z(heading + a.sweep*(50+30*tip)+a.wrap*45+breath*tip*3));
+  }
+  return { hanging:true, turns, scales, tailWidth:1+.13*flat, t:0 };
+}
+
+export function sleepPose(data: ActorData, kind: SleepPose): ActorPose {
+  const a = channels();
+  a[kind] = 1;
+  return { ...rig(data,a), eye:1 };
+}
+
+export function sleepFrame(data: ActorData, sleep: Sleep, now: number, reduced: boolean): SleepFrame {
+  const a = choreography(sleep,now,reduced);
+  const prior = history.get(sleep);
+  const old = !reduced && prior && now >= prior.at ? prior : undefined;
+  const frames = old ? (now-old.at)/62.5 : Infinity;
+  const pose = rig(data,a,old?.frame,frames);
+  const goal = a.mood;
+  let mood = goal;
+  let faceAt = old?.faceAt ?? -Infinity;
+  if (old && old.goal !== goal) faceAt = now;
+  const elapsed = now-faceAt;
+  if (elapsed < 70) mood = 'sleepy';
+  else if (elapsed < 145) mood = 'shut';
+  else if (elapsed < 215 && goal !== 'shut') mood = 'sleepy';
+  pose.eye = mood === 'shut' ? 1 : 0;
+  const pos = (target: number, previous = target) =>
+    previous + Math.max(-8*frames,Math.min(8*frames,target-previous));
+  const frame = {
+    pose, mood, side:a.side, prone:a.prone,
+    x:pos(a.dx+20*a.side+14*a.prone,old?.frame.x),
+    y:pos(a.dy+a.side+2*a.prone+12*a.seat,old?.frame.y),
+    nest:a.open > 0 ? { x:a.bed, y:0, open:a.open, squash:a.squash } : null,
+  };
+  if (reduced) history.delete(sleep);
+  else history.set(sleep,{at:now,frame,goal,faceAt});
+  return frame;
 }
