@@ -199,8 +199,10 @@ export class NestLayer {
         if (!hit) continue;
         const { part, depth } = hit;
         const curl = part === g.back && depth>hair && row < top+8-6*f.prone;
-        if ((part === g.tail && depth > -3) || curl ||
-          ((part === g.top || part === g.cuff || part === g.hand) && depth>14)) continue;
+        // While sitting down the paws and tail are inside the basket. A
+        // depth test on individual dark trim pixels leaves detached marks.
+        if (!f.entering && (curl || (part === g.tail && !f.seated && depth > -3) ||
+          ((part === g.top || part === g.cuff || part === g.hand) && depth>14))) continue;
         out[k+3] = 0;
       }
     }

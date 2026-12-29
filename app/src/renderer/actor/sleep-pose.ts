@@ -21,6 +21,8 @@ export interface SleepFrame {
   side: number;
   prone: number;
   breath: number;
+  seated: boolean;
+  entering: boolean;
   outside: boolean;
 }
 
@@ -29,7 +31,7 @@ function channels() {
   return { side:0, prone:0, seat:0, turn:0, lean:0, nod:0, tip:0, breath:0, twitch:0,
     sweep:0, swish:0, wrap:0, reach:0, pushL:0, pushR:0, stretch:0, step:0, brace:0,
     dx:0, dy:0, open:0, bed:0, squash:0, look:0, mood:'open', lifted:0, outside:false,
-    grip:0, reveal:1, tug:0, press:0, pat:0 };
+    grip:0, reveal:1, tug:0, press:0, pat:0, wake:0, tuck:0, settling:0, rolling:0, sulk:0 };
 }
 type Motion = ReturnType<typeof channels>;
 
@@ -72,14 +74,16 @@ function choreography(s: Sleep, now: number, reduced: boolean, freeHand: 'L'|'R'
     a.dy = -11*hold(t,1.72,2.12,2.28,2.65) + 4*tug;
     a.lean = -18*reach + 31*tug;
     a.reach = reach;
-    a.step = -hold(t,.2,.55,.66,1) + hold(t,1.59,1.94,2.08,2.36) - hold(t,2.05,2.4,2.55,2.8);
+    a.step = -hold(t,.2,.55,.66,1) + hold(t,1.59,1.94,2.08,2.36) - .55*hold(t,2.05,2.29,2.31,2.52);
     a.turn = 31*hold(t,1.6,2.14,2.24,2.64) - 32*hold(t,2.26,2.66,2.79,3.45)
       + 23*hold(t,0,.32,.44,.88);
     a.seat = hold(t,2.33,2.81,2.89,3.93);
     a.side = step(t,2.72,3.89);
     a.squash = -3*hold(t,1.98,2.09,2.12,2.31) + 3*hold(t,2.51,2.79,2.85,3.08)
       + 4*hold(t,3.5,3.8,3.82,4);
-    a.wrap = -hold(t,2.55,3.25,3.5,4);
+    a.tuck = hold(t,2.55,3.25,3.5,4);
+    a.settling = hold(t,2.14,2.69,3.18,3.98);
+    a.wrap = -a.tuck;
     a.nod = 5 + 8*reach - 5*step(t,2.45,3.4);
     a.mood = t < 2.74 ? 'sleepy' : 'shut';
   } else if (phase === 'packing') {
@@ -108,6 +112,7 @@ function choreography(s: Sleep, now: number, reduced: boolean, freeHand: 'L'|'R'
     a.prone = (s.pose === 'prone' ? prone : 1-prone)*(1-.89*rollUp);
     a.side = 1-.89*rollUp-a.prone;
     a.seat = rollUp;
+    a.rolling = roll ? hold(r,1.14,1.52,3.4,3.83) : 0;
     a.turn = roll ? 31*wave((r-1.6)/1.65)*rollUp : 0;
     a.wrap = roll ? hold(r,1.54,2.45,2.83,3.63) : 0;
     a.swish = roll ? hold(r,2.53,3.17,3.25,3.91) : 0;
@@ -153,6 +158,9 @@ function choreography(s: Sleep, now: number, reduced: boolean, freeHand: 'L'|'R'
     a.brace = mad ? hold(t,1.94,2.51,3.51,4.1) : hold(t,1.75,2.43,2.63,3.26);
     a.twitch = 13*hold(t,0,.27,1.14,2.37);
     if (mad) {
+      // Slide the tuft around the outside of the paws during the first
+      // weight shift, then return it to its resting arc for the long sulk.
+      a.sulk = up*(1-step(t,4.5,6.5));
       const peek = hold((t-4.6)%8.2,3.3,3.96,4.55,5.22);
       const avert = step(t,level ? 4.3 : 3.53,level ? 5.1 : 3.99)*(1-peek);
       a.swish = hold(t,.2,.7,.91,1.57) + up*hold(t%3.8,.1,.61,.79,1.32);
@@ -164,7 +172,8 @@ function choreography(s: Sleep, now: number, reduced: boolean, freeHand: 'L'|'R'
         : peek > .6 ? 'annoyed' : 'sulk';
     } else {
       a.stretch = hold(t,2.65,3.65,4.67,5.74);
-      a.tip = -(16*a.prone+46*a.side)*step(t,.05,.56);
+      a.wake = step(t,.05,.56);
+      a.tip = -(16*a.prone+46*a.side)*a.wake;
       a.look = -(3*a.prone+4*a.side)*step(t,.08,.7);
       a.swish = hold(t,.07,.64,.86,1.61) + .35*a.stretch;
       a.nod = -10*a.stretch - 5*hold(t,.23,.58,1.61,2.45);
@@ -224,26 +233,38 @@ function rig(data: ActorData, a: Motion, prev?: SleepFrame, frames = Infinity): 
     const before = prev?.pose.scales?.[scales.length]?.[1];
     scales.push([bone, factors.map((f,i)=>bound(before?.[i] ?? f,f,.065)) as typeof factors]);
   }
-  const hips = turn('hips',x(91*side + lean*.36),y(97*prone),z(26*side-46*prone+a.turn));
+  // Lead the prone-to-seated turn with the pelvis (at most nine degrees).
+  const lead = 36*prone*a.sulk;
+  const hips = turn('hips',x(91*side + lean*.36),y(97*prone-lead),z(26*side-46*prone+a.turn-lead));
   const chest = aim('chest',hips,x(83*side+lean),y(84*prone+nod*.29-3*stretch),
     z(30*side-31*prone+a.turn));
   offset('chest',data.px*breath*.84,0);
   const head = aim('head',chest,z(4*side+3*prone+a.turn*.45+a.look),
     y(3*flat+nod),x(51*side+18*prone+lean+a.tip+breath*.9));
+  // Clear the supporting shoulder before straightening the neck. The
+  // authored eye direction and the timing of the stretch stay unchanged.
+  offset('head',9*side*a.wake*data.px,0);
   for (const s of [1,-1]) {
     const k = s === 1 ? 'L' : 'R';
     turn('ear'+k,x(((-14*flat+(s < 0 ? 8*side : 0))+a.twitch+.95*breath)*s),y(-6*flat+a.twitch*.35));
     const knee = Math.max(0,s*a.step);
-    turn('thigh'+k,y(-33*side-14*prone-87*seat-44*knee-(8+4*s)*a.lifted),x(s*(13*seat+4*a.lifted)));
-    turn('shin'+k,y(107*side+37*prone+6*seat+65*knee+(29+12*s)*a.lifted),x(-s*85*seat));
+    const fold = (s>0 ? 5 : -10)*a.rolling;
+    // Bring the trailing knee in before lowering the pelvis over the rim.
+    const inward = s<0 ? a.settling : 0;
+    turn('thigh'+k,y(-33*side-14*prone-87*seat+20*a.tuck-44*knee+fold-(18+4*s)*a.lifted),
+      x(s*(13*seat+4*a.lifted-18*inward)));
+    turn('shin'+k,y(107*side+37*prone+6*seat+28*a.tuck+65*knee+(29+12*s)*a.lifted),
+      x(-s*(85*seat-20*a.tuck)+40*inward));
     turn('lock'+k,x(9*s*flat));
     // Cancel default sleeve pose before aiming the upper arm and forearm.
     turn('arm'+k,y(7),x(63*s));
     turn('fore'+k,x(7*s));
   }
-  turn('hairL1',x(-16*side+8*prone),y(21*side+83*prone));
+  // The left lock slides behind the shoulder as the prone head lifts.
+  offset('hairL1',0,-7*prone*a.wake*data.px);
+  turn('hairL1',x(-16*side+(8+20*a.wake)*prone),y(21*side+83*prone+40*a.settling));
   turn('hairL2',x(18*side+29*prone),y(42*side+26*prone));
-  offset('hairR1',0,(-12*side-18*prone)*data.px);
+  offset('hairR1',0,((-12-Math.abs(a.sweep))*side-18*prone)*data.px);
   const curl = aim('hairR1',head,x(18*flat+lean),y(-134*side-100*prone),z(-8*flat+a.turn*.3));
   aim('hairR2',curl,z(49*side+45*prone),x(-18*side-9*prone+lean),y(-39*flat),z(12*flat));
   turn('hairC1',x(15*side-9*prone),y(55*flat));
@@ -267,13 +288,15 @@ function rig(data: ActorData, a: Motion, prev?: SleepFrame, frames = Infinity): 
     const fore = left ? -37*side+28*prone : 6*side+20*prone;
     const rise = stretch*111 + reach*(8-lean+13*a.tug-14*a.press)-12*a.grip*reach;
     const cross = 61*seat + 16*brace - 57*stretch;
+    // Open the elbow before the palm turns toward the viewer.
+    const outward = left ? 0 : step(push,0,.35)*prone;
     const target = aim('arm'+k,chest,
-      x(mix(arm+s*(-63*upright+rise+14*seat)+lean+9*across, s*(9+31*a.lifted),push)),
-      z(mix(left ? -72*side-54*prone-cross-15*reach-41*across : 70*side+59*prone+cross,-s*37,push)-s*24*a.pat));
+      x(mix(arm+s*(-63*upright+rise+14*seat)+lean+9*across, s*(9+31*a.lifted),push)-20*outward),
+      z(mix(left ? -72*side-54*prone-cross-15*reach-41*across : 70*side+59*prone+cross,-s*37,push)-s*24*a.pat-38*outward));
     const folded = left ? -135*side-217*prone : 24*side+164*prone;
     aim('fore'+k,target,
       x(mix(fore+s*(-70*upright+117*stretch+reach*(29-lean+5*a.tug-18*a.press-15*a.grip)+25*seat)+lean+66*across, s*(43+23*a.lifted),push)+s*18*a.pat),
-      z(mix(folded-s*(88*seat-72*stretch-21*brace)+11*across,-s*(a.lifted ? 114 : left ? 26 : 18),push)-s*106*a.pat));
+      z(mix(folded-s*(88*seat-72*stretch-21*brace)+11*across,-s*(a.lifted ? 114 : left ? 26 : 18),push)-s*106*a.pat+(left?0:30*a.rolling)));
     scale('arm'+k,[1,1+(left ? .18*reach+.13*a.press+.17*a.grip : .25*prone)+.58*stretch+.21*push+.45*across,1]);
     scale('fore'+k,[1,1+(left ? .2*prone+.14*a.press+.16*a.grip : .458*prone)+.52*stretch+.29*push+.48*across,1]);
   }
@@ -290,11 +313,12 @@ function rig(data: ActorData, a: Motion, prev?: SleepFrame, frames = Infinity): 
     const next = data.heads[data.names.indexOf('tail'+(i+2))];
     const [u,v,w] = next && h ? next.map((n,j)=>n-h[j]) : [-1,1,8];
     const az = Math.atan2(v,u)*deg, el = Math.atan2(w, Math.hypot(u,v))*deg;
-    const heading = az*upright + sideways[i][0]*side + belly[i][0]*prone + ([163,142,107,68,42,48,82][i]-az)*seat;
+    const heading = az*upright + sideways[i][0]*side + belly[i][0]*prone + ([163,142,107,68,42,48,82][i]-az)*seat
+      - (i>=3?21*a.sulk:0);
     const pitch = el*upright + sideways[i][1]*side + belly[i][1]*prone + ((i===0?-14:20)-el)*seat;
     const tip = i/6;
     parent = aim(name,parent,z(-az),
-      y(el-pitch - a.swish*(29+24*tip) - breath*tip*4 - seat*(16-24*tip)
+      y(el-pitch - a.swish*(29+24*tip-22*a.sulk) - breath*tip*4 - seat*(16-24*tip)
         + Math.max(0,-a.sweep)*(45-79*tip)*step(i,0,2)),
       z(heading + a.sweep*(a.sweep < 0 ? 103-58*tip : 43+28*tip)*step(i,0,2)+a.wrap*32+breath*tip*3+58*a.reach));
   }
@@ -332,6 +356,7 @@ export function sleepFrame(data: ActorData, sleep: Sleep, now: number, reduced: 
     previous + Math.max(-8*frames,Math.min(8*frames,target-previous));
   const frame = {
     pose, mood, side:a.side, prone:a.prone, breath:a.breath, outside:a.outside,
+    seated:a.seat>.45, entering:sleep.phase==='nesting' && !a.outside,
     x:pos(a.dx+20*a.side+14*a.prone,old?.frame.x),
     y:pos(a.dy+a.side+2*a.prone+18*a.seat,old?.frame.y),
     nest:a.open > 0 && a.reveal > 0

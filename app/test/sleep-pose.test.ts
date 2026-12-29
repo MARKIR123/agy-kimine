@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { sleepFrame, type SleepFrame } from '../src/renderer/actor/sleep-pose.js';
 import { cuesFor } from '../src/renderer/actor/manga-fx.js';
-import type { ActorData } from '../src/renderer/actor/types.js';
+import { NestLayer } from '../src/renderer/actor/nest.js';
+import type { ActorData, ActorFrameInstance } from '../src/renderer/actor/types.js';
 import { Sleep, SLEEP } from '../src/renderer/stage/sleep.js';
 
 // Synthetic bind chain keeps this test independent of private actor art.
@@ -30,6 +31,55 @@ function continuous(before: SleepFrame, after: SleepFrame) {
 }
 
 describe('sleep animation', () => {
+  it('keeps the trailing knee inside the rim when sitting down',()=>{
+    const s=new Sleep();
+    s.phase='nesting';
+    for(let i=0;i<=42;i++){
+      const f=sleepFrame(data,s,i*62.5,false);
+      if(i<40)continue;
+      const bend=f.pose.turns!.find(([n,axis])=>n==='thighR' && axis===0)!;
+      expect(bend[2]).toBeGreaterThan(5);
+      expect(f.entering).toBe(true);
+    }
+  });
+
+  it('clears the shoulder on waking without shifting either resting head',()=>{
+    for(const kind of ['prone','side'] as const){
+      const s=new Sleep();
+      s.startAsleep(0,kind);
+      const shift=(now:number,name:string)=>sleepFrame(data,s,now,false).pose.turns!
+        .find(([n,,,up])=>n===name && up!==undefined)!;
+      const name=kind==='side'?'head':'hairL1';
+      expect(shift(0,name).slice(3)).toEqual([0,0]);
+      s.update(0,{...input,energy:SLEEP.wakeEnergy});
+      const moved=shift(900,name);
+      if(kind==='side')expect(moved[3]).toBeGreaterThan(0);
+      else expect(moved[4]).toBeLessThan(0);
+      expect(shift(3500,name).slice(3)).toEqual([0,0]);
+    }
+  });
+
+  it('occludes cuff specks on entry and the seated tail, preserving a resting drape',()=>{
+    const g={cuff:15,tail:16,top:9,back:1,hand:18};
+    const model={...data,G:g,top:1,hex:['ink'],lines:{ink:'ink'},tones:[[[1,1,1,255]]]} as unknown as ActorData;
+    const sprites={edge:Array(128).fill(46)} as ConstructorParameters<typeof NestLayer>[0];
+    function alpha(phase:'nesting'|'waking'|'grumpy'|'asleep',at:number,part:number){
+      const layer=new NestLayer(sprites);
+      const s=new Sleep();
+      s.startAsleep(0,'prone');
+      s.phase=phase;
+      const width=224,height=224;
+      const frame={W:width,H:height,moods:['shut'],LM:{},sample:()=>({part,depth:30,yaw:0}),
+        draw:()=>({width,height,data:new Uint8ClampedArray(4*width*height).fill(255)})} as unknown as ActorFrameInstance;
+      const {image,bed,dx,dy}=layer.render(model,frame,s,at,false);
+      return image.data[4*((bed!.y+54-dy)*width+bed!.x+64-dx)+3];
+    }
+    for(const part of [g.cuff,g.tail,g.top,g.hand])expect(alpha('nesting',2625,part)).toBe(0);
+    expect(alpha('waking',3125,g.tail)).toBe(0);
+    expect(alpha('grumpy',3625,g.tail)).toBe(0);
+    expect(alpha('asleep',1000,g.tail)).toBe(255);
+  });
+
   it('keeps every joint continuous at 16 fps from the last two nods through packing', () => {
     const s = new Sleep(() => .5);
     s.update(0, input);
