@@ -43,7 +43,6 @@ function readStdin(timeoutMs = STDIN_TIMEOUT_MS) {
 }
 
 async function main() {
-  const started = performance.now();
   const ev = process.argv[2] || '';
   const raw = await readStdin(STDIN_TIMEOUT_MS);
 
@@ -61,15 +60,13 @@ async function main() {
   const brainId = ev === 'PreToolUse' ? readData('brain.json')?.sessionId : null;
   let injectSteps;
   if (event) {
-    const mainHook = ev === 'PreInvocation' && isMain(payload, mainId);
-    const timeout = mainHook ? 850 : HTTP_TIMEOUT_MS;
-    const remaining = Math.floor(timeout - (performance.now() - started));
+    // 主会话丢了 PreInvocation 就送不进消息，丢了 Stop 就收不到回复，这两个多等一会儿。
+    const main = isMain(payload, mainId);
+    const timeout = main && (ev === 'PreInvocation' || ev === 'Stop') ? 850 : HTTP_TIMEOUT_MS;
     try {
-      if (remaining > 0) {
-        const response = await post('/hook', event, remaining);
-        if (mainHook && readData('main-session.json')?.conversationId === mainId) {
-          injectSteps = response?.injectSteps;
-        }
+      const response = await post('/hook', event, timeout);
+      if (main && ev === 'PreInvocation' && readData('main-session.json')?.conversationId === mainId) {
+        injectSteps = response?.injectSteps;
       }
     } catch { /* 桌宠离线或超时，保留默认回复。 */ }
   }

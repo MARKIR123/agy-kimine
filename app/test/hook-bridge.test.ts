@@ -340,3 +340,23 @@ it('keeps all six replies offline and limits a stalled main hook', async () => {
     expect(timed.elapsedMs - nodeStartupMs).toBeLessThan(1000);
   } finally { server.closeAllConnections(); server.close(); }
 }, TEST_TIMEOUT_MS);
+
+it('still delivers the event when stdin arrives late', async () => {
+  const home = makeTempHome();
+  const got: string[] = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', c => { body += c; }).on('end', () => { got.push(JSON.parse(body).ev); res.writeHead(204).end(); });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    writeServerJson(home, { port: (server.address() as import('node:net').AddressInfo).port, token: 'fake', pid: 1 });
+    const child = spawn('node', [path.join(REPO_ROOT, 'plugin', 'scripts', 'hook-bridge.mjs'), 'Stop'],
+      { env: { ...process.env, USERPROFILE: home, HOME: home } });
+    const closed = new Promise(resolve => child.on('close', resolve));
+    child.stdout.once('data', () => {});
+    setTimeout(() => child.stdin.end(JSON.stringify({ conversationId: 'main' })), 700);
+    await closed;
+    expect(got).toEqual(['Stop']);
+  } finally { server.closeAllConnections(); server.close(); }
+}, TEST_TIMEOUT_MS);
