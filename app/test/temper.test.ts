@@ -13,6 +13,57 @@ const save: TemperSave = {
 };
 
 describe('Temper', () => {
+  it('loads old saves silently and repairs bond separately from mood and grudge', () => {
+    expect(new Temper(new MoodEngine(), save, noon).bond.tier).toBe(0);
+    const parsed = parseTemper({ ...save, bond: { points: 82, dayGain: NaN } }, noon)!;
+    expect(parsed).toMatchObject({ ...save, bond: { points: 82, dayGain: 0 } });
+    const t = new Temper(new MoodEngine(), parsed, noon);
+    t.apply({ kind: 'petted', ms: MIN }, noon);
+    t.apply({ kind: 'talked' }, noon);
+    expect(t.grudge).toBeCloseTo(80 - 14 - 7);
+    expect(t.toSave(noon).bond?.points).toBe(84);
+  });
+
+  it('skips the already settled startup wake, then rewards real sleep', () => {
+    const now = noon + 2 * HOUR;
+    const mood = new MoodEngine();
+    const t = new Temper(mood, save, now);
+    const grudge = t.grudge;
+    t.apply({ kind: 'fell_asleep' }, now);
+    t.apply({ kind: 'woke', cause: 'rested', depth: 0 }, now);
+    expect(t.grudge).toBe(grudge);
+    expect(mood.mood.affection).toBe(save.mood.affection);
+    expect(t.bond.toSave().points).toBe(0);
+    t.apply({ kind: 'woke', cause: 'rested', depth: 1 }, now);
+    expect(t.grudge).toBeCloseTo(grudge - 20);
+    expect(mood.mood.affection).toBe(save.mood.affection + 10);
+    expect(t.bond.toSave().points).toBe(1);
+  });
+
+  it('counts a disturbed startup wake and cancels the reunion even for a shallow poke', () => {
+    const now = noon + 24 * HOUR;
+    const t = new Temper(new MoodEngine(), parseTemper({
+      ...save, grudge: 0, bond: { lastSeenDay: '2026-12-29' },
+    }, now), now);
+    t.apply({ kind: 'woke', cause: 'poked', depth: 0 }, now);
+    expect(t.grudge).toBe(15);
+    expect(t.wokenToday).toBe(1);
+    t.tick(now + 5 * MIN, false);
+    expect(t.bond.toSave().points).toBe(0);
+    t.apply({ kind: 'woke', cause: 'rested', depth: 1 }, now + 5 * MIN);
+    expect(t.bond.toSave().points).toBe(1);
+  });
+
+  it('only rewards active reconciliation, not passive decay or sleep', () => {
+    const t = new Temper(new MoodEngine(), null, noon);
+    t.apply({ kind: 'woke', cause: 'shaken', depth: 0 }, noon);
+    t.tick(noon + 4 * HOUR, false);
+    expect(t.bond.toSave().points).toBe(0);
+    t.apply({ kind: 'woke', cause: 'lifted', depth: 1 }, noon + 4 * HOUR);
+    t.apply({ kind: 'petted', ms: 3 * MIN }, noon + 4 * HOUR + 10 * MIN);
+    expect(t.bond.toSave().points).toBe(2);
+  });
+
   it('halves every three hours online and offline', () => {
     const t = new Temper(new MoodEngine(), save, noon);
     t.tick(noon + 3 * HOUR, false);

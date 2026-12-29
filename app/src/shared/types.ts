@@ -135,8 +135,21 @@ export type MoodKey = 'boredom' | 'curiosity' | 'energy' | 'affection';
 
 export type Mood = Record<MoodKey, number>;
 
+export type BondSource = 'chat' | 'pet' | 'sleep' | 'makeup' | 'visit';
+
+export interface BondSave {
+  points: number;
+  day: string;
+  dayGain: number;
+  sources: Record<BondSource, number>; // Number of awards, not points.
+  lastPetAt: number | null;
+  grudgeSince: number | null;
+  lastSeenDay: string;
+}
+
 export interface TemperSave {
   version: 1;
+  bond?: BondSave;
   savedAt: number;
   mood: Mood;
   grudge: number;

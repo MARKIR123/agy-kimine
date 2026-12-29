@@ -1,4 +1,5 @@
 import type { TemperSave } from '../../shared/types.js';
+import { Bond, localDate, parseBond } from './bond.js';
 import { MoodEngine, normalizeMood } from './mood.js';
 import type { SleepEvent } from './sleep.js';
 
@@ -10,12 +11,6 @@ export const TEMPER = {
 
 const MIN = 60_000;
 type TemperEvent = SleepEvent | { kind: 'petted'; ms: number } | { kind: 'talked' };
-
-function localDate(now: number): string {
-  const d = new Date(now);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-');
-}
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -37,6 +32,7 @@ export function parseTemper(raw: unknown, wallNow: number): TemperSave | null {
     version: 1,
     savedAt: finite(raw.savedAt) && raw.savedAt >= 0 ? Math.min(raw.savedAt, wallNow) : wallNow,
     mood: normalizeMood(raw.mood),
+    ...(raw.bond === undefined ? {} : { bond: parseBond(raw.bond, wallNow) }),
     grudge: finite(raw.grudge) ? clamp(raw.grudge) : 0,
     woken: { date, count: finite(count) && Number.isSafeInteger(count) && count > 0 ? count : 0 },
     lastWokeAt: finite(raw.lastWokeAt) && raw.lastWokeAt >= 0 ? Math.min(raw.lastWokeAt, wallNow) : null,
@@ -45,6 +41,8 @@ export function parseTemper(raw: unknown, wallNow: number): TemperSave | null {
 
 export class Temper {
   readonly startsAsleep: boolean;
+  readonly bond: Bond;
+  private startupWake: boolean;
   grudge: number;
   private woken: TemperSave['woken'];
   private lastWokeAt: number | null;
@@ -59,6 +57,9 @@ export class Temper {
     this.woken = save ? { ...save.woken } : { date: localDate(wallNow), count: 0 };
     this.lastWokeAt = save?.lastWokeAt ?? null;
     this.startsAsleep = wallNow - savedAt >= TEMPER.nestAfter;
+    this.startupWake = this.startsAsleep;
+    this.bond = new Bond(save?.bond, wallNow);
+    this.bond.opened(wallNow);
     if (save) {
       this.mood.restore(save.mood);
       this.rest(savedAt, wallNow);
@@ -74,6 +75,7 @@ export class Temper {
     const dt = Math.max(0, now - this.lastDecay);
     this.lastDecay = now;
     this.grudge *= 2 ** (-dt / TEMPER.halfLife);
+    this.bond.grudgeChanged(this.grudge, now, 'passive');
     const date = localDate(now);
     if (this.woken.date !== date) this.woken = { date, count: 0 };
     if (this.lastWokeAt !== null && this.lastWokeAt > now) this.lastWokeAt = now;
@@ -111,14 +113,20 @@ export class Temper {
       case 'fell_asleep':
         return;
       case 'talked':
-        this.grudge += TEMPER.talked;
+        this.grudge += TEMPER.talked * this.bond.effects.calm;
+        this.bond.chatted(wallNow);
         break;
       case 'petted':
-        if (finite(ev.ms) && ev.ms > 0) this.grudge += TEMPER.petPerMin * ev.ms / MIN;
+        if (!finite(ev.ms) || ev.ms <= 0) return;
+        this.grudge += TEMPER.petPerMin * ev.ms / MIN * this.bond.effects.calm;
         break;
-      case 'woke':
+      case 'woke': {
         this.lastWokeAt = wallNow;
+        const startup = this.startupWake;
+        this.startupWake = false;
         if (ev.cause === 'rested') {
+          if (startup) return;
+          this.bond.rested(wallNow);
           this.grudge += TEMPER.rested;
           this.mood.apply({ kind: 'delta', delta: { affection: TEMPER.restedAffection } }, wallNow);
         } else {
@@ -128,14 +136,18 @@ export class Temper {
             ? TEMPER.rough : light + (deep - light) * ev.depth;
         }
         break;
+      }
     }
     this.grudge = clamp(this.grudge);
+    this.bond.grudgeChanged(this.grudge, wallNow,
+      ev.kind !== 'woke' ? 'calmed' : ev.cause === 'rested' ? 'passive' : 'disturbed');
   }
 
   toSave(wallNow: number): TemperSave {
     this.decay(wallNow);
     return {
       version: 1, savedAt: wallNow, mood: this.mood.mood, grudge: this.grudge,
+      bond: this.bond.toSave(),
       woken: { ...this.woken }, lastWokeAt: this.lastWokeAt,
     };
   }
