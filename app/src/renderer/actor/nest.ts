@@ -90,11 +90,15 @@ export interface SleepImage {
 
 export class NestLayer {
   physicsEnabled = true;
+  showCollisions = false;
   private physics = new SleepPhysics();
   private enabled = true;
   private frozen?:string;
+  private breathKey?:string;
   private last?: SleepImage;
+  private pending?: { f:SleepFrame; dx:number; dy:number };
   readonly cadence=new Cadence();
+  cadenceRate:number=FPS.active;
   private lastAt = -Infinity;
   private current?: Sleep;
   private grip?: Grip;
@@ -103,6 +107,7 @@ export class NestLayer {
   constructor(private sprites: Awaited<ReturnType<typeof art>>) {}
 
   clear() {
+    this.pending=this.breathKey=this.frozen=undefined;
     this.cadence.reset();
     this.physics.reset();
     this.current = this.last = this.grip = this.landing = undefined;
@@ -123,7 +128,7 @@ export class NestLayer {
     const quiet = sleep.sleeping && !sleep.roused && !player && !this.grip && !this.landing &&
       now-sleep.since>450 && now-sleep.rolledAt>(roll ? durationMs(roll)+400 : 4000) &&
       (!sleep.last || now-sleep.last.at>Math.max(4200,motionLength('swat',0)+400));
-    const rate = quiet ? FPS.quiet : FPS.active;
+    const rate = this.cadenceRate = quiet ? FPS.quiet : FPS.active;
     if (this.enabled===enabled && this.current === sleep && !player && !this.grip && this.last && now >= this.lastAt &&
         !this.cadence.due(now,rate)) return this.last;
     this.cadence.mark(now,rate);
@@ -131,7 +136,7 @@ export class NestLayer {
     if (!enabled) this.physics.reset();
     this.current = sleep;
     this.lastAt = now;
-    const f = sleepFrame(data,sleep,now,reduced,player?.anchor.kind === 'handL' ? 'R' : 'L');
+    let f = sleepFrame(data,sleep,now,reduced,player?.anchor.kind === 'handL' ? 'R' : 'L');
     if (!player && this.grip && !reduced) this.landing = { at:now, from:this.grip };
     const settle = !this.landing || reduced ? 1 : smooth((now-this.landing.at)/420);
     const pin = this.landing?.from;
@@ -141,10 +146,17 @@ export class NestLayer {
         roll:pin.roll*(1-settle),follow:pin.follow*(1-settle),
       } : undefined;
     const extra = enabled ? this.physics.step(f,sleep,now,motion) : [];
+    // In a settled pose the only driver is breathing. Keep the physics clock
+    // running, but reuse the entire masked frame between sub-pixel changes.
+    const breathKey = quiet && !reduced && !this.showCollisions
+      ? JSON.stringify([sleep.pose,enabled,light,Math.round(f.breath*5)]) : undefined;
+    if (breathKey && breathKey===this.breathKey && this.last) return this.last;
+    this.breathKey=breathKey;
     const base = {...f.pose, mood:Math.max(0,frame.moods.indexOf(f.mood)),noPhysics:!enabled,
       turns:[...(f.pose.turns??[]),...extra]};
     let result: SleepImage;
     if (player) {
+      this.pending=undefined;
       const held=player.render(frame,now,point,reduced,light,undefined,base);
       result = {...held};
       this.landing = undefined;
@@ -167,11 +179,25 @@ export class NestLayer {
       }
       const floor=data.top/data.px+11+dy+(frame.H-144)/2-141;
       pose.collision={now,floor};
+      if(breathKey)pose.loopKey=breathKey;
       if(f.nest && !f.outside && !f.beforeContact) {
         const height=Math.round(h*f.nest.open-f.nest.squash);
         pose.collision.nest={x:f.nest.x-dx+(128-frame.W)/2,z:floor+anchor[1]*height/h,height};
       }
-      result = { image:frame.draw(pose,light), dx, dy };
+      // Input-driven frames and the first frame after a reset stay synchronous.
+      // Keep the bed, rim and wrist projection on the displayed pose as well.
+      if (frame.queue && frame.present && this.last && !motion && !light && !reduced && !quiet && !this.showCollisions) {
+        const previous=this.pending;
+        const image=previous && frame.present();
+        frame.queue(pose);
+        this.pending={f,dx,dy};
+        if (!previous || !image) return this.last;
+        f=previous.f;
+        result={image,dx:previous.dx,dy:previous.dy};
+      } else {
+        this.pending=undefined;
+        result = { image:frame.draw(pose,light), dx, dy };
+      }
     }
     if (f.nest) {
       const { x, y, open, squash, grip, reveal } = f.nest;

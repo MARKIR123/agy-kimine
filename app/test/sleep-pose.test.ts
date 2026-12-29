@@ -64,6 +64,31 @@ describe('sleep animation', () => {
     }
   });
 
+  it('reuses settled breaths but redraws light, physics, motion and time changes',()=>{
+    const layer=new NestLayer({edge:[]} as unknown as ConstructorParameters<typeof NestLayer>[0]);
+    const s=new Sleep();
+    s.startAsleep(0,'side');
+    const model={...data,top:1,hex:['ink'],lines:{ink:'ink'},tones:[[[1,1,1,255]]]} as unknown as ActorData;
+    const frame={W:1,H:1,moods:['shut'],LM:{},draw:()=>({
+      width:1,height:1,data:new Uint8ClampedArray(4)
+    })} as unknown as ActorFrameInstance;
+    const draw=(at:number)=>layer.render(model,frame,s,at,false);
+    const first=draw(900);
+    expect(draw(950)).toBe(first);
+    const lit=layer.render(model,frame,s,1000,false,{ambient:1,key:1,dir:[0,1,0]});
+    expect(lit).not.toBe(first);
+    const next=draw(1050);
+    layer.physicsEnabled=false;
+    const disabled=draw(1100);
+    expect(disabled).not.toBe(next);
+    const exhale=draw(1900);
+    expect(exhale).not.toBe(disabled);
+    expect(draw(1899)).not.toBe(exhale);
+    s.roll(1900);
+    const turning=draw(1920);
+    expect(draw(1940)).not.toBe(turning);
+  });
+
   it('occludes cuff specks on entry and the seated tail, preserving a resting drape',()=>{
     const g={cuff:15,tail:16,top:9,back:1,hand:18};
     const model={...data,G:g,top:1,hex:['ink'],lines:{ink:'ink'},tones:[[[1,1,1,255]]]} as unknown as ActorData;

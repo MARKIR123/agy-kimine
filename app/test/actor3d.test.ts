@@ -367,7 +367,7 @@ describe('actor3d frame-rate throttling and pose caching', () => {
     expect(ctrl.totalDrawCalls).toBe(1);
   });
 
-  it('throttles idle redraws to 30 fps', () => {
+  it('reuses rounded idle phases between 30 Hz opportunities', () => {
     const ctrl = new Actor3dController({ random: () => 0.99 });
     const { frame } = makeMockFrame();
 
@@ -384,7 +384,21 @@ describe('actor3d frame-rate throttling and pose caching', () => {
       });
     }
 
-    expect(ctrl.totalDrawCalls).toBe(30);
+    expect(ctrl.totalDrawCalls).toBe(6);
+  });
+
+  it('retains both ear flicks on the quiet cycle and leaves interactions uncached', () => {
+    const ctrl = new Actor3dController({random:()=>.99});
+    const {frame,calls}=makeMockFrame();
+    const input={anim:'idle',reducedMotion:false,cursor:null,light:OFF_LIGHT,
+      bigNativeSize:NEON_SIZE,bigLightPad:{x:20,top:0}};
+    for(let i=0;i<48;i++)ctrl.render(frame,{...input,now:i*1000/15});
+    const phases=calls.map(c=>c.pose.t!);
+    expect(phases.filter(t=>t>.56&&t<.60)).toHaveLength(1);
+    expect(phases.filter(t=>t>.66&&t<.70)).toHaveLength(1);
+    expect(calls[0].pose.loopKey).toBeTruthy();
+    ctrl.render(frame,{...input,now:3200,anim:'walk_l',walkDeltaNative:1});
+    expect(calls.at(-1)!.pose.loopKey).toBeUndefined();
   });
 
   it('throttles walking to 60 fps and advances stride by distance / 84 dots', () => {

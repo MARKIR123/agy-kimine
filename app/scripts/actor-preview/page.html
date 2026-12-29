@@ -75,7 +75,7 @@ const NAME=Object.fromEntries(GROUPS.flatMap(g=>g[1]));
 const MODES={look:['看鼠标','移动鼠标，她站着时会看过来。'],pet:['撸猫','在她身上按住并来回揉：头、下巴、肚子的反应不同。揉太久她会不耐烦。'],drag:['拎起来','按住她拖动，再甩一甩，看头发、尾巴和裙子。松手会落下。']};
 const big={w:89,h:130},off={x:-20,y:-12},FOOT=141;
 const data=JSON.parse($('actor').textContent),view=$('view'),ctx=view.getContext('2d');
-const cell=document.createElement('canvas');cell.width=128;cell.height=144;const cellCtx=cell.getContext('2d');
+const cell=document.createElement('canvas');cell.width=128;cell.height=144;const cellCtx=cell.getContext('2d',{willReadFrequently:true});
 const S={ver:0,anim:'idle',mode:'look',loop:true,pause:false,light:false,speed:1,yaw:0,zoom:4,clock:0,start:0,restart:true,down:false,mx:null,my:null,px:0,py:0,vy:0,air:false};
 const loaded=[];let her,api,ctl,last=0,wide,player,shown,auto;
 const wides=[];
@@ -309,15 +309,20 @@ function rubbing(){
   }
 }
 let walked=0;
+let drewActor=false,lastComposite;
 function advance(dt){
+  drewActor=false;
   if(napMode){
+    bedLayer.showCollisions=$('colliders').checked;
     nap.advance(dt);
     const previous=bedLayer.last;
     const o=nap.draw({x:S.px,y:S.py},reduced.matches,S.light&&S.mx!=null?
       api.lightFor({mode:'mouse',mouse:{x:S.mx+off.x,y:S.my+off.y}},big,{x:0,top:0}):undefined);
     if(cell.width!==wide.W){cell.width=wide.W;cell.height=wide.H}
     const g=geo();nap.output=api.placeImage(o,g.x,g.y,g.z);
-    actorImage=o.image;if(previous!==o && o.redrawn!==false)cellCtx.putImageData(actorImage,0,0);
+    actorImage=o.image;
+    drewActor=previous!==o && o.redrawn!==false;
+    if(drewActor)cellCtx.putImageData(actorImage,0,0);
     hands?.update(nap.now,nap.player?.anchor.kind,reduced.matches);
     stamps=hands?.layout(nap.output.contacts)??[];
     if($('now').textContent!==nap.status){
@@ -327,7 +332,7 @@ function advance(dt){
     if($('sleep-status').textContent!==label)$('sleep-status').textContent=label;
     const value=String(Math.round(nap.temper.grudge));
     if($('grudge').value!==value)$('grudge').value=$('grudge').nextElementSibling.textContent=value;
-    paint(0);return;
+    paint(0,nap.sleep.sleeping&&!nap.player);return;
   }
   S.clock+=dt;const spec=api.getSpec(S.anim),dur=spec?.durationMs??(S.anim.startsWith('hiss')?1650:0),age=S.clock-S.start;
   if(auto){
@@ -360,6 +365,7 @@ function advance(dt){
       ?api.lightFor({mode:'mouse',mouse:cursor},big,{x:0,top:0}):undefined,S.bristle);
     if(S.bristle==null)$('bristle').value=shown.pose.bristle??0;
     actorImage=shown.image;
+    drewActor=shown.redrawn;
     if(shown.redrawn){
       if(cell.width!==wide.W){cell.width=wide.W;cell.height=wide.H}
       cellCtx.putImageData(shown.image,0,0);
@@ -370,16 +376,25 @@ function advance(dt){
   }
   if(cell.width!==her.W){cell.width=her.W;cell.height=her.H;ctl.invalidateCache()}
   const manual=S.bristle==null?{}:{bristle:S.bristle,tailBristle:S.bristle};
-  const proxy={draw:(p,l)=>her.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180},l)};
+  const proxy={draw:(p,l)=>her.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180,
+    loopKey:S.bristle==null&&!S.yaw&&!$('colliders').checked?p.loopKey:undefined},l)};
   const out=ctl.render(proxy,{now:S.clock,anim,touch,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,...(livePet?S.sample:{}),moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px+walked,S.py],bodyShear:0});
-  if(S.bristle==null)$('bristle').value=out.quantized.bristle??0;
+  drewActor=out.redrawn;
+  if(S.bristle==null && drewActor)$('bristle').value=out.quantized.bristle??0;
   actorImage=out.image;
   S.restart=false;if(out.redrawn)cellCtx.putImageData(out.image,0,0);
   stamps=hands?.layout()??[];
-  paint(out.quantized.shadowHeightDots||0);
+  paint(out.quantized.shadowHeightDots||0,anim==='idle'&&S.mode==='look');
 }
-function paint(height){
+function paint(height,quiet=false){
   const g=geo(),w=Math.round(g.r.width*devicePixelRatio),h=Math.round(g.r.height*devicePixelRatio);
+  // With no pointer or overlay, only the 100 ms sleep sprite clock can
+  // change a cached frame. Include the viewport so resizing always repaints.
+  const key=quiet&&!S.down&&!stamps.length&&fxMode==='auto'&&!$('colliders').checked
+    ? [napMode,w,h,g.x,g.y,g.z,height,devicePixelRatio,reduced.matches,
+      napMode?Math.floor((nap.now-nap.sleep.since)/100):0].join('|') : undefined;
+  if(key && !drewActor && key===lastComposite)return;
+  lastComposite=key;
   if(view.width!==w||view.height!==h){view.width=w;view.height=h}
   ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
   ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;
@@ -422,23 +437,33 @@ for(const fps of [60,16]) $('fps'+fps).onclick=()=>{
   rate=fps;deadline=0;budget=undefined;$('fps60').textContent='60 fps';
   for(const n of [60,16])$('fps'+n).setAttribute('aria-pressed',rate===n);
 };
+// Advance by elapsed time. Only sample quiet standing between the 200 ms
+// tail phases and blink boundaries. Tilt easing and interaction use full rate.
+function playbackRate(){
+  const limit=Math.min(rate,budget?.rate??rate);
+  if(S.down||S.mx!=null||S.speed!==1||(S.restart&&!napMode)||fxMode!=='auto'||$('colliders').checked)return limit;
+  if(napMode)return Math.min(limit,bedLayer.cadenceRate??limit);
+  if(S.anim==='idle'&&S.mode==='look'&&ctl?.currentQuantized?.targetFps===api.FPS.quiet)
+    return Math.min(limit,15);
+  return limit;
+}
 function tick(t){
   if(document.hidden){last=t;deadline=0}
-  else if(t+.5>=deadline){
+  else if(t+.5>=deadline || t-last+.5>=1000/playbackRate()){
     budget??=new api.FrameBudget();
-    const hz=Math.min(rate,budget.rate);
     const dt=Math.min(250,t-last)*S.speed;
-    deadline=(deadline && t-deadline<1000/hz ? deadline : t)+1000/hz;
     last=t;
     if(ctl)try{
       if(!S.pause){
         const before=performance.now();
         advance(dt);
-        if(rate===api.FPS.active)budget.record(t,performance.now()-before);
+        if(drewActor && rate===api.FPS.active)budget.record(t,performance.now()-before);
         const caption=budget.rate===api.FPS.quiet?'60 fps（当前 30）':'60 fps';
         if($('fps60').textContent!==caption)$('fps60').textContent=caption;
       } else paint(ctl.currentQuantized?.shadowHeightDots||0);
     }catch(e){fail(e);return}
+    const interval=1000/playbackRate();
+    deadline=(Math.abs(t-deadline)<interval?deadline:t)+interval;
   }
   requestAnimationFrame(tick)
 }

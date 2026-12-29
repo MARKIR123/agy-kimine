@@ -841,8 +841,13 @@ export class Actor3dController {
     const eye: 0 | 1 =
       !reducedMotion && (anim === 'idle_blink' || now < this.blinkUntil) ? 1 : 0;
 
+    const active = walking || motion || turning || this.tiltEaseStartAt!==null || anim.startsWith('gaze_') ||
+      Math.abs(this.yawDeg-nextTargetYaw)>.01;
+    // The quiet 3.2 s loop has two short ear flicks at 0.56–0.60 and
+    // 0.66–0.70. Sample both, without changing the clock for active moves.
+    const idle = !active && anim==='idle' && !input.touch;
     const quantized = quantizeActorPose({
-      t: walking ? 0 : this.idleClock,
+      t: walking ? 0 : idle ? Math.round(this.idleClock*16)/16 : this.idleClock,
       yawDeg: this.yawDeg,
       angleStep:motion || turning ? this.petAngleStep : undefined,
       lookDeg: motion?.lookDeg ?? gazeAngles.lookDeg,
@@ -857,8 +862,7 @@ export class Actor3dController {
       side: 0, back: 0, flare: 0,
       light,
       shadowHeightDots: 0,
-      targetFps: walking || motion || turning || this.tiltEaseStartAt!==null || anim.startsWith('gaze_') ||
-        Math.abs(this.yawDeg-nextTargetYaw)>.01 ? FPS.active : FPS.quiet,
+      targetFps: active ? FPS.active : FPS.quiet,
     });
 
     this.applyDynamics(quantized, rest ? {...input,anim} : input, elapsed / 1000);
@@ -957,6 +961,8 @@ export class Actor3dController {
       const pose = buildActorPose(q);
       pose.collision={now:input.now};
       pose.noPhysics=input.reducedMotion;
+      if (input.anim==='idle' && !input.touch && !input.pet && !input.restSide &&
+          !input.reducedMotion && q.targetFps===FPS.quiet && !q.eye) pose.loopKey=q.key;
       if (input.touch) touchPose(pose,input.touch,input.px??DEFAULT_ACTOR_PX);
       const image = frame.draw(pose, q.light);
       this.cachedImage = image;
