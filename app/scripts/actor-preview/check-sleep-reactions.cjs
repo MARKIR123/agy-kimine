@@ -1,6 +1,6 @@
 // Save the baseline preview as swat-before.html, then rebuild preview-full.html.
 // From app run node_modules/electron/dist/electron scripts/actor-preview/check-sleep-reactions.cjs
-// with "before", "after", then "timing". Only a hidden preview window is used.
+// with "before", "after", "paws", then "timing". Only a hidden preview window is used.
 const {app,BrowserWindow}=require('electron')
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os')
 const dir=path.resolve(__dirname,'../../../art/source/actor-live')
@@ -8,6 +8,8 @@ app.setPath('userData',fs.mkdtempSync(path.join(os.tmpdir(),'nap-check-')))
 
 async function film(actions){
   await ready
+  const paw=actions[0]==='paw'
+  if(paw)actions.shift()
   Math.random=()=>.5
   const dt=1000/60,W=176,H=170
   const output=[],rows=[]
@@ -22,6 +24,7 @@ async function film(actions){
   }
   S.zoom=2
   for(const pose of ['curl','side','prone'])for(const action of actions){
+    if(paw&&pose==='prone')continue
     if(action==='lift'&&pose!=='curl')continue
     sleepJump('light')
     S.pause=true
@@ -33,7 +36,7 @@ async function film(actions){
       for(let i=0;i<44;i++)advance(dt)
     }
     const up=action==='wake'||action==='grumpy'
-    const marks=up?[6,30,60,93,117,132,145,156,171,192,220,270]:
+    const marks=paw?[10,18,26,34,42,50,58,66]:up?[6,30,60,93,117,132,145,156,171,192,220,270]:
       [3,6,12,18,27,36,45,55,70,88,109,150]
     const strip=make(W*marks.length,H),ctx=strip.getContext('2d')
     ctx.imageSmoothingEnabled=false
@@ -49,6 +52,8 @@ async function film(actions){
     const n=up?299:lift?174:240
     let peak=0,contact='',sum=0,maxCuff=0,at=0,open=0
     const m=wide.LM.bone
+    const projection=action==='right'?{tailAboveHead:-Infinity}:
+      {minBend:180,minMouthGap:Infinity,maxLength:0,reach:0}
     for(let i=1;i<=n;i++){
       if(lift){
         const dy=-45*Math.min(1,i/60)
@@ -56,6 +61,28 @@ async function film(actions){
         if(nap.player)S.py=dy
       }
       advance(dt)
+      if(paw){
+        const pos=(name,bind)=>{
+          const id=data.names.indexOf(name),b=bind||data.heads[id]
+          return [0,4,8].map(j=>{
+            const k=id*12+j
+            return (b[0]*m[k]+b[1]*m[k+1]+b[2]*m[k+2]+m[k+3])/data.px
+          })
+        }
+        const arm=pos('armR'),el=pos('foreR'),hand=pos('foreR',[7.45,-43,31].map(x=>x*data.px))
+        const u=el.map((x,j)=>x-arm[j]),v=hand.map((x,j)=>x-el[j])
+        const bend=Math.acos(u.reduce((a,x,j)=>a+x*v[j],0)/Math.hypot(...u)/Math.hypot(...v))*180/Math.PI
+        const mouth=pos('head',[.27,0,.463]),head=pos('head',[.065,0,.63])
+        const tip=pos('tail7',[-27.94,34.03,-1.40].map(x=>x*data.px))
+        if(action==='right'){
+          projection.tailAboveHead=Math.max(projection.tailAboveHead,tip[2]-head[2])
+        }else{
+          projection.minBend=Math.min(projection.minBend,bend)
+          projection.minMouthGap=Math.min(projection.minMouthGap,mouth[2]-Math.max(hand[2],el[2]))
+          projection.maxLength=Math.max(projection.maxLength,Math.hypot(...u)/14.2,Math.hypot(...v)/16.81)
+          projection.reach=Math.max(projection.reach,-hand[1]-nap.output.dx-(wide.W-128)/2)
+        }
+      }
       const hits=Object.entries(wide.LM.collision.depths())
       for(const [k,d] of hits){
         if(d>peak){peak=d;contact=k+'@'+i}
@@ -81,9 +108,37 @@ async function film(actions){
     }
     if(lift){nap.up(false,true);S.py=0}
     if($('err').textContent)throw Error($('err').textContent)
+    if(paw)for(const key in projection)projection[key]=+projection[key].toFixed(3)
     output.push({pose,action,n,peak:+peak.toFixed(2),contact,mean:+(sum/n).toFixed(3),
-      maxCuff:+maxCuff.toFixed(3),at,open:+open.toFixed(3),marks})
+      maxCuff:+maxCuff.toFixed(3),at,open:+open.toFixed(3),marks,...(paw?projection:{})})
     rows.push(strip)
+  }
+  if(paw){
+    // Show every eighth frame, from the first reach through the second tap.
+    const out=make(2864,1960),pen=out.getContext('2d')
+    pen.imageSmoothingEnabled=false
+    const label=(s,x,y,size,color='#35294c')=>{
+      pen.font='600 '+size+'px "Microsoft YaHei",sans-serif'
+      pen.fillStyle=color
+      pen.fillText(s,x,y)
+    }
+    pen.fillStyle='#eeeaf5'
+    pen.fillRect(0,0,out.width,out.height)
+    label('睡梦里的反应',28,56,36)
+    label('60 帧 / 秒   ·   每 8 帧取一张   ·   放大 2 倍',2160,54,26)
+    const captions={left:'戳左侧',right:'戳背后',push:'第二次戳'}
+    for(const [i,row] of rows.entries()){
+      const {pose,action,marks}=output[i],y=90+310*i
+      for(let j=0;j<8;j++){
+        const x=24+j*352
+        pen.fillStyle='#fff'
+        pen.fillRect(x,y,347,303)
+        pen.drawImage(row,j*W+2,28,172,133,x+1,y+36,344,266)
+        if(!j)label((pose==='curl'?'蜷睡':'侧睡')+'  /  '+captions[action],x+12,y+26,21)
+        label((marks[j]/60).toFixed(2)+' 秒',x+245,y+26,20,'#6a597c')
+      }
+    }
+    return {png:out.toDataURL(),output}
   }
   const sheet=make(W*12,H*rows.length)
   rows.forEach((r,i)=>sheet.getContext('2d').drawImage(r,0,i*H))
@@ -165,9 +220,10 @@ app.whenReady().then(async()=>{
     console.log(result)
     if(result.error||result.reused<=114||result.mean>=4.5||result.p95>=7)throw Error('frame budget')
   }else{
-    const result=await run(film,args.length?args:['left','right','push','glare','wake','grumpy','lift'])
+    const result=await run(film,mode==='paws'?['paw','left','right','push']:
+      args.length?args:['left','right','push','glare','wake','grumpy','lift'])
     console.table(result.output.map(({marks,...row})=>row))
-    fs.writeFileSync(path.join(dir,'reactions-'+mode+'.png'),Buffer.from(result.png.split(',')[1],'base64'))
+    fs.writeFileSync(path.join(dir,mode==='paws'?'swat-fix-2.png':'reactions-'+mode+'.png'),Buffer.from(result.png.split(',')[1],'base64'))
     fs.writeFileSync(path.join(dir,'reactions-'+mode+'.json'),JSON.stringify(result.output,null,2))
     const baseline=path.join(dir,'reactions-before.png')
     if(mode==='after'&&!args.length&&fs.existsSync(baseline)){
