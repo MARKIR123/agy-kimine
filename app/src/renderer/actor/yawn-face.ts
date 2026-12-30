@@ -3,6 +3,29 @@ import { thinkingEyes } from './think-eyes.js';
 type Layer = { y:number; g:number[][]; m?:number[] };
 export type YawnFace = 0 | 1 | 2 | 3 | 'covered' | 'rub' | 'peek';
 
+// One native dot per character. The fingers close toward the left at
+// the mouth, then turn upright at the eye. The wrist stays open.
+export const yawnHand = {
+  contour:44, // same rose-brown as the resting mouth
+  cover:[
+    '..LLLL..',
+    '.LssssL.',
+    'LLLsssS.',
+    'LsssssS.',
+    'LLLsssSS',
+    'LssssSSS',
+    '.LLLSS..',
+  ],
+  rub:[
+    '.LL.LL..',
+    'LssLssL.',
+    'LssLssLL',
+    'LsssssSS',
+    'LssssSSS',
+    '.LLLSS..',
+  ],
+};
+
 // All variants use the existing palette and face surface. Keep the painted
 // contours and move only the iris, closed lid or mouth that changes.
 export function yawnLayers(layers:Record<string,Layer>, origin:number) {

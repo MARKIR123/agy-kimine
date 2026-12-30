@@ -4,7 +4,7 @@ import { Actor3dController, type Actor3dFrameInput } from '../src/renderer/actor
 import { evaluateActorMove } from '../src/renderer/actor/moves-ext.js';
 import { rotations } from '../src/renderer/actor/rotation.js';
 import type { ActorPose } from '../src/renderer/actor/types.js';
-import { yawnLayers } from '../src/renderer/actor/yawn-face.js';
+import { yawnHand, yawnLayers } from '../src/renderer/actor/yawn-face.js';
 import actor from '../src/renderer/actor/actor.json';
 import { YAWN_MS } from '../src/renderer/actor/yawn.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
@@ -37,6 +37,20 @@ describe('yawn clips',()=>{
     expect(pose(48,.749).yawn).toBe(3);
     expect(pose(48,.75).yawn).toBe('covered');
     expect(pose(48,1,true)).toEqual(pose(0,0,true));
+  });
+
+  it('keeps the finger splits connected to the leading edge and the wrist open',()=>{
+    const {cover,rub,contour}=yawnHand;
+    expect(actor.hex[contour]).toBe('9a6f81');
+    for(const hand of [cover,rub]){
+      for(const row of hand)expect(row).toMatch(/^[.LsS]{8}$/);
+      expect(hand.at(-1)).toMatch(/^\.LLLSS/);
+      expect(hand[4].endsWith('SS')).toBe(true);
+    }
+    for(const y of [2,4])expect(cover[y]).toMatch(/^LLLs/);
+    expect(cover[3].slice(1)).not.toContain('L');
+    expect(rub[0]).toMatch(/^\.LL\.LL/);
+    expect(rub.slice(1,4).map(row=>row[3])).toEqual(['L','L','s']);
   });
 
   it('keeps the standing eyes for the glance and hides the covered features',()=>{

@@ -212,7 +212,9 @@ def verify_face(variant,raw,rows):
     def count(im,colors):
         return sum((im == list(bytes.fromhex(c))).all(axis=2).sum() for c in colors)
 
-    ranges = [(42,71)] if variant=='a' else [(30,53),(57,75)]
+    actor = json.loads((app/'src/renderer/actor/actor.json').read_text(encoding='utf8'))
+    top = actor['top']/actor['px'] + 11
+    ranges = [(42,72)] if variant=='a' else [(30,53),(57,77)]
     for first,last in ranges:
         for i in range(first,last+1):
             y0,x0 = i//10*144,i%10*128
@@ -228,7 +230,25 @@ def verify_face(variant,raw,rows):
             x,y = int(64+side),int(112-up)
             assert not count(im[y-3:y+3,x-3:x+3],['f6d87a','c69e4c']), (variant,i,'gold on fist')
             assert not count(im[y-3:y+1,x-2:x+2],['1b142e']), (variant,i,'ink over skin')
-            assert count(im[y-1:y+1,x-1:x+2],['fab4b7'])>=2, (variant,i,'missing creases')
+            # Measure the contour relative to the projected wrist. The three
+            # underside dots must sit on either cheek shadow or cuff lining.
+            rub = variant=='b' and i>=57
+            x = round(64+side)-4
+            y = round(top-up-(3 if rub else 3.5))
+            line = (im[y:y+7,x:x+8] == [0x9a,0x6f,0x81]).all(axis=2)
+            if rub:
+                assert line[0,1:6].tolist()==[1,1,0,1,1], (variant,i,'knuckles')
+                assert line[1:3,3].all() and not line[3,3], (variant,i,'vertical split')
+            else:
+                assert line[[2,4],:3].all() and not line[[2,4],3].any(), (variant,i,'fingers')
+                assert not line[3,1:6].any(), (variant,i,'floating crease')
+            assert count(im[y+3:y+5,x+5:x+7],['f7d2cc'])>=2, (variant,i,'wrist shading')
+            base = 5 if rub else 6
+            assert line[base,1:4].all(), (variant,i,'underside')
+            cuff = ['1b142e','3a346c']
+            edge = x+(8 if rub else 7)
+            assert count(im[y+2:y+4,edge:edge+1],cuff)==2, (variant,i,'cuff gap')
+            assert count(im[y+base+1:y+base+2,x+1:x+4],cuff+['f7d2cc'])==3, (variant,i,'shadow')
         print(variant,first,last,'native contact pixels ok')
 
 
@@ -264,7 +284,7 @@ def sheet(variant, phases):
 
 
 def hands():
-    # Keep the two 3b288e4 yawn-*-frames.png strips as yawn-*-before.png.
+    # Keep the two e491909 yawn-*-frames.png strips as yawn-*-e491909.png.
     from vision import out
     def actor(name,i):
         raw = cv2.imread(str(out/('yawn-'+name+'.png')),cv2.IMREAD_UNCHANGED)
@@ -286,8 +306,8 @@ def hands():
             y = 381*(group*4+k)
             cell = result[y:y+381]
             i = f if variant=='a' or f<=53 else f-18
-            before,after = [actor(variant+'-'+suffix,i) for suffix in ['before','frames']]
-            for x,title in [(10,'yawn-%s  f%03d  video'%(variant,f)),(433,'3b288e4   /   8x'),
+            before,after = [actor(variant+'-'+suffix,i) for suffix in ['e491909','frames']]
+            for x,title in [(10,'yawn-%s  f%03d  video'%(variant,f)),(433,'e491909   /   8x'),
                             (884,'revised   /   8x'),(1340,'1x   before   /   after')]:
                 caption(cell,x,25,title)
             cell[36:372,8:411] = cv2.resize(film[f][115:215,260:380],(403,336))
@@ -300,7 +320,7 @@ def hands():
                         (1054,'yawn-a',actor('a-frames',60))]:
         caption(result,x,len(result)-358,title+'   /   8x')
         result[-343:-7,x:x+432] = crop(img)
-    cv2.imwrite(str(out/'yawn-hands.png'),result)
+    cv2.imwrite(str(out/'yawn-hands2.png'),result)
     if '--parts' in sys.argv:
         for i in range(5):
             cv2.imwrite(str(out/('yawn-details%d.png'%i)),result[i*762:(i+1)*762])
