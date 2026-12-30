@@ -8,10 +8,10 @@ import { SessionRegistry } from '../src/main/registry.js';
 import type { BridgeEvent } from '../src/shared/types.js';
 
 let dir: string, file: string, registry: SessionRegistry;
-const bubble = vi.fn(), chat = vi.fn();
+const bubble = vi.fn(), chat = vi.fn(), completed = vi.fn();
 let foreground = false;
 const petState = vi.fn<() => string | null>(() => null);
-const create = () => new MainSessionController({ dir, registry, bubble, chat, petState, changed: vi.fn(),
+const create = () => new MainSessionController({ dir, registry, bubble, chat, completed, petState, changed: vi.fn(),
   faces: () => ['happy'], foreground: async () => foreground, look: async () => ({ ok: false, reason: '拒绝' }) });
 const event = (ev: BridgeEvent['ev'], overrides: Partial<BridgeEvent> = {}): BridgeEvent =>
   ({ ev, store: 'desktop', conversationId: 'a', t: Date.now(), transcriptPath: file, ...overrides });
@@ -76,9 +76,32 @@ it('delivers three in order only to main, confirms only injected copies and show
   expect(c.state().delivery).toBe('failed');
   expect(bubble).toHaveBeenCalledWith({ kind: 'reply', text: '回复'.repeat(2500) });
   expect(chat).toHaveBeenCalledWith('cat', '回复'.repeat(2500));
+  expect(completed).toHaveBeenCalledExactlyOnceWith(expect.any(String),true);
   expect(c.takeInjection(pre)).toEqual([]);
   c.retry(c.state().failedId!);
   expect(c.takeInjection(pre)).toEqual([{ userMessage: '二' }]);
+});
+
+it('only settles confirmed user turns and ignores empty knocks and repeated Stop',async()=>{
+  const {c,poll}=ready();
+  c.send('打断');
+  await poll;
+  c.takeInjection(event('PreInvocation'));
+  row(1,'USER_INPUT','打断');
+  row(2,'PLANNER_RESPONSE','开始');
+  await c.onHook(event('Stop',{terminationReason:'CANCELLED'}));
+  expect(completed).toHaveBeenCalledExactlyOnceWith(expect.any(String),false);
+  completed.mockClear();
+  c.takeInjection(event('PreInvocation'));
+  row(3,'PLANNER_RESPONSE','。');
+  await c.onHook(event('Stop'));
+  expect(completed).not.toHaveBeenCalled();
+  c.takeInjection(event('PreInvocation'));
+  row(4,'USER_INPUT','继续','USER_EXPLICIT');
+  row(5,'PLANNER_RESPONSE','好的');
+  await c.onHook(event('Stop'));
+  await c.onHook(event('Stop'));
+  expect(completed).toHaveBeenCalledExactlyOnceWith(expect.any(String),true);
 });
 
 it('persists offline and interrupted messages without re-sending on reconnect or rebind', () => {

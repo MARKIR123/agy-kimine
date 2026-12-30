@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, clipboard, ipcMain, screen, shell } from 'electron';
+import { app, clipboard, ipcMain, powerMonitor, screen, shell } from 'electron';
 import {
   APPROVAL_TOOLS,
   MASCOT_DATA_DIR,
@@ -217,16 +217,20 @@ if (!gotSingleInstanceLock) {
       const chatHistory = new ChatHistory({ file: path.join(dir, 'chat-history.jsonl') });
       const initialBubbles: MainBubble[] = [];
       let loaded = false;
+      let quiet=false, asleep=false;
       const look = createLook({
         screen: screenContext, getSettings: () => petWindow!.getSettings(),
         askedByUser: (): boolean => main.askedByUser(),
         onLook: () => { void perform({ kind: 'pose', name: performCatalog.poses.includes('look_up') ? 'look_up' : 'listen' }); },
       });
       const main: MainSessionController = new MainSessionController({
-        dir, registry, look, faces: () => performCatalog.faces,
+        dir, registry,
+        look: () => quiet ? Promise.resolve({ok:false as const,reason:'她正在休息'}) : look(),
+        completed: (id,valid) => petWindow?.send('pet:turn-complete',{id,valid}),
+        faces: () => performCatalog.faces,
         petState() {
           const now = Date.now();
-          return petState(parseTemper(temperStore.load(), now), now, false);
+          return petState(parseTemper(temperStore.load(), now), now, asleep);
         },
         changed: () => pushSessions(),
         foreground: async () => /antigravity/i.test((await screenContext.foreground())?.app ?? ''),
@@ -329,7 +333,7 @@ if (!gotSingleInstanceLock) {
       const brainRunner = createBrainRunner({
         getAcp: getAcpManager,
         screen: screenContext,
-        getSettings: () => petWindow?.getSettings(),
+        getSettings: () => quiet ? undefined : petWindow?.getSettings(),
         getPersona: () => {
           waitingForSpeech = true;
           return `${PERSONA}\n\n${formatPerformAppendix(performCatalog)}`;
@@ -365,6 +369,16 @@ if (!gotSingleInstanceLock) {
         },
       });
 
+      ipcMain.on('pet:sleep-state',(event, state)=>{
+        if(event.sender!==petWindow?.window.webContents)return;
+        asleep=state?.asleep===true;
+        quiet=asleep || state?.quiet===true;
+      });
+      const pause=(reason:string,on:boolean)=>petWindow?.send('pet:rest-pause',{reason,on});
+      powerMonitor.on('lock-screen',()=>pause('lock',true));
+      powerMonitor.on('unlock-screen',()=>pause('lock',false));
+      powerMonitor.on('suspend',()=>pause('system',true));
+      powerMonitor.on('resume',()=>pause('system',false));
       ipcMain.handle('pet:load-temper', () => temperStore.load());
       ipcMain.on('pet:save-temper', (_event, value: TemperSave) => temperStore.save(value));
       ipcMain.handle('pet:get-chat-history', () => chatHistory.list());
@@ -419,7 +433,7 @@ if (!gotSingleInstanceLock) {
       });
 
       ipcMain.on('pet:heartbeat', (_event, payload: HeartbeatPayload) => {
-        if (main.state().bound || !payload || typeof payload !== 'object') return;
+        if (quiet || main.state().bound || !payload || typeof payload !== 'object') return;
         void brainRunner.heartbeat(payload);
       });
 
@@ -509,9 +523,9 @@ if (!gotSingleInstanceLock) {
 
       ipcMain.handle(
         'pet:walk-to',
-        (_event, x: number, speedPxPerSec: number) => {
+        (_event, x: number, speedPxPerSec: number, nest?:boolean) => {
           if (!petWindow) return 'cancelled' as const;
-          return petWindow.walkTo(x, speedPxPerSec);
+          return petWindow.walkTo(x, speedPxPerSec, nest);
         },
       );
 

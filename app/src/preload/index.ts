@@ -25,6 +25,9 @@ import type {
 } from '../shared/types.js';
 
 const petApi: PetApi = {
+  sleepState: (quiet,asleep)=>ipcRenderer.send('pet:sleep-state',{quiet,asleep}),
+  onTurnComplete(cb){ipcRenderer.on('pet:turn-complete',(_event,{id,valid})=>cb(id,valid));},
+  onRestPause(cb){ipcRenderer.on('pet:rest-pause',(_event,{reason,on})=>cb(reason,on));},
   loadTemper: () => ipcRenderer.invoke('pet:load-temper'),
   saveTemper: value => ipcRenderer.send('pet:save-temper', value),
   onMainBubble(cb) {
@@ -154,8 +157,8 @@ const petApi: PetApi = {
       cb();
     });
   },
-  walkTo(x: number, speedPxPerSec: number): Promise<WalkResult> {
-    return ipcRenderer.invoke('pet:walk-to', x, speedPxPerSec) as Promise<WalkResult>;
+  walkTo(x: number, speedPxPerSec: number, nest?: boolean): Promise<WalkResult> {
+    return ipcRenderer.invoke('pet:walk-to', x, speedPxPerSec, nest) as Promise<WalkResult>;
   },
   cancelWalk(): void {
     ipcRenderer.send('pet:walk-cancel');
