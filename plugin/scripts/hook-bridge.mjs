@@ -57,11 +57,11 @@ async function main() {
 
   const event = toBridgeEvent(ev, payload, Date.now());
   const mainId = readData('main-session.json')?.conversationId;
-  const brainId = ev === 'PreToolUse' ? readData('brain.json')?.sessionId : null;
   let injectSteps;
   if (event) {
     // 主会话丢了 PreInvocation 就送不进消息，丢了 Stop 就收不到回复，这两个多等一会儿。
     const main = isMain(payload, mainId);
+    if (!main) delete event.memoryCall;
     const timeout = main && (ev === 'PreInvocation' || ev === 'Stop') ? 850 : HTTP_TIMEOUT_MS;
     try {
       const response = await post('/hook', event, timeout);
@@ -71,7 +71,7 @@ async function main() {
     } catch { /* 桌宠离线或超时，保留默认回复。 */ }
   }
 
-  const reply = JSON.stringify(hookReply(ev, payload, { brainId, mainId, injectSteps })) + '\n';
+  const reply = JSON.stringify(hookReply(ev, payload, { mainId, injectSteps })) + '\n';
   process.stdout.write(reply, () => {
     process.exit(0);
   });

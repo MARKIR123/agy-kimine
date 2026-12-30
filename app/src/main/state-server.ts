@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import type { InjectStep } from './main-session/outbox.js';
 import { DEFAULT_PORT, SERVER_TOKEN_HEADER } from '../shared/config.js';
-import type { BrainHttpHandlers, BridgeEvent, Mood, PerformAction } from '../shared/types.js';
+import type { BridgeEvent } from '../shared/types.js';
+import type { MemoryTools } from './main-session/memory-tools.js';
 import {
   removeServerInfoIfPidMatches,
   writeServerInfo,
@@ -40,7 +41,7 @@ export interface StateServerOptions {
   main?: MainHandlers;
   port?: number;
   onHook(e: BridgeEvent): void;
-  brain: BrainHttpHandlers;
+  memory?: MemoryTools;
   homeDir?: string;
 }
 
@@ -156,144 +157,6 @@ function listenOnPort(server: http.Server, port: number): Promise<void> {
   });
 }
 
-async function handleBrainRoute(
-  name: string,
-  body: Record<string, unknown>,
-  brain: BrainHttpHandlers,
-  res: http.ServerResponse,
-): Promise<void> {
-  switch (name) {
-    case 'perform': {
-      const action = parsePerformAction(body);
-      if (!action) {
-        sendJson(res, 400, { error: '表演参数无效' });
-        return;
-      }
-      sendJson(res, 200, await brain.perform(action));
-      return;
-    }
-    case 'perform_catalog': {
-      sendJson(res, 200, brain.getPerformCatalog());
-      return;
-    }
-    case 'list_sessions': {
-      sendJson(res, 200, brain.listSessions());
-      return;
-    }
-    case 'read_progress': {
-      if (typeof body.id !== 'string' || body.id.length === 0) {
-        sendJson(res, 400, { error: 'Missing id' });
-        return;
-      }
-      const progress = await brain.readProgress(body.id);
-      sendJson(res, 200, progress);
-      return;
-    }
-    case 'propose_send': {
-      if (typeof body.id !== 'string' || typeof body.text !== 'string') {
-        sendJson(res, 400, { error: 'Missing id or text' });
-        return;
-      }
-      const proposal = brain.proposeSend(body.id, body.text);
-      sendJson(res, 200, proposal);
-      return;
-    }
-    case 'propose_new_session': {
-      if (typeof body.cwd !== 'string' || typeof body.text !== 'string') {
-        sendJson(res, 400, { error: 'Missing cwd or text' });
-        return;
-      }
-      const proposal = brain.proposeNewSession(body.cwd, body.text);
-      sendJson(res, 200, proposal);
-      return;
-    }
-    case 'remember': {
-      const kind = body.kind;
-      if (
-        (kind !== 'about_you' && kind !== 'diary' && kind !== 'self') ||
-        typeof body.text !== 'string'
-      ) {
-        sendJson(res, 400, { error: 'Invalid kind or text' });
-        return;
-      }
-      sendJson(res, 200, await brain.remember(kind, body.text));
-      return;
-    }
-    case 'recall': {
-      const { query, from, to } = body;
-      if (
-        (query !== undefined && typeof query !== 'string') ||
-        (from !== undefined && typeof from !== 'string') ||
-        (to !== undefined && typeof to !== 'string')
-      ) {
-        sendJson(res, 400, { error: 'Invalid recall parameters' });
-        return;
-      }
-      sendJson(res, 200, await brain.recall({ query, from, to }));
-      return;
-    }
-    case 'forget': {
-      if (typeof body.id !== 'string' || body.id.length === 0) {
-        sendJson(res, 400, { error: 'Missing id' });
-        return;
-      }
-      sendJson(res, 200, await brain.forget(body.id));
-      return;
-    }
-    case 'update_memory': {
-      if (
-        typeof body.id !== 'string' ||
-        body.id.length === 0 ||
-        typeof body.text !== 'string'
-      ) {
-        sendJson(res, 400, { error: 'Missing id or text' });
-        return;
-      }
-      sendJson(res, 200, await brain.updateMemory(body.id, body.text));
-      return;
-    }
-    default: {
-      sendJson(res, 404, { error: 'Not found' });
-    }
-  }
-}
-
-function parsePerformAction(body: Record<string, unknown>): PerformAction | null {
-  switch (body.kind) {
-    case 'emote':
-      return typeof body.face === 'string' ? { kind: 'emote', face: body.face } : null;
-    case 'pose': {
-      const { name, ms } = body;
-      if (typeof name !== 'string') return null;
-      if (ms === undefined) return { kind: 'pose', name };
-      return typeof ms === 'number' && Number.isFinite(ms) && ms > 0
-        ? { kind: 'pose', name, ms }
-        : null;
-    }
-    case 'move': {
-      const { to } = body;
-      return to === 'home' || to === 'left' || to === 'right' || to === 'toward_cursor'
-        ? { kind: 'move', to }
-        : null;
-    }
-    case 'set_mood': {
-      const { delta } = body;
-      if (!delta || typeof delta !== 'object' || Array.isArray(delta)) return null;
-      const values = delta as Record<string, unknown>;
-      const changes: Partial<Mood> = {};
-      for (const key of ['boredom', 'curiosity', 'energy', 'affection'] as const) {
-        const value = values[key];
-        if (value === undefined) continue;
-        if (typeof value !== 'number' || !Number.isFinite(value)) return null;
-        changes[key] = value;
-      }
-      return { kind: 'set_mood', delta: changes };
-    }
-    default:
-      return null;
-  }
-}
-
 export async function startStateServer(
   opts: StateServerOptions,
 ): Promise<StateServerHandle> {
@@ -309,10 +172,10 @@ export async function startStateServer(
 
     const urlPath = (req.url ?? '/').split('?')[0];
     const isHook = urlPath === '/hook';
-    const isBrain = urlPath.startsWith('/brain/');
+    const isMemory = opts.memory && urlPath === '/pet/memory';
 
     const isMain = opts.main && ['/sidecar/next', '/sidecar/result', '/pet/say', '/pet/look'].includes(urlPath);
-    if (!isHook && !isBrain && !isMain) {
+    if (!isHook && !isMemory && !isMain) {
       req.resume();
       sendJson(res, 404, { error: 'Not found' });
       return;
@@ -340,11 +203,11 @@ export async function startStateServer(
       return;
     }
 
-    const brainAction = urlPath.slice('/brain/'.length);
     try {
       if (isHook) {
         const event = body as unknown as BridgeEvent;
         opts.onHook(event);
+        opts.memory?.authorize(event);
         if (event.ev === 'PreInvocation' && event.conversationId &&
           (event.rootConversationId === undefined || event.rootConversationId === event.conversationId)) {
           const injectSteps = opts.main?.takeInjection(event);
@@ -352,6 +215,9 @@ export async function startStateServer(
         }
         res.writeHead(204).end();
         return;
+      }
+      if (isMemory && opts.memory) {
+        return sendJson(res,200,await opts.memory.call(body));
       }
       if (isMain && opts.main) {
         const main = opts.main;
@@ -382,7 +248,6 @@ export async function startStateServer(
         res.writeHead(204).end();
         return;
       }
-      await handleBrainRoute(brainAction, body, opts.brain, res);
     } catch (err) {
       if (!res.headersSent) {
         sendJson(res, 400, {

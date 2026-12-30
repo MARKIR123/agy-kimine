@@ -40,6 +40,7 @@ export interface MemoryStoreFs {
   readFile(file: string, encoding: 'utf8'): Promise<string>;
   writeFile(file: string, data: string, encoding: 'utf8'): Promise<void>;
   readdir(dir: string): Promise<string[]>;
+  rename(from:string,to:string): Promise<void>;
   unlink(file: string): Promise<void>;
 }
 
@@ -435,7 +436,7 @@ export class MemoryStore {
         nextContent = `${normalizedExisting}${sep}${line}\n`;
       }
 
-      await this.fs.writeFile(filePath, nextContent, 'utf8');
+      await this.replaceFile(filePath, nextContent, 'utf8');
       this._revision += 1;
 
       await this.commitUnsafe(
@@ -469,7 +470,7 @@ export class MemoryStore {
         target.item.id,
       );
 
-      await this.fs.writeFile(
+      await this.replaceFile(
         target.filePath,
         serializeLines(target.parsed.lines),
         'utf8',
@@ -497,7 +498,7 @@ export class MemoryStore {
       }
 
       target.parsed.lines.splice(target.lineIndex, 1);
-      await this.fs.writeFile(
+      await this.replaceFile(
         target.filePath,
         serializeLines(target.parsed.lines),
         'utf8',
@@ -612,12 +613,12 @@ export class MemoryStore {
     return this.enqueue(async () => {
       const aboutPath = this.filePathFor('about_you');
       if ((await this.readOptionalFileUnsafe(aboutPath)) !== null) {
-        await this.fs.writeFile(aboutPath, `${headerFor('about_you')}\n`, 'utf8');
+        await this.replaceFile(aboutPath, `${headerFor('about_you')}\n`, 'utf8');
       }
 
       const selfPath = this.filePathFor('self');
       if ((await this.readOptionalFileUnsafe(selfPath)) !== null) {
-        await this.fs.writeFile(selfPath, `${headerFor('self')}\n`, 'utf8');
+        await this.replaceFile(selfPath, `${headerFor('self')}\n`, 'utf8');
       }
 
       const diaryFiles = await this.listDiaryFilesUnsafe();
@@ -628,6 +629,17 @@ export class MemoryStore {
       this._revision += 1;
       await this.commitUnsafe('clear all memories');
     });
+  }
+
+  private async replaceFile(file:string, data:string, encoding:'utf8') {
+    const temp=file+'.'+crypto.randomUUID()+'.tmp';
+    try {
+      await this.fs.writeFile(temp,data,encoding);
+      await this.fs.rename(temp,file);
+    } catch(error) {
+      await this.fs.unlink(temp).catch(()=>{});
+      throw error;
+    }
   }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {

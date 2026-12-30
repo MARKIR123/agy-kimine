@@ -46,6 +46,7 @@ function makeInMemoryFs(): MemoryStoreFs {
     writeFile: async (file, data) => {
       files.set(norm(file), data);
     },
+    rename: async (a,b)=>{ files.set(norm(b),files.get(norm(a))!); files.delete(norm(a)); },
     readdir: async (dir) => {
       const targetDir = norm(dir);
       const names: string[] = [];
@@ -505,6 +506,7 @@ describe('MemoryStore', () => {
         writeOrder.push(tag);
         activeWrites--;
       },
+      rename: async (a,b)=>{ files.set(b,files.get(a)!); files.delete(a); },
       readdir: async () => [],
       unlink: async (file) => {
         files.delete(file);
@@ -620,4 +622,14 @@ describe('MemoryStore', () => {
     expect('rejected' in after).toBe(false);
     expect(await store.list('about_you')).toHaveLength(1);
   });
+});
+
+it('keeps the original memory when atomic replacement fails',async()=>{
+  const fs=makeInMemoryFs();
+  const store=new MemoryStore({fs,dir:'memory-test',git:null});
+  await store.remember('self','喜欢午睡');
+  const [first]=await store.list();
+  fs.rename=async()=>{throw Error('busy')};
+  await expect(store.update(first.id,'想喝牛奶')).rejects.toThrow('busy');
+  expect(await store.list()).toEqual([first]);
 });

@@ -7,6 +7,7 @@ export type HookEventName =
   | 'Stop';
 
 export interface BridgeEvent {
+  memoryCall?: {name:string;args:Record<string,unknown>};
   rootConversationId?: string;
   invocationNum?: number;
   ev: HookEventName;

@@ -5,7 +5,11 @@
       "args": ["${PLUGIN_ROOT}/scripts/pet-mcp.mjs"],
       "tools": {
         "neon_say": { "eager": true },
-        "neon_look": { "eager": true }
+        "neon_look": { "eager": true },
+        "neon_recall": { "eager": true },
+        "neon_remember": { "eager": true },
+        "neon_update_memory": { "eager": true },
+        "neon_forget": { "eager": true }
       }
     }
   }
