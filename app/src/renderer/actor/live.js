@@ -1,4 +1,4 @@
-import { thinkingEyes } from './think-eyes.js';
+import { keepIrisWidth, thinkingEyes } from './think-eyes.js';
 import { speechLayer } from './speech.js';
 import { cuffRig, CuffSprings } from './cuffs.js';
 import { Collision } from './collision.js';
@@ -294,18 +294,19 @@ const terp=(x,a,b)=>{if(x<=a[0])return b[0];for(let i=1;i<a.length;i++)if(x<=a[i
 const MOODS=['open','shut','happy',...(FC.moods||[])],[R0,C0]=L.eye0,INK=ci(N_.ink),SM=FC.smile;
 /* with face.surface the face is not a flat sticker: every drawn column sits on the real curve of the face, so it moves exactly as the skin does, narrows as it turns away, and hair in front of it covers it */
 const lowered=new Map();
-function gazeLayer(src,down,blink){
-  const key=blink?2:down;
-  if(!lowered.has(key))lowered.set(key,{...src,g:thinkingEyes(src,C0,down,blink?FC.layers.shut:undefined)});
+function gazeLayer(glance,blink){
+  const key=blink?2:Number(glance);
+  if(!lowered.has(key))lowered.set(key,{y:0,g:thinkingEyes(FC.layers.open,C0,glance,blink?FC.layers.shut:undefined)});
   return lowered.get(key);
 }
-let downGaze=0,speech,thinking;
+let sideGaze=false,speech,thinking;
 const onFace=(mode,deg)=>{
- const base=thinking ? gazeLayer(FC.layers.annoyed,downGaze,mode===1) : FC.layers&&FC.layers[MOODS[mode]];
+ const base=thinking ? gazeLayer(sideGaze,mode===1) : FC.layers&&FC.layers[MOODS[mode]];
  const LY=base&&speech?speechLayer(FC.layers,base,base.g,C0,speech):base;
  const t=deg*RAD,E=LY?LY.g:L.eyes[MOODS[mode]]||L.eyes.open,F=FC.surface,cs=Math.cos(t),sn=Math.sin(t),HA=[...F.skip.map(ci),...FACE];
  const lay=(c0,c1,r0,r1,X,use,ends,fill)=>{const S=[],D=[];for(let q=c0-1;q<=c1+1;q++){const p=at('head',[X[q-C0]*PX,(q-F.middle+.5)*PX,F.z]);S.push((p[1]*cs-p[0]*sn)/PX+CW/2);D.push((p[0]*cs+p[1]*sn)/PX)}
   const col=new Map;for(let j=0;j+1<S.length;j++)if(S[j+1]>S[j])for(let x=Math.ceil(S[j]-.5);x+.5<S[j+1];x++){if(x<0||x>=CW)continue;const f=(x+.5-S[j])/(S[j+1]-S[j]),d=D[j]+(D[j+1]-D[j])*f,o=col.get(x);if(!o||o[1]<d)col.set(x,[c0-1+j+(f<.5?0:1),d])}
+  if(thinking && mode!==1 && X===F.eye && Math.abs(deg)<20)keepIrisWidth(col,sideGaze);
   if(ends){const v=[...col].filter(([,[q]])=>q>=ends[0]&&q<=ends[1]).sort((a,b)=>a[0]-b[0]);if(v.length>2)v.forEach(([,o],i)=>o[0]=i===0?ends[0]:i===v.length-1?ends[1]:Math.max(ends[0]+1,Math.min(ends[1]-1,o[0])))}   // a turned smile keeps both its corners
   const y0=Math.round((TOP-at('head',[X[(c0+c1>>1)-C0]*PX,0,F.z])[2])/PX-.02)+11+(LY?LY.y:0);for(const[x,[q,d]]of col)if(q>=c0&&q<=c1)for(let i=r0;i<r1;i++){let c=fill===undefined?E[i]?.[q-C0]:fill;const y=y0+i;if(CO&&fill===undefined&&use===eye&&lash.includes(q)&&c!==INK&&i>3)c=CO[i<7?0:1];else if(c===undefined||y<0||y>=CH||!use(c,q))continue;const k=(y*CW+x)*2;eyeB[k]=c+1;eyeB[k+1]=Math.max(1,Math.min(255,Math.round(d*2+128)))}};
  const lash=FC.eyes.flatMap(e=>e.lash),eye=(c,q)=>lash.includes(q)?c===INK:!HA.includes(c),CO=!LY&&mode!==1&&mode!==2&&F.corner?F.corner.map(ci):null,bl=ci(SM.blush_on);
@@ -339,8 +340,8 @@ const pbo=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.bufferDat
 /* s: the pose above, plus yaw (which way she faces in the room, radians) and eye 0 open, 1 shut, 2 smile; mood: which open face (3 and up: face.moods, only with face.surface). deg: from which side the viewer sees her */
 const render=(s,view,frameOnly=false)=>{pose(s);
  faceRoll = null;
- downGaze=Math.round(s.downGaze||0);
- thinking=s.chinRest && MOODS[s.mood]==='annoyed' && FC.layers?.annoyed;
+ sideGaze=s.sideGaze>=.5;
+ thinking=s.chinRest && s.downGaze>=.5 && !s.mood && FC.layers?.open;
  speech=s.speech;
  if ((s.hanging || s.chinRest) && FC.surface) {
    const r = M[id.head].r, angle = Math.atan2(-r[5], r[8]);

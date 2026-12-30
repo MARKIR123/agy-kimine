@@ -28,6 +28,7 @@ export interface ActorPose {
   chinRest?: boolean;
   /** Lower the pupils within the thinking expression, 0..1. */
   downGaze?: number;
+  sideGaze?: number;
   /** Fur shape key, with a separate tail weight while settling. */
   bristle?: number;
   tailBristle?: number;

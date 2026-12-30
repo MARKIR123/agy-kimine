@@ -165,6 +165,7 @@ export interface ActorMoveContext {
 
 export interface ActorMoveOutput {
   downGaze?: number;
+  sideGaze?: number;
   fists?: [number, number];
   ankles?: [number, number];
   /** Mood name to resolve via `her.moods.indexOf(moodName)`. */

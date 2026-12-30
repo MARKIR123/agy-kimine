@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STRIDE, WALK_RAMP, WALK_SPEED, walkDistance } from '../src/shared/walk.js';
 import { Actor3dController, buildActorPose, type Actor3dFrameInput } from '../src/renderer/actor/controller.js';
-import { thinkingEyes } from '../src/renderer/actor/think-eyes.js';
+import { keepIrisWidth, thinkingEyes } from '../src/renderer/actor/think-eyes.js';
 import { inverse, product, rotations } from '../src/renderer/actor/rotation.js';
 import { DEFAULT_ACTOR_PX, evaluateActorMove } from '../src/renderer/actor/moves-ext.js';
 import { HANDOFF_MS, leaveThinking } from '../src/renderer/actor/think-transition.js';
@@ -20,37 +20,44 @@ const think=(elapsedMs:number,short=false,still=false)=>
   evaluateActorMove(short?'idle_act_think':'think',{elapsedMs,reducedMotion:still,idleClock:0}).output;
 
 describe('chin rest',()=>{
-  it('moves the standing half-lidded eye as a unit and uses the regular blink',()=>{
-    const grid=()=>Array.from({length:14},()=>Array(34).fill(-1));
-    const src={y:-2,g:grid()},shut={y:-4,g:grid()};
-    for(const [start,iris] of [[2,7],[21,25]]) {
-      src.g[3].fill(0,start,iris+5);
-      for(let row=4;row<=7;row++){
-        src.g[row].fill(34,start+1,iris);
-        src.g[row].splice(iris,6,0,row,iris,0,31,0);
+  it('preserves the seven projected columns of each iris without moving the surface',()=>{
+    const samples=new Map<number,[number,number]>();
+    for(let x=27;x<=60;x++) samples.set(x,[x+(x<35?-1:x>=39&&x<50?1:0),x/10]);
+    keepIrisWidth(samples,true);
+    for(const mid of [36,53]) {
+      for(let x=mid-3;x<=mid+3;x++) expect(samples.get(x)).toEqual([x,x/10]);
+    }
+    expect(samples.get(28)).toEqual([27,2.8]);
+  });
+
+  it('lowers the full standing layer one row and keeps its lashes during glances',()=>{
+    const grid=(n:number)=>Array.from({length:n},()=>Array(34).fill(-1));
+    const open={y:0,g:grid(7)},shut={y:-4,g:grid(10)};
+    for(const [iris,top] of [[5,3],[22,1]]) {
+      for(let y=0;y<7;y++) {
+        open.g[y][iris-1]=34;
+        open.g[y].splice(iris,7,...(y<top?Array(7).fill(0):[0,18,29,0,6,29,0]));
+        open.g[y][iris===5?2:31]=4;
       }
     }
     shut.g[8].fill(0,3,10);
-    const copy=structuredClone(src);
-    const down=thinkingEyes(src,27,1),aside=thinkingEyes(src,27,0),blink=thinkingEyes(src,27,1,shut);
-    expect(src).toEqual(copy);
+    const copy=structuredClone(open);
+    const down=thinkingEyes(open,27,false),aside=thinkingEyes(open,27,true);
+    const blink=thinkingEyes(open,27,true,shut);
+    expect(open).toEqual(copy);
+    expect(down.slice(1,8)).toEqual(open.g);
     for(const face of [down,aside,blink])
-      expect(face.slice(10).flat().filter(v=>v>=0)).toEqual([44,44,44]);
-    for(const [start,iris] of [[2,7],[21,25]]){
-      for(const [face,shift] of [[down,start===2?0:-3],[aside,start===2?1:-1]] as const) {
-        const top=3;
-        for(let y=top;y<top+2;y++)
-          expect(face[y].slice(start,iris+6+shift).every(c=>c===0)).toBe(true);
-        for(let k=0;k<4;k++)
-          expect(face[top+2+k].slice(iris+shift,iris+6+shift)).toEqual(src.g[4+k].slice(iris,iris+6));
-        if(shift===-3) {
-          expect(face[top+2][iris+shift-1]).toBe(-1);
-          expect(face[top+2].slice(iris+3,iris+6)).toEqual([34,34,34]);
-        } else expect(face[top+2][iris+shift-1]).toBe(34);
+      expect(face.slice(8).flat().filter(v=>v>=0)).toEqual([44,44,44]);
+    for(const [iris,top,lash] of [[5,3,2],[22,1,31]]){
+      for(let y=1;y<8;y++) {
+        const shift=y>top?1:0;
+        expect(aside[y][lash]).toBe(down[y][lash]);
+        expect(aside[y].slice(iris+shift,iris+7+shift)).toEqual(down[y].slice(iris,iris+7));
+        if(shift) expect(aside[y][iris]).toBe(34);
       }
     }
-    expect(blink[6]).toEqual(shut.g[8]);
-    expect(blink.slice(0,10).flat().filter(v=>v>=0)).toEqual(Array(7).fill(0));
+    expect(blink[4]).toEqual(shut.g[8]);
+    expect(blink.slice(0,8).flat().filter(v=>v>=0)).toEqual(Array(7).fill(0));
   });
 
   it('lowers the eyes before the head and keeps the effect specific to thinking',()=>{
@@ -65,7 +72,8 @@ describe('chin rest',()=>{
     expect(tilt).toBeGreaterThanOrEqual(3);
     expect(tilt).toBeLessThanOrEqual(5);
     expect(angle(hold.turns!,'head',1)).toBeCloseTo(5,1);
-    expect(think(7200).downGaze).toBe(0);
+    expect(think(7200).downGaze).toBe(1);
+    expect(think(7200).sideGaze).toBe(1);
     c.step(input('idle',1000));
     expect(c.step(input('idle',1060)).downGaze).toBeLessThan(.5);
     expect(buildActorPose(c.step(input('idle',1500))).chinRest).toBeUndefined();
@@ -95,7 +103,7 @@ describe('chin rest',()=>{
     expect(angle(mid.turns,'head',1)).toBe(0);
     expect(angle(hold.turns,'head',1)).toBeCloseTo(5,1);
     expect(hold.fists).toEqual([1,1]);
-    expect(hold.moodName).toBe('annoyed');
+    expect(hold.moodName).toBe('open');
     expect(think(825,true).turns).toEqual(hold.turns);
     expect(think(1400,true).fists).toEqual([0,0]);
     expect(think(1200,false,true)).toEqual(think(7350,false,true));
@@ -105,7 +113,7 @@ describe('chin rest',()=>{
   it('opens the eyes first and finishes a half-second release through blink changes',()=>{
     const c=new Actor3dController();
     c.step(input('think',0));
-    expect(c.step(input('think',1000)).mood).toBeGreaterThan(0);
+    expect(c.step(input('think',1000))).toMatchObject({mood:0,downGaze:1});
     c.step(input('idle',1100));
     const eyes=c.step(input('idle_blink',1200));
     expect(eyes.mood).toBe(0);
