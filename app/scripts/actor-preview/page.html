@@ -112,6 +112,7 @@ function beginGrip(anchor,automatic){
   S.mode='drag';S.pause=false;S.air=true;S.down=true;S.vy=0;
   auto=automatic ? anchor.kind : null;
   player=new api.grab.GrabPlayer(data,anchor,S.clock,{x:S.px,y:S.py});
+  player.thinkingPose=ctl.thinkingPose;
   play('dragged');
 }
 function releaseGrip(){

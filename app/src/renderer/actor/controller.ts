@@ -4,6 +4,7 @@ import type { Sleep } from '../stage/sleep.js';
 import { smooth, type Petting } from '../stage/petting.js';
 import { BristleResponse } from './bristle-response.js';
 import { applySpeech, speechFor, type SpeechFrame } from './speech.js';
+import { HANDOFF_MS, leaveThinking } from './think-transition.js';
 import { touchPose, type Touch } from './hands.js';
 import { moveAccents } from './accents.js';
 import { BoneSprings } from './physics.js';
@@ -568,6 +569,9 @@ export class Actor3dController {
 
   private activeMoveAnim: string | null = null;
   private thinkRelease?: { start: number; age: number };
+  private departing?: { start:number; from:ActorPose };
+  private thinking?: ActorPose;
+  get thinkingPose() { return this.thinking; }
   private moveStartedAt = 0;
   private moveSeed = 0.25;
   private petSessionStartedAt: number | null = null;
@@ -634,6 +638,7 @@ export class Actor3dController {
     this.nextTiltAt = null;
     this.activeMoveAnim = null;
     this.thinkRelease = undefined;
+    this.thinking = this.departing = undefined;
     this.moveStartedAt = 0;
     this.moveSeed = 0.25;
     this.petSessionStartedAt = null;
@@ -993,6 +998,17 @@ export class Actor3dController {
     input: Actor3dFrameInput,
   ): { image: ImageData; redrawn: boolean; quantized: QuantizedActorFrame } {
     const q = this.step(input);
+    if (input.reducedMotion || q.downGaze!==undefined) this.departing=undefined;
+    else if (this.thinking && !this.departing) this.departing={start:input.now,from:this.thinking};
+    if (this.departing) {
+      const age=input.now-this.departing.start;
+      if (age>=HANDOFF_MS) {
+        this.departing=this.thinking=undefined;
+      } else {
+        q.key+='|leave'+age;
+        q.targetFps=FPS.active;
+      }
+    }
     const speech = speechFor(input.speech,q,input.moods ?? DEFAULT_ACTOR_MOODS);
     if (speech) {
       q.key += speech.key;
@@ -1005,6 +1021,8 @@ export class Actor3dController {
     }
     if (this.shouldRedraw(input.now, q)) {
       const pose = buildActorPose(q);
+      if (this.departing) leaveThinking(this.departing.from,pose,input.now-this.departing.start);
+      this.thinking=pose.chinRest && pose.fists?.some(v=>v>.01) ? pose : undefined;
       pose.collision={now:input.now};
       pose.noPhysics=input.reducedMotion;
       if (input.anim==='idle' && !input.touch && !input.pet && !input.restSide &&

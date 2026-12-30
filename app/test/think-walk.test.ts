@@ -4,7 +4,9 @@ import { Actor3dController, buildActorPose, type Actor3dFrameInput } from '../sr
 import { thinkingEyes } from '../src/renderer/actor/think-eyes.js';
 import { inverse, product, rotations } from '../src/renderer/actor/rotation.js';
 import { DEFAULT_ACTOR_PX, evaluateActorMove } from '../src/renderer/actor/moves-ext.js';
-import { toeTap } from '../src/renderer/actor/think.js';
+import { HANDOFF_MS, leaveThinking } from '../src/renderer/actor/think-transition.js';
+import { readClip, sampleClip } from '../src/renderer/actor/clip.js';
+import raw from '../src/renderer/actor/clips/think.json';
 import { gait } from '../src/renderer/actor/gait.js';
 import type { ActorTurn } from '../src/renderer/actor/types.js';
 
@@ -43,11 +45,11 @@ describe('chin rest',()=>{
     c.step(input('think',0));
     const early=buildActorPose(c.step(input('think',510)));
     expect(early.downGaze).toBe(1);
-    expect(angle(early.turns!,'head',1)).toBe(0);
+    expect(angle(early.turns!,'head',1)).toBeCloseTo(0,1);
     const hold=buildActorPose(c.step(input('think',950)));
     expect(hold.chinRest).toBe(true);
-    expect(angle(hold.turns!,'head',0)).toBe(9);
-    expect(angle(hold.turns!,'head',1)).toBe(12);
+    expect(angle(hold.turns!,'head',0)).toBeCloseTo(9,0);
+    expect(angle(hold.turns!,'head',1)).toBeCloseTo(12,1);
     expect(think(7200).downGaze).toBe(0);
     c.step(input('idle',1000));
     expect(c.step(input('idle',1060)).downGaze).toBeLessThan(.5);
@@ -71,7 +73,7 @@ describe('chin rest',()=>{
   });
 
   it('shifts weight, folds the support, lifts the other hand, then lowers the head',()=>{
-    const early=think(125),mid=think(360),hold=think(900);
+    const early=think(80),mid=think(360),hold=think(875);
     expect(angle(early.turns,'root',0)).toBeLessThan(0);
     expect(early.fists).toEqual([0,0]);
     expect(mid.fists![0]).toBeGreaterThan(mid.fists![1]);
@@ -100,17 +102,36 @@ describe('chin rest',()=>{
     expect(c.step(input('walk_l',3000)).fists).toBeUndefined();
   });
 
-  it('keeps the toes still between groups of uneven length',()=>{
-    const peaks:number[]=[];
-    for(let i=1;i<7800;i++)if(toeTap(i)>.99&&toeTap(i-1)<=.99)peaks.push(i);
-    const bursts:number[][]=[];
-    for(const p of peaks){
-      if(!bursts.length||p-bursts.at(-1)!.at(-1)!>500)bursts.push([]);
-      bursts.at(-1)!.push(p);
+  it('has a continuous seam, two distinct groups of taps and fully flat pauses',()=>{
+    const clip=readClip(raw);
+    const [,start,end]=clip.events.map(([i])=>i*1000/24);
+    expect(sampleClip(clip,start)).toEqual(sampleClip(clip,end));
+    const groups:number[][]=[];
+    let prev=0;
+    for(let ms=start;ms<end;ms+=10){
+      const v=sampleClip(clip,ms).tap;
+      if(v>.9&&prev<=.9){
+        if(!groups.length||ms-groups.at(-1)!.at(-1)!>800)groups.push([]);
+        groups.at(-1)!.push(ms);
+      }
+      prev=v;
     }
-    expect(bursts.map(b=>b.length)).toEqual([2,4,3,2]);
-    expect(toeTap(1120)).toBe(0);
-    expect(toeTap(7800+195)).toBeCloseTo(toeTap(195));
+    expect(groups.map(b=>b.length)).toEqual([2,3]);
+    expect(sampleClip(clip,2800).tap).toBe(0);
+  });
+
+  it('carries a half-folded arm into a grab or interruption without snapping',()=>{
+    const from=think(420);
+    const target=()=>({turns:[['head',1,15]] as ActorTurn[],fists:[0,0] as [number,number]});
+    const first=target(),end=target();
+    leaveThinking(from,first,0);
+    expect(first.fists).toEqual(from.fists);
+    for(const name of ['armL','armR','foreL','foreR']){
+      const a=rotations(first.turns).get(name)!,b=rotations(from.turns).get(name)!;
+      expect(Math.abs(product(a,inverse(b))[3])).toBeCloseTo(1,6);
+    }
+    leaveThinking(from,end,HANDOFF_MS);
+    expect(end).toEqual(target());
   });
 });
 

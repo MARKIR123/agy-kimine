@@ -67,7 +67,7 @@ void pose(out vec3 p,out vec3 n){vec4 a=vec4(0),b=vec4(0),c=vec4(0);for(int i=0;
 #ifdef CHIN_REST
     vec3 roundFist=axis*2.85+radial*mix(3.32,7.5,front);
     float fold=side>0.?uFold.x:uFold.y;
-    vec3 palm=axis*(side>0.?5.8:3.75)+radial*(side>0.?vec3(3.3,4.9,3.15):vec3(4.8,5.8,5.0));
+    vec3 palm=axis*(side>0.?5.8:3.75)+radial*(side>0.?vec3(3.3,5.6,4.5):vec3(4.8,5.35,4.1));
     p = mix(p,cuff+mix(roundFist,palm,fold)*${PX},fist);
 #else
     p = mix(p,cuff+(axis*2.85+radial*mix(3.32,7.5,front))*${PX},fist);
@@ -124,11 +124,11 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
    if(curl>.35){
      vec3 normal=texelFetch(uN,P,0).xyz;
      float light=dot(normal,vec3(-.4,.7,.5))*sign(normal.z);
-     c=light>.54?${FACE[0]}:light>.08?${FACE[1]}:${FACE[3]};
+     c=light>.24?${FACE[0]}:light>-.18?${FACE[1]}:${FACE[3]};
      // Two short creases on the back of the curled fingers.
      vec2 v=left?l:r;
      float line=abs(abs(v.x+v.y*.24)-(left?1.15:1.45));
-     if(line<.55 && abs(v.y-.4)<(left?1.25:1.9)*curl)c=${FACE[3]};
+     if(line<.43 && abs(v.y-.4)<(left?1.5:1.65)*curl)c=${FACE[3]};
    }
    if(uRound>.5)for(int i=0;i<4;i++){
      int other=g(P+D4[i]).y;
