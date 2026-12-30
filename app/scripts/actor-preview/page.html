@@ -395,7 +395,7 @@ function advance(dt){
     hold(S.sample.anim);
     if(!stage.pet.rubbing)S.down=false;
   }
-  else if(dur&&age>=dur&&!S.down){if(S.mode==='drag'){play(S.after||'idle');S.after=null}else if(!S.loop)play('idle');else if(!spec?.loop)play(S.anim)}
+  else if(dur&&age>=(S.anim==='cry'?10000:dur)&&!S.down){if(S.mode==='drag'){play(S.after||'idle');S.after=null}else if(!S.loop)play('idle');else if(!spec?.loop)play(S.anim)}
   let anim=S.anim;if(anim==='idle'&&S.mode==='look'&&S.mx!==null)anim='gaze_l';
   const walking=anim.startsWith('walk');
   let delta=0;

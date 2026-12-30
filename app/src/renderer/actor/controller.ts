@@ -5,6 +5,7 @@ import { smooth, type Petting } from '../stage/petting.js';
 import { BristleResponse } from './bristle-response.js';
 import { applySpeech, speechFor, type SpeechFrame } from './speech.js';
 import { blendFromPose, handoffDuration } from './think-transition.js';
+import { paintCry } from './cry-art.js';
 import { touchPose, type Touch } from './hands.js';
 import { moveAccents } from './accents.js';
 import { BoneSprings } from './physics.js';
@@ -89,6 +90,7 @@ export interface QuantizedActorFrame {
   scales?: ActorScale[];
   ankles?: [number,number];
   phone?: ActorPose['phone'];
+  cry?: ActorMoveOutput['cry'];
   fists?: [number,number];
   downGaze?: number;
   sideGaze?: number;
@@ -508,7 +510,7 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
   if (q.phone) pose.phone = q.phone;
   if (q.fists) {
     pose.fists = q.fists;
-    pose.chinRest = q.downGaze !== undefined;
+    pose.chinRest = q.downGaze !== undefined || !!q.cry;
     pose.downGaze = q.downGaze;
     pose.sideGaze = q.sideGaze;
   }
@@ -516,6 +518,7 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
     pose.bristle = q.bristle;
     pose.tailBristle = q.tailBristle;
   }
+  if (q.cry) pose.tailBristle=.32;
   if (q.wave !== null) pose.wave = q.wave;
   if (q.air !== 0) pose.air = q.air;
   if (q.crouch !== 0) pose.crouch = q.crouch;
@@ -577,6 +580,8 @@ export class Actor3dController {
   private departing?: { start:number; from:ActorPose; toPhone:boolean };
   private thinking?: ActorPose;
   private walkingPose?: ActorPose;
+  private displayed?: {pose:ActorPose;cry?:ActorMoveOutput['cry']};
+  private cryBlend?: {start:number;pose:ActorPose;cry?:ActorMoveOutput['cry'];enter:boolean};
   get pickupPose() { return this.thinking ?? this.walkingPose; }
   private moveStartedAt = 0;
   private moveSeed = 0.25;
@@ -645,6 +650,7 @@ export class Actor3dController {
     this.activeMoveAnim = null;
     this.thinkRelease = undefined;
     this.thinking = this.walkingPose = this.departing = undefined;
+    this.displayed=this.cryBlend=undefined;
     this.moveStartedAt = 0;
     this.moveSeed = 0.25;
     this.petSessionStartedAt = null;
@@ -823,7 +829,7 @@ export class Actor3dController {
       const mood = resolveMoodIndex(moods, output.moodName);
 
       const quantized = quantizeActorPose({
-        t: this.idleClock,
+        t: output.cry ? .2 : this.idleClock,
         yawDeg: this.yawDeg,
         lookDeg: output.lookDeg,
         pitchDeg: 0,
@@ -843,6 +849,10 @@ export class Actor3dController {
         targetFps: spec.fps,
       });
 
+      if (output.cry) {
+        quantized.cry=output.cry;
+        quantized.key+='|cry'+output.cry.ms;
+      }
       if (output.phone) {
         quantized.phone=output.phone;
         quantized.key+='|phone'+JSON.stringify(output.phone);
@@ -964,7 +974,7 @@ export class Actor3dController {
 
     const pos = input.windowPosition;
     const prev = this.lastPosition;
-    const height = walkHeight + (move?.shadowHeightDots ?? 0) - (move?.crouch ?? 0) * 6;
+    const height = walkHeight + (move?.cry?.rise ?? 0) + (move?.shadowHeightDots ?? 0) - (move?.crouch ?? 0) * 6;
     const walk = (input.anim === 'walk_l' ? -1 : 1) * Math.abs(input.walkDeltaNative ?? 0);
     let roll = q.tiltDeg + Math.atan(input.bodyShear ?? 0) * 180 / Math.PI;
     let pitch = q.pitchDeg;
@@ -1015,9 +1025,21 @@ export class Actor3dController {
     const q = this.step(input);
     // Keep the actual last pose for the chin-to-pocket handoff and interruptions.
     const toPhone=!!q.phone;
+    const toCry=!!q.cry;
+    if (input.reducedMotion) this.cryBlend=undefined;
+    else if (this.displayed && toCry!==(this.cryBlend?.enter ?? !!this.displayed.cry)) {
+      this.cryBlend={start:input.now,...this.displayed,enter:toCry};
+      this.departing=this.thinking=this.walkingPose=undefined;
+    }
+    const cryAge=this.cryBlend ? input.now-this.cryBlend.start : Infinity;
+    if (cryAge>=240) this.cryBlend=undefined;
+    if (this.cryBlend) {
+      q.targetFps=FPS.active;
+      q.key+='|cryBlend'+cryAge;
+    }
     if (input.reducedMotion || (this.departing && this.departing.toPhone!==toPhone) ||
         (q.downGaze!==undefined && !toPhone && !this.departing?.from.phone)) this.departing=undefined;
-    if (!input.reducedMotion && !this.departing) {
+    if (!input.reducedMotion && !this.departing && !this.cryBlend && !toCry) {
       if (this.thinking && (q.downGaze===undefined || !!this.thinking.phone!==toPhone)) {
         this.departing={start:input.now,from:this.thinking,toPhone};
       } else if (this.walkingPose?.walk && !q.walk && !this.walkBlend &&
@@ -1047,9 +1069,15 @@ export class Actor3dController {
     }
     if (this.shouldRedraw(input.now, q)) {
       const pose = buildActorPose(q);
+      if (this.cryBlend) {
+        const from=this.cryBlend.pose;
+        blendFromPose(from,pose,cryAge/240*handoffDuration(from));
+        if(toCry && cryAge<180)pose.mood=from.mood;
+        pose.tailBristle=(from.tailBristle??0)*(1-cryAge/240)+(pose.tailBristle??0)*cryAge/240;
+      }
       if (this.departing) blendFromPose(this.departing.from,pose,input.now-this.departing.start);
       this.walkingPose=!input.reducedMotion && (q.walk || this.walkBlend || this.departing && !this.departing.from.chinRest) ? pose : undefined;
-      this.thinking=pose.chinRest && pose.fists?.some(v=>v>.01) ? pose : undefined;
+      this.thinking=!this.cryBlend && !toCry && pose.chinRest && pose.fists?.some(v=>v>.01) ? pose : undefined;
       pose.collision={now:input.now};
       pose.noPhysics=input.reducedMotion;
       if (input.anim==='idle' && !input.touch && !input.pet && !input.restSide &&
@@ -1057,6 +1085,9 @@ export class Actor3dController {
       if (input.touch) touchPose(pose,input.touch,input.px??DEFAULT_ACTOR_PX);
       if (speech) applySpeech(pose,speech);
       const image = frame.draw(pose, q.light);
+      this.displayed={pose,cry:q.cry};
+      if (q.cry && cryAge>=180) paintCry(image,q.cry,cryAge>=225);
+      if (this.cryBlend?.cry && !toCry && cryAge<55) paintCry(image,this.cryBlend.cry,cryAge<25);
       this.cachedImage = image;
       this.lastPoseKey = q.key;
       this.cadence.mark(input.now,q.urgentKey!==this.lastUrgentKey ? FPS.active : q.targetFps);

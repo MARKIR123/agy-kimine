@@ -2,6 +2,7 @@ import { FPS, type ActorRate } from './cadence.js';
 import type { ActorScale, ActorTurn } from './types.js';
 import { phonePose, PHONE_END, PHONE_HOLD, type PhoneTime, type PhonePose } from './phone.js';
 import { thinkPose } from './think.js';
+import { cryPose, type CryFrame } from './cry.js';
 
 /** Default pixel scale in meters from actor.json (used when runtime px is unavailable in tests). */
 export const DEFAULT_ACTOR_PX = 0.010308477237048664;
@@ -167,6 +168,7 @@ export interface ActorMoveContext {
 }
 
 export interface ActorMoveOutput {
+  cry?: CryFrame;
   phone?: PhonePose;
   downGaze?: number;
   sideGaze?: number;
@@ -799,47 +801,15 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     },
   },
 
-  /** Error report phase 2: cry face + bowed head + drooped ears + subtle whole-dot shoulder sob. */
   cry: {
     name: 'cry',
     durationMs: 1800,
     loop: true,
     fps: FPS.active,
-    fadeInMs: 180,
+    fadeInMs: 0,
     fadeOutMs: 0,
-    evaluate(k, ctx) {
-      const px = ctx.px ?? DEFAULT_ACTOR_PX;
-      const armK = staged(ctx.elapsedMs, 55, 160, ctx.reducedMotion) * k;
-      // Whole-dot chest sobbing heave synced to old cry's ~440ms rhythm
-      const sobPhase = (ctx.elapsedMs % 440) / 440;
-      const sobDots = ctx.reducedMotion ? 0 : sobPhase < 0.35 ? 1 : 0;
-      const headSob = ctx.reducedMotion ? 0 : sobPhase < 0.35 ? 2 : 0;
-      const turns: ActorTurn[] = [
-        ['head', 1, (14 + headSob) * k, 0, 0],
-        ['earL', 0, -14 * k, 0, 0],
-        ['earR', 0, 14 * k, 0, 0],
-        ['chest', 1, 7 * k, dotsToMeters(sobDots, px), 0],
-        ['armL', 0, 26 * armK, 0, 0],
-        ['armR', 0, -26 * armK, 0, 0],
-        ['armL', 2, -34 * armK, 0, 0],
-        ['armR', 2, 34 * armK, 0, 0],
-        ['foreL', 0, 36 * armK, 0, 0],
-        ['foreR', 0, -36 * armK, 0, 0],
-        ['foreL', 2, -46 * armK, 0, 0],
-        ['foreR', 2, 46 * armK, 0, 0],
-      ];
-      return {
-        moodName: 'cry',
-        eye: 0,
-        yawDeg: 0,
-        lookDeg: 0,
-        wave: null,
-        air: 0,
-        crouch: 0,
-        turns,
-        shadowHeightDots: 0,
-        allowBlink: false,
-      };
+    evaluate(_k, ctx) {
+      return cryPose(ctx.reducedMotion ? 0 : ctx.elapsedMs, ctx.px ?? DEFAULT_ACTOR_PX);
     },
   },
 

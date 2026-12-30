@@ -1117,16 +1117,19 @@ async function boot(): Promise<void> {
 
   const drawBigCat = (x: number, y: number, scale: number, light: LightState): void => {
     if (actor3d.isReady) {
+      // The dialog owns the 3D pose even when the atlas skips animations
+      // for reduced motion. The 2D fallback keeps its original selection.
+      const pleading=quitPlea.isPleading;
       const params = {
         ctx,
         x,
         y,
         scale,
         alignment: actorAlignment,
-        sleep:devPreviewAnim===null?rest.visual(actor3d.canNest):undefined,
+        sleep:!pleading && devPreviewAnim===null?rest.visual(actor3d.canNest):undefined,
         interacting: isUserInteracting() || !!dragState || speechBubble.isVisible,
-        pet: devPreviewAnim===null && bigCat.petting.phase!=='idle' ? bigCat.petting : undefined,
-        restSide: devPreviewAnim===null ? roam.restSide : 0,
+        pet: !pleading && devPreviewAnim===null && bigCat.petting.phase!=='idle' ? bigCat.petting : undefined,
+        restSide: !pleading && devPreviewAnim===null ? roam.restSide : 0,
         grabPoint: dragState ? {
           x:dragState.lastScreenX/scale,y:dragState.lastScreenY/scale,
         } : nestPin && workArea && rest.sleep.inNest ? {
@@ -1136,7 +1139,7 @@ async function boot(): Promise<void> {
         bodyDeform,
         now: lastRenderNow,
         phoneTime,
-        anim: lastBigAnimName,
+        anim: pleading ? 'cry' : lastBigAnimName,
         reducedMotion: isReducedMotion(),
         cursor: miniLook?.cursor ?? gazeCursor,
         light,
