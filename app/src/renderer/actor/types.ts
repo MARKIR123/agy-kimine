@@ -9,6 +9,14 @@ export type ActorTurn = [
 /** Local scale factors along X/Y/Z and optional 0..1 layer weight. */
 export type ActorScale = [bone: string, factors: [number, number, number], weight?: number];
 
+export interface WristPose {
+  shape: 'fist' | 'open';
+  /** Degrees in mirrored wrist space. */
+  twist?: number;
+  bend?: number;
+  side?: number;
+}
+
 export interface ActorPose {
   speech?: import('./speech.js').SpeechFrame;
   /** Logical animation time and support in native dots, before canvas padding. */
@@ -22,6 +30,8 @@ export interface ActorPose {
   /** Keep the lining and compact palms visible when the sleeves turn up. */
   raisedSleeves?: boolean;
   stretch?: boolean;
+  /** Optional preview replacement, in foreL / foreR order. */
+  wrists?: [WristPose | null, WristPose | null];
   /** Source frame for unfolding the planted legs during an interruption. */
   seated?: {frame:number; px:number};
   /** Shoe pitch relative to each shin, in degrees. */

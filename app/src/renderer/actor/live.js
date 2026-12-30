@@ -1,3 +1,4 @@
+import { wristRenderer } from './wrist-mesh.js';
 import { stretchFace } from './stretch-face.js';
 import { phoneRenderer, phoneGrip } from './phone-prop.js';
 import { sleeveRenderer, sleeveSample } from './sleeves.js';
@@ -91,7 +92,7 @@ void pose(out vec3 p,out vec3 n){vec4 a=vec4(0),b=vec4(0),c=vec4(0);for(int i=0;
 const geometry=prefix=>prog(prefix+SKIN+`uniform vec2 uH;out vec2 vT;out vec4 vN;out vec3 vR;flat out int vK;void main(){vec3 p,n;pose(p,n);vR=aP*1.2;float x=p.y*uH.x-p.x*uH.y,d=p.x*uH.x+p.y*uH.y;vN=vec4(n.y*uH.x-n.x*uH.y,n.z,n.x*uH.x+n.y*uH.y,d);vT=aT;vK=int(aK+.5);
  gl_Position=vec4(x/${PX}/${CW/2}.,((${TOP}-p.z)/${PX}+11.)/${CH/2}.-1.,-d*.6,1);}`,
  prefix+`${sleeveSample}
-uniform vec2 uDrape,uCurl;
+uniform vec2 uDrape,uCurl,uMesh;
 precision highp sampler2DArray;uniform sampler2DArray uT;
 #ifdef CHIN_REST
 uniform vec2 uFold;
@@ -118,6 +119,7 @@ void main(){int part=vK&31;int c=int(texture(uT,vec3(vT,float(vK>>5))).r*255.+.5
     (vN.x*s>.36 || (vR.z> -14.*${PX} && vN.y*s<.45))) c=${L.shi[ci(N_.skin_shade)]};
 #endif
  // Exchange the skin, trim and sleeve together in the same depth buffer.
+ if(part==${G.hand} && (vR.y>0.?uMesh.x:uMesh.y)>.5)discard;
  float coverage=vR.y>0.?uDrape.x:uDrape.y;
  // As the arm folds, the original gold piping on the upper sleeve
  // separates into specks. Keep the trim on the moving cuff alone.
@@ -227,7 +229,7 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
  oC=vec4(vec3(float(c+1)/255.),1);oN=vec4(n*.5+.5,1);oM=vec4(float(255-m)/255.,out_||e||eh?0.:texelFetch(uA,P,0).b,clamp((d/${PX}*2.+128.)/255.,.004,1.),float(p)/255.);}`)};
 const drawPhone=phoneRenderer(gl,prog,H,L,CW,CH,SS);
 const drawSleeves=sleeveRenderer(gl,prog,H,L,CW,CH,SS);
-let grip;
+let grip,drawWrist;
 await prog.ready?.();
 // ---- the body
 const cuffs=cuffRig(L,raw), cuffSprings=new CuffSprings();
@@ -442,6 +444,8 @@ const render=(s,view,frameOnly=false)=>{pose(s);
  const uFold=s.chinRest?uFists:[0,0];
  const uDrape=folds.map(f=>f.coverage);
  const raised=uDrape.some(v=>v>0);
+ const wrists=!s.chinRest && !s.phone && s.yawn===undefined && s.wrists;
+ const uMesh=wrists ? wrists.map(w=>w?1:0) : [0,0];
  // Negative curl keeps the existing prop, chin-rest or face-contact hand.
  const uCurl=uFists.map((v,i)=>uFold[i]>.05?-1:v);
  const palms=[],cuffs=[];
@@ -466,10 +470,19 @@ const render=(s,view,frameOnly=false)=>{pose(s);
    }
    return [cx,cy];
  }):[0,0,0,0];
- (s.chinRest?P.chin:P.geo).use({uDrape,uCurl,uB:bone,uBristle,uFists,uFold,uAnkles,uYawnHand:palm[3],uPhone:s.phone?1:s.yawn!==undefined?-1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
+ (s.chinRest?P.chin:P.geo).use({uMesh,uDrape,uCurl,uB:bone,uBristle,uFists,uFold,uAnkles,uYawnHand:palm[3],uPhone:s.phone?1:s.yawn!==undefined?-1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
  if(raised){
    gl.bindVertexArray(empty);
-   drawSleeves(worldAt,h,folds,uCurl,eyeT,collision.support,stretch);
+   drawSleeves(worldAt,h,folds,uCurl,eyeT,collision.support,stretch,uMesh);
+ }
+ if(wrists){
+   drawWrist??=wristRenderer(gl,L,P.geo);
+   wrists.forEach((pose,i)=>{
+     if(!pose)return;
+     const side=i?-1:1,name=i?'foreR':'foreL';
+     const wrist=worldAt(name,[7.45*PX,side*40.6*PX,31*PX]);
+     drawWrist(pose,side,M[id[name]].r,wrist,[Math.cos(h),Math.sin(h)]);
+   });
  }
  const hands=s.phone && palms.length===2 ? phoneGrip(palms,s.phone) : undefined;
  grip=hands?.reveal>0 ? hands : undefined;

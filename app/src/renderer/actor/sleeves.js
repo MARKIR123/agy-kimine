@@ -23,7 +23,7 @@ void main(){
   gl_Position=vec4((p+corner*(abs(uElbow.xy-uWrist.xy)*.5+12.))/vec2(${width/2}.,${height/2}.)-1.,0.,1.);
 }`,H+`
 uniform vec3 uElbow,uWrist;
-uniform float uSide,uCurl,uFloor,uStretch;
+uniform float uSide,uCurl,uFloor,uStretch,uMesh;
 uniform vec3 uFall;
 uniform sampler2D uEyes;
 ${sleeveSample}
@@ -75,7 +75,7 @@ void main(){
   bool folded=knuckle.x<=-2. && knuckle.y>=1. && knuckle.y<=2. && knuckle.x>=-4.;
   bool closed=stretchFist ? dot(knuckle,knuckle)<=17. || folded
                          : dot(palm,palm)<17.1 || dot(thumb,thumb)<2.45;
-  if(fist && closed){
+  if(uMesh<.5 && fist && closed){
     // Anchor the creases to a native pixel so the two fingers remain
     // distinct even when the view is nearly parallel to the cuff.
     vec2 v=floor(d)+.5;
@@ -146,7 +146,7 @@ void main(){
       float tip=i==0?4.35:i==1?5.52:i==2?4.6:2.85;
       finger=min(finger,length(vec2(pad.x-cx,pad.y-clamp(pad.y,1.,tip)))-1.08);
     }
-    if(uCurl>=0. && !fist && min(min(palmD,thumbPad),finger)<0.){
+    if(uMesh<.5 && uCurl>=0. && !fist && min(min(palmD,thumbPad),finger)<0.){
       normal=normalize(vec3(pad,4.));
       depth=uWrist.z+5.35;
       color=pad.y< -1.5 || pad.x>2.95 ? ${id(lines.skin[1])} : ${id(lines.skin[0])};
@@ -155,7 +155,7 @@ void main(){
       if((markPad.y>1.68 && abs(markPad.x)<2.8 && split<.53) || (abs(markPad.x+3.36+.45*markPad.y)<.53 && markPad.y<1.25 && markPad.y> -1.9))color=${id('da8096')};
       part=${G.hand};
     }else if(h<=0. || edge>0.){
-      if(stretchFist)discard;
+      if(uMesh>.5 || stretchFist)discard;
       float toward=1.-smoothstep(8.,12.,span);
       float wristRadius=mix(3.62,3.02,toward)-.85*smoothstep(.2,1.6,along-span);
       if(along<end-1. || along>span+1.6+max(0.,uFall.z) || abs(across)>wristRadius)discard;
@@ -187,7 +187,7 @@ void main(){
   oA=vec4(float(color+1)/255.,float(part)/255.,0.,1.);
   oN=vec4(normal,depth*${px});
 }`);
-  return (worldAt,angle,folds,curl,uEyes,support,stretch)=>{
+  return (worldAt,angle,folds,curl,uEyes,support,stretch,mesh)=>{
     const uFloor=support?.floor??-1000;
     const c=Math.cos(angle),s=Math.sin(angle);
     for(const uSide of [1,-1]){
@@ -201,7 +201,7 @@ void main(){
       };
       const uElbow=project(L.heads[L.names.indexOf(bone)]);
       const uWrist=project([7.45*px,uSide*40.6*px,31*px]);
-      program.use({uStretch:stretch?1:0,uElbow,uWrist,uSide,uCurl:curl[i],uFall:[coverage,rise,travel],uFloor},{uEyes});
+      program.use({uMesh:mesh[i],uStretch:stretch?1:0,uElbow,uWrist,uSide,uCurl:curl[i],uFall:[coverage,rise,travel],uFloor},{uEyes});
       gl.drawArrays(gl.TRIANGLES,0,3);
     }
   };
