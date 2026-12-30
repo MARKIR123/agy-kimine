@@ -17,6 +17,8 @@ export const PHYSICS = {
   tips: { stiffness: 175, damping: 13, limit: 16, inward: 7 },
   lock: { stiffness: 320, damping: 22, limit: 6, inward: 2 },
   ear: { stiffness: 440, damping: 25, limit: 5 },
+  earPitch: { stiffness: 170, damping: 17, limit: 10 },
+  lockPitch: { stiffness: 220, damping: 20, limit: 11 },
   ahoge: { stiffness: 210, damping: 13, limit: 18 },
   bow: { stiffness: 300, damping: 15, limit: 12 },
   skirt: { stiffness: 235, damping: 16, limit: 15 },
@@ -31,6 +33,7 @@ type Joint = {
 };
 
 export interface Motion {
+  walkWeight?: number;
   brush?: {left:number;right:number;tuft:number};
   bristle?: number; tailBristle?: number;
   yaw: number;             // continuous heading in degrees
@@ -85,6 +88,8 @@ export class BoneSprings {
     lock: this.joint('lock'+s, 0, cfg.lock, i ? -cfg.lock.limit : -cfg.lock.inward,
       i ? cfg.lock.inward : cfg.lock.limit),
     ear: this.joint('ear'+s, 0, cfg.ear),
+    earPitch: this.joint('ear'+s, 1, cfg.earPitch),
+    lockPitch: this.joint('lock'+s, 1, cfg.lockPitch, 0),
     skirt: this.joint('skirt'+s, 0, cfg.skirt, i ? -cfg.skirt.limit : 0, i ? 0 : cfg.skirt.limit),
   }));
   private readonly front = this.joint('skirtF', 1, cfg.skirt, -cfg.skirt.limit, 0);
@@ -178,10 +183,16 @@ export class BoneSprings {
       const bend = advance(h.back, back * .55 + pitch + lift * .55, hair);
       advance(h.end, bend, hair);
     }
+    // Drive pitch with filtered vertical velocity, not a phase track. Only
+    // the walk loads these springs. The lock stop keeps tips behind the face.
+    const walk = m.walkWeight ?? 0;
+    const riseSpeed = clamp(this.vz, 10);
     for (const s of this.sides) {
       const push = !m.brush ? 0 : s.sign>0 ? m.brush.left : m.brush.right;
       advance(s.lock, side * .32 + gravity + push, hair);
       advance(s.ear, -side * .16 + s.sign * lift * .25 + (m.sleeping ? push : 0));
+      advance(s.earPitch, walk * (-2.5 + .78 * riseSpeed));
+      advance(s.lockPitch, walk * (7.4 - .39 * riseSpeed));
       advance(s.skirt, s.sign * flare + side * .24 + down * 12);
     }
     const hem = -Math.sin((m.bodyPitch ?? 0)*Math.PI/180)*8;
