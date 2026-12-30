@@ -21,10 +21,22 @@ layout(location=6)in vec4 aOffset;
 layout(location=7)in vec3 aNormalDelta;
 uniform vec2 uBristle;
 uniform vec2 uFists;
+uniform vec2 uAnkles;
 void pose(out vec3 p,out vec3 n){vec4 a=vec4(0),b=vec4(0),c=vec4(0);for(int i=0;i<4;i++){int k=int(aI[i])*3;float w=aW[i];a+=uB[k]*w;b+=uB[k+1]*w;c+=uB[k+2]*w;}
   float amount=mix(uBristle.x,uBristle.y,aOffset.w);
   vec3 bindNormal=aN+2.*amount*aNormalDelta;
   vec4 q=vec4(aP*1.2+amount*aOffset.xyz,1);p=vec3(dot(a,q),dot(b,q),dot(c,q));
+  // Rotate the rigid shoe around the ankle, blending into the lower calf.
+  // Both the visible mesh and its shadow use this same skinning function.
+  float angle = q.y > 0. ? uAnkles.x : uAnkles.y;
+  if(angle != 0. && (int(aK+.5)&31) == ${G.leg??-1} && q.z < -15.*${PX}){
+    angle *= 1.-smoothstep(-21.,-15.,q.z/${PX});
+    mat2 hinge=mat2(cos(angle),-sin(angle),sin(angle),cos(angle));
+    vec2 pivot=vec2(8.25,-21.)*${PX};
+    q.xz=pivot+hinge*(q.xz-pivot);
+    bindNormal.xz=hinge*bindNormal.xz;
+    p=vec3(dot(a,q),dot(b,q),dot(c,q));
+  }
   // Cofactor rows of the blended matrix give inverse transpose up to det.
   // Normalization removes its magnitude. Degenerate blends use the old normal.
   vec3 x = cross(b.xyz,c.xyz), y = cross(c.xyz,a.xyz), z = cross(a.xyz,b.xyz);
@@ -114,7 +126,7 @@ const tail=(t,a)=>{for(let k=1;k<=TN;k++){turn('tail'+k,Z,a*(3.2+.9*k)*sn(t-k*.0
 const hair=(t,a,back=0)=>{['hairC','hairL','hairR'].forEach((b,i)=>{turn(b+'1',X,a*1.8*sn(t-.1-i*.07));turn(b+'2',X,a*3.4*sn(t-.24-i*.07));turn(b+'1',Y,back*.6);turn(b+'2',Y,back)});turn('lockL',X,a*1.6*sn(t-.2));turn('lockR',X,a*1.6*sn(t-.27));turn('ahoge',X,a*3.5*sn(t-.15))};
 /* s: t idle clock 0..1, stride 0..1, walk 0..1, run 0..1, wave clock or null, air -1..1 (jump), crouch 0..1, look degrees, side / back / flare springs */
 const pose=s=>{for(let i=0;i<NB;i++){rot[i]=I3();mv[i]=[0,0,0]}
- const w=s.walk||0,r=s.run||0;if(s.tpose)return finish(s);
+ const w=s.ankles?0:s.walk||0,r=s.run||0;if(s.tpose)return finish(s);
  if(w){stand(61-9*r+OPEN*.6*r,61-9*r+OPEN*.6*r);const a=sn(s.stride),c=cs(s.stride),am=19+15*r;turn('hips',X,0,(1.4+1.6*r)*Math.abs(c)*PX);turn('chest',Y,3+9*r);turn('head',Y,-7*r);for(const[q,k]of[['L',1],['R',-1]]){turn('thigh'+q,Y,-am*a*k);turn('shin'+q,Y,Math.max(0,(32+34*r)*c*k)+8*r);turn('arm'+q,Y,(20+18*r)*a*k);turn('fore'+q,Y,-10-34*r)}
   tail(s.stride,.8);hair(s.stride,.9,6+3*Math.abs(a)+7*r);turn('skirtF',Y,-5*Math.abs(a)-4*r);turn('skirtB',Y,5*Math.abs(a)+7*r);turn('skirtL',X,2*a);turn('skirtR',X,2*a);turn('bow',Y,5*Math.abs(c)+6*r);turn('earL',Y,-8*r);turn('earR',Y,-8*r)}
  else{stand();const t=s.t,dn=t>.30&&t<.80;turn('chest',X,0,dn?-PX:0);if(dn){turn('armL',X,1.2);turn('armR',X,-1.2)}if(s.wave!=null){clear('armL');clear('foreL');turn('foreL',X,46+16*sn(s.wave*2));turn('armL',X,14);turn('armL',Z,-22);turn('ahoge',X,5*sn(s.wave*2));turn('earL',X,-4*sn(s.wave*2));turn('earR',X,4*sn(s.wave*2))}else if(t>.56&&t<.60||t>.66&&t<.70)turn('earL',X,-9);tail(t,s.wave!=null?1.5:1);hair(t,s.wave!=null?1.2:1)}
@@ -257,14 +269,14 @@ const render=(s,view,frameOnly=false)=>{pose(s);
    faceRoll = { c: Math.cos(angle), s: Math.sin(angle), origin: worldAt('head', L.heads[id.head]) };
  }
  const h=view-s.yaw,deg=h/RAD;gl.disable(gl.BLEND);if(stT)stamps(h,s.sideStars);const md=s.eye===1&&(s.mood===2||(FC.still||[]).includes(MOODS[s.mood]))?s.mood:s.eye||s.mood||0;if(BLU)blush(md===1?s.mood||0:md,deg);eyes(md,deg,deg-(s.look||0));
- const uBristle=[s.bristle||0,s.tailBristle??s.bristle??0], uFists=s.fists||[0,0];
- P.geo.use({uB:bone,uBristle,uFists,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);gl.disable(gl.DEPTH_TEST);
+ const uBristle=[s.bristle||0,s.tailBristle??s.bristle??0], uFists=s.fists||[0,0], uAnkles=s.ankles?s.ankles.map(d=>d*RAD):[0,0];
+ P.geo.use({uB:bone,uBristle,uFists,uAnkles,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);gl.disable(gl.DEPTH_TEST);
  full(P.vote,B.a,{},{uA:B.g.t[0],uN:B.g.t[1]});full(P.tidy,B.b,{uFirst:1},{uA:B.a.t[0],uN:B.a.t[1]});full(P.tidy,B.a,{uFirst:0},{uA:B.b.t[0],uN:B.b.t[1]});full(P.tidy,B.b,{uFirst:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.ink,B.o,{uRound:Math.max(...uFists),uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
  // ActorFrame reads this frame's colour and picking mask directly. The
  // delayed hit buffer and 16 room-light silhouettes are for scene users.
  if(frameOnly){gl.bindVertexArray(null);return}
  if(!fence){gl.bindFramebuffer(gl.FRAMEBUFFER,B.o.f);gl.readBuffer(gl.COLOR_ATTACHMENT2);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.readPixels(0,0,CW,CH,gl.RGBA,gl.UNSIGNED_BYTE,0);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);gl.readBuffer(gl.COLOR_ATTACHMENT0);fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)}
- P.sil.use({uB:bone,uBristle,uFists,uYaw:s.yaw},{});gl.bindFramebuffer(gl.FRAMEBUFFER,B.s.f);gl.viewport(0,0,B.s.w,B.s.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.bindVertexArray(vao);gl.drawElementsInstanced(gl.TRIANGLES,L.ns*3,gl.UNSIGNED_INT,L.nf*12,DIRS);gl.bindVertexArray(null)};
+ P.sil.use({uB:bone,uBristle,uFists,uAnkles,uYaw:s.yaw},{});gl.bindFramebuffer(gl.FRAMEBUFFER,B.s.f);gl.viewport(0,0,B.s.w,B.s.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.bindVertexArray(vao);gl.drawElementsInstanced(gl.TRIANGLES,L.ns*3,gl.UNSIGNED_INT,L.nf*12,DIRS);gl.bindVertexArray(null)};
 // which dots are hers, a frame late, without waiting for the card
 const poll=()=>{if(!fence)return;const r=gl.clientWaitSync(fence,0,0);if(r===gl.ALREADY_SIGNALED||r===gl.CONDITION_SATISFIED){gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,seen);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);gl.deleteSync(fence);fence=null}};
 const wb=Uint8Array.from(atob(O.walk||''),c=>c.charCodeAt(0)),[WX,WY]=O.walkDim||[0,0],wall=(i,j)=>i<0||j<0||i>=WX||j>=WY||(wb[(j*WX+i)>>3]>>(7-((j*WX+i)&7))&1)===1;

@@ -66,7 +66,7 @@ input[type=range]{width:100%;accent-color:var(--hot)}output{color:var(--dim);tex
 <script>
 const $=id=>document.getElementById(id);
 const GROUPS=[
- ['平时',[['idle','站立'],['walk_l','往左走'],['walk_r','往右走'],['listen','倾听'],['think','思考'],['idle_act_look_up','抬头'],['idle_act_look_back','回头'],['idle_act_yawn','打哈欠'],['idle_act_scratch','挠痒'],['idle_act_sit','坐下'],['doze','打瞌睡']]],
+ ['平时',[['idle','站立'],['walk_r','走路'],['walk_l','往左走'],['listen','倾听'],['think','思考'],['idle_act_think','短思考'],['idle_act_look_up','抬头'],['idle_act_look_back','回头'],['idle_act_yawn','打哈欠'],['idle_act_scratch','挠痒'],['idle_act_sit','坐下'],['doze','打瞌睡']]],
  ['撸猫',[['pet_enjoy','享受'],['pet_enjoy@smug','得意'],['rub_head_l_0','揉头左'],['rub_head_r_0','揉头右'],['rub_chin_0','揉下巴'],['rub_face_l_0','揉左脸'],['rub_face_r_0','揉右脸'],['rub_ear_twitch_0','揉耳朵'],['rub_ear_shy_0','耳朵害羞'],['rub_belly_shy_0','肚子：害羞'],['rub_belly_guard_0','肚子：防备'],['rub_belly_angry_0','肚子：生气'],['pet_annoyed','不耐烦']]],
  ['情绪',[['wave_oh','招手'],['cheer','欢呼'],['sulk','生闷气'],['shocked','吃惊'],['cry','哭'],['dizzy','头晕'],['hiss','哈气'],['face_scheme','使坏'],['face_moved','感动']]],
  ['拖拽',[['dragged','被拎起'],['float_0','浮空'],['fall_0','下落'],['land_0','落地']]],
@@ -96,14 +96,14 @@ for(const [key,name] of [['white','白手套'],['skin','肤色'],['off','不显�
     sync();
   });
 }
-function resetGrip(){
+function resetGrip(keepPose=false){
   napMode=false;nap=null;bedLayer?.clear();
   fx?.clear();
   clearHands();
   player=shown=auto=null;
   S.air=S.down=false;S.after=null;livePet=false;if(api)stage=new api.PetStage();
   S.px=S.py=S.vy=0;
-  ctl?.reset?.();
+  if(!keepPose)ctl?.reset?.();
 }
 function beginGrip(anchor,automatic){
   S.mode='drag';S.pause=false;S.air=true;S.down=true;S.vy=0;
@@ -216,7 +216,13 @@ $('grudge').oninput=()=>{const value=+$('grudge').value;if(nap)nap.temper.grudge
 function button(parent,text,attr,value,fn){const b=document.createElement('button');b.textContent=text;b.dataset[attr]=value;b.onclick=fn;parent.append(b)}
 VERSIONS.forEach((v,i)=>button($('versions'),v.label,'ver',i,()=>choose(i).catch(fail)));
 for(const k in MODES)button($('modes'),MODES[k][0],'mode',k,()=>{resetGrip();S.mode=k;play('idle')});
-for(const[title,list]of GROUPS){const h=document.createElement('h2'),r=document.createElement('div');h.textContent=title;r.className='row';$('groups').append(h,r);for(const[a,n]of list)button(r,n,'anim',a,()=>{resetGrip();petDemo=!!api.hands && /^(pet_|rub_)/.test(a);if(petDemo){S.mode='pet';S.pause=false;}play(a)})}
+for(const[title,list]of GROUPS){const h=document.createElement('h2'),r=document.createElement('div');h.textContent=title;r.className='row';$('groups').append(h,r);for(const[a,n]of list)button(r,n,'anim',a,()=>{
+  const keep=!napMode&&!player&&!livePet, x=S.px;
+  resetGrip(keep);
+  if(keep)S.px=x;
+  petDemo=!!api.hands && /^(pet_|rub_)/.test(a);
+  S.mode=petDemo?'pet':'look';S.pause=false;play(a)
+})}
 for(const k of['loop','pause','light'])$(k).onclick=()=>{S[k]=!S[k];sync()};
 $('step').onclick=()=>{S.pause=true;sync();advance(1000/rate)};
 for(const k of['speed','yaw','zoom']){const show=()=>{S[k]=+$(k).value;$(k).nextElementSibling.textContent=k==='speed'?S[k].toFixed(1)+'×':k==='yaw'?S[k]+'°':S[k]+'×';if(k==='yaw')ctl?.invalidateCache()};$(k).oninput=show;show()}
@@ -308,7 +314,7 @@ function rubbing(){
     return {zone,x:x+7*Math.sin(S.clock/190),y:zone==='belly'?94:zone==='face'?57:zone==='chin'?72:27};
   }
 }
-let walked=0;
+let route;
 let drewActor=false,lastComposite;
 function advance(dt){
   drewActor=false;
@@ -354,9 +360,23 @@ function advance(dt){
   }
   else if(dur&&age>=dur&&!S.down){if(S.mode==='drag'){play(S.after||'idle');S.after=null}else if(!S.loop)play('idle');else if(!spec?.loop)play(S.anim)}
   let anim=S.anim;if(anim==='idle'&&S.mode==='look'&&S.mx!==null)anim='gaze_l';
-  const walking=anim.startsWith('walk'),delta=walking?17*dt/1000:0;
+  const walking=anim.startsWith('walk');
+  let delta=0;
+  if(walking&&!livePet){
+    const g=geo(),room=Math.max(12,g.r.width/(2*g.z)-56);
+    if(!route||S.restart||route.anim!==anim){
+      route={anim,from:S.px,to:anim==='walk_r'?room:-room,age:0};
+    }
+    const span=Math.abs(route.to-route.from);
+    const travel=api.walkDistance(span,api.WALK_SPEED,route.age+=dt/1000);
+    const next=route.from+Math.sign(route.to-route.from)*travel;
+    delta=Math.abs(next-S.px);S.px=next;
+    if(travel===span){
+      hold(S.loop?(anim==='walk_r'?'walk_l':'walk_r'):'idle');
+      route=null;
+    }
+  }else route=null;
   if(S.mode==='pet')$('pet-info').textContent=petDemo?'单动作演示':stage.status;
-  if(walking&&!livePet)walked+=delta*(anim==='walk_r'?1:-1);
   hands?.update(S.clock,player&&!player.released?player.anchor.kind:undefined,reduced.matches);
   const touch=press?.update(S.clock,player?undefined:rubbing(),reduced.matches);
   const cursor=S.mx===null?null:{x:S.mx+off.x,y:S.my+off.y};
@@ -378,7 +398,7 @@ function advance(dt){
   const manual=S.bristle==null?{}:{bristle:S.bristle,tailBristle:S.bristle};
   const proxy={draw:(p,l)=>her.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180,
     loopKey:S.bristle==null&&!S.yaw&&!$('colliders').checked?p.loopKey:undefined},l)};
-  const out=ctl.render(proxy,{now:S.clock,anim,touch,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,...(livePet?S.sample:{}),moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px+walked,S.py],bodyShear:0});
+  const out=ctl.render(proxy,{now:S.clock,anim,touch,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,...(livePet?S.sample:{}),moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px,S.py],bodyShear:0});
   drewActor=out.redrawn;
   if(S.bristle==null && drewActor)$('bristle').value=out.quantized.bristle??0;
   actorImage=out.image;

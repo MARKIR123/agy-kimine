@@ -1,5 +1,6 @@
 import { PET, Petting, contact } from '../../src/renderer/stage/petting.ts';
 import { RoamController } from '../../src/renderer/stage/roam.ts';
+import { walkDistance } from '../../src/shared/walk.ts';
 
 // The stage replaces the desktop walk IPC. Target selection, settling and
 // the trip home all go through the real controller.
@@ -16,7 +17,7 @@ export class PetStage {
       setWalking:dir=>{this.dir=dir;},
       setHome:()=>{},
       cancelWalk:()=>{this.walk?.done('cancelled');this.walk=null;},
-      walkTo:(target,speed)=>new Promise(done=>{this.walk={target,speed,done};}),
+      walkTo:(target,speed)=>new Promise(done=>{this.walk={target,speed,done,start:this.x,time:0};}),
     });
   }
 
@@ -34,14 +35,14 @@ export class PetStage {
     this.roam.update(now,{wantsRoam:false,dnd:false,interacting:p.rubbing});
     const before=this.x;
     if (this.walk) {
-      const {target,speed,done}=this.walk;
-      const d=target-this.x;
-      const step=speed*dt/1000;
+      const {target,speed,done,start}=this.walk;
+      const d=target-start;
+      const step=walkDistance(Math.abs(d),speed,this.walk.time+=dt/1000);
       if (Math.abs(d)<=step) {
         this.x=target;
         this.walk=null;
         done('arrived');
-      } else this.x+=Math.sign(d)*step;
+      } else this.x=start+Math.sign(d)*step;
     }
     const anim=p.phase==='hiss' ? 'hiss' : p.phase==='shake' ? 'pet_annoyed'
       : p.phase!=='idle' ? 'pet_enjoy' : this.dir ? 'walk_'+this.dir : 'idle';

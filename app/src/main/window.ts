@@ -1,4 +1,5 @@
 import { anchorGrabResize } from './window-geometry.js';
+import { walkDistance } from '../shared/walk.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -701,6 +702,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     }
 
     const direction: 'l' | 'r' = targetX < posX ? 'l' : 'r';
+    const origin = posX;
+    let elapsed = 0;
 
     return new Promise<WalkResult>((resolve) => {
       const walk: ActiveWalk = {
@@ -726,8 +729,9 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
           const now = Date.now();
           const dtSec = Math.min(0.1, Math.max(0, (now - walk.lastTickAt) / 1000));
           walk.lastTickAt = now;
-          const step = walk.speedPxPerSec * dtSec;
-          const diff = walk.targetX - posX;
+          elapsed += dtSec;
+          const diff = walk.targetX - origin;
+          const step = walkDistance(Math.abs(diff), walk.speedPxPerSec, elapsed);
 
           if (Math.abs(diff) <= step) {
             activeWalk = null;
@@ -738,7 +742,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
             return;
           }
 
-          const nextX = posX + (diff > 0 ? step : -step);
+          const nextX = origin + (diff > 0 ? step : -step);
           const roundedX = Math.round(nextX);
           const roundedY = Math.round(walk.walkY);
           if (roundedX !== walk.lastSentX || roundedY !== walk.lastSentY) {
