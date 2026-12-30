@@ -42,7 +42,6 @@ interface SessionRecord {
   startedAt: number;
   updatedAt: number;
   unread: boolean;
-  permission?: SessionView['permission'];
   transcriptPath?: string;
   pendingTools: Map<string, PendingTool>;
   postInvocationAt?: number;
@@ -84,39 +83,8 @@ function toView(record: SessionRecord): SessionView {
     startedAt: record.startedAt,
     updatedAt: record.updatedAt,
     unread: record.unread,
-    commandable: record.source === 'hosted',
   };
-  if (record.permission) {
-    view.permission = {
-      ...record.permission,
-      options: record.permission.options.map((opt) => ({ ...opt })),
-    };
-  }
   return view;
-}
-
-function aggregateRank(record: SessionRecord): {
-  status: SessionStatus;
-  priority: number;
-} {
-  switch (record.status) {
-    case 'waiting':
-      return { status: 'waiting', priority: 6 };
-    case 'maybe-waiting':
-      return { status: 'maybe-waiting', priority: 5 };
-    case 'error':
-      return { status: 'error', priority: 4 };
-    case 'done':
-      return record.unread
-        ? { status: 'done', priority: 3 }
-        : { status: 'idle', priority: 0 };
-    case 'working':
-      return { status: 'working', priority: 2 };
-    case 'thinking':
-      return { status: 'thinking', priority: 1 };
-    case 'idle':
-      return { status: 'idle', priority: 0 };
-  }
 }
 
 export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
@@ -178,42 +146,8 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
     this.emit('change', this.activeViews());
   }
 
-  registerHosted(id: string, source: 'hosted' | 'brain', title?: string): void {
-    const now = this.currentTime();
-    const existing = this.sessions.get(id);
-    if (existing) {
-      existing.source = source;
-      if (title !== undefined) {
-        existing.title = title;
-        existing.explicitTitle = true;
-      }
-      existing.retired = false;
-      if (
-        (existing.status === 'idle' || existing.status === 'done') &&
-        !existing.unread &&
-        existing.retireSince === undefined
-      ) {
-        existing.retireSince = now;
-      }
-      this.emitChange();
-      return;
-    }
-
-    const record: SessionRecord = {
-      id,
-      source,
-      title: title ?? '',
-      explicitTitle: title !== undefined,
-      status: 'idle',
-      label: '',
-      startedAt: now,
-      updatedAt: now,
-      unread: false,
-      pendingTools: new Map(),
-      retireSince: now,
-      retired: false,
-    };
-    this.sessions.set(id, record);
+  remove(id: string): void {
+    this.sessions.delete(id);
     this.emitChange();
   }
 
@@ -223,50 +157,6 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
     if (record.title === title && record.explicitTitle) return;
     record.title = title;
     record.explicitTitle = true;
-    this.emitChange();
-  }
-
-  setPermission(id: string, p: SessionView['permission'] | undefined): void {
-    const record = this.sessions.get(id);
-    if (!record) return;
-    const now = this.currentTime();
-    record.updatedAt = now;
-    record.retired = false;
-    record.retireSince = undefined;
-    record.postInvocationAt = undefined;
-
-    if (p !== undefined) {
-      record.permission = {
-        ...p,
-        options: p.options.map((opt) => ({ ...opt })),
-      };
-      record.status = 'waiting';
-      if (p.summary) {
-        record.label = p.summary;
-      } else if (p.toolName) {
-        record.label = p.toolName;
-      }
-    } else {
-      record.permission = undefined;
-      record.pendingTools.clear();
-      record.status = 'working';
-    }
-    this.emitChange();
-  }
-
-  markError(id: string, message: string): void {
-    const record = this.sessions.get(id);
-    if (!record) return;
-    const now = this.currentTime();
-    record.status = 'error';
-    record.label = message;
-    record.unread = true;
-    record.permission = undefined;
-    record.pendingTools.clear();
-    record.postInvocationAt = undefined;
-    record.retired = false;
-    record.retireSince = undefined;
-    record.updatedAt = now;
     this.emitChange();
   }
 
@@ -330,17 +220,14 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
       case 'SessionStart': {
         record.pendingTools.clear();
         record.postInvocationAt = undefined;
-        if (!record.permission) {
-          record.status = 'idle';
-          record.unread = false;
-          record.retireSince = e.t;
-        }
+        record.status = 'idle';
+        record.unread = false;
+        record.retireSince = e.t;
         break;
       }
 
       case 'PreInvocation': {
         record.pendingTools.clear();
-        record.permission = undefined;
         record.postInvocationAt = undefined;
         record.retireSince = undefined;
         record.status = 'thinking';
@@ -361,9 +248,7 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
           });
           record.label = e.tool.label || e.tool.name;
         }
-        if (!record.permission) {
-          record.status = 'working';
-        }
+        record.status = 'working';
         break;
       }
 
@@ -378,15 +263,13 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
         if (e.tool?.label) {
           record.label = e.tool.label;
         }
-        if (!record.permission) {
-          record.status = 'working';
-        }
+        record.status = 'working';
         break;
       }
 
       case 'PostInvocation': {
         record.retireSince = undefined;
-        if (!record.permission && record.status === 'idle') {
+        if (record.status === 'idle') {
           record.status = 'thinking';
         }
         if (
@@ -400,7 +283,6 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
 
       case 'Stop': {
         record.pendingTools.clear();
-        record.permission = undefined;
         record.postInvocationAt = undefined;
         const hasError =
           Boolean(e.error && e.error.trim()) ||
@@ -446,8 +328,7 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
 
       if (
         this.maybeWaiting &&
-        record.status === 'working' &&
-        !record.permission
+        record.status === 'working'
       ) {
         for (const tool of record.pendingTools.values()) {
           if (
@@ -473,7 +354,6 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
         record.status = 'done';
         record.unread = true;
         record.pendingTools.clear();
-        record.permission = undefined;
         record.postInvocationAt = undefined;
         record.retireSince = undefined;
         record.updatedAt = now;
@@ -496,7 +376,6 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
       }
 
       if (
-        record.source !== 'brain' &&
         !record.unread &&
         (record.status === 'done' || record.status === 'idle')
       ) {
@@ -514,7 +393,7 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
   }
 
   visible(): { shown: SessionView[]; overflow: number } {
-    const active = this.listActive().filter(s => !this.mainId || s.parentId === this.mainId);
+    const active = this.mainId ? this.listActive().filter(s => s.parentId === this.mainId) : [];
     const shown = active.slice(0, this.maxMinis);
     const overflow = Math.max(0, active.length - this.maxMinis);
     return { shown, overflow };
@@ -523,27 +402,14 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
   listActive(): SessionView[] {
     const active: SessionView[] = [];
     for (const record of this.sessions.values()) {
-      if (record.source === 'brain' || record.retired) continue;
+      if (record.retired) continue;
       active.push(toView(record));
     }
     return active;
   }
 
   aggregate(): SessionStatus {
-    if (this.mainId) return this.get(this.mainId)?.status ?? 'idle';
-    let bestStatus: SessionStatus = 'idle';
-    let bestPriority = 0;
-
-    for (const record of this.sessions.values()) {
-      if (record.source === 'brain' || record.retired) continue;
-      const { status, priority } = aggregateRank(record);
-      if (priority > bestPriority) {
-        bestPriority = priority;
-        bestStatus = status;
-      }
-    }
-
-    return bestStatus;
+    return this.mainId ? this.get(this.mainId)?.status ?? 'idle' : 'idle';
   }
 
   get(id: string): SessionView | undefined {

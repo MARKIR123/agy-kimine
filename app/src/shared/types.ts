@@ -217,7 +217,8 @@ export interface MenuState {
 
 export type ChatEntryRole = 'user' | 'cat';
 
-export type ChatEntryKind = 'chat' | 'heartbeat' | 'summon';
+export type ChatterMode = 'off' | 'low' | 'high';
+export type ChatEntryKind = 'chat' | 'os' | 'say' | 'heartbeat' | 'summon';
 
 export type ChatEntry = {
   ts: number;
@@ -289,7 +290,7 @@ export interface MainState {
   failedId?: string;
 }
 
-export type MainBubble = { kind: 'reply' | 'os' | 'say' | 'notice'; text: string; face?: string; retryId?: string };
+export type MainBubble = { kind: 'reply' | 'os' | 'say' | 'notice'; text: string; face?: string; choose?: boolean; retryId?: string };
 
 export interface SessionsPayload {
   main?: MainState;

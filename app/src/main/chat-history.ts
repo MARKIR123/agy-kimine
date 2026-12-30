@@ -37,7 +37,7 @@ function isValidChatEntry(value: unknown): value is ChatEntry {
     typeof obj.ts === 'number' &&
     Number.isFinite(obj.ts) &&
     (obj.role === 'user' || obj.role === 'cat') &&
-    (obj.kind === 'chat' || obj.kind === 'heartbeat' || obj.kind === 'summon') &&
+    (obj.kind === 'chat' || obj.kind === 'os' || obj.kind === 'say' || obj.kind === 'heartbeat' || obj.kind === 'summon') &&
     typeof obj.text === 'string'
   );
 }

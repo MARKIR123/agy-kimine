@@ -38,7 +38,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }); });
 
-it('offers only desktop roots and prompts once across restarts, polls for 25 seconds', async () => {
+it('offers only desktop roots and prompts once per restart, polls for 25 seconds', async () => {
   registry.applyHook(event('SessionStart', { conversationId: 'b', t: Date.now() + 1 }));
   registry.applyHook(event('SessionStart', { conversationId: 'c', rootConversationId: 'a' }));
   registry.applyHook(event('SessionStart', { conversationId: 'cli', store: 'cli' }));
@@ -52,8 +52,15 @@ it('offers only desktop roots and prompts once across restarts, polls for 25 sec
   expect(c.state().online).toBe(true);
   vi.advanceTimersByTime(10001);
   expect(c.state().online).toBe(false);
-  void next(create());
-  expect(bubble).toHaveBeenCalledExactlyOnceWith({ kind: 'say', text: '选个主会话嘛' });
+  void next(c);
+  c.prompt(false); c.prompt(false);
+  expect(bubble).not.toHaveBeenCalled();
+  c.prompt(true); c.prompt(true);
+  const restarted=create();
+  void next(restarted);
+  restarted.prompt(true);
+  expect(bubble).toHaveBeenCalledTimes(2);
+  expect(bubble).toHaveBeenCalledWith({kind:'say',text:'选个主会话嘛',choose:true});
 });
 
 it('delivers three in order only to main, confirms only injected copies and shows full reply', async () => {
@@ -129,8 +136,11 @@ it('persists offline and interrupted messages without re-sending on reconnect or
 it.each(['idle','error','working','waiting'] as const)('handles 20 second timeout while %s', status => {
   const { c } = ready();
   if (status === 'working') registry.applyHook(event('PreToolUse'));
-  if (status === 'waiting') registry.setPermission('a', { requestId: 1, toolName: 'write', summary: '', options: [] });
-  if (status === 'error') registry.markError('a', '错误');
+  if (status === 'waiting') {
+    registry.applyHook(event('PreToolUse',{tool:{id:'1',name:'run_command',label:'命令'}}));
+    registry.tick(Date.now()+10000);
+  }
+  if (status === 'error') registry.applyHook(event('Stop',{terminationReason:'ERROR'}));
   c.send('内容');
   vi.advanceTimersByTime(20000);
   const busy = ['working','waiting'].includes(status);
@@ -220,6 +230,7 @@ it('refreshes persona after checkpoints and version changes and validates expres
   expect(create().takeInjection(pre)[0]).toHaveProperty('systemMessage.systemMessage');
   c.say({ kind: 'os', text: '想法', face: 'bad' });
   c.say({ kind: 'say', text: '说话', face: 'happy' });
+  expect(chat.mock.calls).toEqual([['cat','想法','os'],['cat','说话','say']]);
   expect(bubble.mock.calls.map(([m]) => m.face)).toEqual([undefined, 'happy']);
 });
 
@@ -312,4 +323,68 @@ it('fails a busy message when no follow-up turn picks it up', async () => {
   await c.onHook(event('Stop'));
   vi.advanceTimersByTime(20000);
   expect(c.state().delivery).toBe('failed');
+});
+
+const pulse = {mode:'low' as const,dnd:false,quiet:false,fullscreen:false,idle:0,interacting:false,mood:'很开心'};
+it.each(['ARCHIVED','DELETED'])('invalidates a %s root and opens the selector',async reason=>{
+  const {c}=ready();
+  c.send('待发');
+  await c.onHook(event('Stop',{terminationReason:reason}));
+  expect(c.state().bound).toBeNull();
+  expect(c.candidates()).toHaveLength(0);
+  expect(bubble).toHaveBeenCalledWith(expect.objectContaining({choose:true}));
+});
+it('piggybacks interactions only on the bound root and never as a user message',async()=>{
+  const {c,poll}=ready();
+  c.remember('摸了头');
+  expect(c.takeInjection(event('PreInvocation',{conversationId:'other'}))).toEqual([]);
+  vi.advanceTimersByTime(25000);
+  expect(await poll).toBeNull();
+  row(1,'USER_INPUT','工作','USER_EXPLICIT');
+  const steps=c.takeInjection(event('PreInvocation'));
+  expect(steps.every(s=>'systemMessage' in s)).toBe(true);
+  expect(JSON.stringify(steps)).toContain('摸了头');
+  expect(JSON.stringify(c.takeInjection(event('PreInvocation')))).not.toContain('摸了头');
+});
+it.each([['low',45,8],['high',15,30]] as const)('limits %s across restarts and midnight',async(mode,minutes,limit)=>{
+  vi.setSystemTime(new Date(2026,6,1,8));
+  ready();
+  for(let i=0;i<limit;i++){
+    vi.advanceTimersByTime(minutes*60000);
+    const c=create(), poll=next(c);
+    c.pulse({...pulse,mode});
+    expect(await poll).toMatchObject({conversationId:'a'});
+    const steps=c.takeInjection(event('PreInvocation'));
+    expect(steps.every(s=>'systemMessage' in s)).toBe(true);
+    expect(JSON.stringify(steps)).toContain('很开心');
+    expect(c.askedByUser()).toBe(false);
+    expect(c.takeInjection(event('PreInvocation'))).toEqual([]);
+  }
+  vi.advanceTimersByTime(minutes*60000);
+  const c=create(),poll=next(c);
+  c.pulse({...pulse,mode});
+  vi.advanceTimersByTime(25000);
+  expect(await poll).toBeNull();
+  vi.setSystemTime(new Date(2026,6,2,0,1));
+  const tomorrow=next(c);
+  c.pulse({...pulse,mode});
+  expect(await tomorrow).toMatchObject({conversationId:'a'});
+});
+it('skips suppressed opportunities and respects the minimum interval',async()=>{
+  const {c}=ready();
+  vi.advanceTimersByTime(45*60000-1);
+  let poll=next(c);
+  c.pulse(pulse);
+  vi.advanceTimersByTime(1);
+  for(const block of [{mode:'off' as const},{dnd:true},{quiet:true},{interacting:true},{fullscreen:true},{idle:1800}]){
+    c.pulse({...pulse,...block});
+  }
+  registry.applyHook(event('PreInvocation'));
+  c.pulse(pulse);
+  vi.advanceTimersByTime(25000);
+  expect(await poll).toBeNull();
+  registry.applyHook(event('Stop'));
+  poll=next(c);
+  c.pulse(pulse);
+  expect(await poll).toMatchObject({conversationId:'a'});
 });

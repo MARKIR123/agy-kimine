@@ -1,3 +1,4 @@
+import { Chatter, type Pulse } from './chatter.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { BridgeEvent, MainBubble, MainState, SessionView } from '../../shared/types.js';
@@ -13,7 +14,7 @@ interface Dependencies {
   registry: SessionRegistry;
   changed(): void;
   bubble(message: MainBubble): void;
-  chat(role: 'user' | 'cat', text: string): void;
+  chat(role: 'user' | 'cat', text: string, kind?: 'say' | 'os'): void;
   foreground(): Promise<boolean>;
   faces(): string[];
   petState(): string | null;
@@ -38,7 +39,10 @@ export class MainSessionController implements MainHandlers {
   private readonly binding: MainSessionBinding;
   private readonly outbox: Outbox;
   private readonly personaFile: string;
-  private readonly promptFile: string;
+  private prompted = false;
+  private readonly chatter: Chatter;
+  private heartbeat?: string;
+  private events: string[] = [];
   private bound: MainBinding | null;
   private onlineUntil = 0;
   private expires?: NodeJS.Timeout;
@@ -51,7 +55,7 @@ export class MainSessionController implements MainHandlers {
     this.binding = new MainSessionBinding(join(deps.dir, 'main-session.json'));
     this.outbox = new Outbox({ file: join(deps.dir, 'outbox.json') });
     this.personaFile = join(deps.dir, 'persona.json');
-    this.promptFile = join(deps.dir, 'main-prompt.json');
+    this.chatter = new Chatter(join(deps.dir, 'chatter.json'));
     this.bound = this.binding.get();
     // 重启时无法确定旧的敲门是否生效，保留原文并等用户重试。
     this.failPending();
@@ -93,12 +97,37 @@ export class MainSessionController implements MainHandlers {
     this.failPending();
     this.turn = this.reading = undefined;
     writeJson(this.personaFile, null);
-    writeJson(this.promptFile, true);
+    this.prompted = true;
+    this.events = [];
     this.binding.set(target ? { conversationId: target.id, title: target.title } : null);
     this.bound = this.binding.get();
     this.failPending();
     this.deps.registry.setMain(id);
     this.deps.changed();
+  }
+
+  prompt(allowed:boolean) {
+    if (!allowed || this.bound || this.prompted || Date.now()>=this.onlineUntil) return;
+    this.prompted = true;
+    this.deps.bubble({kind:'say',text:'选个主会话嘛',choose:true});
+  }
+
+  remember(event:string) {
+    if (!this.bound || typeof event!=='string' || !event.trim()) return;
+    this.events.push(event.slice(0,120));
+    if(this.events.length>12)this.events.shift();
+  }
+
+  pulse(p:Pulse) {
+    this.prompt(!p.dnd && !p.fullscreen && !p.quiet && !p.interacting);
+    if (!this.bound || !this.poll || this.knock || this.turn || this.reading || this.pending().length ||
+        this.deps.registry.hasRunningChildren(this.bound.conversationId) ||
+        ['thinking','working','waiting','maybe-waiting'].includes(this.deps.registry.aggregate())) return;
+    const now=Date.now();
+    if (!this.chatter.reserve(p,now)) return;
+    this.heartbeat='[pet] 心跳，'+new Date(now).toLocaleString('zh-CN')+'，心情：'+p.mood+
+      '。没有用户消息时可以用 neon_say 说一句，正文只回「。」。';
+    this.schedule('');
   }
 
   send(text: string) {
@@ -154,10 +183,6 @@ export class MainSessionController implements MainHandlers {
       this.deps.changed();
     }, 35000);
     this.expires.unref();
-    if (!this.bound && !readJson(this.promptFile)) {
-      writeJson(this.promptFile, true);
-      this.deps.bubble({ kind: 'say', text: '选个主会话嘛' });
-    }
     this.deps.changed();
     this.poll?.(null);
     return new Promise(resolve => {
@@ -177,12 +202,18 @@ export class MainSessionController implements MainHandlers {
   }
 
   knockResult(r: { id: string; ok: boolean; error?: string }) {
-    if (this.knock?.id === r.id && !r.ok) this.failQueued('没送到，请重新选择主会话或重试');
+    if (this.knock?.id !== r.id || r.ok) return;
+    const ids=this.pending().filter(i=>i.state==='queued').map(i=>i.id);
+    this.clearKnock();
+    this.outbox.fail(ids);
+    this.deps.changed();
+    this.deps.bubble({kind:'notice',text:'没送到，请重新选择主会话',choose:true,retryId:ids[0]});
   }
 
   private clearKnock() {
     clearTimeout(this.knock?.timer);
     this.knock = undefined;
+    this.heartbeat = undefined;
   }
 
   private checkTimeout() {
@@ -231,8 +262,15 @@ export class MainSessionController implements MainHandlers {
     turn.invocation = e.invocationNum ?? turn.invocation;
     if (!this.state().online && this.knock) this.failQueued(OFFLINE);
     // 只随现有用户输入或待发消息附带，不为状态变化安排新一轮敲门。
-    if (!boundary.hasNewInput && !this.pending().some(item => item.state === 'queued')) return [];
+    if (!this.heartbeat && !boundary.hasNewInput && !this.pending().some(item => item.state === 'queued')) return [];
     const steps = this.contextSteps(e.conversationId, boundary);
+    if (this.heartbeat) {
+      steps.push({systemMessage:{systemMessage:this.heartbeat}});
+      this.clearKnock();
+    }
+    if (this.events.length) {
+      steps.push({systemMessage:{systemMessage:'[pet] 刚才的互动：'+this.events.splice(0).join('；')}});
+    }
     const { ids, steps: queued } = this.outbox.take(e.conversationId);
     if (ids.length) {
       turn.items.push(...this.pending().filter(i => ids.includes(i.id)));
@@ -271,6 +309,12 @@ export class MainSessionController implements MainHandlers {
 
   async onHook(e: BridgeEvent) {
     if (e.ev !== 'Stop' || !this.matches(e)) return;
+    if (/archiv|delet|归档|删除/i.test(e.terminationReason ?? '')) {
+      this.bind(null);
+      this.deps.registry.remove(e.conversationId);
+      this.deps.bubble({kind:'notice',text:'主会话已归档或删除，请重新选择',choose:true});
+      return;
+    }
     // 子代理还在跑也先把这一轮的话说出来，它们回来后会另开一轮。
     // 忙时的敲门可能没赶上这一轮，Antigravity 会接着开新一轮来接，所以重新计时，不当场判失败。
     if (this.knock?.busy) {
@@ -319,7 +363,7 @@ export class MainSessionController implements MainHandlers {
     if (!cancelled && read.reply && (turn.file || read.userTexts.length) &&
       (turn.items.length || !await this.deps.foreground())
       && this.bound === target) {
-      if (turn.items.length) this.deps.chat('cat', read.reply);
+      this.deps.chat('cat', read.reply);
       this.deps.bubble({ kind: 'reply', text: read.reply });
     }
     if (failed.length && this.bound === target) {
@@ -332,6 +376,7 @@ export class MainSessionController implements MainHandlers {
     if (m.kind === 'os' && this.turn && this.turn.thoughts++ >= 2) return;
     const text = m.kind === 'os' ? Array.from(m.text).slice(0, 25).join('') : m.text;
     const face = m.face && this.deps.faces().includes(m.face) ? m.face : undefined;
+    this.deps.chat('cat',text,m.kind);
     this.deps.bubble({ kind: m.kind, text, face });
   }
 
