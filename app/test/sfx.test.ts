@@ -1,7 +1,8 @@
 import { Petting } from '../src/renderer/stage/petting.js';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   Sfx,
+  decodeDataUrlToArrayBuffer,
   type SfxAudioBuffer,
   type SfxAudioContext,
   type SfxAudioParam,
@@ -11,10 +12,13 @@ import {
   type SfxOscillatorNode,
 } from '../src/renderer/audio/sfx.js';
 import {
+  PURR_START_MS,
   normalizeLandingStrength,
+  purrLevel,
   shouldPlayWalkStep,
   shouldPurr,
   triggerSpeechBlips,
+  walkFrameFromStride,
 } from '../src/renderer/audio/triggers.js';
 
 interface ParamEvent {
@@ -94,6 +98,7 @@ class FakeBiquadFilterNode extends FakeNode implements SfxBiquadFilterNode {
 class FakeBufferSourceNode extends FakeNode implements SfxBufferSourceNode {
   buffer: SfxAudioBuffer | null = null;
   loop = false;
+  readonly playbackRate = new FakeAudioParam(1);
   startedAt: number | null = null;
   stoppedAt: number | null = null;
   onended: (() => void) | null = null;
@@ -135,6 +140,13 @@ class FakeAudioContext implements SfxAudioContext {
   readonly oscillators: FakeOscillatorNode[] = [];
   readonly filters: FakeBiquadFilterNode[] = [];
   readonly sources: FakeBufferSourceNode[] = [];
+  readonly decodeCalls: ArrayBuffer[] = [];
+
+  decodeImpl: (data: ArrayBuffer) => Promise<SfxAudioBuffer>;
+  readonly decodeAudioData = vi.fn(async (data: ArrayBuffer) => {
+    this.decodeCalls.push(data);
+    return this.decodeImpl(data);
+  });
   readonly resume = vi.fn(async () => {
     this.state = 'running';
   });
@@ -144,6 +156,7 @@ class FakeAudioContext implements SfxAudioContext {
 
   constructor(initialState: AudioContextState = 'running') {
     this.state = initialState;
+    this.decodeImpl = async () => new FakeAudioBuffer(1, 24000, 24000);
   }
 
   createGain(): SfxGainNode {
@@ -179,8 +192,28 @@ class FakeAudioContext implements SfxAudioContext {
   }
 }
 
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
 describe('Sfx', () => {
-  it('blip pitch varies within ±8%', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('decodes base64 data URL to an ArrayBuffer without fetch', () => {
+    const ab = decodeDataUrlToArrayBuffer('data:audio/ogg;base64,T2dnUw==');
+    expect(ab).not.toBeNull();
+    const bytes = new Uint8Array(ab!);
+    expect(String.fromCharCode(...bytes)).toBe('OggS');
+
+    expect(decodeDataUrlToArrayBuffer('https://example.com/purr.ogg')).toBeNull();
+    expect(decodeDataUrlToArrayBuffer('data:audio/ogg;base64,')).toBeNull();
+  });
+
+  it('blip uses warm filtered triangle and varies pitch within ±8%', () => {
     const ctx = new FakeAudioContext('running');
     let now = 0;
     const samples = [0, 0.25, 0.5, 0.75, 1];
@@ -196,17 +229,19 @@ describe('Sfx', () => {
       now += 100;
       sfx.blip();
       const osc = ctx.oscillators[ctx.oscillators.length - 1];
-      expect(osc.type).toBe('square');
-      const f = osc.frequency.events[0]?.value ?? osc.frequency.value;
-      freqs.push(f);
-      expect(f).toBeGreaterThanOrEqual(620 * 0.92 - 1e-6);
-      expect(f).toBeLessThanOrEqual(620 * 1.08 + 1e-6);
+      const filter = ctx.filters[ctx.filters.length - 1];
+      expect(osc.type).toBe('triangle');
+      expect(filter.type).toBe('lowpass');
+      const startFreq = osc.frequency.events[0]?.value ?? osc.frequency.value;
+      const baseEstimate = startFreq / 0.92;
+      freqs.push(baseEstimate);
+      expect(baseEstimate).toBeGreaterThanOrEqual(620 * 0.92 - 1e-6);
+      expect(baseEstimate).toBeLessThanOrEqual(620 * 1.08 + 1e-6);
     }
 
-    // Verify actual pitch variation across samples
     expect(Math.min(...freqs)).toBeCloseTo(620 * 0.92, 3);
     expect(Math.max(...freqs)).toBeCloseTo(620 * 1.08, 3);
-    expect(new Set(freqs).size).toBe(samples.length);
+    expect(new Set(freqs.map((f) => Math.round(f * 100))).size).toBe(samples.length);
   });
 
   it('blips are throttled to one per 45ms', () => {
@@ -221,69 +256,164 @@ describe('Sfx', () => {
     sfx.blip();
     expect(ctx.oscillators).toHaveLength(1);
 
-    // Within 45ms window -> merged/ignored
     now = 1020;
     sfx.blip();
     now = 1044;
     sfx.blip();
     expect(ctx.oscillators).toHaveLength(1);
 
-    // At 45ms -> plays again
     now = 1045;
     sfx.blip();
     expect(ctx.oscillators).toHaveLength(2);
   });
 
-  it('purr fades in and out', () => {
+  it('step uses alternating plush paw taps with soft bandpass noise and sine thump', () => {
     const ctx = new FakeAudioContext('running');
-    ctx.currentTime = 2.0;
     const sfx = new Sfx({
       createContext: () => ctx,
       random: () => 0.5,
     });
 
-    sfx.purr(true);
-    // Calling purr(true) again while active should not duplicate nodes
-    const oscCountAfterStart = ctx.oscillators.length;
-    sfx.purr(true);
-    expect(ctx.oscillators.length).toBe(oscCountAfterStart);
-
-    // Find the envelope gain connected to masterGain (gains[0])
-    const masterGain = ctx.gains[0];
-    const envGain = ctx.gains.find(
-      (g) => g !== masterGain && g.connections.includes(masterGain),
-    );
-    expect(envGain).toBeDefined();
-
-    // 200ms fade-in from ~0 to positive peak
-    const fadeIn = envGain!.gain.events.find(
-      (e) => e.op === 'linear' && Math.abs(e.time - 2.2) < 1e-6,
-    );
-    expect(fadeIn).toBeDefined();
-    expect(fadeIn!.value!).toBeGreaterThan(0.05);
-
-    // Fade out at t = 4.0 -> 200ms fade-out to ~0
-    ctx.currentTime = 4.0;
-    sfx.purr(false);
-
-    const fadeOut = envGain!.gain.events.find(
-      (e) => e.op === 'linear' && Math.abs(e.time - 4.2) < 1e-6,
-    );
-    expect(fadeOut).toBeDefined();
-    expect(fadeOut!.value!).toBeLessThanOrEqual(0.001);
-
-    // All purr oscillators & noise sources scheduled to stop after fade-out
-    for (const osc of ctx.oscillators) {
-      expect(osc.stoppedAt).not.toBeNull();
-      expect(osc.stoppedAt!).toBeGreaterThanOrEqual(4.2);
-    }
-    for (const src of ctx.sources) {
-      expect(src.stoppedAt).not.toBeNull();
-      expect(src.stoppedAt!).toBeGreaterThanOrEqual(4.2);
-    }
+    expect(sfx.step()).toBe(true);
+    expect(sfx.step()).toBe(true);
+    expect(ctx.sources).toHaveLength(2);
+    expect(ctx.oscillators).toHaveLength(2);
+    expect(ctx.filters[0].type).toBe('bandpass');
+    expect(ctx.oscillators[0].type).toBe('sine');
+    const f0 = ctx.oscillators[0].frequency.events[0]?.value ?? 0;
+    const f1 = ctx.oscillators[1].frequency.events[0]?.value ?? 0;
+    expect(f0).not.toBeCloseTo(f1, 1);
   });
 
-  it('thud volume scales with strength', () => {
+  it('purr decodes inline Ogg once, loops with ±3% playbackRate drift, honors level, and fades 0.4s/0.8s', async () => {
+    vi.useFakeTimers();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const ctx = new FakeAudioContext('running');
+    ctx.currentTime = 2.0;
+    const sfx = new Sfx({ createContext: () => ctx });
+
+    // Concurrent calls share a single decodeAudioData invocation
+    sfx.purr(true, 0.35);
+    sfx.purr(true, 0.4);
+    await flushMicrotasks();
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(1);
+    const header = new Uint8Array(ctx.decodeCalls[0].slice(0, 4));
+    expect(String.fromCharCode(...header)).toBe('OggS');
+
+    // Pure recorded sample loop + single gentle ±3% rate drift LFO (no 55Hz carrier drone)
+    expect(ctx.sources).toHaveLength(1);
+    expect(ctx.sources[0].loop).toBe(true);
+    expect(ctx.oscillators).toHaveLength(1);
+    const rateLfo = ctx.oscillators[0];
+    expect(rateLfo.type).toBe('sine');
+    const lfoFreq = rateLfo.frequency.events[0]?.value ?? 0;
+    expect(lfoFreq).toBeGreaterThan(0);
+    expect(lfoFreq).toBeLessThan(0.1);
+    const rateDepthGain = ctx.gains.find((g) => g.connections.includes(ctx.sources[0].playbackRate));
+    expect(rateDepthGain).toBeDefined();
+    expect(rateDepthGain!.gain.events[0]?.value).toBeCloseTo(0.03, 5);
+
+    // Check 0.4s fade-in envelope connected to masterGain
+    const masterGain = ctx.gains[0];
+    const fadeGain = ctx.gains.find(
+      (g) => g !== masterGain && g.connections.includes(masterGain),
+    );
+    expect(fadeGain).toBeDefined();
+    expect(
+      fadeGain!.gain.events.some(
+        (e) => e.op === 'linear' && Math.abs(e.time - 2.4) < 1e-6 && e.value === 1,
+      ),
+    ).toBe(true);
+
+    // Check startup level=0.4 scaled both gain and lowpass cutoff
+    const lpFilter = ctx.filters[0];
+    expect(lpFilter.type).toBe('lowpass');
+    const levelGain = ctx.gains.find((g) => g.connections.includes(fadeGain!));
+    expect(levelGain).toBeDefined();
+    const startGain = levelGain!.gain.events[0]?.value ?? 0;
+    const startCutoff = lpFilter.frequency.events[0]?.value ?? 0;
+    expect(startGain).toBeCloseTo(0.44 * Math.pow(0.4, 1.25), 4);
+    expect(startCutoff).toBeCloseTo(850 + 4650 * Math.pow(0.4, 0.85), 1);
+
+    // Raising level in real time increases gain and opens lowpass filter warmth
+    ctx.currentTime = 3.0;
+    sfx.purr(true, 1.0);
+    expect(levelGain!.gain.value).toBeGreaterThan(startGain);
+    expect(lpFilter.frequency.value).toBeGreaterThan(startCutoff);
+
+    // Stopping triggers 0.8s smooth fade-out
+    ctx.currentTime = 4.0;
+    sfx.purr(false);
+    expect(
+      fadeGain!.gain.events.some(
+        (e) => e.op === 'linear' && Math.abs(e.time - 4.8) < 1e-6 && e.value! <= 0.001,
+      ),
+    ).toBe(true);
+
+    // Rapid re-petting during fade-out rescues the SAME source (zero stacking!)
+    ctx.currentTime = 4.3;
+    sfx.purr(true, 0.9);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ctx.sources).toHaveLength(1);
+    expect(ctx.sources[0].stoppedAt).toBeNull();
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(1);
+
+    // Stopping for real stops & disconnects after fade-out completes
+    ctx.currentTime = 5.0;
+    sfx.purr(false);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(ctx.sources[0].stoppedAt).not.toBeNull();
+    expect(rateLfo.stoppedAt).not.toBeNull();
+
+    // Restarting reuses the cached AudioBuffer without decoding again
+    ctx.currentTime = 7.0;
+    sfx.purr(true, 0.7);
+    await flushMicrotasks();
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(1);
+    expect(ctx.sources).toHaveLength(2);
+
+    fetchSpy.mockRestore();
+  });
+
+  it('does not start purr if purr(false) happens before async decode finishes', async () => {
+    const ctx = new FakeAudioContext('running');
+    let resolveDecode!: (buf: SfxAudioBuffer) => void;
+    ctx.decodeImpl = () =>
+      new Promise<SfxAudioBuffer>((resolve) => {
+        resolveDecode = resolve;
+      });
+    const sfx = new Sfx({ createContext: () => ctx });
+
+    sfx.purr(true, 0.8);
+    sfx.purr(false);
+    resolveDecode(new FakeAudioBuffer(1, 24000, 24000));
+    await flushMicrotasks();
+
+    expect(ctx.sources).toHaveLength(0);
+    expect(ctx.oscillators).toHaveLength(0);
+  });
+
+  it('fails silently on decode error without throwing or falling back to 55Hz hum', async () => {
+    const ctx = new FakeAudioContext('running');
+    ctx.decodeImpl = async () => {
+      throw new Error('decode failed');
+    };
+    const sfx = new Sfx({ createContext: () => ctx });
+
+    expect(() => sfx.purr(true, 1)).not.toThrow();
+    await flushMicrotasks();
+    expect(ctx.sources).toHaveLength(0);
+    expect(ctx.oscillators).toHaveLength(0);
+
+    // Does not repeatedly retry failed decode
+    sfx.purr(true, 1);
+    await flushMicrotasks();
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(1);
+  });
+
+  it('thud volume and body scale with strength', () => {
     const ctx = new FakeAudioContext('running');
     const sfx = new Sfx({
       createContext: () => ctx,
@@ -318,14 +448,14 @@ describe('Sfx', () => {
     expect(midPeak).toBeGreaterThan(weakPeak);
     expect(strongPeak).toBeGreaterThan(midPeak);
 
-    // Sine sweeps from 180 Hz down to 60 Hz
-    const lastOsc = ctx.oscillators[ctx.oscillators.length - 1];
-    expect(lastOsc.type).toBe('sine');
-    expect(lastOsc.frequency.events[0]).toMatchObject({ op: 'set', value: 180 });
-    expect(lastOsc.frequency.events.some((e) => e.value === 60)).toBe(true);
+    const bodyOsc = ctx.oscillators.find((o) => o.type === 'sine');
+    expect(bodyOsc).toBeDefined();
+    const startHz = bodyOsc!.frequency.events[0]?.value ?? 0;
+    const endHz = bodyOsc!.frequency.events[bodyOsc!.frequency.events.length - 1]?.value ?? 0;
+    expect(startHz).toBeGreaterThan(endHz);
   });
 
-  it('muted plays nothing', () => {
+  it('muted plays nothing', async () => {
     const ctx = new FakeAudioContext('running');
     const createContext = vi.fn(() => ctx);
     let now = 0;
@@ -339,6 +469,7 @@ describe('Sfx', () => {
     sfx.step();
     sfx.thud(0.8);
     sfx.purr(true);
+    await flushMicrotasks();
 
     expect(ctx.oscillators).toHaveLength(0);
     expect(ctx.sources).toHaveLength(0);
@@ -364,7 +495,6 @@ describe('Sfx', () => {
     sfx.setVolume(0);
     expect(masterGain.gain.value).toBeCloseTo(0, 5);
 
-    // Clamps out-of-range values
     sfx.setVolume(1.5);
     expect(masterGain.gain.value).toBeCloseTo(1, 5);
   });
@@ -378,27 +508,23 @@ describe('Sfx', () => {
       now: () => (now += 100),
     });
 
-    // Lazy creation: no context created on construction
     expect(createContext).not.toHaveBeenCalled();
 
-    // Playback attempt before any user gesture must not resume AudioContext
     sfx.blip();
     sfx.step();
     sfx.thud(0.5);
     expect(ctx.resume).not.toHaveBeenCalled();
     expect(ctx.oscillators).toHaveLength(0);
 
-    // First user gesture unlocks and resumes the suspended context
     sfx.unlock();
     expect(ctx.resume).toHaveBeenCalledTimes(1);
     expect(ctx.state).toBe('running');
 
-    // Subsequent sounds play normally
     sfx.blip();
     expect(ctx.oscillators).toHaveLength(1);
   });
 
-  it('dizzy sound plays two descending notes', () => {
+  it('dizzy sound plays two soft filtered descending notes with gentle vibrato', () => {
     const ctx = new FakeAudioContext('running');
     ctx.currentTime = 2.0;
     const sfx = new Sfx({
@@ -407,11 +533,13 @@ describe('Sfx', () => {
     });
 
     expect(sfx.dizzy()).toBe(true);
-    expect(ctx.oscillators).toHaveLength(2);
+    expect(ctx.oscillators).toHaveLength(3);
+    expect(ctx.filters[0].type).toBe('lowpass');
 
-    const [first, second] = ctx.oscillators;
-    expect(first.type).toBe('square');
-    expect(second.type).toBe('square');
+    const [vib, first, second] = ctx.oscillators;
+    expect(vib.type).toBe('sine');
+    expect(first.type).toBe('triangle');
+    expect(second.type).toBe('triangle');
 
     const freq1 = first.frequency.events[0]?.value ?? first.frequency.value;
     const freq2 = second.frequency.events[0]?.value ?? second.frequency.value;
@@ -424,14 +552,13 @@ describe('Sfx', () => {
     expect(second.stoppedAt).not.toBeNull();
     expect(second.stoppedAt!).toBeGreaterThan(first.stoppedAt!);
 
-    // Silenced when muted or in DND
     sfx.setMuted(true);
     expect(sfx.dizzy()).toBe(false);
-    expect(ctx.oscillators).toHaveLength(2);
+    expect(ctx.oscillators).toHaveLength(3);
     sfx.setMuted(false);
     sfx.setDnd(true);
     expect(sfx.dizzy()).toBe(false);
-    expect(ctx.oscillators).toHaveLength(2);
+    expect(ctx.oscillators).toHaveLength(3);
   });
 });
 
@@ -447,57 +574,75 @@ describe('sfx wiring helpers', () => {
     expect(blip).not.toHaveBeenCalled();
 
     triggerSpeechBlips('喵，你好！Hi 123.', sink);
-    // Non-whitespace, non-punctuation characters: 喵 你 好 H i 1 2 3 = 8
     expect(blip).toHaveBeenCalledTimes(8);
   });
 
   it('step fires on contact frames only', () => {
     expect(shouldPlayWalkStep(null, { anim: 'idle', frameIndex: 0 })).toBe(false);
     expect(shouldPlayWalkStep(null, { anim: 'walk_l', frameIndex: 0 })).toBe(true);
-    // Same frame repeated across rAF ticks -> does not refire
     expect(
       shouldPlayWalkStep({ anim: 'walk_l', frameIndex: 0 }, { anim: 'walk_l', frameIndex: 0 }),
     ).toBe(false);
-    // Frame 1 (mid-stride) -> no step
     expect(
       shouldPlayWalkStep({ anim: 'walk_l', frameIndex: 0 }, { anim: 'walk_l', frameIndex: 1 }),
     ).toBe(false);
-    // Frame 2 (second contact) -> fires
     expect(
       shouldPlayWalkStep({ anim: 'walk_l', frameIndex: 1 }, { anim: 'walk_l', frameIndex: 2 }),
     ).toBe(true);
-    // Frame 3 (mid-stride) -> no step
     expect(
       shouldPlayWalkStep({ anim: 'walk_l', frameIndex: 2 }, { anim: 'walk_l', frameIndex: 3 }),
     ).toBe(false);
-    // Wraps to frame 0 -> fires again
     expect(
       shouldPlayWalkStep({ anim: 'walk_l', frameIndex: 3 }, { anim: 'walk_l', frameIndex: 0 }),
     ).toBe(true);
-    // walk_r contact frames also fire
     expect(shouldPlayWalkStep(null, { anim: 'walk_r', frameIndex: 2 })).toBe(true);
+    let last = null as Parameters<typeof shouldPlayWalkStep>[0];
+    const heard: number[] = [];
+    for (let i = 0; i < 100; i++) {
+      const sample = { anim: 'walk_r', frameIndex: walkFrameFromStride(i / 50) };
+      if (shouldPlayWalkStep(last, sample)) heard.push(i);
+      last = sample;
+    }
+    expect(heard).toEqual([0, 25, 50, 75]);
     expect(
       shouldPlayWalkStep({ anim: 'walk_r', frameIndex: 2 }, { anim: 'walk_r', frameIndex: 1 }),
     ).toBe(false);
   });
 
-  it.each(['head_m','chin','ear','body'] as const)('purrs through the afterglow of %s',zone=>{
-    const pet=new Petting(()=>0);
-    pet.start(0,zone);
-    expect(shouldPurr(pet)).toBe(false);
-    for(let t=0;t<=3000;t+=200) pet.move(t,zone);
-    expect(shouldPurr(pet)).toBe(true);
-    pet.end(3000);
-    expect(shouldPurr(pet)).toBe(true);
-    pet.update(6000);
-    expect(shouldPurr(pet)).toBe(false);
-    pet.start(6100,'belly');
-    expect(shouldPurr(pet)).toBe(false);
-    pet.move(6200,'tail');
-    expect(shouldPurr(pet)).toBe(false);
-  });
+  it.each(['head_m', 'chin', 'ear', 'body'] as const)(
+    'purrs early (~700ms) through the afterglow of %s',
+    (zone) => {
+      const pet = new Petting(() => 0);
+      pet.start(0, zone);
+      expect(shouldPurr(pet)).toBe(false);
+      expect(purrLevel(pet)).toBe(0);
 
-  it('dnd silences all sounds', () => {
+      for (let t = 0; t <= PURR_START_MS - 100; t += 100) pet.move(t, zone);
+      expect(shouldPurr(pet)).toBe(false);
+
+      pet.move(PURR_START_MS + 100, zone);
+      expect(shouldPurr(pet)).toBe(true);
+      const earlyLevel = purrLevel(pet);
+      expect(earlyLevel).toBeGreaterThan(0);
+      expect(earlyLevel).toBeLessThan(0.5);
+
+      for (let t = PURR_START_MS + 200; t <= 4200; t += 200) pet.move(t, zone);
+      expect(shouldPurr(pet)).toBe(true);
+      expect(purrLevel(pet)).toBeGreaterThan(earlyLevel);
+
+      pet.end(4200);
+      expect(shouldPurr(pet)).toBe(true);
+      pet.update(10000);
+      expect(shouldPurr(pet)).toBe(false);
+
+      pet.start(10100, 'belly');
+      expect(shouldPurr(pet)).toBe(false);
+      pet.move(10200, 'tail');
+      expect(shouldPurr(pet)).toBe(false);
+    },
+  );
+
+  it('dnd silences all sounds', async () => {
     const ctx = new FakeAudioContext('running');
     let now = 0;
     const sfx = new Sfx({
@@ -506,30 +651,25 @@ describe('sfx wiring helpers', () => {
       volume: 0.5,
     });
 
-    // Start purring first
     sfx.purr(true);
-    const purrOscCount = ctx.oscillators.length;
-    expect(purrOscCount).toBeGreaterThan(0);
+    await flushMicrotasks();
+    expect(ctx.sources.length).toBe(1);
 
-    // Enter DND: stops purr and mutes master gain
     ctx.currentTime = 3.0;
     sfx.setDnd(true);
     expect(ctx.gains[0].gain.value).toBe(0);
-    for (const osc of ctx.oscillators) {
-      expect(osc.stoppedAt).not.toBeNull();
-    }
+    expect(ctx.sources[0].stoppedAt).not.toBeNull();
 
-    // All sounds silenced while DND is active
     const oscBefore = ctx.oscillators.length;
     const srcBefore = ctx.sources.length;
     sfx.blip();
     sfx.step();
     sfx.thud(1);
     sfx.purr(true);
+    await flushMicrotasks();
     expect(ctx.oscillators.length).toBe(oscBefore);
     expect(ctx.sources.length).toBe(srcBefore);
 
-    // Exit DND: restores gain and allows sounds again
     sfx.setDnd(false);
     expect(ctx.gains[0].gain.value).toBeCloseTo(0.5, 5);
     sfx.blip();

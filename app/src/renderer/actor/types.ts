@@ -23,8 +23,10 @@ export interface ActorPose {
   /** Turn the skirt ornament axes with a side-lying body. */
   sideStars?: boolean;
   hanging?: boolean;
-  /** Let the eyes and mouth follow the head's roll. */
-  rollFace?: boolean;
+  /** Use the chin-rest hand shape and roll the face with the head. */
+  chinRest?: boolean;
+  /** Lower the pupils within the thinking expression, 0..1. */
+  downGaze?: number;
   /** Fur shape key, with a separate tail weight while settling. */
   bristle?: number;
   tailBristle?: number;
