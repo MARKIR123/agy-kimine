@@ -593,7 +593,9 @@ export class Actor3dController {
   private walkingPose?: ActorPose;
   private displayed?: {pose:ActorPose;cry?:ActorMoveOutput['cry']};
   private cryBlend?: {start:number;pose:ActorPose;cry?:ActorMoveOutput['cry'];enter:boolean};
-  get pickupPose() { return this.thinking ?? this.walkingPose; }
+  get pickupPose() {
+    return this.displayed?.pose.raisedSleeves ? this.displayed.pose : this.thinking ?? this.walkingPose;
+  }
   private moveStartedAt = 0;
   private moveSeed = 0.25;
   private petSessionStartedAt: number | null = null;
@@ -876,7 +878,7 @@ export class Actor3dController {
         quantized.key += '|hands' + output.fists + '|feet' + output.ankles + '|eyes' + output.downGaze + ',' + output.sideGaze;
       }
       this.applyDynamics(quantized, input, elapsed / 1000, output);
-      if(!reducedMotion && (move==='idle_ear_twitch'||move==='idle_tail_flick'))breathe(quantized,px);
+      if(!reducedMotion && (move==='idle_act_stretch'||move==='idle_ear_twitch'||move==='idle_tail_flick'))breathe(quantized,px);
       this.lastQuantized = quantized;
       return quantized;
     }
@@ -987,7 +989,7 @@ export class Actor3dController {
 
     const pos = input.windowPosition;
     const prev = this.lastPosition;
-    const height = walkHeight + (move?.cry?.rise ?? 0) + (move?.shadowHeightDots ?? 0) - (move?.crouch ?? 0) * 6;
+    const height = walkHeight + (move?.rise ?? move?.cry?.rise ?? 0) + (move?.shadowHeightDots ?? 0) - (move?.crouch ?? 0) * 6;
     const walk = (input.anim === 'walk_l' ? -1 : 1) * Math.abs(input.walkDeltaNative ?? 0);
     let roll = q.tiltDeg + Math.atan(input.bodyShear ?? 0) * 180 / Math.PI;
     let pitch = q.pitchDeg, look=q.lookDeg;
@@ -1054,9 +1056,11 @@ export class Actor3dController {
       q.key+='|cryBlend'+cryAge;
     }
     if (input.reducedMotion || (this.departing && this.departing.toPhone!==toPhone) ||
-        (q.downGaze!==undefined && !toPhone && !this.departing?.from.phone)) this.departing=undefined;
+        (q.downGaze!==undefined && !toPhone && !this.departing?.from.phone && !this.departing?.from.raisedSleeves)) this.departing=undefined;
     if (!input.reducedMotion && !this.departing && !this.cryBlend && !toCry) {
-      if (this.thinking && (q.downGaze===undefined || !!this.thinking.phone!==toPhone)) {
+      if (this.displayed?.pose.raisedSleeves && this.activeMoveAnim!=='idle_act_stretch') {
+        this.departing={start:input.now,from:this.displayed.pose,toPhone};
+      } else if (this.thinking && (q.downGaze===undefined || !!this.thinking.phone!==toPhone)) {
         this.departing={start:input.now,from:this.thinking,toPhone};
       } else if (this.walkingPose?.walk && !q.walk && !this.walkBlend &&
           (q.downGaze===undefined || toPhone)) {
@@ -1085,6 +1089,7 @@ export class Actor3dController {
     }
     if (this.shouldRedraw(input.now, q)) {
       const pose = buildActorPose(q);
+      if (this.activeMoveAnim==='idle_act_stretch' && pose.fists?.some(v=>v>0)) pose.raisedSleeves=true;
       if (this.cryBlend) {
         const from=this.cryBlend.pose;
         blendFromPose(from,pose,cryAge/240*handoffDuration(from));

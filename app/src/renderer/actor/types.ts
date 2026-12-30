@@ -19,6 +19,8 @@ export interface ActorPose {
   loopKey?:string;
   /** Curl left/right palms into fists without stretching them along with the sleeves. */
   fists?: [number, number];
+  /** Keep the lining and compact palms visible when the sleeves turn up. */
+  raisedSleeves?: boolean;
   /** Shoe pitch relative to each shin, in degrees. */
   ankles?: [number, number];
   /** Turn the skirt ornament axes with a side-lying body. */

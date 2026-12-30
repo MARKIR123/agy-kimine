@@ -34,8 +34,10 @@ export function blendFromPose(from: ActorPose, target: ActorPose, ms: number) {
   if (from.phone && !target.phone && ms<150) {
     target.phone={...from.phone,fade:(from.phone.fade??1)*(1-ms/150)};
   }
-  if (from.chinRest || target.chinRest) {
+  if (from.fists || target.fists) {
     target.fists=[mix(from.fists?.[0],target.fists?.[0]),mix(from.fists?.[1],target.fists?.[1])];
+  }
+  if (from.chinRest || target.chinRest) {
     target.chinRest=true;
     target.downGaze=mix(from.downGaze,target.downGaze);
     target.sideGaze=mix(from.sideGaze,target.sideGaze);
@@ -43,6 +45,13 @@ export function blendFromPose(from: ActorPose, target: ActorPose, ms: number) {
   if (ms<65) {
     target.eye=from.eye;
     target.mood=from.mood;
+  }
+  // The pocket pass removes the palm outline even before the device appears.
+  // Keep the displayed hand material until the arms have dropped.
+  if (from.raisedSleeves && k<.65 && !target.phone?.reveal) {
+    target.raisedSleeves=true;
+    delete target.phone;
+    delete target.chinRest;
   }
   delete target.loopKey;
 }

@@ -57,6 +57,7 @@ import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad } from './stage/layout.js';
 import { PhoneSequence } from './stage/phone-sequence.js';
 import type { PhoneTime } from './actor/phone.js';
+import { STRETCH_MS } from './actor/stretch.js';
 import { BubbleSpeech } from './stage/bubble-speech.js';
 import { MiniJealousy } from './stage/minicat.js';
 import { SleepWiring, extent } from './stage/sleep-wiring.js';
@@ -185,7 +186,10 @@ async function boot(): Promise<void> {
   let activeBigMode: PlaybackMode = 'sprite';
   const savedTemper=await window.pet?.loadTemper?.().catch(()=>null);
   const bootNow = performance.now();
-  const bigCat = new BigCatBrain({ now: bootNow, atlas: bigAtlas });
+  const bigCat = new BigCatBrain({
+    now: bootNow, atlas: bigAtlas,
+    getAnimDurationMs: name => name==='idle_act_stretch' ? STRETCH_MS : null,
+  });
   const gaze = hasGazeAnims(bigAtlas) ? new GazeController(bigAtlas) : null;
   let gazeCursor: CursorPosition | null = null;
   const voice = new BubbleSpeech();
@@ -1911,6 +1915,7 @@ async function boot(): Promise<void> {
 
     if (action === 'rub') {
       phone.interrupt(now);
+      bigCat.markWakeEvent(now);
       resetBodyDeform(now, true);
       const { x, y } = toBigNative(e.clientX, e.clientY);
       rest.touch(now);
@@ -2315,7 +2320,8 @@ async function boot(): Promise<void> {
       overCat: gazeCursor !== null && isOverBigCat(gazeCursor.x, gazeCursor.y),
     }) ?? null;
     bigCat.setGaze(gazeAnim);
-    const rawBigAnim = devPreviewAnim ?? (roam.restSide && pet.phase==='idle' ? 'sulk' : bigCat.update(now));
+    const blockIdle = speechBubble.isVisible || inputBubble.isOpen || quitPlea.isVisible || !!rubPress;
+    const rawBigAnim = devPreviewAnim ?? (roam.restSide && pet.phase==='idle' ? 'sulk' : bigCat.update(now,blockIdle));
     const dragPhase = bigCat.dragPhase;
     if (devPreviewAnim === null) {
       if (dragPhase === 'dizzy' && !wasDizzy) {

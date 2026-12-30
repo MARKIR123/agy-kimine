@@ -74,6 +74,8 @@ void pose(out vec3 p,out vec3 n){vec4 a=vec4(0),b=vec4(0),c=vec4(0);for(int i=0;
     if(side<0.) palm+=vec3(.7,.95,.9)*smoothstep(-1.,.1,radial.z);
     if(uPhone>.5) palm=axis*3.4+radial*vec3(3.2,3.05,3.65);
     p = mix(p,cuff+mix(roundFist,palm,fold)*${PX},fist);
+#elif defined(RAISED_SLEEVES)
+    p = mix(p,cuff+(axis*4.05+radial*3.65)*${PX},fist);
 #else
     p = mix(p,cuff+(axis*2.85+radial*mix(3.32,7.5,front))*${PX},fist);
 #endif
@@ -120,9 +122,20 @@ void main(){int part=vK&31;int c=int(texture(uT,vec3(vT,float(vK>>5))).r*255.+.5
  if(fold>.35 && part==${G.leg} && sleeve<0. && c==${ci(N_.skin_shade)} &&
     (vN.x*s>.36 || (vR.z> -14.*${PX} && vN.y*s<.45))) c=${L.shi[ci(N_.skin_shade)]};
 #endif
+#ifdef RAISED_SLEEVES
+ // Both cuffs turn up. Carry the white lining over the inset and put
+ // the gold stripe on the outside of the bell even as it rotates.
+ float along=abs(vR.y)/${PX};
+ if(along>13. && (part==${G.top} || part==${G.cuff})){
+   int white=${ci(N_.skin_shade)};
+   float side=abs(vN.x);
+   c=along>37.1 ? ${ci(N_.cloth)} : along>35.95 ? ${ci(N_.gold[0])} :
+     side>.86 ? SH[SH[white]] : side>.6 || vN.y*s<-.4 ? SH[white] : white;
+ }
+#endif
  oA=vec4(float(c+1)/255.,float(part)/255.,0.,1);oN=vec4(vN.xyz*s,vN.w);}`);
 const chinHeader=H+'\n#define CHIN_REST\n';
-const P={geo:geometry(H),chin:geometry(chinHeader),
+const P={geo:geometry(H),chin:geometry(chinHeader),raised:geometry(H+'\n#define RAISED_SLEEVES\n'),
 sil:prog(chinHeader+SKIN+`uniform float uYaw;out float vX;void main(){vec3 p,n;pose(p,n);float a=float(gl_InstanceID)*${(2*Math.PI/DIRS).toFixed(6)}-uYaw,c=cos(a),s=sin(a),x=(p.y*c-p.x*s)/${PX}/${CW/2}.;vX=x;gl_Position=vec4((x+1.+2.*float(gl_InstanceID))/${DIRS}.-1.,((${TOP}-p.z)/${PX}+11.)/${CH/2}.-1.,0,1);}`,H+`in float vX;out vec4 o;void main(){if(abs(vX)>.99)discard;o=vec4(1);}`),
 vote:prog(null,H+`uniform sampler2D uA,uN;layout(location=0)out vec4 oA;layout(location=1)out vec4 oN;const float PW[20]=${arr(L.pw)},CW[${HX.length}]=${arr(L.cw)};
 void main(){ivec2 P=ivec2(gl_FragCoord.xy)*${SS};float pc[20];float cc[${HX.length}];for(int i=0;i<20;i++)pc[i]=0.;for(int i=0;i<${HX.length};i++)cc[i]=0.;ivec2 s[16];int n=0;for(int i=0;i<16;i++){vec4 a=texelFetch(uA,P+ivec2(i&3,i>>2),0);s[i]=ivec2(a.rg*255.+.5);if(s[i].x>0){n++;pc[s[i].y]+=1.;}}
@@ -208,7 +221,7 @@ const pose=s=>{for(let i=0;i<NB;i++){rot[i]=I3();mv[i]=[0,0,0]}
  const w=s.ankles?0:s.walk||0,r=s.run||0;if(s.tpose)return finish(s);
  if(w){stand(61-9*r+OPEN*.6*r,61-9*r+OPEN*.6*r);const a=sn(s.stride),c=cs(s.stride),am=19+15*r;turn('hips',X,0,(1.4+1.6*r)*Math.abs(c)*PX);turn('chest',Y,3+9*r);turn('head',Y,-7*r);for(const[q,k]of[['L',1],['R',-1]]){turn('thigh'+q,Y,-am*a*k);turn('shin'+q,Y,Math.max(0,(32+34*r)*c*k)+8*r);turn('arm'+q,Y,(20+18*r)*a*k);turn('fore'+q,Y,-10-34*r)}
   tail(s.stride,.8);hair(s.stride,.9,6+3*Math.abs(a)+7*r);turn('skirtF',Y,-5*Math.abs(a)-4*r);turn('skirtB',Y,5*Math.abs(a)+7*r);turn('skirtL',X,2*a);turn('skirtR',X,2*a);turn('bow',Y,5*Math.abs(c)+6*r);turn('earL',Y,-8*r);turn('earR',Y,-8*r)}
- else{stand();const t=s.t;if(s.wave!=null){clear('armL');clear('foreL');turn('foreL',X,46+16*sn(s.wave*2));turn('armL',X,14);turn('armL',Z,-22);turn('ahoge',X,5*sn(s.wave*2));turn('earL',X,-4*sn(s.wave*2));turn('earR',X,4*sn(s.wave*2))}if((!s.walk&&!s.ankles)||s.chinRest){tail(t,s.wave!=null?1.5:1);hair(t,s.wave!=null?1.2:1)}}
+ else{stand();const t=s.t;if(s.wave!=null){clear('armL');clear('foreL');turn('foreL',X,46+16*sn(s.wave*2));turn('armL',X,14);turn('armL',Z,-22);turn('ahoge',X,5*sn(s.wave*2));turn('earL',X,-4*sn(s.wave*2));turn('earR',X,4*sn(s.wave*2))}if((!s.walk&&!s.ankles)||s.chinRest||s.raisedSleeves){tail(t,s.wave!=null?1.5:1);hair(t,s.wave!=null?1.2:1)}}
  if(s.write!=null&&'book'in id&&!w){ // the sketchbook comes up, opens, a few lines are written, and it goes back. 0..1 is the whole of it
   const t=s.write,e=(a,b)=>{const x=Math.max(0,Math.min(1,(t-a)/(b-a)));return x*x*(3-2*x)},up=e(0,.10)*(1-e(.90,1)),op=e(.10,.17)*(1-e(.83,.90)),pen=t>.20&&t<.80&&!(t>.46&&t<.56)?sn(t*46):0,q=WR;
   for(const[b,k,d]of q.arm){turn(b,k,d*up)}turn('foreR',Z,pen*3*op);turn('foreR',X,pen*2*op);turn('head',Y,(t>.46&&t<.56?2:11)*up);
@@ -377,7 +390,7 @@ const render=(s,view,frameOnly=false)=>{pose(s);
    const roll=i && !s.phone ? uFold[i]*PX : 0;
    return [CW/2+((y+.95*roll)*Math.cos(h)-(x+.7*roll)*Math.sin(h))/PX,(TOP-z-.9*roll)/PX+11];
  }):[0,0,0,0];
- (s.chinRest?P.chin:P.geo).use({uB:bone,uBristle,uFists,uFold,uAnkles,uPhone:s.phone?1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
+ (s.raisedSleeves?P.raised:s.chinRest?P.chin:P.geo).use({uB:bone,uBristle,uFists,uFold,uAnkles,uPhone:s.phone?1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
  const hands=s.phone && palms.length===2 ? phoneGrip(palms,s.phone) : undefined;
  grip=hands?.reveal>0 ? hands : undefined;
  if(hands){gl.bindVertexArray(empty);drawPhone(hands,[Math.cos(h),Math.sin(h)],uFold,cuffs)}
