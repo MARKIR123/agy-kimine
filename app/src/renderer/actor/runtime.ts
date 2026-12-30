@@ -102,6 +102,7 @@ export class Actor3dRuntime {
     return this.controller.currentQuantized?.shadowHeightDots ?? 0;
   }
 
+  get canNest(){return this.isReady && !!this.wide && !!this.nest;}
   get grabbing() { return !!this.player; }
   get released() { return this.player?.released ?? false; }
   get shaken() { return this.player?.swing.dizzy ?? false; }
@@ -297,7 +298,10 @@ export class Actor3dRuntime {
 
   /** Pixel-accurate hit test in Big Cat native coordinates using `her.has(x, y)`. */
   has(bigNativeX: number, bigNativeY: number, alignment: ActorAlignment): boolean | null {
-    if (this.placed) return visiblePixel(this.placed,bigNativeX-alignment.offsetX,bigNativeY-alignment.offsetY);
+    if (this.placed) {
+      const x=bigNativeX-alignment.offsetX,y=bigNativeY-alignment.offsetY;
+      return visiblePixel(this.placed,x,y) || !!this.nest?.bedPixel(this.placed.bed,x,y);
+    }
     if (!this.isReady || !this.frame || !this.controller.currentImage) {
       return null;
     }

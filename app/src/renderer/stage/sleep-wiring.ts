@@ -59,7 +59,7 @@ export class SleepWiring {
   private paused=new Set<string>();
   private lastState='';
   private gesture?:Press;
-  private rubbing?:{ms:number;annoyed:boolean};
+  private rubbing?:{ms:number;moved:boolean;annoyed:boolean};
   private walkId=0;
   private completedIds=new Set<string>();
   private talking=false;
@@ -217,13 +217,14 @@ export class SleepWiring {
     const effects=this.temper.bond.effects;
     p.resist=effects.resist;
     p.peek=effects.peek;
-    this.rubbing={ms:p.activeMs,annoyed:false};
+    this.rubbing={ms:p.activeMs,moved:false,annoyed:false};
   }
   petProgress(wall:number){
     const session=this.rubbing,p=this.brain.petting;
     if(!session)return;
     session.annoyed ||= p.annoyed || p.rejecting || p.phase==='leave' || p.settlingFromWarning;
     const delta=p.activeMs-(session.ms>p.activeMs ? 0 : session.ms);
+    session.moved ||= delta>0;
     if(!session.annoyed && delta>0)this.temper.apply({kind:'petted',ms:delta},wall);
     session.ms=p.activeMs;
   }
@@ -231,7 +232,7 @@ export class SleepWiring {
     if(!this.rubbing)return;
     this.petProgress(wall);
     const p=this.brain.petting;
-    if(!this.rubbing.annoyed && p.comfort>=PET.relax/PET.melt)this.temper.bond.petted(wall);
+    if(this.rubbing.moved && !this.rubbing.annoyed && p.comfort>=PET.relax/PET.melt)this.temper.bond.petted(wall);
     this.rubbing=undefined;
     this.save(wall);
   }

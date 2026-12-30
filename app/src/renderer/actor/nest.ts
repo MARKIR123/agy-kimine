@@ -68,7 +68,7 @@ async function art() {
     rows.set(height,sheet);
     return sheet;
   }
-  return { back,front,folded,edge };
+  return { back,front,folded,edge,source };
 }
 
 let loaded: ReturnType<typeof art> | undefined;
@@ -266,6 +266,17 @@ export class NestLayer {
         if (!(out[k-1] && out[k+7] && out[k-stride+3] && out[k+stride+3])) out.set(ink,k);
       }
     }
+  }
+
+  bedPixel(bed:Bed|undefined,x:number,y:number){
+    if(!bed || !bed.height || bed.opacity===0)return false;
+    const col=Math.floor(x-bed.x);
+    if(col<bed.hidden || col>=w)return false;
+    const rise=bed.folded?Math.round(bed.lift*(1-smooth((col-35)/38))):0;
+    const row=Math.floor(y-bed.y+rise);
+    if(row<0 || row>=bed.height)return false;
+    const v=Math.floor((row+.5)*h/bed.height);
+    return this.sprites.source.data[(v*w+col)*4+3]>0;
   }
 
   has(x: number, y: number) {

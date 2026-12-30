@@ -2,6 +2,8 @@ import {describe,expect,it,vi} from 'vitest';
 import {SleepWiring,nestPlacement,extent} from '../src/renderer/stage/sleep-wiring.js';
 import {BigCatBrain} from '../src/renderer/stage/bigcat.js';
 import {SLEEP} from '../src/renderer/stage/sleep.js';
+import {sleepFrame} from '../src/renderer/actor/sleep-pose.js';
+import type {ActorData} from '../src/renderer/actor/types.js';
 import {PET} from '../src/renderer/stage/petting.js';
 import {motion} from '../src/renderer/actor/library.js';
 import {anchorGrabResize} from '../src/main/window-geometry.js';
@@ -93,6 +95,8 @@ describe('desktop sleep',()=>{
     p.end(3800);wire.petEnd(start);wire.petEnd(start);
     expect(gain).toHaveBeenCalledOnce();
     expect(wire.temper.grudge).toBeCloseTo(15-3600/60000*14);
+    wire.petStart();p.start(3850,'head_m');p.end(3850);wire.petEnd(start);
+    expect(gain).toHaveBeenCalledOnce();
     wire.petStart();p.start(4000,'tail');p.end(4190);wire.petEnd(start);
     expect(gain).toHaveBeenCalledOnce();
   });
@@ -167,5 +171,18 @@ describe('physical screen limits in DIP',()=>{
   });
   it('uses compact entry when even the required range cannot fit',()=>{
     expect(nestPlacement(720,{x:0,width:780},4).compact).toBe(true);
+    const {wire,tick,sleep}=setup();
+    tick(60000);
+    wire.step(150000,start+150000,{blocked:false,room:{windowX:100,center:390,x:0,width:780,scale:4}});
+    expect(sleep.compact).toBe(true);
+    const data={px:.01,names:[],heads:[]} as unknown as ActorData;
+    const enter=1000*clip.events.find(e=>e[1]==='enter')![0]/clip.fps;
+    const opening=sleepFrame(data,sleep,150100,false);
+    expect(opening.nest).toBeNull();
+    const fading=sleepFrame(data,sleep,150000+enter-325,false);
+    expect(fading.nest).toMatchObject({x:0,grip:0});
+    expect(fading.nest?.reveal).toBeCloseTo(.5);
+    tick(150000+SLEEP.nesting);
+    expect(sleep.phase).toBe('asleep');
   });
 });
