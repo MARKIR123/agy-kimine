@@ -584,8 +584,9 @@ describe('BigCatBrain.setMenuOpen reaction', () => {
     brain.setMenuOpen(false, 500);
     expect(brain.update(500)).toBe('idle');
 
-    // Wakes from doze to listen when menu opens
+    brain.setDozing(true);
     expect(brain.update(700_000)).toBe('doze');
+    brain.setDozing(false);
     brain.setMenuOpen(true, 700_100);
     expect(brain.update(700_100)).toBe('listen');
     brain.setMenuOpen(false, 700_500);

@@ -433,7 +433,7 @@ export interface PetWindowController {
   moveWindowTo(x: number, y: number): void;
   dragEnd(): void;
   getWorkArea(): PetWorkArea;
-  walkTo(x: number, speedPxPerSec: number): Promise<WalkResult>;
+  walkTo(x: number, speedPxPerSec: number, nest?:boolean): Promise<WalkResult>;
   cancelWalk(): void;
   getHome(): WindowPosition;
   setHome(pos?: { x: number; y: number; displayId?: number }): WindowPosition;
@@ -600,6 +600,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   };
 
   interface ActiveWalk {
+    nest: boolean;
     requestedTargetX: number;
     targetX: number;
     walkY: number;
@@ -642,7 +643,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       taskbarSide: getTaskbarSide(display.bounds, display.workArea),
       x: Math.round(posX + inset.x),
       y: Math.round(posY + inset.y),
-      width: stageSize.width - 2*inset.x,
+      width: stageSize.width - inset.x - (inset.right??inset.x),
       footOffsetY: getFootOffset() - inset.y,
     };
   };
@@ -653,13 +654,14 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   const getWalkState = (): WalkState => {
     const { workArea } = getCurrentDisplay();
+    const inset=bigCatGeometry?.grabInset??{x:0,y:0};
     return {
-      x: Math.round(posX),
-      y: Math.round(posY),
+      x: Math.round(posX+inset.x),
+      y: Math.round(posY+inset.y),
       homeX: homePos.x,
       homeY: homePos.y,
       workArea: { ...workArea },
-      winWidth: stageSize.width,
+      winWidth: stageSize.width-inset.x-(inset.right??inset.x),
       walking: activeWalk !== null,
       direction: activeWalk?.direction ?? null,
     };
@@ -678,7 +680,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     current.resolve('cancelled');
   };
 
-  const walkTo = (x: number, speedPxPerSec: number): Promise<WalkResult> => {
+  const walkTo = (x: number, speedPxPerSec: number, nest=false): Promise<WalkResult> => {
     cancelWalk();
     if (
       win.isDestroyed() ||
@@ -690,7 +692,12 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     }
 
     const { workArea } = getCurrentDisplay();
-    const targetX = clampRoamTarget(homePos.x, x, workArea, stageSize.width);
+    // The nest route is constrained by visible geometry, not the transparent
+    // margins, the mini cats' row or the normal roaming radius.
+    const targetX = nest && bigCatGeometry
+      ? Math.round(Math.max(workArea.x,Math.min(x+bigCatGeometry.centerOffsetX,
+          workArea.x+workArea.width))-bigCatGeometry.centerOffsetX)
+      : clampRoamTarget(homePos.x, x, workArea, stageSize.width);
     const walkY = Math.round(getGroundY(workArea));
 
     if (Math.abs(targetX - posX) < 0.5) {
@@ -707,6 +714,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
     return new Promise<WalkResult>((resolve) => {
       const walk: ActiveWalk = {
+        nest,
         requestedTargetX: x,
         targetX,
         walkY,
@@ -765,7 +773,11 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     if (win.isDestroyed()) return;
     const bounds = win.getBounds();
     const display = getCurrentDisplay();
-    const clamped = clampPhysicsPosition(bounds, stageSize, getFootOffset(), display);
+    const inset=bigCatGeometry?.grabInset??{x:0,y:0};
+    const clamped = clampPhysicsPosition({x:bounds.x+inset.x,y:bounds.y+inset.y},
+      {...stageSize,width:stageSize.width-inset.x-(inset.right??inset.x)},getFootOffset()-inset.y,display);
+    clamped.x-=inset.x;
+    clamped.y-=inset.y;
     if (clamped.x !== bounds.x || clamped.y !== bounds.y) {
       applyBounds(clamped.x, clamped.y, stageSize.width, stageSize.height);
     } else {
@@ -773,8 +785,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       posY = bounds.y;
     }
     homePos = {
-      x: Math.round(posX),
-      y: Math.round(posY),
+      x: Math.round(posX+inset.x),
+      y: Math.round(posY+inset.y),
       displayId: display.id,
     };
     stored.position = { ...homePos };
@@ -817,15 +829,18 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     const ordered = getOrderedDisplays();
     const display = getCurrentDisplay();
     const homeDisplay = ordered.find((d) => d.id === homePos.displayId) ?? ordered[0];
-    const clampedHome = clampPhysicsPosition(homePos, stageSize, getFootOffset(), homeDisplay);
+    const inset=bigCatGeometry?.grabInset??{x:0,y:0};
+    const base={...stageSize,width:stageSize.width-inset.x-(inset.right??inset.x)};
+    const foot=getFootOffset()-inset.y;
+    const clampedHome = clampPhysicsPosition(homePos, base, foot, homeDisplay);
     homePos = {
       x: Math.round(clampedHome.x),
       y: Math.round(clampedHome.y),
       displayId: homeDisplay?.id ?? homePos.displayId,
     };
-    const clamped = clampPhysicsPosition({ x: posX, y: posY }, stageSize, getFootOffset(), display);
-    applyBounds(clamped.x, clamped.y, stageSize.width, stageSize.height);
-    if (activeWalk) {
+    const clamped = clampPhysicsPosition({ x: posX+inset.x, y: posY+inset.y }, base, foot, display);
+    applyBounds(clamped.x-inset.x, clamped.y-inset.y, stageSize.width, stageSize.height);
+    if (activeWalk && !activeWalk.nest) {
       const { workArea } = getCurrentDisplay();
       activeWalk.targetX = clampRoamTarget(
         homePos.x,
@@ -857,7 +872,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       display,
     );
     applyBounds(clamped.x, clamped.y, nextW, nextH);
-    if (activeWalk) {
+    if (activeWalk && !activeWalk.nest) {
       const { workArea } = getCurrentDisplay();
       activeWalk.targetX = clampRoamTarget(
         homePos.x,
@@ -1245,7 +1260,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       cancelWalk();
       const inset = bigCatGeometry?.grabInset ?? { x:0, y:0 };
       const next = clampPhysicsPosition({ x, y }, {
-        ...stageSize, width:stageSize.width-2*inset.x,
+        ...stageSize, width:stageSize.width-inset.x-(inset.right??inset.x),
       }, getFootOffset()-inset.y, getCurrentDisplay());
       next.x -= inset.x;
       next.y -= inset.y;

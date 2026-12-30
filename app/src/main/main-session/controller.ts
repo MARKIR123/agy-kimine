@@ -17,6 +17,7 @@ interface Dependencies {
   foreground(): Promise<boolean>;
   faces(): string[];
   petState(): string | null;
+  completed?(id:string,valid:boolean):void;
   look: MainHandlers['look'];
 }
 
@@ -305,6 +306,12 @@ export class MainSessionController implements MainHandlers {
         read.injected.splice(index, 1);
         confirmed.push(item.id);
       }
+    }
+    // One Stop per turn, independent of the number of speech bubbles and
+    // whether the answer was already visible in the foreground editor.
+    if(turn.items.length || read.userTexts.length){
+      this.deps.completed?.(confirmed[0] ?? randomUUID(),
+        !cancelled && read.hasBody && !!(confirmed.length || read.userTexts.length));
     }
     this.outbox.confirm(confirmed);
     this.outbox.fail(failed);

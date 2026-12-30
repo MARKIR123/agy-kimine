@@ -3,13 +3,13 @@ import { createLook } from '../src/main/main-session/look.js';
 import { ScreenContext } from '../src/main/screen-context.js';
 import type { Settings, ScreenWatch } from '../src/shared/types.js';
 
-function setup(screenWatch: ScreenWatch, asked: boolean, title = '文档') {
+function setup(screenWatch: ScreenWatch, asked: boolean, title = '文档', resting = false) {
   let now = 0;
   const onLook = vi.fn();
   const capture = vi.fn(async (_max: number): Promise<Buffer | null> => Buffer.from('png'));
   const probe = vi.fn(async () => ({ app: 'Code', title, fullscreen: false }));
   const screen = new ScreenContext({ now: () => now, capture, probe });
-  const look = createLook({ screen, onLook, askedByUser: () => asked,
+  const look = createLook({ screen, onLook, askedByUser: () => asked, resting: () => resting,
     getSettings: () => ({ screenWatch, screenBlacklist: ['秘密'] } as Settings) });
   return { look, capture, probe, onLook, advance: () => { now += 180000; } };
 }
@@ -44,4 +44,11 @@ it('limits automatic looks for three minutes and handles failures', async () => 
   s.advance();
   s.capture.mockRejectedValueOnce(Error('failed'));
   expect(await s.look()).toEqual({ ok: false, reason: '没看清' });
+});
+
+it('stops her own looks while she rests but still looks when the user asks', async () => {
+  const own = setup('watch', false, '文档', true);
+  expect(await own.look()).toEqual({ ok: false, reason: '正在休息，先不看' });
+  expect(own.capture).not.toHaveBeenCalled();
+  expect((await setup('watch', true, '文档', true).look()).ok).toBe(true);
 });

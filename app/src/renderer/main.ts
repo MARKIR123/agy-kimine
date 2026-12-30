@@ -64,10 +64,12 @@ import { GazeController, hasGazeAnims } from './stage/gaze.js';
 import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad, layoutMinis } from './stage/layout.js';
 import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
-import { MoodEngine } from './stage/mood.js';
+import { SleepWiring, extent } from './stage/sleep-wiring.js';
+import {isDizzyLanding} from './stage/body-physics.js';
 import { buildPerformCatalog, executePerform } from './stage/perform.js';
 import { PET } from './stage/petting.js';
 import { RoamController } from './stage/roam.js';
+import { WALK_SPEED } from '../shared/walk.js';
 import type { RubSide } from './stage/rub-anims.js';
 import { TalkScheduler } from './stage/talk-scheduler.js';
 import {
@@ -223,11 +225,13 @@ async function boot(): Promise<void> {
     ? new PuppetPlayer(bigAtlas, bigImg, bigImageData)
     : null;
   let activeBigMode: PlaybackMode = 'sprite';
+  const savedTemper=await window.pet?.loadTemper?.().catch(()=>null);
   const bootNow = performance.now();
   const bigCat = new BigCatBrain({ now: bootNow, atlas: bigAtlas });
   const gaze = hasGazeAnims(bigAtlas) ? new GazeController(bigAtlas) : null;
   let gazeCursor: CursorPosition | null = null;
-  const mood = new MoodEngine({ now: bootNow });
+  const rest=new SleepWiring(bigCat,window.pet??{},savedTemper,bootNow,Date.now());
+  const mood = rest.mood;
   bigCat.setMood(mood.mood, bootNow);
 
   const talkScheduler = new TalkScheduler({
@@ -245,12 +249,14 @@ async function boot(): Promise<void> {
   };
   const noteUserInteraction = (now: number): void => {
     talkScheduler.onUserInteraction(now);
-    speechBubble.hide();
+    rest.touch(now);
+    if(!rest.quiet)speechBubble.hide();
   };
 
   const reportBigCat = (kind: ReportKind, now: number): void => {
     roam.interruptRetreat();
-    bigCat.report(kind, now);
+    if(rest.quiet)rest.sleep.notice(now);
+    else bigCat.report(kind, now);
     mood.apply({ kind: 'agent_event' }, now);
     bigCat.setMood(mood.mood, now);
     rememberEvent(REPORT_EVENTS[kind]);
@@ -259,6 +265,8 @@ async function boot(): Promise<void> {
   const ZERO_DEFORM: BodyDeform = { squashRows: 0, shearPerRow: 0, pivotRow: 0 };
   let walkState: WalkState | null = null;
   let workArea: PetWorkArea | null = null;
+  // Track displacement of the logical window, including its fall after release.
+  let nestPin: { x:number; y:number; startX:number; startY:number } | undefined;
   let bodyRun: BodyRun | null = null;
   let pendingDrop: DragState | null = null;
   let bodyDeform: BodyDeform = { ...ZERO_DEFORM };
@@ -326,6 +334,10 @@ async function boot(): Promise<void> {
       pendingDrop = null;
       bodyDeform = { ...ZERO_DEFORM };
       roam.onDragStarted();
+      rest.lift(now);
+      nestPin=rest.sleep.inNest && workArea && dragState?.anchor ? {
+        x:workArea.x,y:workArea.y,startX:dragState.startScreenX,startY:dragState.startScreenY,
+      } : undefined;
       if (settings.actor3d && dragState?.anchor) {
         actor3d.beginGrab(dragState.anchor,now,{
           x:dragState.startScreenX/settings.scale, y:dragState.startScreenY/settings.scale,
@@ -358,6 +370,7 @@ async function boot(): Promise<void> {
   };
 
   const resetBodyDeform = (now: number, cancelDrag = false): void => {
+    if(cancelDrag && rest.sleep.held)rest.land(now,false,Date.now());
     if (cancelDrag && dragState) {
       const state = dragState;
       dragState = null;
@@ -449,6 +462,7 @@ async function boot(): Promise<void> {
     rubStart: (now: number, zone: PetZone, side?: RubSide): void => {
       resetBodyDeform(now, true);
       roam.catchUp(now);
+      rest.petStart();
       bigCat.rubStart(now, zone, side, rubPoint);
       syncPurr();
       noteUserInteraction(now);
@@ -463,6 +477,7 @@ async function boot(): Promise<void> {
       rubPoint = undefined;
       handCursor(canvas,false);
       bigCat.rubEnd(now);
+      rest.petEnd(Date.now());
       syncPurr();
       noteUserInteraction(now);
     },
@@ -565,9 +580,7 @@ async function boot(): Promise<void> {
     onMain: async (id, text) => {
       const now = performance.now();
       noteUserInteraction(now);
-      mood.apply({ kind: 'talked' }, now);
-      bigCat.setMood(mood.mood, now);
-      await window.pet!.sendMain(id, text);
+      await rest.sendMain(id,text,now);
     },
     onRetry: id => window.pet?.retryMain(id),
     onGoMain: id => window.pet?.goLook(id),
@@ -636,7 +649,7 @@ async function boot(): Promise<void> {
     onLayoutChange: scheduleLayoutSync,
   });
   const requestSpeech = (reason: HeartbeatReason, interacting: boolean): void => {
-    if (mainId) {
+    if (rest.quiet || mainId) {
       if (reason === 'summon') inputBubble.open();
       return;
     }
@@ -1534,21 +1547,39 @@ async function boot(): Promise<void> {
   const miniLightOut = new Uint8ClampedArray(nativeMiniCanvas.width * nativeMiniCanvas.height * 4);
 
   const actor3d = new Actor3dRuntime();
-  window.addEventListener('beforeunload', () => actor3d.dispose());
+  window.addEventListener('beforeunload', () => {
+    rest.dispose(performance.now(),Date.now());
+    actor3d.dispose();
+  });
   let rubPoint: { x:number; y:number } | undefined;
   const interruptHands = bindHandRecovery(canvas,actor3d.hands,
     () => dragState?.pointerId ?? rubSession.activePointerId ?? rubPress?.pointerId,
     () => { rubPoint = undefined; actor3d.fx?.clear(); });
   // Reserve the expanded locks and brush tip at maximum swing.
-  const margin = { x:144, y:128 };
+  let margin = { x:0, right:0, y:0 };
   let grabStage = false;
   function updateGrabStage() {
-    const active = settings.actor3d && (actor3d.grabbing || actor3d.hands.visible);
-    if (grabStage === active) return;
-    grabStage = active;
-    const normal = computeActorStagePad(baseStagePad,bigAtlas.nativeSize,bigAtlas.baseline,settings.actor3d);
-    stagePad = active ? { x:normal.x+margin.x, top:normal.top+margin.y,
-      bottom:normal.bottom+margin.y } : normal;
+    const normal=computeActorStagePad(baseStagePad,bigAtlas.nativeSize,bigAtlas.baseline,settings.actor3d);
+    const grab=settings.actor3d && (actor3d.grabbing || actor3d.hands.visible);
+    const inNest=settings.actor3d && actor3d.canNest && rest.sleep.inNest;
+    const entering=inNest && rest.sleep.phase==='nesting' && !rest.sleep.compact && !isReducedMotion();
+    const left=normal.x+actorAlignment.offsetX+64;
+    const right=normal.x+bigAtlas.nativeSize.w-actorAlignment.offsetX-64;
+    // Reserve the moving basket once, never a permanent screen-wide surface.
+    const available=workArea ? (workArea.workArea.x+workArea.workArea.width-workArea.x)/settings.scale-left : extent.edge;
+    const basket=entering?Math.min(extent.edge,Math.ceil(available)):112;
+    // Leave enough room for the old bed during a long drag. Grow in blocks
+    // so that a one-pixel mouse move doesn't reallocate the canvas.
+    const dx=grab && inNest && nestPin && workArea ? (workArea.x-nestPin.x)/settings.scale : 0;
+    const dy=grab && inNest && nestPin && workArea ? (workArea.y-nestPin.y)/settings.scale : 0;
+    const reserve=(distance:number,base:number)=>Math.max(base,Math.ceil(distance/64)*64);
+    const x=grab?reserve(dx,144):inNest?Math.max(0,(entering?extent.left:112)-left):0;
+    const extra=grab?reserve(-dx,144):inNest?Math.max(0,basket-right):0;
+    const y=grab?reserve(Math.abs(dy),128):inNest?40:0;
+    if(margin.x===x && margin.right===extra && margin.y===y)return;
+    margin={x,y,right:extra};
+    grabStage=!!(x||extra||y);
+    stagePad={ x:normal.x+x,top:normal.top+y,bottom:normal.bottom+y };
     syncStageDimensions();
     positionUiElements();
   }
@@ -1559,18 +1590,22 @@ async function boot(): Promise<void> {
   let bigRenderedWithActor3d = false;
 
   const drawBigCat = (x: number, y: number, scale: number, light: LightState): void => {
-    if (settings.actor3d && actor3d.isReady) {
+    if (settings.actor3d && actor3d.isReady && (!rest.quiet || actor3d.canNest)) {
       const drawn3d = actor3d.draw({
         ctx,
         x,
         y,
         scale,
         alignment: actorAlignment,
+        sleep:devPreviewAnim===null?rest.visual(actor3d.canNest):undefined,
         interacting: isUserInteracting() || !!dragState || speechBubble.isVisible || proposalBubble.isVisible,
         pet: devPreviewAnim===null && bigCat.petting.phase!=='idle' ? bigCat.petting : undefined,
         restSide: devPreviewAnim===null ? roam.restSide : 0,
         grabPoint: dragState ? {
           x:dragState.lastScreenX/scale,y:dragState.lastScreenY/scale,
+        } : nestPin && workArea && rest.sleep.inNest ? {
+          x:(nestPin.startX+workArea.x-nestPin.x)/scale,
+          y:(nestPin.startY+workArea.y-nestPin.y)/scale,
         } : undefined,
         bodyDeform,
         now: lastRenderNow,
@@ -1651,14 +1686,23 @@ async function boot(): Promise<void> {
       heightAboveGround >= 0 && settings.actor3d && bigRenderedWithActor3d
         ? heightAboveGround + actor3d.shadowHeightDots
         : heightAboveGround;
-    if (!actor3d.grabbing && effectiveShadowHeight >= 0) drawShadow(
+    if (!(settings.actor3d && actor3d.canNest && rest.sleep.inNest) && !actor3d.grabbing && effectiveShadowHeight >= 0) drawShadow(
       ctx,
       bigDrawX + (bigAtlas.nativeSize.w * scale) / 2,
       Math.round(stageOffsetY + groundY * scale),
       scale,
       shadowRect(bigAtlas.nativeSize.w, effectiveShadowHeight),
     );
+    // A partly visible basket must not spill into the neighbouring display.
+    const clip=rest.sleep.inNest && workArea && !rest.sleep.held ? workArea : null;
+    if(clip){
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(clip.workArea.x-clip.x+margin.x*scale,0,clip.workArea.width,lastStageH);
+      ctx.clip();
+    }
     drawBigCat(bigDrawX, bigDrawY, scale, bigLight);
+    if(clip)ctx.restore();
     // On startup let the atlas draw first, including when 3D was saved on.
     if (settings.actor3d && actor3d.state === 'idle') actor3d.ensureLoaded();
 
@@ -1702,8 +1746,8 @@ async function boot(): Promise<void> {
     const { topPadNative, minTotalWidthNative, rightPadNative } =
       computeRequiredUiSpace();
 
-    const baseNativeW = layout.width + stagePad.x * 2 + rightPadNative;
-    const nativeW = Math.max(baseNativeW, minTotalWidthNative);
+    const baseNativeW = layout.width + (stagePad.x-margin.x) * 2 + rightPadNative;
+    const nativeW = Math.max(baseNativeW, minTotalWidthNative)+margin.x+margin.right;
     const stageCatsH = Math.max(
       bigAtlas.nativeSize.h,
       bigAtlas.baseline - miniAtlas.baseline + miniAtlas.nativeSize.h,
@@ -1748,7 +1792,7 @@ async function boot(): Promise<void> {
     if (sizeChanged || geometryChanged) {
       window.pet?.setStageSize(pixelW, pixelH, {
         scale,
-        grabInset: grabStage ? { x:margin.x*scale,y:margin.y*scale } : undefined,
+        grabInset: grabStage ? { x:margin.x*scale,right:margin.right*scale,y:margin.y*scale } : undefined,
         pad: { x: stagePad.x, top: stagePad.top + stageOffsetY / scale },
         centerOffsetX: (stagePad.x + bigAtlas.nativeSize.w / 2) * scale,
         footOffsetY: footOffsetY(),
@@ -1776,7 +1820,8 @@ async function boot(): Promise<void> {
   };
 
   const applyWorkArea = (state: PetWorkArea): void => {
-    if (state.width !== lastStageW || state.footOffsetY !== footOffsetY()) return;
+    if(state.width!==lastStageW-(margin.x+margin.right)*settings.scale ||
+      state.footOffsetY!==footOffsetY()-margin.y*settings.scale)return;
     workArea = state;
     if (dragState?.dragging || pendingDrop || walkState?.walking) return;
     if (bodyRun?.movesWindow) {
@@ -1813,7 +1858,8 @@ async function boot(): Promise<void> {
         sfx.thud(normalizeLandingStrength(frame.landedSpeed));
       }
       // A drop right on the floor can settle without a landing velocity.
-      const dropped = actor3d.released && !frame.airborne;
+      const dropped = (actor3d.released || rest.sleep.held) && !frame.airborne;
+      if(dropped)rest.land(now,isDizzyLanding(frame.landedSpeed),Date.now());
       bigCat.setBodyMotion(frame.airborne,frame.landedSpeed !== undefined || dropped,now,
         frame.landedSpeed,dropped ? { shaken:actor3d.shaken,tail:actor3d.grabbedTail } : undefined);
       if (dropped) {
@@ -2068,7 +2114,10 @@ async function boot(): Promise<void> {
       bigCat.petting.cancel(performance.now());
       roam.interruptRetreat();
       actor3d.dispose();
+      nestPin=undefined;
       grabStage = false;
+      margin={x:0,right:0,y:0};
+      rest.land(performance.now(),false,Date.now());
       bigRenderedWithActor3d = false;
     }
     sfx.setVolume(next.soundVolume);
@@ -2097,6 +2146,7 @@ async function boot(): Promise<void> {
     const now = performance.now();
     const bound = payload.main?.bound?.conversationId;
     if (mainId !== bound) {
+      rest.stopTalking(now);
       mainId = bound;
       mainStatus = undefined;
       speechBubble.hide();
@@ -2107,6 +2157,7 @@ async function boot(): Promise<void> {
     if (mainId && payload.aggregate !== mainStatus) {
       mainStatus = payload.aggregate;
       bigCat.setThinking(mainStatus === 'thinking' || mainStatus === 'working', now);
+      if(rest.quiet)rest.sleep.notice(now);
       if (mainStatus === 'waiting' || mainStatus === 'maybe-waiting') reportBigCat('waiting', now);
       if (mainStatus === 'done' || mainStatus === 'error') reportBigCat(mainStatus, now);
     }
@@ -2185,6 +2236,11 @@ async function boot(): Promise<void> {
 
   const isOverBigCat = (x: number, y: number): boolean => {
     if (settings.actor3d && bigRenderedWithActor3d) {
+      if(rest.sleep.inNest && workArea && !rest.sleep.held){
+        const screenX=workArea.x+(stagePad.x-margin.x+x)*settings.scale;
+        const area=workArea.workArea;
+        if(screenX<area.x || screenX>=area.x+area.width)return false;
+      }
       const hit3d = actor3d.has(x, y, actorAlignment);
       if (hit3d !== null) {
         return hit3d;
@@ -2322,6 +2378,7 @@ async function boot(): Promise<void> {
           if (pendingDrop !== state) return;
           pendingDrop = null;
           console.error('[physics] Failed to read drag release position:', error);
+          rest.land(performance.now(),false,Date.now());
           actor3d.endGrab();
           updateGrabStage();
           pet.dragEnd();
@@ -2339,6 +2396,7 @@ async function boot(): Promise<void> {
   };
 
   const cancelActiveRub = (now: number): void => {
+    rest.release(now,Date.now(),true);
     const pointerId = rubSession.activePointerId ?? rubPress?.pointerId;
     rubPress = null;
     rubSession.cancel(now);
@@ -2378,6 +2436,11 @@ async function boot(): Promise<void> {
     }
 
     if (rubPress?.pointerId === e.pointerId) {
+      if(rest.pressing){
+        rest.move(e.screenX-rubPress.screenX,e.screenY-rubPress.screenY,performance.now(),
+          bigRenderedWithActor3d?actor3d.capture(toBigNative(e.clientX,e.clientY),actorAlignment)?.kind:undefined);
+        return;
+      }
       if (!isDrag(e.screenX - rubPress.screenX, e.screenY - rubPress.screenY)) return;
       const start = rubPress;
       rubPress = null;
@@ -2448,7 +2511,7 @@ async function boot(): Promise<void> {
       return;
     }
 
-    hoverOverBigFeet = isInBigFeetZone(e.clientX, e.clientY);
+    hoverOverBigFeet = (!rest.sleep.inNest || hit==='big') && isInBigFeetZone(e.clientX, e.clientY);
     updateHoverBarVisibility();
 
     if (hit && hit !== 'big') {
@@ -2465,6 +2528,7 @@ async function boot(): Promise<void> {
     if (rubSession.isActive || rubPress) {
       const now = performance.now();
       const activePointerId = rubSession.activePointerId ?? rubPress?.pointerId;
+      rest.release(now,Date.now(),true);
       rubPress = null;
       rubSession.cancel(now);
       if (activePointerId !== undefined) {
@@ -2543,6 +2607,11 @@ async function boot(): Promise<void> {
       resetBodyDeform(now, true);
       miniClickState = null;
       const { x, y } = toBigNative(e.clientX, e.clientY);
+      rest.touch(now);
+      if(rest.sleep.sleeping){
+        const part=bigRenderedWithActor3d?actor3d.capture({x,y},actorAlignment)?.kind:undefined;
+        rest.press(x<bigAtlas.nativeSize.w/2?-1:1,part==='waist'||part==='tail');
+      }
       rubPress = { pointerId: e.pointerId, screenX: e.screenX, screenY: e.screenY, x, y };
       return;
     }
@@ -2570,6 +2639,12 @@ async function boot(): Promise<void> {
       rubPress = null;
       releaseCaptureSafe(e.pointerId);
       const hit = hitTest(e.clientX, e.clientY);
+      if(rest.pressing){
+        rest.move(e.screenX-press.screenX,e.screenY-press.screenY,now);
+        rest.release(now,Date.now(),!allowClick);
+        setInteractive(hit!==null);
+        return;
+      }
       if (
         allowClick && hit === 'big' && workArea &&
         !isDrag(e.screenX - press.screenX, e.screenY - press.screenY)
@@ -2762,8 +2837,15 @@ async function boot(): Promise<void> {
 
   window.pet?.onCursor?.((cursor) => {
     if (!document.hidden) gazeCursor = cursor;
+    if(rest.sleep.inNest && !isUserInteracting() && !dragState && !miniClickState && cursor){
+      const x=(cursor.x+stagePad.x)*settings.scale;
+      const y=(cursor.y+stagePad.top)*settings.scale+stageOffsetY;
+      const ui=document.elementFromPoint(x,y)?.closest('.px-interactive');
+      setInteractive(!!ui || hitTest(x,y)!==null);
+    }
   });
   document.addEventListener('visibilitychange', () => {
+    rest.pause('hidden',document.hidden,performance.now(),Date.now());
     if (document.hidden) {
       if (settings.actor3d) {
         const now = performance.now();
@@ -2780,7 +2862,9 @@ async function boot(): Promise<void> {
   if (window.pet) {
     window.pet.onSettings(applySettings);
     window.pet.onSessions(applySessions);
-    window.pet.onMainBubble(({ kind, text: raw, retryId }) => {
+    window.pet.onTurnComplete?.((id,valid)=>rest.completed(id,valid,performance.now(),Date.now()));
+    window.pet.onRestPause?.((reason,on)=>rest.pause(reason,on,performance.now(),Date.now()));
+    window.pet.onMainBubble(message=>rest.bubble(message,performance.now(),({ kind, text: raw, retryId }) => {
       const text = plainText(raw);
       if (inputBubble.isOpen && kind !== 'notice') {
         inputBubble.setPreviewReply(kind === 'os' ? '（心声）' + text : text);
@@ -2792,8 +2876,9 @@ async function boot(): Promise<void> {
       } : undefined;
       speechBubble.showMain(kind, text, action);
       if (kind !== 'notice') triggerSpeechBlips(text, sfx);
-    });
+    }));
     window.pet.onProposals((proposals: Proposal[]) => {
+      if(proposals.length)rest.sleep.notice(performance.now());
       proposalBubble.setProposals(proposals);
     });
     window.pet.onBrainChunk((chunk: string, done: boolean) => {
@@ -2822,7 +2907,7 @@ async function boot(): Promise<void> {
     window.pet.onSpeech((chunk, done) => {
       const wasVisible = speechBubble.isVisible;
       speechBubble.appendChunk(chunk, done);
-      if (speechIsObstructed()) {
+      if (rest.quiet || speechIsObstructed()) {
         speechBubble.hide();
       } else {
         if (!wasVisible && speechBubble.isVisible) {
@@ -2864,18 +2949,19 @@ async function boot(): Promise<void> {
         now: performance.now(),
         cursorX,
         dnd: dnd || dndActive,
-        interacting: isUserInteracting(action.kind === 'move') || devPreviewAnim !== null,
+        interacting: rest.quiet || isUserInteracting(action.kind === 'move') || devPreviewAnim !== null,
         waitForSpeech,
-        canMove: () => !dndActive && !isUserInteracting() && devPreviewAnim === null,
+        canMove: () => !rest.quiet && !dndActive && !isUserInteracting() && devPreviewAnim === null,
       }),
     );
     window.pet.onPerformRelease(() => bigCat.releasePerformances(performance.now()));
     window.pet.setPerformCatalog(buildPerformCatalog(bigAtlas));
 
-    const [initialSettings, initialSessions, initialWalkState] = await Promise.all([
+    const [initialSettings, initialSessions, initialWalkState, initialArea] = await Promise.all([
       window.pet.getSettings(),
       window.pet.getSessions(),
       window.pet.getWalkState?.() ?? Promise.resolve(null),
+      window.pet.getWorkArea?.() ?? Promise.resolve(null),
     ]);
     if (initialSettings) {
       applySettings(initialSettings);
@@ -2883,6 +2969,7 @@ async function boot(): Promise<void> {
     if (initialSessions) {
       applySessions(initialSessions);
     }
+    if(initialArea)applyWorkArea(initialArea);
     if (initialWalkState) {
       walkState = initialWalkState;
     }
@@ -2893,13 +2980,7 @@ async function boot(): Promise<void> {
 
   window.setInterval(() => {
     const now = performance.now();
-    mood.tick(now, {
-      hour: new Date().getHours(),
-      interacting: isUserInteracting(),
-      asleep: devPreviewAnim === null && lastBigAnimName === 'doze',
-    });
-    bigCat.setMood(mood.mood, now);
-    if (window.pet && talkScheduler.due(now, {
+    if (window.pet && !rest.quiet && !rest.suspended && talkScheduler.due(now, {
       mood: mood.mood,
       dnd: dndActive,
       interacting: speechIsObstructed(),
@@ -2922,6 +3003,7 @@ async function boot(): Promise<void> {
   let wasInDizzySequence = false;
 
   const renderLoop = (now: number): void => {
+    if(rest.suspended || document.hidden){requestAnimationFrame(renderLoop);return;}
     if ((window.devicePixelRatio||1)!==stageRatio) syncStageDimensions();
     const reduced = isReducedMotion();
     advanceBody(now);
@@ -2990,7 +3072,18 @@ async function boot(): Promise<void> {
     }
 
     const pet = bigCat.petting;
+    const wall=Date.now();
+    const scale=settings.scale;
+    const room=workArea && actor3d.canNest && settings.actor3d && !reduced ? {
+      ...workArea.workArea,windowX:workArea.x,scale,
+      center:workArea.x+(stagePad.x-margin.x+actorAlignment.offsetX+64)*scale,
+    }:undefined;
+    rest.step(now,wall,{room,shaken:actor3d.shaken,interacting:isUserInteracting(),
+      blocked:isUserInteracting() || roam.isRoaming || (!rest.walking && !!walkState?.walking) ||
+        devPreviewAnim!==null || inputBubble.isThinking || mainStatus==='working' || mainStatus==='thinking'});
+    updateGrabStage();
     roam.updatePet(now,pet,dndActive || reduced);
+    rest.petProgress(wall);
     if (!pet.rubbing && rubSession.isActive) cancelActiveRub(now);
     if (pet.moving && now>=nextPetMoodAt) {
       mood.apply({kind:pet.annoyed ? 'pet_annoyed' : 'pet_enjoy'},now);
@@ -3000,7 +3093,7 @@ async function boot(): Promise<void> {
 
     // Advance roaming state before big cat updates its animation
     roam.update(now, {
-      wantsRoam: bigCat.wantsRoam,
+      wantsRoam: !rest.quiet && bigCat.wantsRoam,
       dnd: dndActive,
       busy: userBusy,
       interacting: isUserInteracting() || devPreviewAnim !== null,
@@ -3061,6 +3154,7 @@ async function boot(): Promise<void> {
     }
     lastWalkSample = walkSample;
     syncPurr();
+    canvas.dataset.sleepPhase = rest.sleep.phase;
     canvas.dataset.bigAnim = sel.anim;
     canvas.dataset.bigMode = activeBigMode;
     // Keep the atlas player primed with its own fallback if the 3D draw fails.
@@ -3080,8 +3174,8 @@ async function boot(): Promise<void> {
         lastWalkScreenX = currScreenX;
       } else {
         lastWalkScreenX = null;
-        // Stationary preview walk (e.g. devPreviewAnim): match RoamController's 17 native px/s.
-        lastWalkDeltaNative = 17 * (Math.min(dtMs, 100) / 1000);
+        // Stationary preview walk (e.g. devPreviewAnim): match RoamController's cruising speed.
+        lastWalkDeltaNative = WALK_SPEED * (Math.min(dtMs, 100) / 1000);
       }
     } else {
       lastWalkScreenX = null;

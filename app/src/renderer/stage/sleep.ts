@@ -37,6 +37,18 @@ export class Sleep {
 
   constructor(private random = Math.random) {}
 
+  compact = false;
+  // Wall time still earns rest. Keep all animation deadlines on the visible clock.
+  delay(ms:number) {
+    this.since+=ms;
+    this.rolledAt+=ms;
+    this.liftedAt+=ms;
+    this.lastPoke+=ms;
+    this.quietAt+=ms;
+    this.rollAt+=ms;
+    if(this.last)this.last.at+=ms;
+  }
+
   get pokesNeeded() {
     return Math.round(SLEEP.pokesLight + this.depth * (SLEEP.pokesDeep - SLEEP.pokesLight));
   }

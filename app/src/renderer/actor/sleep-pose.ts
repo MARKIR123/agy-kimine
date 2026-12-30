@@ -416,7 +416,20 @@ export function sleepFrame(data:ActorData,s:Sleep,now:number,reduced:boolean,fre
     goal=authored(data,c,t,breathing);
   }
   if (!s.held && !reduced) {
-    if (s.phase==='nesting' && nest) play(nest,age);
+    if (s.phase==='nesting' && nest) {
+      if(!s.compact)play(nest,age);
+      else {
+        // No room for the pull. Fade in at her feet and play just the step-in.
+        const entry=1000*(nest.events.find(e=>e[1]==='enter')?.[0]??0)/nest.fps;
+        const t=age<entry?0:age;
+        const pose=sampleClip(nest,t);
+        pose.bedX=0;
+        pose.bedVisible=step(age,entry-650,entry);
+        pose.x*=step(age,entry,entry+950);
+        goal=authored(data,nest,t,breathing,pose);
+        key=t===0?'compact-wait':'compact';
+      }
+    }
     if (s.phase==='waking' || s.phase==='grumpy') {
       const c=motion(s.phase==='waking'?'wake':'grumpy');
       if(c && age<durationMs(c)) {

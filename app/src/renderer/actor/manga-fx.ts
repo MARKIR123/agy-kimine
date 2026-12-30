@@ -74,7 +74,8 @@ export function cuesFor(s: FxInput) {
     else if (p.rubbing && !p.annoyed) {
       const t = now-p.session;
       const period = p.comfort>.85 ? 2650 : 4350;
-      if (p.comfort>.9 && t%11500<1200) add('heart',now-t%11500,1100);
+      if (p.peeking) add('heart',now-(p.activeMs-2100)%4800,280);
+      else if (p.comfort>.9 && t%11500<1200) add('heart',now-t%11500,1100);
       else if (p.comfort>.15) add('flower',now-t%period,1500);
     }
   } else if (anim==='pet_annoyed' || anim==='rub_belly_angry_0') {
