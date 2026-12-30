@@ -10,9 +10,8 @@ export type ActorTurn = [
 export type ActorScale = [bone: string, factors: [number, number, number], weight?: number];
 
 export interface WristPose {
-  shape: 'fist' | 'open';
-  /** Counter-rotate against the forearm while waving. */
-  wave?: boolean;
+  /** The waving mitten faces the viewer. The covering palm follows the cheek. */
+  shape: 'fist' | 'open' | 'wave';
   /** Uniform size during the handoff to or from the resting hand. */
   size?: number;
   /** Degrees in mirrored wrist space. */

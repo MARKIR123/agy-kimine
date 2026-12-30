@@ -3,7 +3,7 @@ import type { ActorPose, WristPose } from './types.js';
 // Wrist keys use the fitted clips' 24 fps clock. The same grip channel
 // that lifts the cuff also brings the curled hand up to its full size.
 export function motionWrists(anim:string|null, pose:ActorPose, frame:number):ActorPose['wrists'] {
-  if(pose.wave!=null)return [{shape:'open',wave:true,size:.96},null];
+  if(pose.wave!=null)return [{shape:'wave',size:.96},null];
   if(!pose.fists || pose.phone || pose.chinRest)return;
   const ramp=(a:number,b:number)=>Math.max(0,Math.min(1,(frame-a)/(b-a)));
   let twist=0,bend=0,small=.86,full=1,start=.22;

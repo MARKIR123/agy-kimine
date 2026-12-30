@@ -9,7 +9,7 @@ function angle(value=0, limit) {
 // Mirror in forearm space before applying the solved bone transform.
 export function wristBasis(fore, side, pose) {
   let {twist:roll,bend:flex,side:lean}=pose;
-  if(pose.wave){
+  if(pose.shape==='wave'){
     // Aim the palm along the actor's forward axis. Keep half the arm's
     // sideways swing, even as the forearm rolls across the face.
     const deg=180/Math.PI;
@@ -54,12 +54,14 @@ export function wristRenderer(gl,L,geo,skin) {
     if(!meshes.has(shape))meshes.set(shape,upload(gl,L,shapes[shape]));
     const {vao,count}=meshes.get(shape);
     const r=wristBasis(fore,side,pose).map(v=>v*(pose.size??1));
-    // Snap the entire waving hand to keep its rounded edge steady.
-    if(pose.wave){
+    // Snap the tip row as a unit. Its one-dot dip should survive the
+    // four subpixel samples even when the arm passes across the hair.
+    if(shape==='wave'){
       const [c,s]=uH;
-      const x=(wrist[1]*c-wrist[0]*s)/L.px+8*(r[4]*c-r[1]*s);
+      const x=(wrist[1]*c-wrist[0]*s)/L.px+10*(r[4]*c-r[1]*s);
+      const z=(wrist[2]-L.top)/L.px+10.6*r[7];
       const shift=(Math.floor(x)+.5-x)*L.px;
-      wrist=[wrist[0]-s*shift,wrist[1]+c*shift,wrist[2]];
+      wrist=[wrist[0]-s*shift,wrist[1]+c*shift,wrist[2]+(Math.round(z)-z)*L.px];
     }
     const uB=wrist.flatMap((t,i)=>[...r.slice(i*3,i*3+3),t]);
 

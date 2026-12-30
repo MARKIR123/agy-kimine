@@ -22,7 +22,8 @@ async function verify(){
   // when both fists touch during the curl, before they separate.
   const plans={
     idle_act_stretch:[89,[18,42,60],8,10],cheer:[51,[20,24,31],8,10],
-    'cheer@big':[63,[18,21,26],8,10],wave_oh:[44,[12,19,26],9,10],
+    'cheer@big':[63,[18,21,26],8,10],wave_oh:[44,[12,19,26],10,12],
+    'wave-tips':[23,[3,10,16,23],10,12],
     'tidy-nest':[107,[37,51,60],7,10],'yawn-a':[114,[42,52,65],8,10],
     'yawn-b':[90,[60,68,73],7,9],...Object.fromEntries(['curl','side','prone'].map(name=>[name,[144,[61,83],6,10]])),
     handL:[45,[10,29],8,10],handR:[45,[10,29],8,10]
@@ -46,6 +47,7 @@ async function verify(){
     for(let i=0;i<=end;i++){
       const now=i*1000/24;
       const anim=key.startsWith('yawn')?'idle_act_yawn':
+        key==='wave-tips'?'wave_oh':
         key==='wave_oh' && (i<3 || i>=34)?'idle':key;
       if(stage && i)stage.advance(1000/24);
       if(player && i===33)player.release(now);
@@ -71,7 +73,7 @@ async function verify(){
         if(part.length<4)continue;
         const x=part.map(p=>p%W),y=part.map(p=>Math.floor(p/W));
         const mid=a=>(Math.min(...a)+Math.max(...a)+1)/2;
-        pieces.push({x:mid(x),y:mid(y),area:part.length,width:Math.max(...x)-Math.min(...x)+1});
+        pieces.push({x:mid(x),y:mid(y),area:part.length,width:Math.max(...x)-Math.min(...x)+1,part});
       }
       if(frames.includes(i) && !pose.wrists?.some(Boolean))fail('missing posed hand');
       previous=['L','R'].map((side,j)=>{
@@ -83,6 +85,15 @@ async function verify(){
         const active=!!pose.wrists?.[j],area=palm?.area??0;
         if(active && frames.includes(i)){
           if(!palm || distance(palm)>6 || palm.width<min || palm.width>max)fail(side+' width '+palm?.width);
+          if(key==='wave-tips' && i!==23){
+            // On the upright palm the two tips share a row, with one
+            // dot of background between them. The last pose is tilted.
+            const top=Math.floor(Math.min(...palm.part)/W);
+            const xs=palm.part.filter(p=>Math.floor(p/W)===top).map(p=>p%W).sort((a,b)=>a-b);
+            const gap=xs.findIndex((x,k)=>k && x-xs[k-1]===2);
+            if(gap<2 || gap>3 || xs.length-gap<2 || xs.length-gap>3 || xs.at(-1)-xs[0]!==xs.length)
+              fail('fingertips '+xs);
+          }
           report.widths++;
         }
         if(previous && previous[j].active!==active){

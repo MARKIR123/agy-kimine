@@ -66,7 +66,7 @@ export function blendFromPose(from: ActorPose, target: ActorPose, ms: number) {
       if(a && b)return k<.5?a:b;
       const pose=a??b, weight=a ? 1-k : k;
       if(!pose || weight<.15)return null;
-      const start=pose.wave ? .75 : .85;
+      const start=pose.shape==='wave' ? .63 : .85;
       return {...pose,size:start+((pose.size??1)-start)*weight};
     };
     target.wrists=[hand(0),hand(1)];

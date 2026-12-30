@@ -60,10 +60,23 @@ it('keeps the waving palm forward through forearm roll and tilt', () => {
     [.927,.187,-.324, -.375,.464,-.803, 0,.866,.5],
     [.928,.268,-.257, -.371,.663,-.649, -.003,.699,.715],
   ]) {
-    const r = wristBasis(fore, 1, {wave:true});
+    const r = wristBasis(fore, 1, {shape:'wave'});
     expect(r[0]).toBeCloseTo(1,2);
     expect(r[7]).toBeGreaterThan(.9);
     expect(r[4]).toBeGreaterThan(0);
     expect(r[4]).toBeLessThan(fore[4]);
+  }
+});
+
+it('faces the viewer with the thumb inward on both sides of the wave', () => {
+  const hand=motionWrists('wave_oh',{t:0,wave:0},0)![0]!;
+  expect(hand.shape).toBe('wave');
+  for(const fore of [
+    [.8545,.4268,-.2962, -.2663,-.1297,-.9551, -.446,.895,.0028],
+    [.9334,.0965,-.3455, -.3583,.2018,-.9116, -.0183,.9747,.2229],
+  ]){
+    const r=wristBasis(fore,1,hand);
+    expect(r[0]).toBeCloseTo(1,2);
+    expect(r[5]).toBeLessThan(-.9); // thumb points inward
   }
 });

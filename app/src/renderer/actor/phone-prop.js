@@ -21,7 +21,7 @@ export function phoneGrip(palms,pose) {
 
 // Analytic rounded case and finger capsules in the same multisampled
 // depth/material pass as the skin. Ortho rays use the actor's view angle.
-export function phoneRenderer(gl,prog,H,L,W,height,ss) {
+export function phoneRenderer(gl,prog,H,L,W,height,ss,omitCreases) {
   const {G,px,top}=L;
   const id=h=>L.hex.indexOf(h);
   const program=prog(H+`
@@ -101,7 +101,7 @@ void fist(vec3 hand,vec3 cuff,float side,float hold){
     }
     float row=floor(v.y);
     float edge=side*(floor(pixel.x)+.5-project(uCenter).x);
-    if(hold>.45 && part==${G.hand} && edge>=3.5 && edge<5.5 && (row==0. || row==-2.))
+    if(${omitCreases?'false':'true'} && hold>.45 && part==${G.hand} && edge>=3.5 && edge<5.5 && (row==0. || row==-2.))
       color=${id(L.lines.skin[3])};
   }
 }

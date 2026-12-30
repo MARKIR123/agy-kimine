@@ -55,6 +55,13 @@ def sculpt(shape):
     if shape == 'fist':
         volume((0, 3.92, 0), (3.12, 4.13, 4.13), 8, 14, 1, power=.77)
         volume((2.53, 3.38, 1.27), (.94, 2.15, 1.06), 6, 10, 2, (-68, 8, 4))
+    elif shape == 'wave':
+        # Two rounded groups of fingertips just above the palm, with
+        # the thumb offset inward (+Z) to leave a notch at the wrist.
+        volume((0, 4.34, 0), (2.16, 5.01, 4.64), 7, 12, 4, power=.74)
+        for side in (-1, 1):
+            volume((0, 7.91, side*2.17), (1.7, 2.82, 2.17), 6, 12, 4, power=0.9)
+        volume((2.25, 5.12, 5.43), (1.42, 2.45, 1.73), 5, 8, 4, (61, 0, -8))
     elif shape == 'open':
         # Overlapping lobes leave a shallow scallop instead of ink spikes.
         volume((0, 3.9, 0), (2.28, 4.2, 4.12), 6, 12, 4, power=.76)
@@ -75,4 +82,4 @@ def sculpt(shape):
 
 
 target = Path(__file__).resolve().parents[2]/'src/renderer/actor/wrist-mesh.json'
-target.write_text(json.dumps({s: sculpt(s) for s in ('fist', 'open')}, separators=(',', ':'))+'\n')
+target.write_text(json.dumps({s: sculpt(s) for s in ('fist', 'open', 'wave')}, separators=(',', ':'))+'\n')
