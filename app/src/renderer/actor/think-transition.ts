@@ -30,7 +30,7 @@ export function blendFromPose(from: ActorPose, target: ActorPose, ms: number) {
   target.yaw=mix(from.yaw,target.yaw);
   target.look=mix(from.look,target.look);
   target.t=mix(from.t,target.t);
-  target.ankles=[mix(from.ankles?.[0],target.ankles?.[0]),mix(from.ankles?.[1],target.ankles?.[1])];
+  if (from.yawn===undefined || target.ankles) target.ankles=[mix(from.ankles?.[0],target.ankles?.[0]),mix(from.ankles?.[1],target.ankles?.[1])];
   if (from.phone && !target.phone && ms<150) {
     target.phone={...from.phone,fade:(from.phone.fade??1)*(1-ms/150)};
   }
@@ -39,6 +39,10 @@ export function blendFromPose(from: ActorPose, target: ActorPose, ms: number) {
     target.chinRest=true;
     target.downGaze=mix(from.downGaze,target.downGaze);
     target.sideGaze=mix(from.sideGaze,target.sideGaze);
+  }
+  if (from.yawn!==undefined && k<.5) {
+    target.yawn=from.yawn;
+    if (!target.phone?.reveal) delete target.phone;
   }
   if (ms<65) {
     target.eye=from.eye;

@@ -18,6 +18,7 @@ import {
   computeActorStagePad,
 } from './actor/controller.js';
 import { bindHandRecovery, handCursor } from './actor/hands.js';
+import { YAWN_MS } from './actor/yawn.js';
 import { Actor3dRuntime } from './actor/runtime.js';
 import { isDrag } from '../main/window-geometry.js';
 import { Sfx } from './audio/sfx.js';
@@ -185,7 +186,11 @@ async function boot(): Promise<void> {
   let activeBigMode: PlaybackMode = 'sprite';
   const savedTemper=await window.pet?.loadTemper?.().catch(()=>null);
   const bootNow = performance.now();
-  const bigCat = new BigCatBrain({ now: bootNow, atlas: bigAtlas });
+  const bigCat = new BigCatBrain({
+    now: bootNow, atlas: bigAtlas,
+    getAnimDurationMs: anim => anim==='idle_act_yawn' && actor3d.isReady ? YAWN_MS : null,
+    bubbleOpen: () => speechBubble.isVisible || inputBubble.isOpen,
+  });
   const gaze = hasGazeAnims(bigAtlas) ? new GazeController(bigAtlas) : null;
   let gazeCursor: CursorPosition | null = null;
   const voice = new BubbleSpeech();

@@ -144,6 +144,7 @@ export class Collision {
   private px:number;
   private yaw=0;
   private fists=0;
+  private coverMouth=false;
   private binds:Shape[];
   private ground:number;
   private allowedFloor=new Map<string,number>();
@@ -196,6 +197,7 @@ export class Collision {
       const scale=nest.height/bed.h;
       this.body={floor:nest.z-cushionRow*scale,rim:{y:nest.x,z:nest.z-rimRow*scale,scale}};
     }
+    this.coverMouth=pose.yawn!==undefined;
     this.fists=Math.max(...(pose.fists??[0,0]));
     this.yaw=pose.yaw??0;
     for(const i of this.joints) this.pivots[i]=transform(matrices[i],this.heads[i],this.px);
@@ -309,6 +311,9 @@ export class Collision {
           nest?bed.collision.softness*.65:.55);
       }
       if(this.head && (a.group===4 || (a.group===2 && this.fists>.15))) {
+        // Intentional screen overlap at the mouth and gold eye. Keep all
+        // physical contacts with the head, hair and chest above.
+        if(this.coverMouth && a.group===2 && a.name.endsWith('L'))continue;
         apply(a,'gaze',face(a,this.head,this.yaw),0,.15);
       }
     }

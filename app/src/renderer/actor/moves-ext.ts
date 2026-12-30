@@ -1,6 +1,7 @@
 import { FPS, type ActorRate } from './cadence.js';
 import type { ActorScale, ActorTurn } from './types.js';
 import { phonePose, PHONE_END, PHONE_HOLD, type PhoneTime, type PhonePose } from './phone.js';
+import { yawnPose, YAWN_MS, type YawnMouth } from './yawn.js';
 import { thinkPose } from './think.js';
 import { cryPose, type CryFrame } from './cry.js';
 
@@ -169,6 +170,7 @@ export interface ActorMoveContext {
 }
 
 export interface ActorMoveOutput {
+  yawn?: YawnMouth;
   cry?: CryFrame;
   phone?: PhonePose;
   downGaze?: number;
@@ -1657,97 +1659,15 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     },
   },
 
-  /** Idle yawn: arms raise & lower smoothly IN FRONT of chest (no horizontal T-pose), head tilts back for prominent yawn mouth, settles to sleepy -> open. */
   idle_act_yawn: {
     name: 'idle_act_yawn',
-    durationMs: 2250,
+    durationMs: YAWN_MS,
     loop: false,
     fps: FPS.active,
-    fadeInMs: 320,
-    fadeOutMs: 340,
-    evaluate(k, ctx) {
-      const px = ctx.px ?? DEFAULT_ACTOR_PX;
-      if (ctx.reducedMotion) {
-        return {
-          moodName: 'yawn',
-          eye: 0,
-          yawDeg: 0,
-          lookDeg: 0,
-          wave: null,
-          air: 0,
-          crouch: 0,
-          turns: [
-            ['head', 1, -8, 0, 0],
-            ['earL', 1, -8, 0, 0],
-            ['earR', 1, -8, 0, 0],
-            ['chest', 1, -4, 0, 0],
-            ['armL', 0, 14, 0, 0],
-            ['armL', 1, -166, 0, 0],
-            ['foreL', 0, 8, 0, 0],
-            ['armR', 0, -14, 0, 0],
-            ['armR', 1, -166, 0, 0],
-            ['foreR', 0, -8, 0, 0],
-          ],
-          shadowHeightDots: 0,
-          allowBlink: false,
-        };
-      }
-      const t = ctx.elapsedMs;
-      // Smooth stretch curve: rises 0..520ms, peaks 520..1460ms, relaxes 1460..2150ms
-      const stretchIn = smoothstep(0, 520, t);
-      const stretchOut = smoothstep(1460, 2140, t);
-      const stretch = clamp01(stretchIn - stretchOut);
-      const armU = clamp01(smoothstep(80, 580, t) - smoothstep(1420, 2080, t));
-      const midBend = Math.sin(armU * Math.PI);
-
-      let moodName: ActorMoodName;
-      let allowBlink = false;
-      if (t < 1520) {
-        moodName = 'yawn';
-      } else if (t < 2040) {
-        moodName = 'sleepy';
-      } else {
-        moodName = 'open';
-        allowBlink = true;
-      }
-
-      const chestLiftDots = stretch > 0.55 ? 1 : 0;
-      // Keep head pitch modest (-8°, chest -4°) so coral yawn mouth stays >=97% intact on every open frame
-      const headPitch =
-        t < 1550
-          ? -8 * stretch
-          : 4 * clamp01(smoothstep(1550, 1800, t) - smoothstep(1950, 2250, t));
-      const turns: ActorTurn[] = [
-        ['head', 1, headPitch, 0, 0],
-        ['earL', 1, -8 * stretch, 0, 0],
-        ['earR', 1, -8 * stretch, 0, 0],
-        ['chest', 1, -4 * stretch, dotsToMeters(chestLiftDots, px), 0],
-        // Front-arc raise & descent: upper arms swing forward-up via Y (-166°) with elbows bent inward through mid-arc
-        // so arms NEVER extend horizontally sideways (T-pose). Max wrist horizontal offset <= ~29 dots throughout.
-        ['armL', 0, 14 * armU * armU, 0, 0],
-        ['armL', 1, -166 * armU, 0, 0],
-        ['armL', 2, -16 * midBend, 0, 0],
-        ['foreL', 0, -18 * midBend + 8 * armU * armU, 0, 0],
-        ['foreL', 1, -36 * midBend, 0, 0],
-        ['armR', 0, -14 * armU * armU, 0, 0],
-        ['armR', 1, -166 * armU, 0, 0],
-        ['armR', 2, 16 * midBend, 0, 0],
-        ['foreR', 0, 18 * midBend - 8 * armU * armU, 0, 0],
-        ['foreR', 1, -36 * midBend, 0, 0],
-        ...evalSlowTailTurns(k, ctx, 2250, 0.7),
-      ];
-      return {
-        moodName,
-        eye: moodName === 'open' ? undefined : 0,
-        yawDeg: 0,
-        lookDeg: 0,
-        wave: null,
-        air: 0,
-        crouch: 0,
-        turns,
-        shadowHeightDots: 0,
-        allowBlink,
-      };
+    fadeInMs: 0,
+    fadeOutMs: 0,
+    evaluate(_k, ctx) {
+      return yawnPose(ctx, ctx.px ?? DEFAULT_ACTOR_PX);
     },
   },
 

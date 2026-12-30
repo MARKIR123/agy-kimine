@@ -103,6 +103,7 @@ export interface QuantizedActorFrame {
   scales?: ActorScale[];
   ankles?: [number,number];
   phone?: ActorPose['phone'];
+  yawn?: ActorPose['yawn'];
   cry?: ActorMoveOutput['cry'];
   fists?: [number,number];
   downGaze?: number;
@@ -124,6 +125,7 @@ export interface QuantizedActorFrame {
 }
 
 export interface Actor3dFrameInput {
+  yawnVariant?: 'a' | 'b';
   phoneTime?: import('./phone.js').PhoneTime;
   speech?: SpeechFrame;
   sleep?: Sleep;
@@ -518,10 +520,11 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
   };
   if (q.scales?.length) pose.scales = q.scales;
   if (q.ankles) pose.ankles = q.ankles;
+  if (q.yawn!==undefined) pose.yawn = q.yawn;
   if (q.phone) pose.phone = q.phone;
   if (q.fists) {
     pose.fists = q.fists;
-    pose.chinRest = q.downGaze !== undefined || !!q.cry;
+    pose.chinRest = q.downGaze !== undefined || !!q.cry || (q.yawn!==undefined && q.fists[0]>0);
     pose.downGaze = q.downGaze;
     pose.sideGaze = q.sideGaze;
   }
@@ -812,7 +815,7 @@ export class Actor3dController {
         idleClock: this.idleClock,
         reducedMotion,
         px,
-        seed: this.moveSeed,
+        seed: move==='idle_act_yawn' && input.yawnVariant ? (input.yawnVariant==='a'?0:1) : this.moveSeed,
         cursorOffsetX,
         petElapsedMs,
         petSeed: isEnjoyPet ? this.petSessionSeed : this.moveSeed,
@@ -860,6 +863,10 @@ export class Actor3dController {
         targetFps: spec.fps,
       });
 
+      if (output.yawn!==undefined) {
+        quantized.yawn=output.yawn;
+        quantized.key+='|yawn'+output.yawn;
+      }
       if (output.cry) {
         quantized.cry=output.cry;
         quantized.key+='|cry'+output.cry.ms;
@@ -876,7 +883,7 @@ export class Actor3dController {
         quantized.key += '|hands' + output.fists + '|feet' + output.ankles + '|eyes' + output.downGaze + ',' + output.sideGaze;
       }
       this.applyDynamics(quantized, input, elapsed / 1000, output);
-      if(!reducedMotion && (move==='idle_ear_twitch'||move==='idle_tail_flick'))breathe(quantized,px);
+      if(!reducedMotion && (move==='idle_ear_twitch'||move==='idle_tail_flick'||move==='idle_act_yawn'))breathe(quantized,px);
       this.lastQuantized = quantized;
       return quantized;
     }
@@ -1041,6 +1048,7 @@ export class Actor3dController {
     const q = this.step(input);
     // Keep the actual last pose for the chin-to-pocket handoff and interruptions.
     const toPhone=!!q.phone;
+    const toYawn=q.yawn!==undefined;
     const toCry=!!q.cry;
     if (input.reducedMotion) this.cryBlend=undefined;
     else if (this.displayed && toCry!==(this.cryBlend?.enter ?? !!this.displayed.cry)) {
@@ -1054,9 +1062,9 @@ export class Actor3dController {
       q.key+='|cryBlend'+cryAge;
     }
     if (input.reducedMotion || (this.departing && this.departing.toPhone!==toPhone) ||
-        (q.downGaze!==undefined && !toPhone && !this.departing?.from.phone)) this.departing=undefined;
+        (q.downGaze!==undefined && !toPhone && !this.departing?.from.phone && this.departing?.from.yawn===undefined)) this.departing=undefined;
     if (!input.reducedMotion && !this.departing && !this.cryBlend && !toCry) {
-      if (this.thinking && (q.downGaze===undefined || !!this.thinking.phone!==toPhone)) {
+      if (this.thinking && (this.thinking.yawn!==undefined ? !toYawn : q.downGaze===undefined || !!this.thinking.phone!==toPhone)) {
         this.departing={start:input.now,from:this.thinking,toPhone};
       } else if (this.walkingPose?.walk && !q.walk && !this.walkBlend &&
           (q.downGaze===undefined || toPhone)) {
@@ -1093,7 +1101,7 @@ export class Actor3dController {
       }
       if (this.departing) blendFromPose(this.departing.from,pose,input.now-this.departing.start);
       this.walkingPose=!input.reducedMotion && (q.walk || this.walkBlend || this.departing && !this.departing.from.chinRest) ? pose : undefined;
-      this.thinking=!this.cryBlend && !toCry && pose.chinRest && pose.fists?.some(v=>v>.01) ? pose : undefined;
+      this.thinking=!this.cryBlend && !toCry && (toYawn && q.mood!==0 || pose.chinRest && pose.fists?.some(v=>v>.01)) ? pose : undefined;
       pose.collision={now:input.now};
       pose.noPhysics=input.reducedMotion;
       if (input.anim==='idle' && !input.touch && !input.pet && !input.restSide &&

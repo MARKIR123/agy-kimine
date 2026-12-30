@@ -73,6 +73,7 @@ void pose(out vec3 p,out vec3 n){vec4 a=vec4(0),b=vec4(0),c=vec4(0);for(int i=0;
     // Roll the knuckles up and inward, keeping the wrist seated in its cuff.
     if(side<0.) palm+=vec3(.7,.95,.9)*smoothstep(-1.,.1,radial.z);
     if(uPhone>.5) palm=axis*3.4+radial*vec3(3.2,3.05,3.65);
+    if(uPhone<-.5) palm=axis*3.4+radial*vec3(3.4,3.65,3.7);
     p = mix(p,cuff+mix(roundFist,palm,fold)*${PX},fist);
 #else
     p = mix(p,cuff+(axis*2.85+radial*mix(3.32,7.5,front))*${PX},fist);
@@ -163,9 +164,9 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
      float line=abs(abs(v.x+v.y*.24)-(left?1.15:1.45));
      if(uRound>=0. && line<.43 && abs(v.y-.4)<(left?1.5:1.65)*curl)c=${FACE[3]};
    }
-   if(uRound>.5)for(int i=0;i<4;i++){
+   if(uRound>.5 && (uRound<1.5 || left))for(int i=0;i<4;i++){
      int other=g(P+D4[i]).y;
-     if(other!=p)c=curl>.5 && other==${G.face}?${FACE[3]}:${ci(N_.ink)};
+     if(other!=p)c=uRound<1.5 && curl>.5 && other==${G.face}?${FACE[3]}:${ci(N_.ink)};
    }
  }
  vec3 n=vec3(0);for(int y=-2;y<3;y++)for(int x=-2;x<3;x++){ivec2 q=P+ivec2(x,y);if(g(q).y==p&&g(q).x>0)n+=texelFetch(uN,q,0).xyz*exp(-float(x*x+y*y)/2.42);}n=normalize(n+vec3(0,0,1e-4));if(face)n=normalize(n*.62+vec3(0,.05,.55));
@@ -313,9 +314,23 @@ function gazeLayer(glance,blink){
   if(!lowered.has(key))lowered.set(key,{y:0,g:thinkingEyes(FC.layers.open,C0,glance,blink?FC.layers.shut:undefined)});
   return lowered.get(key);
 }
-let sideGaze=false,speech,thinking;
+// Retain the approved eyes and palette. Contract only the painted mouth
+// on whole dots, with the same depth test against the nearer palm.
+function smallerYawn(rows,cols){
+ const base=FC.layers.yawn,g=base.g.map(r=>r.slice());
+ for(let i=11;i<g.length;i++)g[i].fill(-1,41-C0,48-C0);
+ const start=44-(cols.length>>1);
+ rows.forEach((row,i)=>cols.forEach((q,j)=>{
+   g[15-(rows.length>>1)+i][start+j-C0]=base.g[row][q-C0];
+ }));
+ return {y:base.y,g,m:[start,start+cols.length-1]};
+}
+const yawnLayers=FC.layers?.yawn && [null,smallerYawn([12,15,18],[42,44,46]),
+ smallerYawn([11,13,14,16,18],[41,43,44,45,47])];
+let sideGaze=false,speech,thinking,yawn;
 const onFace=(mode,deg)=>{
- const base=thinking ? gazeLayer(sideGaze,mode===1) : FC.layers&&FC.layers[MOODS[mode]];
+ const base=thinking ? gazeLayer(sideGaze,mode===1) :
+   MOODS[mode]==='yawn' && yawnLayers?.[yawn] || FC.layers&&FC.layers[MOODS[mode]];
  const LY=base&&speech?speechLayer(FC.layers,base,base.g,C0,speech):base;
  const t=deg*RAD,E=LY?LY.g:L.eyes[MOODS[mode]]||L.eyes.open,F=FC.surface,cs=Math.cos(t),sn=Math.sin(t),HA=[...F.skip.map(ci),...FACE];
  const lay=(c0,c1,r0,r1,X,use,ends,fill)=>{const S=[],D=[];for(let q=c0-1;q<=c1+1;q++){const p=at('head',[X[q-C0]*PX,(q-F.middle+.5)*PX,F.z]);S.push((p[1]*cs-p[0]*sn)/PX+CW/2);D.push((p[0]*cs+p[1]*sn)/PX)}
@@ -355,6 +370,7 @@ const pbo=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.bufferDat
 const render=(s,view,frameOnly=false)=>{pose(s);
  faceRoll = null;
  sideGaze=s.sideGaze>=.5;
+ yawn=s.yawn;
  thinking=s.chinRest && s.downGaze>=.5 && !s.mood && FC.layers?.open;
  speech=s.speech??(s.phone?.smile?{mouth:0,fade:0}:undefined);
  if ((s.hanging || s.chinRest) && FC.surface) {
@@ -368,7 +384,7 @@ const render=(s,view,frameOnly=false)=>{pose(s);
  const uCenters=uFold[0]||uFold[1]?['foreL','foreR'].flatMap((name,i)=>{
    const r=M[id[name]].r,sign=i?-1:1;
    const point=worldAt(name,[7.45,sign*40.6,31].map(v=>v*PX));
-   const reach=sign*(s.phone?3.4:i?3.75:5.8)*PX/Math.hypot(r[1],r[4],r[7]);
+   const reach=sign*(s.phone || s.yawn!==undefined ?3.4:i?3.75:5.8)*PX/Math.hypot(r[1],r[4],r[7]);
    const [x,y,z]=point.map((v,j)=>v+reach*r[3*j+1]);
    if(s.phone){
      palms.push([x/PX,y/PX,z/PX]);
@@ -377,12 +393,12 @@ const render=(s,view,frameOnly=false)=>{pose(s);
    const roll=i && !s.phone ? uFold[i]*PX : 0;
    return [CW/2+((y+.95*roll)*Math.cos(h)-(x+.7*roll)*Math.sin(h))/PX,(TOP-z-.9*roll)/PX+11];
  }):[0,0,0,0];
- (s.chinRest?P.chin:P.geo).use({uB:bone,uBristle,uFists,uFold,uAnkles,uPhone:s.phone?1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
+ (s.chinRest?P.chin:P.geo).use({uB:bone,uBristle,uFists,uFold,uAnkles,uPhone:s.phone?1:s.yawn!==undefined?-1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
  const hands=s.phone && palms.length===2 ? phoneGrip(palms,s.phone) : undefined;
  grip=hands?.reveal>0 ? hands : undefined;
  if(hands){gl.bindVertexArray(empty);drawPhone(hands,[Math.cos(h),Math.sin(h)],uFold,cuffs)}
  gl.disable(gl.DEPTH_TEST);
- full(P.vote,B.a,{},{uA:B.g.t[0],uN:B.g.t[1]});full(P.tidy,B.b,{uFirst:1,uPhone:s.phone?1:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.tidy,B.a,{uFirst:0,uPhone:s.phone?1:0},{uA:B.b.t[0],uN:B.b.t[1]});full(P.tidy,B.b,{uFirst:0,uPhone:s.phone?1:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.ink,B.o,{uFold,uCenters,uRound:s.phone?-1:Math.max(...uFists),uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
+ full(P.vote,B.a,{},{uA:B.g.t[0],uN:B.g.t[1]});full(P.tidy,B.b,{uFirst:1,uPhone:s.phone?1:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.tidy,B.a,{uFirst:0,uPhone:s.phone?1:0},{uA:B.b.t[0],uN:B.b.t[1]});full(P.tidy,B.b,{uFirst:0,uPhone:s.phone?1:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.ink,B.o,{uFold,uCenters,uRound:s.phone?-1:s.yawn!==undefined && uFold[0]>.5?2:Math.max(...uFists),uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
  // ActorFrame reads this frame's colour and picking mask directly. The
  // delayed hit buffer and 16 room-light silhouettes are for scene users.
  if(frameOnly){gl.bindVertexArray(null);return}

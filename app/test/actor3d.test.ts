@@ -972,7 +972,7 @@ describe('actor3d Step 3 moves (new 8 faces and full action coverage)', () => {
     expect(calls[0].pose.mood).toBe(customMoods.indexOf('smile'));
   });
 
-  it('matches canonical big.json durations and loop flags for every Batch 3 action', () => {
+  it('matches canonical big.json timing except for the full 24 fps yawn', () => {
     const expectedDurations: Record<string, { durationMs: number; loop: boolean }> = {
       pet_enjoy: { durationMs: 1100, loop: true },
       'pet_enjoy@head': { durationMs: 1150, loop: true },
@@ -993,7 +993,7 @@ describe('actor3d Step 3 moves (new 8 faces and full action coverage)', () => {
       'hiss@2': { durationMs: 1750, loop: false },
       'hiss@3': { durationMs: 1650, loop: false },
       'hiss@4': { durationMs: 1700, loop: false },
-      idle_act_yawn: { durationMs: 2250, loop: false },
+      idle_act_yawn: { durationMs: 115*1000/24, loop: false },
       idle_act_scratch: { durationMs: 2400, loop: false },
       face_scheme: { durationMs: 1200, loop: true },
       face_moved: { durationMs: 1200, loop: true },
@@ -1005,7 +1005,7 @@ describe('actor3d Step 3 moves (new 8 faces and full action coverage)', () => {
       expect(spec?.durationMs, `${name} durationMs`).toBe(exp.durationMs);
       expect(spec?.loop, `${name} loop`).toBe(exp.loop);
       if (puppetAnims[name]) {
-        expect(spec?.durationMs, `${name} matches big.json durationMs`).toBe(puppetAnims[name].durationMs);
+        if (name!=='idle_act_yawn') expect(spec?.durationMs, `${name} matches big.json durationMs`).toBe(puppetAnims[name].durationMs);
         expect(spec?.loop, `${name} matches big.json loop`).toBe(puppetAnims[name].loop);
       }
     }
@@ -1051,9 +1051,9 @@ describe('actor3d Step 3 moves (new 8 faces and full action coverage)', () => {
     expect(annoyedLeft.output.moodName).toBe('annoyed');
 
     // idle_act_yawn progresses yawn -> sleepy -> open
-    expect(evaluateActorMove('idle_act_yawn', { elapsedMs: 900, idleClock: 0, reducedMotion: false }).output.moodName).toBe('yawn');
-    expect(evaluateActorMove('idle_act_yawn', { elapsedMs: 1750, idleClock: 0, reducedMotion: false }).output.moodName).toBe('sleepy');
-    expect(evaluateActorMove('idle_act_yawn', { elapsedMs: 2150, idleClock: 0, reducedMotion: false }).output.moodName).toBe('open');
+    expect(evaluateActorMove('idle_act_yawn', { elapsedMs: 2000, idleClock: 0, reducedMotion: false }).output.moodName).toBe('yawn');
+    expect(evaluateActorMove('idle_act_yawn', { elapsedMs: 4000, idleClock: 0, reducedMotion: false }).output.moodName).toBe('sleepy');
+    expect(evaluateActorMove('idle_act_yawn', { elapsedMs: 4750, idleClock: 0, reducedMotion: false }).output.moodName).toBe('open');
 
     // hiss + variants use hiss face and fade strength in/out
     for (const h of ['hiss', 'hiss@1', 'hiss@2', 'hiss@3', 'hiss@4'] as const) {

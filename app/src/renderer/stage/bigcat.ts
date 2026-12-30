@@ -153,6 +153,7 @@ export interface BigCatOptions {
   atlas?: AtlasJson;
   /** Optional custom callback to query animation playthrough duration in ms (overrides atlas duration lookup). */
   getAnimDurationMs?: (anim: string) => number | null;
+  bubbleOpen?: () => boolean;
 }
 
 
@@ -194,6 +195,7 @@ export class BigCatBrain {
     this.dozing = active;
   }
   private readonly atlas: AtlasJson | null;
+  private readonly bubbleOpen?: () => boolean;
   private readonly animDurationLookup: ((anim: string) => number | null) | null;
 
   private rubPose: RubPose = 0;
@@ -293,6 +295,7 @@ export class BigCatBrain {
     this.atlas = opts.atlas ?? null;
     this.idleActionCandidates = collectIdleActions(this.atlas);
     this.animDurationLookup = opts.getAnimDurationMs ?? null;
+    this.bubbleOpen = opts.bubbleOpen;
 
     this.lastPoseSwitchAt = initialNow;
     this.activeIdleVariantDurationMs = this.idleVariantDurationMs;
@@ -399,6 +402,10 @@ export class BigCatBrain {
     return this._performanceSequence;
   }
 
+  performanceDuration(anim: string, fallback: number): number {
+    return this.animDurationLookup?.(anim) ?? fallback;
+  }
+
   playPerformance(anim: string, ms: number, now: number, waitForSpeech = false): void {
     if (!this.atlas || !hasAnyAnim(this.atlas, anim) || !Number.isFinite(ms) || ms <= 0) return;
     if (
@@ -441,6 +448,7 @@ export class BigCatBrain {
       return;
     }
     this.markWakeEvent(now);
+    if (next.anim==='idle_act_yawn' && (this.thinking || this.bubbleOpen?.())) return;
     this.activePerformance = { anim: next.anim, until: now + next.ms };
     this._performanceSequence++;
   }
@@ -663,6 +671,7 @@ export class BigCatBrain {
       return this.activeReportAnim(this.activeReport, now);
     }
 
+    if (this.activePerformance?.anim==='idle_act_yawn' && this.bubbleOpen?.()) this.activePerformance=null;
     if (this.activePerformance && now >= this.activePerformance.until) {
       this.activePerformance = null;
     }
@@ -720,6 +729,10 @@ export class BigCatBrain {
     this.expireIdleAction(now, idleElapsed);
     this.expireIdleVariant(now, idleElapsed);
     this.maybeStartIdleAction(now, idleElapsed);
+    if (this._idleAction==='idle_act_yawn' && this.bubbleOpen?.()) {
+      this.clearIdleAction();
+      this.nextIdleActionCheckAt=now+this.idleActionCheckIntervalMs;
+    }
     this.maybeStartIdleVariant(now, idleElapsed);
 
     if (this._idleAction !== null) {
