@@ -210,6 +210,8 @@ export function selectBigPlayback(
   atlas: AtlasJson,
   animName: string,
 ): PlaybackSelection {
+  // Keep the fallback player primed while the actor performs a 3D-only idle.
+  if (animName==='idle_act_stretch' && !hasAnyAnim(atlas,animName)) animName='idle';
   const resolved = resolveAnim(atlas, animName);
   if (hasPuppetAnim(atlas, resolved)) {
     return { mode: 'puppet', anim: resolved };

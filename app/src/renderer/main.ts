@@ -2374,7 +2374,7 @@ async function boot(): Promise<void> {
     lastWalkSample = walkSample;
     syncPurr();
     canvas.dataset.sleepPhase = rest.sleep.phase;
-    canvas.dataset.bigAnim = phoneTime ? 'phone' : sel.anim;
+    canvas.dataset.bigAnim = phoneTime ? 'phone' : rawBigAnim==='idle_act_stretch' && actor3d.isReady ? rawBigAnim : sel.anim;
     // Keep the atlas player primed with its own fallback if the 3D draw fails.
     lastBigAnimName = phoneTime ? 'phone'
       : phone.replying && rawBigAnim==='think' ? 'idle'

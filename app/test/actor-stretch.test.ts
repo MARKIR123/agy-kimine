@@ -5,6 +5,7 @@ import type { ActorPose } from '../src/renderer/actor/types.js';
 import { evaluateActorMove } from '../src/renderer/actor/moves-ext.js';
 import { STRETCH_MS } from '../src/renderer/actor/stretch.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
+import { selectBigPlayback } from '../src/renderer/sprites/variants.js';
 import clip from '../src/renderer/actor/clips/stretch.json';
 
 const stretch = 'idle_act_stretch';
@@ -35,9 +36,12 @@ describe('stretch', () => {
   });
 
   it('uses the clip duration without an atlas entry, and clears the action on speech or work', () => {
-    const brain=new BigCatBrain({now:0,random:()=>0,getAnimDurationMs:name=>name===stretch?STRETCH_MS:null,
-      atlas:{image:'big.png',nativeSize:{w:89,h:130},baseline:129,frames:{},anims:{}}});
-    expect(brain.update(15000)).toBe(stretch);
+    const atlas={image:'big.png',nativeSize:{w:89,h:130},baseline:129,frames:{},
+      anims:{idle:{frames:['f0'],ms:1000,loop:true}}};
+    const brain=new BigCatBrain({now:0,atlas,random:()=>0,getAnimDurationMs:name=>name===stretch?STRETCH_MS:null});
+    const chosen=brain.update(15000);
+    expect(chosen).toBe(stretch);
+    expect(selectBigPlayback(atlas,chosen)).toEqual({mode:'sprite',anim:'idle'});
     expect(brain.update(15000+STRETCH_MS-1)).toBe(stretch);
     expect(brain.update(15000+STRETCH_MS)).not.toBe(stretch);
     expect(brain.update(41000)).toBe(stretch);

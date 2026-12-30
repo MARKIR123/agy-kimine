@@ -376,18 +376,18 @@ const render=(s,view,frameOnly=false)=>{pose(s);
  }
  const h=view-s.yaw,deg=h/RAD;gl.disable(gl.BLEND);if(stT)stamps(h,s.sideStars);const md=s.eye===1&&(s.mood===2||(FC.still||[]).includes(MOODS[s.mood]))?s.mood:s.eye||s.mood||0;if(BLU)blush(md===1?s.mood||0:md,deg);eyes(md,deg,deg-(s.look||0));
  const uBristle=[s.bristle||0,s.tailBristle??s.bristle??0], uFists=s.fists||[0,0], uAnkles=s.ankles?s.ankles.map(d=>d*RAD):[0,0];
- const uFold=s.chinRest?uFists:[0,0];
+ const uFold=s.chinRest||s.raisedSleeves?uFists:[0,0];
  const palms=[],cuffs=[];
  const uCenters=uFold[0]||uFold[1]?['foreL','foreR'].flatMap((name,i)=>{
    const r=M[id[name]].r,sign=i?-1:1;
    const point=worldAt(name,[7.45,sign*40.6,31].map(v=>v*PX));
-   const reach=sign*(s.phone?3.4:i?3.75:5.8)*PX/Math.hypot(r[1],r[4],r[7]);
+   const reach=sign*(s.raisedSleeves?4.05:s.phone?3.4:i?3.75:5.8)*PX/Math.hypot(r[1],r[4],r[7]);
    const [x,y,z]=point.map((v,j)=>v+reach*r[3*j+1]);
    if(s.phone){
      palms.push([x/PX,y/PX,z/PX]);
      cuffs.push(point.map(v=>v/PX));
    }
-   const roll=i && !s.phone ? uFold[i]*PX : 0;
+   const roll=i && !s.phone && !s.raisedSleeves ? uFold[i]*PX : 0;
    return [CW/2+((y+.95*roll)*Math.cos(h)-(x+.7*roll)*Math.sin(h))/PX,(TOP-z-.9*roll)/PX+11];
  }):[0,0,0,0];
  (s.raisedSleeves?P.raised:s.chinRest?P.chin:P.geo).use({uB:bone,uBristle,uFists,uFold,uAnkles,uPhone:s.phone?1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
