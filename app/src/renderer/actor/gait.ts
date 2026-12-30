@@ -44,6 +44,10 @@ export function gait(stride:number,weight:number,px:number) {
     return ankle;
   }
   const ankles:[number,number]=[step('L',1),step('R',-1)];
+  for(const lock of ['hairL','hairC','hairR']){
+    turns.push([lock+'1',1,1.8*weight*Math.cos(2*phase-1.22)],
+      [lock+'2',1,2.4*weight*Math.cos(2*phase-1.78)]);
+  }
   for(let i=1;i<=7;i++)turns.push(['tail'+i,2,weight*3*Math.sin(phase-i*.26)]);
   return {turns,ankles};
 }

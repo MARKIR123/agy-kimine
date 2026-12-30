@@ -1,5 +1,6 @@
-/** One complete left/right cycle, in native actor pixels. */
+/** Cruising speed in native actor pixels per second. */
 export const WALK_SPEED = 46;
+/** One complete left/right cycle, in native actor pixels. */
 export const STRIDE = 48;
 export const WALK_RAMP = .2;
 
