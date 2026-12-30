@@ -124,11 +124,20 @@ def fit(variant, marks, arc):
     frames = np.zeros((n,12,3))
     gaze = obs[:,2:].mean(axis=1)
     drift = (gaze-gaze[0])*.46
+    if rub:
+        # The cut skips 18 source frames. Ease out the breath in output
+        # time and start lifting the wrist on the first frame after the cut.
+        inhale[52:61] = inhale[52]*(1-ease(np.arange(9)/8))
+        eye[53:60] = ease(np.arange(7)/6)
+        # Keep the coupled root, head yaw and resting arm on the same curve.
+        drift[52:59] = drift[52]+ease(np.arange(7)/6)[:,None]*(drift[58]-drift[52])
     lean = np.clip(drift[:,0]*.24,-1,1.25)*shift
     frames[:,0,0] = -lean
     frames[:,1,0] = lean
     frames[:,2,0] = -lean*.6
     frames[:,3,0] = np.clip((obs[:,2,1]-obs[:,3,1])*.74,-3,3)*shift
+    if rub:
+        frames[52:57,3,0] = frames[52,3,0]+ease(np.arange(5)/4)*(frames[56,3,0]-frames[52,3,0])
     frames[:,3,1] = np.clip(drift[:,1]*.85,-4.5,4)*shift-1.7*inhale
     frames[:,3,2] = np.clip(drift[:,0]*.85,-2,4)*shift
     frames[:,6,0] = -np.clip(.7*drift[:,0]+1.7*inhale,-2,6)*shift
@@ -214,6 +223,16 @@ def verify_face(variant,raw,rows):
 
     actor = json.loads((app/'src/renderer/actor/actor.json').read_text(encoding='utf8'))
     top = actor['top']/actor['px'] + 11
+    if variant=='b':
+        # Compare actual rendered native dots across the cut, before resizing.
+        frames = raw.reshape(-1,144,10,128,4).transpose(0,2,1,3,4).reshape(-1,144,128,4)
+        steps = np.any(frames[53:56]!=frames[52:55],axis=3).sum(axis=(1,2))
+        assert steps[1] <= max(steps[0],steps[2])*1.15, ('cut pixel spike',steps)
+        top_rows = [np.flatnonzero(im[:,:,3].any(axis=1))[0] for im in frames[53:55]]
+        assert top_rows[0]==top_rows[1], ('head step',top_rows)
+        heights = [r['palm'][2] for r in rows[53:61]]
+        assert np.all(np.diff(heights)>0), ('wrist reversal',heights)
+        print('cut changed pixels',steps,'top',top_rows,'palm',np.round(heights,3))
     ranges = [(42,72)] if variant=='a' else [(30,53),(57,77)]
     for first,last in ranges:
         for i in range(first,last+1):

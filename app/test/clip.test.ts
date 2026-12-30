@@ -1,5 +1,35 @@
 import { expect, it } from 'vitest';
 import { BODY, readClip, sampleClip, type MotionClip } from '../src/renderer/actor/clip.js';
+import { motion } from '../src/renderer/actor/library.js';
+
+// First output knot after a source discontinuity. Phone transfers to its
+// second take, think reverses the entry, yawn skips the reset before rubbing.
+it.each([['phone',145],['think',118],['yawn-b',54]] as const)(
+  '%s keeps every continuous channel within its normal speed at the cut to f%i',(name,join)=>{
+    const clip=motion(name)!;
+    expect(join).toBeGreaterThan(0);
+    expect(join).toBeLessThan(clip.frames.length);
+    const check=(key:string,values:number[],angle=false)=>{
+      const steps=values.slice(1).map((v,i)=>{
+        const d=Math.abs(v-values[i]);
+        return angle ? Math.abs((d+180)%360-180) : d;
+      });
+      const [cut]=steps.splice(join-1,1);
+      // Allow a 15% overshoot plus the uncertainty of two rounded deltas.
+      expect.soft(cut,key).toBeLessThanOrEqual(1.15*Math.max(...steps)+.002);
+    };
+    clip.frames[0].forEach((_,i)=>{
+      const key=i<2 ? ['x','z'][i] : clip.bones[Math.floor((i-2)/3)]+'['+(i-2)%3+']';
+      check(key,clip.frames.map(row=>row[i]),i>=2);
+    });
+    for(const [bone,axis,values] of clip.secondary)check(bone+'['+axis+']',values,true);
+    for(const [name,values] of Object.entries(clip.tracks))check(name,values);
+    for(const [kind,channels] of [['offset',clip.offsets],['scale',clip.scales]] as const){
+      for(const [bone,rows] of channels??[]){
+        rows[0].forEach((_,i)=>check(kind+' '+bone+'['+i+']',rows.map(row=>row[i])));
+      }
+    }
+  });
 
 const raw:MotionClip = { version:1,name:'swat',fps:24,start:'prone',end:'prone',bones:BODY,
   frames:[179,-179,-175].map((v,i)=>[i,-i,v,...Array.from({length:35},(_,n)=>n+i)]),
