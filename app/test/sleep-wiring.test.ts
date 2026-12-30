@@ -1,5 +1,7 @@
 import {describe,expect,it,vi} from 'vitest';
 import {SleepWiring,nestPlacement,extent,REPLY_WAIT_MS} from '../src/renderer/stage/sleep-wiring.js';
+import {BubbleSpeech} from '../src/renderer/stage/bubble-speech.js';
+import {Speech} from '../src/renderer/actor/speech.js';
 import {BigCatBrain} from '../src/renderer/stage/bigcat.js';
 import {SLEEP} from '../src/renderer/stage/sleep.js';
 import {sleepFrame} from '../src/renderer/actor/sleep-pose.js';
@@ -75,6 +77,28 @@ describe('desktop sleep',()=>{
     expect(apply.mock.calls.map(c=>c[0].kind)).toEqual(['talked']);
     expect(sleep.sleeping).toBe(true);
     await pending;
+  });
+  it('speaks in the half-awake pose and cuts off the mouth on falling back asleep',async()=>{
+    const {wire,sleep,asleep,tick}=setup();asleep();
+    const voice=new Speech(()=>.5),line=new BubbleSpeech();
+    const draw=(now:number)=>{
+      tick(now);
+      line.draw(voice,now,!wire.canSpeak);
+      return voice.sample(now)?.mouth;
+    };
+    line.change('没醒');
+    expect(draw(0)).toBeUndefined();
+    await wire.sendMain('a','醒着吗',5);
+    wire.completed('a',true,10,start+10);
+    wire.bubble({kind:'reply',text:'嗯！'},15,({text})=>line.change(text));
+    expect(draw(15)).toBe(2);
+    expect(sleep.sleeping && sleep.roused).toBe(true);
+    draw(1000);
+    for(let t=2000;t<SLEEP.talkRest;t+=1000)tick(t);
+    line.change('再睡会儿');
+    expect(draw(SLEEP.talkRest)).toBe(1);
+    expect(draw(SLEEP.talkRest+10)).toBeUndefined();
+    expect(sleep.sleeping && !sleep.roused).toBe(true);
   });
   it('displays required notifications without waking or awarding chat',()=>{
     const {wire,asleep,sleep}=setup();asleep();

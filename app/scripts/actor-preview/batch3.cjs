@@ -137,6 +137,36 @@ async function run(){
     console.log(label,layers.map(({x,y,anim})=>[x,y,anim]),note);
     sheets.push({label,layers,note});
   }
+  const pointerScript=`(()=>{
+    const c=document.querySelector('canvas');
+    const find=()=>{
+      const {width:w,height:h}=c,ctx=c.getContext('2d'),pixels=ctx.getImageData(0,0,w,h).data;
+      const rect=c.getBoundingClientRect();
+      for(let y=Math.round(h*.32);y<h;y++)for(let d=0;d<w/2;d++)for(let sign of [-1,1]){
+        const x=Math.floor(w/2)+d*sign;
+        if(pixels[(y*w+x)*4+3]>200 && pixels[((y+5)*w+x)*4+3]>200){
+          return {x:rect.x+x*rect.width/w,y:rect.y+y*rect.height/h};
+        }
+      }
+      throw Error('empty sprite');
+    };
+    let start;
+    window.press=(type,dx=0,dy=0,button=1)=>{
+      if(type==='down')start=find();
+      c.dispatchEvent(new PointerEvent('pointer'+type,{button,buttons:type==='up'?0:1,pointerId:14,
+        clientX:start.x,clientY:start.y,screenX:800+dx,screenY:700+dy,bubbles:true}));
+      return true;
+    };
+    return true;
+  })()`;
+  if(process.argv.includes('--batch4')){
+    return require('./batch4.cjs')({win,wc,js,frame,tick,wait,mgr,errors,windows,pointerScript,
+      cursor,center,floor,showMini(){
+        shown=minis.slice(0,1);
+        mgr.sync(shown);
+        wc.send('pet:sessions',sessions());
+      }});
+  }
   if(!baseline){
     await tick(400,6);
     await snap('01   就绪后直接以 3D 出场');
@@ -160,28 +190,6 @@ async function run(){
   for(let i=0;i<11;i++){center+=sign*6; move(); await tick(65)}
   assert.match(await js('stage.dataset.bigAnim'),/^walk_/);
   await snap('02   沿屏幕底边散步');
-  const pointerScript=`(()=>{
-    const c=document.querySelector('canvas');
-    const find=()=>{
-      const {width:w,height:h}=c,ctx=c.getContext('2d'),pixels=ctx.getImageData(0,0,w,h).data;
-      const rect=c.getBoundingClientRect();
-      for(let y=Math.round(h*.32);y<h;y++)for(let d=0;d<w/2;d++)for(let sign of [-1,1]){
-        const x=Math.floor(w/2)+d*sign;
-        if(pixels[(y*w+x)*4+3]>200 && pixels[((y+5)*w+x)*4+3]>200){
-          return {x:rect.x+x*rect.width/w,y:rect.y+y*rect.height/h};
-        }
-      }
-      throw Error('empty sprite');
-    };
-    let start;
-    window.press=(type,dx=0,dy=0,button=1)=>{
-      if(type==='down')start=find();
-      c.dispatchEvent(new PointerEvent('pointer'+type,{button,buttons:type==='up'?0:1,pointerId:14,
-        clientX:start.x,clientY:start.y,screenX:800+dx,screenY:700+dy,bubbles:true}));
-      return true;
-    };
-    return true;
-  })()`;
   await js(pointerScript);
   await js("press('down')");
   await wait(45);

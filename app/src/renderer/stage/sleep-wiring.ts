@@ -79,6 +79,7 @@ export class SleepWiring {
   }
 
   get quiet(){return this.sleep.phase!=='awake'}
+  get canSpeak(){return !this.sleep.held && (!this.sleep.sleeping || this.sleep.roused)}
   get suspended(){return this.paused.size>0}
   visual(ready:boolean){return ready && !this.walking ? this.sleep : undefined}
 

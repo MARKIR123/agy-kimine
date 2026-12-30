@@ -55,6 +55,7 @@ import {
 import { GazeController, hasGazeAnims, pickGazeDir } from './stage/gaze.js';
 import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad } from './stage/layout.js';
+import { BubbleSpeech } from './stage/bubble-speech.js';
 import { MiniJealousy } from './stage/minicat.js';
 import { SleepWiring, extent } from './stage/sleep-wiring.js';
 import {isDizzyLanding} from './stage/body-physics.js';
@@ -185,6 +186,7 @@ async function boot(): Promise<void> {
   const bigCat = new BigCatBrain({ now: bootNow, atlas: bigAtlas });
   const gaze = hasGazeAnims(bigAtlas) ? new GazeController(bigAtlas) : null;
   let gazeCursor: CursorPosition | null = null;
+  const voice = new BubbleSpeech();
   const rest=new SleepWiring(bigCat,window.pet??{},savedTemper,bootNow,Date.now());
   const mood = rest.mood;
   bigCat.setMood(mood.mood, bootNow);
@@ -277,6 +279,7 @@ async function boot(): Promise<void> {
       bodyDeform = { ...ZERO_DEFORM };
       window.pet?.startCarry?.();
       roam.onDragStarted();
+      voice.change();
       rest.lift(now);
       nestPin=rest.sleep.inNest && workArea && dragState?.anchor ? {
         x:workArea.x,y:workArea.y,startX:dragState.startScreenX,startY:dragState.startScreenY,
@@ -489,6 +492,7 @@ async function boot(): Promise<void> {
 
   const closeAllStatusCards = () => window.pet?.miniCard?.(null);
   const inputBubble = new InputBubble({
+    onVoice: voice.change,
     onMain: async (id, text) => {
       const now = performance.now();
       noteUserInteraction(now);
@@ -534,6 +538,7 @@ async function boot(): Promise<void> {
   inputBubble.element.addEventListener('input', () => bigCat.cancelPerformances());
 
   const speechBubble = new SpeechBubble({
+    onVoice: voice.change,
     onClick: () => {
       inputBubble.open();
     },
@@ -843,7 +848,10 @@ async function boot(): Promise<void> {
       syncStageDimensions();
       positionUiElements();
     },
-    onLayoutChange: () => scheduleLayoutSync(),
+    onLayoutChange: () => {
+      voice.change(quitPlea.isVisible ? quitPlea.textEl.textContent ?? '' : '');
+      scheduleLayoutSync();
+    },
     bigCat,
     atlas: bigAtlas,
     mood,
@@ -1137,6 +1145,7 @@ async function boot(): Promise<void> {
         bodyShear: bodyDeform.shearPerRow,
         restart: pendingActor3dRestart,
       } satisfies Parameters<Actor3dRuntime['draw']>[0];
+      voice.draw(actor3d.speech, params.now, !!dragState?.dragging || actor3d.grabbing || !rest.canSpeak);
       // A cold rig only activates on an unoccupied idle or sleep frame.
       // If interrupted during warm-up, prime idle rather than painting the atlas.
       const drawn3d = actor3d.draw(params) || (actor3d.isReady && actor3d.draw({
@@ -2107,6 +2116,7 @@ async function boot(): Promise<void> {
       roam.stopStroll();
       entering = true;
       quitPlea.cancel();
+      voice.change();
       gazeCursor = null;
       gaze?.update(performance.now(), null, { busyWithOtherAnim: true, overCat: false });
     }
@@ -2128,10 +2138,12 @@ async function boot(): Promise<void> {
     window.pet.onSessions(applySessions);
     window.pet.onTurnComplete?.((id,valid)=>rest.completed(id,valid,performance.now(),Date.now()));
     window.pet.onRestPause?.((reason,on)=>rest.pause(reason,on,performance.now(),Date.now()));
-    window.pet.onMainBubble(message=>rest.bubble(message,performance.now(),({ kind, text: raw, retryId, choose }) => {
+    window.pet.onMainBubble(message=>rest.bubble(message,performance.now(),({ kind: source, text: raw, retryId, choose }) => {
+      // The initial choose-main prompt also arrives as a "say".
+      const kind = choose || retryId ? 'notice' : source;
       const text = plainText(raw);
       if (inputBubble.isOpen && kind !== 'notice') {
-        inputBubble.setPreviewReply(kind === 'os' ? '（心声）' + text : text);
+        inputBubble.setPreviewReply(kind === 'os' ? '（心声）' + text : text, kind !== 'os');
         return;
       }
       const action = choose ? () => chooseMain() : retryId ? () => window.pet?.retryMain(retryId) : kind === 'reply' ? () => {
