@@ -160,6 +160,58 @@ async function run(){
     };
     return true;
   })()`;
+  if(process.argv.includes('--cry')){
+    // Synthetic IPC in this temporary Electron process only.
+    let exits=0;
+    ipcMain.on('pet:quit-confirmed',()=>exits++);
+    const visible=()=>js("!document.querySelector('.px-quit-plea').hidden");
+    const open=async()=>{
+      wc.send('pet:confirm-quit');
+      await wait(50);
+      const data=await tick(420,25);
+      assert.equal(await visible(),true);
+      assert.equal(data.bigMode,'actor3d');
+      return data;
+    };
+    const capture=()=>js("stage.toDataURL()");
+    await tick(320,20);
+    const first=await open();
+    const a=await capture();
+    await tick(760,46);
+    const b=await capture();
+    assert.ok(a!==b,'cry did not advance');
+    await js("document.querySelector('[data-quit-action=stay]').click()");
+    await tick(2200,90);
+    assert.equal(exits,0);
+    await wait(2050);
+    assert.equal(await visible(),false);
+    await js(pointerScript);
+    await js("press('down');press('move',-60,-110)");
+    await tick(240,12);
+    await open();
+    await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',cancelable:true}))");
+    assert.equal((await tick(360,20)).bigMode,'actor3d');
+    await js("press('up',-60,-110)");
+    await tick(2400,90);
+    assert.equal(exits,0);
+    wc.send('pet:settings',{...settings,reducedMotion:true});
+    await wait(60);
+    const still=await open();
+    const image=await capture();
+    await tick(1100,66);
+    assert.ok(image===await capture(),'reduced motion changed');
+    await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',cancelable:true}))");
+    await tick(400,24);
+    assert.equal(await visible(),false);
+    assert.equal(exits,0);
+    await open();
+    await js("document.querySelector('[data-quit-action=confirm]').click()");
+    await wait(900);
+    assert.equal(exits,1);
+    assert.deepEqual(errors,[]);
+    console.log('quit plea',first.bigMode,first.bigAnim,'reduced',still.bigMode,'stay, escape, confirm OK');
+    return;
+  }
   if(process.argv.includes('--phone')){
     return require('./check-phone-session.cjs')({js,tick,wc,wait,sessions,errors,pointerScript});
   }
