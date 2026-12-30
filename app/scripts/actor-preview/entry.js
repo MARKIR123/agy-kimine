@@ -1,4 +1,5 @@
 export { FrameBudget, FPS } from '../../src/renderer/actor/cadence.ts';
+export { Speech } from '../../src/renderer/actor/speech.ts';
 export { WALK_SPEED, STRIDE, walkDistance } from '../../src/shared/walk.ts';
 export { placeImage, screenPixel, visiblePixel } from '../../src/renderer/actor/placement.ts';
 export { PetStage } from './petting.js';

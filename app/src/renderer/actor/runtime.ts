@@ -1,4 +1,6 @@
 import { FrameBudget } from './cadence.js';
+import { Speech } from './speech.js';
+export type { SpeechBeat } from './speech.js';
 import { placeImage, visiblePixel } from './placement.js';
 import { prepareActor } from './prepare.js';
 import { HandMotion, HeadPress, type RubPoint } from './hands.js';
@@ -23,7 +25,7 @@ import type { ActorData, ActorFrameInstance } from './types.js';
 
 export type Actor3dStatus = 'idle' | 'loading' | 'ready' | 'failed';
 
-export interface Actor3dRuntimeDrawParams extends Actor3dFrameInput {
+export interface Actor3dRuntimeDrawParams extends Omit<Actor3dFrameInput,'speech'> {
   ctx: CanvasRenderingContext2D;
   /** Big Cat top-left in stage canvas pixels (same x, y passed to drawBigCat). */
   x: number;
@@ -42,6 +44,12 @@ export interface Actor3dRuntimeDeps {
 }
 
 export class Actor3dRuntime {
+  /**
+   * Use draw's now in ms. Call speech.setSpeaking(true, now) at the start,
+   * speech.beat('normal' | 'stress' | 'pause', now) per displayed character,
+   * then speech.setSpeaking(false, now). Omit beats for automatic pacing.
+   */
+  readonly speech = new Speech();
   readonly controller: Actor3dController;
   private readonly deps: Actor3dRuntimeDeps;
 
@@ -218,21 +226,22 @@ export class Actor3dRuntime {
     if(this.nest) this.nest.cadence.ceiling=this.budget.rate;
     if(this.player) this.player.cadence.ceiling=this.budget.rate;
     let rendered: { image: ImageData; redrawn: boolean };
+    const speech = this.speech.sample(params.now,params.reducedMotion);
     try {
       if (sleep && this.nest && this.data) {
         const light = mapLightStateToActorLight(params.light,params.bigNativeSize,params.bigLightPad);
         const current = this.nest.render(this.data,target,sleep,params.now,params.reducedMotion,light,
-          this.player,params.grabPoint);
+          this.player,params.grabPoint,speech);
         rendered = { image:current.image, redrawn:current !== this.sleeping && current.redrawn!==false };
         this.sleeping = current;
       } else if (this.player) {
         const light = mapLightStateToActorLight(params.light,params.bigNativeSize,params.bigLightPad);
         this.hanging = this.player.render(target,params.now,params.grabPoint ?? { x:0, y:0 },
-          params.reducedMotion,light);
+          params.reducedMotion,light,undefined,undefined,speech);
         rendered = this.hanging;
       } else {
         rendered = this.controller.render(this.frame, {
-          ...params, touch, moods: this.frame.moods, px: this.actorPx,
+          ...params, touch, speech, moods: this.frame.moods, px: this.actorPx,
         });
       }
     } catch (err: unknown) {
@@ -393,6 +402,7 @@ export class Actor3dRuntime {
     this.fxInput = undefined;
     this.handArt = undefined;
     this.controller.reset();
+    this.speech.reset();
   }
 
   private ensureCanvases(w: number, h: number): void {
