@@ -343,21 +343,36 @@ describe('actor3d frame-rate throttling and pose caching', () => {
       });
     }
 
-    expect(ctrl.totalDrawCalls).toBe(6);
+    expect(ctrl.totalDrawCalls).toBe(9);
   });
 
-  it('retains both ear flicks on the quiet cycle and leaves interactions uncached', () => {
+  it('bounds the breathing cache and leaves ear, tail and walk gestures uncached', () => {
     const ctrl = new Actor3dController({random:()=>.99});
     const {frame,calls}=makeMockFrame();
     const input={anim:'idle',reducedMotion:false,cursor:null,light:OFF_LIGHT,
       bigNativeSize:NEON_SIZE,bigLightPad:{x:20,top:0}};
-    for(let i=0;i<48;i++)ctrl.render(frame,{...input,now:i*1000/15});
-    const phases=calls.map(c=>c.pose.t!);
-    expect(phases.filter(t=>t>.56&&t<.60)).toHaveLength(1);
-    expect(phases.filter(t=>t>.66&&t<.70)).toHaveLength(1);
+    for(let i=0;i<=228;i++)ctrl.render(frame,{...input,now:i*1000/60});
+    expect(new Set(calls.map(c=>c.pose.t!)).size).toBe(32);
+    const lifts=calls.map(c=>(c.pose.turns?.find(t=>t[0]==='chest')?.[3]??0)/DEFAULT_ACTOR_PX);
+    expect(Math.max(...lifts)).toBeCloseTo(.84,2);
+    expect(lifts.indexOf(Math.max(...lifts))/32).toBeCloseTo(.42,1);
     expect(calls[0].pose.loopKey).toBeTruthy();
-    ctrl.render(frame,{...input,now:3200,anim:'walk_l',walkDeltaNative:1});
+    for(const [i,anim] of ['idle_ear_twitch','idle_tail_flick','walk_l'].entries()){
+      ctrl.render(frame,{...input,now:3900+1000*i,anim,walkDeltaNative:1});
+      expect(calls.at(-1)!.pose.loopKey).toBeUndefined();
+    }
     expect(calls.at(-1)!.pose.loopKey).toBeUndefined();
+  });
+
+  it('chooses either ear or both once and returns the tail to the breathing pose',()=>{
+    for(const [seed,sides] of [[.1,['earL']],[.5,['earR']],[.9,['earL','earR']]] as const){
+      const sample={seed,idleClock:.2,elapsedMs:280,reducedMotion:false};
+      const ears=evaluateActorMove('idle_ear_twitch',sample).output.turns.filter(t=>t[1]===0);
+      expect(ears.map(t=>t[0])).toEqual(sides);
+      expect(Math.abs(ears[0][2])).toBeGreaterThan(9);
+      expect(evaluateActorMove('idle_tail_flick',sample).output.turns.some(t=>t[0]==='tail7')).toBe(true);
+      expect(evaluateActorMove('idle_tail_flick',{...sample,elapsedMs:780}).output.turns).toEqual([]);
+    }
   });
 
   it('throttles walking to 60 fps and advances stride by native distance', () => {

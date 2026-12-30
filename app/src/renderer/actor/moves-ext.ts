@@ -113,6 +113,7 @@ export const STEP3_MOVE_NAMES = [
 ] as const;
 
 export const ACTOR_MOVE_NAMES = [
+  'idle_ear_twitch','idle_tail_flick',
   'phone',
   ...STEP2_MOVE_NAMES,
   ...STEP3_MOVE_NAMES,
@@ -140,7 +141,7 @@ export interface ActorMoveContext {
   thinkReleaseMs?: number;
   /** Elapsed milliseconds since this move started. */
   elapsedMs: number;
-  /** Smooth idle clock 0..1 (~3.2s cycle). */
+  /** Smooth idle clock 0..1 (3.8s cycle). */
   idleClock: number;
   /** Whether reduced motion is active (static pose + face only, no bob/sway/hop). */
   reducedMotion: boolean;
@@ -381,7 +382,41 @@ function evalHop(
   return { crouch: 0, air: 0, heightDots: 0 };
 }
 
+function idleAccent(name:'idle_ear_twitch'|'idle_tail_flick'):ActorMoveSpec {
+  const ear=name==='idle_ear_twitch',durationMs=ear?560:780;
+  return {
+    name,durationMs,loop:false,fps:FPS.active,fadeInMs:0,fadeOutMs:0,
+    evaluate(_strength,{elapsedMs,reducedMotion,seed=.5}){
+      const turns:ActorTurn[]=[];
+      const t=clamp01(elapsedMs/durationMs);
+      if(!reducedMotion && t<1){
+        if(ear){
+          // Pick once per gesture. Both ears have a slight offset.
+          for(const sign of [1,-1]){
+            if(seed<1/3 && sign<0 || seed>=1/3 && seed<2/3 && sign>0)continue;
+            const phase=clamp01((t-(sign<0 && seed>=2/3?.07:0))/.93);
+            const pulse=Math.sin(Math.PI*phase)**2;
+            const side=sign>0?'earL':'earR';
+            turns.push([side,0,sign*10.8*pulse],[side,1,-4*Math.sin(2*Math.PI*phase)*pulse]);
+          }
+        }else{
+          // The ongoing slow tail wave stays in phase under the tip gesture.
+          for(let i=4;i<=7;i++){
+            const u=clamp01((t-.05*(i-4))/.85);
+            const pulse=Math.sin(Math.PI*u)**2;
+            turns.push(['tail'+i,2,(seed<.5?-1:1)*(i-3)*2.3*Math.sin(2*Math.PI*u)*pulse],
+              ['tail'+i,1,(i-3)*1.45*pulse]);
+          }
+        }
+      }
+      return {moodName:'open',yawDeg:0,lookDeg:0,wave:null,air:0,crouch:0,turns,
+        shadowHeightDots:0,allowBlink:true};
+    }
+  };
+}
 const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
+  idle_ear_twitch:idleAccent('idle_ear_twitch'),
+  idle_tail_flick:idleAccent('idle_tail_flick'),
   /** Waiting report: cheerful wave + happy smile + crisp little hop with crouch weight. */
   wave_oh: {
     name: 'wave_oh',

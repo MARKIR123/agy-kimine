@@ -40,7 +40,20 @@ export const ACTOR_ANGLE_STEP_DEG = 7.5;
 export const ACTOR_MAX_LOOK_DEG = 38;
 export const ACTOR_MAX_PITCH_DEG = 15;
 export const ACTOR_STRIDE_DOTS = STRIDE;
-export const ACTOR_IDLE_CYCLE_SEC = 3.2;
+export const ACTOR_IDLE_CYCLE_SEC = 3.8;
+const QUIET_PHASES=32;
+
+// Raise the brooch with the chest. Counter the inherited pitch and lift at
+// the neck instead of stretching the head, arms and ears with a scale.
+function breathe(q:QuantizedActorFrame,px:number){
+  const f=q.t<.42 ? q.t/.42 : (1-q.t)/.58;
+  const amount=.5-.5*Math.cos(Math.PI*f);
+  const up=.84*amount*px;
+  const reach=19.402*px;
+  const open=amount*Math.PI/180;
+  q.extraTurns.push(['chest',1,-amount,up],['armL',0,2.1*amount],['armR',0,-2.1*amount],
+    ['head',1,amount,reach*(Math.cos(open)-1)-up*Math.cos(open),(reach-up)*Math.sin(open)]);
+}
 
 export const ACTOR_BLINK_MIN_MS = 2000;
 export const ACTOR_BLINK_MAX_MS = 6000;
@@ -168,8 +181,6 @@ export function isActor3dSupportedAnim(anim: string): boolean {
   return (
     anim === 'idle' ||
     anim === 'idle_blink' ||
-    anim === 'idle_ear_twitch' ||
-    anim === 'idle_tail_flick' ||
     anim === 'walk_l' ||
     anim === 'walk_r' ||
     anim.startsWith('gaze_') ||
@@ -855,6 +866,7 @@ export class Actor3dController {
         quantized.key += '|hands' + output.fists + '|feet' + output.ankles + '|eyes' + output.downGaze + ',' + output.sideGaze;
       }
       this.applyDynamics(quantized, input, elapsed / 1000, output);
+      if(!reducedMotion && (move==='idle_ear_twitch'||move==='idle_tail_flick'))breathe(quantized,px);
       this.lastQuantized = quantized;
       return quantized;
     }
@@ -895,11 +907,10 @@ export class Actor3dController {
 
     const active = walking || this.walkBlend || motion || turning || this.tiltEaseStartAt!==null || anim.startsWith('gaze_') ||
       Math.abs(this.yawDeg-nextTargetYaw)>.01;
-    // The quiet 3.2 s loop has two short ear flicks at 0.56–0.60 and
-    // 0.66–0.70. Sample both, without changing the clock for active moves.
+    // The quiet cache covers a single breath. Gestures use continuous time.
     const idle = !active && anim==='idle' && !input.touch;
     const quantized = quantizeActorPose({
-      t: walking ? 0 : idle ? Math.round(this.idleClock*16)/16 : this.idleClock,
+      t: walking ? 0 : idle ? Math.round(this.idleClock*QUIET_PHASES)/QUIET_PHASES : this.idleClock,
       yawDeg: this.yawDeg,
       angleStep:motion || turning || walking || this.walkBlend ? this.petAngleStep : undefined,
       lookDeg: motion?.lookDeg ?? gazeAngles.lookDeg,
@@ -926,6 +937,8 @@ export class Actor3dController {
       quantized.key+='|gait'+this.stride+','+this.walkBlend;
     }
     this.applyDynamics(quantized, rest ? {...input,anim} : input, elapsed / 1000,undefined,undefined,walkHeight);
+    if(!reducedMotion && !rest && !motion && !turning && !this.walkBlend &&
+      (anim==='idle'||anim==='idle_blink'||anim.startsWith('gaze_')))breathe(quantized,px);
     if (motion || turning) quantized.urgentKey = 'pet';
     this.lastQuantized = quantized;
     return quantized;

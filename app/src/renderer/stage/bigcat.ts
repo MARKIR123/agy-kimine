@@ -727,7 +727,7 @@ export class BigCatBrain {
     }
     if (this._idleVariant !== 'none') {
       const puppetIdleName = `idle_${this._idleVariant}` as PuppetIdleVariantAnim;
-      if (this.atlas?.puppet?.anims && puppetIdleName in this.atlas.puppet.anims) {
+      if (this.animDurationLookup?.(puppetIdleName) || (this.atlas?.puppet?.anims && puppetIdleName in this.atlas.puppet.anims)) {
         return puppetIdleName;
       }
     }
@@ -1054,7 +1054,7 @@ export class BigCatBrain {
           this._idleVariant = 'ear_twitch';
         }
         const puppetIdleName = `idle_${this._idleVariant}`;
-        const puppetDur = this.atlas?.puppet?.anims?.[puppetIdleName]?.durationMs;
+        const puppetDur = this.animDurationLookup?.(puppetIdleName) ?? this.atlas?.puppet?.anims?.[puppetIdleName]?.durationMs;
         this.activeIdleVariantDurationMs =
           typeof puppetDur === 'number' && Number.isFinite(puppetDur) && puppetDur > 0
             ? puppetDur
