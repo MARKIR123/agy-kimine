@@ -44,6 +44,26 @@ async function verify(baseline){
   }
   if(!baseline)return ref;
 
+  // Measure the rendered hand, including the ink and the exposed skin.
+  // During the tuck and release the wrist still belongs inside the cuff.
+  const stretch=new api.Controller({random:()=>.5});
+  her.LM.collision.reset();
+  for(let i=0;i<=66;i++){
+    const {image}=stretch.render(her,input('idle_act_stretch',i));
+    if(i<8)continue;
+    for(const start of [0,64]){
+      const hand=[],skin=[];
+      for(let y=0;y<144;y++)for(let x=start;x<start+64;x++){
+        if(her.sample(x,y)?.part!==data.G.hand)continue;
+        hand.push(x);
+        if(image.data[(y*128+x)*4]>175)skin.push(x);
+      }
+      const width=xs=>Math.max(...xs)-Math.min(...xs)+1;
+      if(width(hand)!==9 || width(skin)<7 || width(skin)>8)
+        throw Error('stretch fist at '+i+': '+width(hand)+' dots, '+width(skin)+' skin');
+    }
+  }
+
   const {names,heads,px}=data,still=new ImageData(128,144);
   const length=(a,b)=>Math.hypot(...a.map((v,k)=>v-b[k]));
   let longest=0,draws=0;
