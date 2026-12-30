@@ -3,6 +3,7 @@ import { hissBristle } from '../src/renderer/actor/bristle-response.js';
 import { moveAccents, stretch } from '../src/renderer/actor/accents.js';
 import { Actor3dController } from '../src/renderer/actor/controller.js';
 import { BoneSprings, PHYSICS } from '../src/renderer/actor/physics.js';
+import { gait } from '../src/renderer/actor/gait.js';
 import { composeBone, scaleLayers, thickenSegment, transformNormal } from '../src/renderer/actor/rig.js';
 
 const I = [1,0,0, 0,1,0, 0,0,1];
@@ -58,6 +59,28 @@ describe('actor skinning', () => {
 
 describe('secondary motion', () => {
   const rest = { yaw: 0, x: 0, up: 0 };
+  it('moves ear and lock tips by two to three dots and settles after a stop',()=>{
+    const p=new BoneSprings();
+    const tips=[[],[]] as number[][];
+    let prev=gait(0,1,1).height;
+    for(let i=1;i<=196;i++){
+      const height=i<=160 ? gait(i/80,1,1).height : prev;
+      const turns=p.step(1/60,{yaw:90,x:0,up:height-prev,continuous:true,walkWeight:i<=160?1:0});
+      prev=height;
+      for(const [j,name] of ['earL','lockL'].entries()){
+        const angle=turns.find(t=>t[0]===name&&t[1]===1)?.[2]??0;
+        if(j===1)expect(angle).toBeGreaterThanOrEqual(0);
+        const tip=Math.sin(angle*Math.PI/180)*(j?26.3:13.2);
+        if(i>80&&i<=160)tips[j].push(tip);
+        if(i===196)expect(Math.abs(tip)).toBeLessThan(.1);
+      }
+    }
+    for(const track of tips){
+      const span=Math.max(...track)-Math.min(...track);
+      expect(span).toBeGreaterThan(2);
+      expect(span).toBeLessThan(3);
+    }
+  });
   it('propagates turns down the chain, then settles to zero', () => {
     const p = new BoneSprings();
     p.step(0,rest);

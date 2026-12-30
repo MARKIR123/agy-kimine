@@ -184,15 +184,17 @@ describe('distance driven gait',()=>{
       const travel:number[]=[],height:number[]=[],pitch:number[]=[];
       for(let i=0;i<=640;i++){
         const p=i/640,pose=gait((p+(sign===1?0:.5))%1,1,DEFAULT_ACTOR_PX);
-        const hip=angle(pose.turns,'thigh'+side,1)*rad;
+        const pelvis=angle(pose.turns,'hips',1)*rad;
+        const hip=pelvis+angle(pose.turns,'thigh'+side,1)*rad;
         const knee=angle(pose.turns,'shin'+side,1);
         const shin=hip+knee*rad;
         const twist=angle(pose.turns,'hips',2)*rad;
         const sole=shin+pose.ankles[sign===1?0:1]*rad;
         const pivot=sole<0?-8.4:10.2;
         // Reconstruct the loaded point directly from the rendered joint angles.
-        const dx=1.94-.485*Math.cos(hip)-19.4*Math.sin(hip)-11.3*Math.sin(shin);
-        const dz=9.701+pose.turns[0][3]!/DEFAULT_ACTOR_PX+.485*Math.sin(hip)-19.4*Math.cos(hip)-11.3*Math.cos(shin);
+        const dx=1.94*Math.cos(pelvis)-.485*Math.cos(hip)-19.4*Math.sin(hip)-11.3*Math.sin(shin);
+        const dz=9.701-1.94*Math.sin(pelvis)+pose.turns[0][3]!/DEFAULT_ACTOR_PX+
+          .485*Math.sin(hip)-19.4*Math.cos(hip)-11.3*Math.cos(shin);
         const floor=dz-pivot*Math.sin(sole)-8.83*Math.cos(sole);
         const x=dx+pivot*Math.cos(sole)-8.83*Math.sin(sole);
         expect(floor).toBeGreaterThan(-29.85);
@@ -200,7 +202,7 @@ describe('distance driven gait',()=>{
           expect(floor).toBeCloseTo(-29.83,1);
           travel.push(STRIDE*p+x*Math.cos(twist)-sign*8.246*Math.sin(twist)-pivot);
         }
-        if(i===160)expect(knee).toBeLessThan(8);
+        if(i===160)expect(knee).toBeCloseTo(6.61,1);
         height.push(pose.height);
         pitch.push(sole/rad);
       }
@@ -211,6 +213,23 @@ describe('distance driven gait',()=>{
       expect(pitch[360]).toBeGreaterThan(35);
       expect(pitch[440]).toBeGreaterThan(60);
       expect(pitch[639]).toBeCloseTo(pitch[0],0);
+    }
+  });
+
+  it('opens the shoulders and counter-rotates the head with walk weight',()=>{
+    for(const weight of [0,.5,1]){
+      for(let i=0;i<32;i++){
+        const {turns}=gait(i/32,weight,DEFAULT_ACTOR_PX);
+        const pelvis=angle(turns,'hips',1),chest=angle(turns,'chest',1);
+        const gaze=pelvis+chest+angle(turns,'head',1);
+        expect(pelvis).toBeLessThanOrEqual(-weight);
+        expect(chest).toBeLessThanOrEqual(-4.25*weight);
+        expect(Math.abs(angle(turns,'chest',2))).toBeLessThanOrEqual(4.9*weight);
+        expect(gaze).toBeGreaterThanOrEqual(-3*weight);
+        expect(gaze).toBeLessThanOrEqual(0);
+        expect(angle(turns,'armL',0)).toBeCloseTo(4.8*weight);
+        expect(angle(turns,'armR',0)).toBeCloseTo(-4.8*weight);
+      }
     }
   });
 

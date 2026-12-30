@@ -975,6 +975,7 @@ export class Actor3dController {
     }
     const springTurns = this.springs.step(dt, {
       ...fur, brush, continuous:q.targetFps===FPS.active,
+      walkWeight:smooth(this.walkBlend),
       x: pos && prev ? pos[0] - prev[0] : q.walk ? walk : 0,
       up: (pos && prev ? prev[1] - pos[1] : 0) + height - this.lastHeight,
       yaw: this.yawDeg,
