@@ -170,6 +170,7 @@ export interface ActorMoveContext {
 export interface ActorMoveOutput {
   seated?: ActorPose['seated'];
   yawn?: YawnFace;
+  wrists?: ActorPose['wrists'];
   /** Root lift in dots for the springs when the soles still touch the floor. */
   rise?: number;
   cry?: CryFrame;

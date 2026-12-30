@@ -491,5 +491,15 @@ export function sleepFrame(data:ActorData,s:Sleep,now:number,reduced:boolean,fre
   if (reduced) { players.delete(s); return goal; }
   let player=players.get(s);
   if (!player) players.set(s,player=new PoseTransition());
+  // The forearms still point at the camera when packing begins. Keep the
+  // waking fists through that turn, tapering down to the resting hands.
+  const lowering=s.phase==='packing' && age<480 && player.lastWrists;
+  if (!s.held && (lowering || (s.phase==='waking' && age>=1800))) {
+    const size=lowering ? 1.08-.28*age/500 : 1.08;
+    const hand={shape:'fist' as const,twist:8,size};
+    // On her side or stomach the far hand starts partly behind the rim.
+    const far=lowering || s.pose==='curl' ? hand : {...hand,size:.91+.17*step(age,1800,2210)};
+    goal.pose.wrists=[hand,far];
+  }
   return player.step(now,key,goal,directFrom);
 }

@@ -40,7 +40,6 @@ input[type=range]{width:100%;accent-color:var(--hot)}output{color:var(--dim);tex
   <h2>帧率</h2><div class="row"><button id="fps60" aria-pressed="true">60 fps</button><button id="fps16" aria-pressed="false">16 fps</button></div>
   <h2>鼠标</h2><div class="row" id="modes"></div>
   <label style="display:flex"><input id="colliders" type="checkbox">显示碰撞体（红色为穿入）</label>
-  <label style="display:flex"><input id="mesh-hands" type="checkbox">3D 手</label>
   <section id="sleep-panel" hidden>
     <h2>睡觉</h2>
     <label style="display:flex"><input id="physics" type="checkbox" checked>睡觉物理</label>
@@ -233,33 +232,6 @@ for(const[title,list]of GROUPS){const h=document.createElement('h2'),r=document.
 })}
 for(const k of['loop','pause','light'])$(k).onclick=()=>{S[k]=!S[k];sync()};
 $('step').onclick=()=>{S.pause=true;sync();advance(1000/rate)};
-$('mesh-hands').onchange=()=>{
-  ctl?.invalidateCache();
-  if(ctl && S.pause)advance(0);
-};
-// Wrist keys in the same 24 fps timebase as the fitted actions. Only the
-// comparison poses opt in. Turning the viewer does not reorient a hand.
-function previewWrists(anim,p,frame){
-  if(!$('mesh-hands').checked)return;
-  if(p.wave!=null && anim==='wave_oh')return [{shape:'open',wave:true},null];
-  if(!p.raisedSleeves)return;
-  const ramp=(a,b)=>Math.max(0,Math.min(1,(frame-a)/(b-a)));
-  let twist,bend;
-  if(anim==='idle_act_stretch'){
-    const tuck=1-ramp(24,34),release=ramp(48,60);
-    twist=8+82*tuck-13*release;bend=-18*tuck-5*release;
-  }else if(anim==='cheer@big'){
-    const rise=ramp(11,19);
-    twist=-84+130*rise;bend=-15+rise;
-  }else if(anim==='cheer'){
-    twist=90;bend=-25;
-  }else return;
-  // During the blend keep the old silhouette without voting fragments
-  // of its painted creases into the first or last few frames.
-  if(!(p.fists?.[0]>.5))return [null,null];
-  const pose={shape:'fist',twist,bend};
-  return [pose,pose];
-}
 for(const k of['speed','yaw','zoom']){const show=()=>{S[k]=+$(k).value;$(k).nextElementSibling.textContent=k==='speed'?S[k].toFixed(1)+'×':k==='yaw'?S[k]+'°':S[k]+'×';if(k==='yaw')ctl?.invalidateCache()};$(k).oninput=show;show()}
 
 function previewFur(value){
@@ -463,7 +435,6 @@ function advance(dt){
   if(cell.width!==rig.W){cell.width=rig.W;cell.height=rig.H;ctl.invalidateCache()}
   const manual=S.bristle==null?{}:{bristle:S.bristle,tailBristle:S.bristle};
   const proxy={LM:rig.LM,draw:(p,l)=>rig.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180,
-    wrists:previewWrists(anim,p,(S.clock-S.start)*.024),
     loopKey:S.bristle==null&&!S.yaw&&!$('colliders').checked?p.loopKey:undefined},l)};
   const out=ctl.render(proxy,{now:S.clock,anim,yawnVariant:S.anim==='yawn-b'?'b':'a',touch,speech,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,...(livePet?S.sample:{}),moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px,S.py],bodyShear:0});
   shown=rig===wide?{image:out.image,dx:(her.W-rig.W)/2,dy:(her.H-rig.H)/2,bounds:{x:0,w:her.W}}:null;

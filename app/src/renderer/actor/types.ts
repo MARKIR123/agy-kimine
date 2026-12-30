@@ -13,6 +13,8 @@ export interface WristPose {
   shape: 'fist' | 'open';
   /** Counter-rotate against the forearm while waving. */
   wave?: boolean;
+  /** Uniform size during the handoff to or from the resting hand. */
+  size?: number;
   /** Degrees in mirrored wrist space. */
   twist?: number;
   bend?: number;
@@ -33,7 +35,7 @@ export interface ActorPose {
   raisedSleeves?: boolean;
   stretch?: boolean;
   tidying?: boolean;
-  /** Optional preview replacement, in foreL / foreR order. */
+  /** Posed hands, in foreL / foreR order. */
   wrists?: [WristPose | null, WristPose | null];
   /** Source frame for unfolding the planted legs during an interruption. */
   seated?: {frame:number; px:number};

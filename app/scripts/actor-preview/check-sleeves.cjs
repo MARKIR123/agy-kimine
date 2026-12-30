@@ -59,7 +59,7 @@ async function verify(baseline){
         if(image.data[(y*128+x)*4]>175)skin.push(x);
       }
       const width=xs=>Math.max(...xs)-Math.min(...xs)+1;
-      if(width(hand)!==9 || width(skin)<7 || width(skin)>8)
+      if(width(hand)<7 || width(hand)>10 || width(skin)<6 || width(skin)>8)
         throw Error('stretch fist at '+i+': '+width(hand)+' dots, '+width(skin)+' skin');
     }
   }

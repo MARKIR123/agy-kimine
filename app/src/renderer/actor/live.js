@@ -3,7 +3,7 @@ import { stretchFace } from './stretch-face.js';
 import { phoneRenderer, phoneGrip } from './phone-prop.js';
 import { sleeveRenderer, sleeveSample } from './sleeves.js';
 import { keepIrisWidth, thinkingEyes } from './think-eyes.js';
-import { yawnHand, yawnLayers } from './yawn-face.js';
+import { yawnLayers } from './yawn-face.js';
 import { speechLayer } from './speech.js';
 import { cuffRig, CuffSprings } from './cuffs.js';
 import { Collision } from './collision.js';
@@ -24,8 +24,6 @@ const BLU=FC.blush,TINT=BLU?BLU.mix.map(k=>HX.map((h,i)=>{const rgb=q=>[0,2,4].m
 // hair in front of an eye is see-through: lashes stay dark, the rest takes the colour between the eye and the hair (face.surface.through: {hair, mix, depth in dots})
 const THRU=FC.surface&&FC.surface.through,rgb_=h=>[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)),through=HX.map(h=>{if(!THRU||N_.skin.includes(h))return -1;if(h===N_.ink)return ci(h);const a=rgb_(h),b=rgb_(THRU.hair),m=a.map((v,i)=>v*(1-THRU.mix)+b[i]*THRU.mix);let k=0,q=1e9;HX.forEach((x,i)=>{const c=rgb_(x),e=.3*(c[0]-m[0])**2+.55*(c[1]-m[1])**2+.15*(c[2]-m[2])**2;if(e<q){q=e;k=i}});return k});
 const FACE=N_.skin.map(ci);
-const handDots={'.':-1,L:yawnHand.contour,S:FACE[1],s:FACE[0]};
-const handPalette=Array.from([...yawnHand.cover,...yawnHand.rub].join(''),dot=>handDots[dot]);
 const SKIN=`layout(location=0)in vec3 aP;layout(location=1)in float aK;layout(location=2)in vec3 aN;layout(location=3)in vec2 aT;layout(location=4)in uvec4 aI;layout(location=5)in vec4 aW;uniform vec4 uB[${(NB+2)*3}];
 layout(location=6)in vec4 aOffset;
 layout(location=7)in vec3 aNormalDelta;
@@ -93,12 +91,12 @@ const geometry=prefix=>prog(prefix+SKIN+`uniform vec2 uH;out vec2 vT;out vec4 vN
  gl_Position=vec4(x/${PX}/${CW/2}.,((${TOP}-p.z)/${PX}+11.)/${CH/2}.-1.,-d*.6,1);}`,
  prefix+`${sleeveSample}
 uniform float uTidy;
-uniform vec2 uDrape,uCurl,uMesh;
+uniform vec2 uDrape,uMesh;
 uniform vec4 uWrist;
 precision highp sampler2DArray;uniform sampler2DArray uT;
 #ifdef CHIN_REST
 uniform vec2 uFold;
-uniform float uPhone,uYawnHand;
+uniform float uPhone;
 #endif
 in vec2 vT;in vec4 vN;in vec3 vR;flat in int vK;float hs(float x){return fract(sin(x*127.1+3.7)*43758.5453);}
 layout(location=0)out vec4 oA;layout(location=1)out vec4 oN;const float LIM[20]=${arr(L.lim)};const int SH[${HX.length}]=${arr(L.shi,'int')};
@@ -114,8 +112,7 @@ void main(){int part=vK&31;int c;float s=vN.z<0.?-1.:1.;
  // The top mesh includes a skin-coloured inset behind the trim. A folded
  // sleeve exposes this strip on both arms. Continue the lining across it.
  float fold=vR.y>0.?uFold.x:uFold.y;
- // The phone pass and the native yawn hand each replace the folded mesh.
- if(part==${G.hand} && ((uPhone>.5 && fold>.5) || (uYawnHand>.5 && vR.y>0.)))discard;
+ if(part==${G.hand} && uPhone>.5 && fold>.5)discard;
  if((fold>.05 || uPhone>.5) && part==${G.top} && abs(vR.y)>22.*${PX} && ${isin('c',FACE)})
    c=dot(vN.xyz,vec3(-.35,.72,.6))*s>0.? ${ci(N_.skin_shade)}: ${L.shi[ci(N_.skin_shade)]};
  // The folds expose the dark piping baked into the inside of the shirt.
@@ -138,8 +135,7 @@ void main(){int part=vK&31;int c;float s=vN.z<0.?-1.:1.;
  if(coverage>0. && part==${G.top} && abs(vR.y)>13.*${PX} && c==${ci(N_.gold[0])})c=${ci(N_.skin_shade)};
  if(coverage>sleeveSample()){
    float along=abs(vR.y)/${PX};
-   float curl=vR.y>0.?uCurl.x:uCurl.y;
-   if(part==${G.cuff} || (part==${G.hand} && curl>=0.) || (part==${G.top} && along>26.2))discard;
+   if(part==${G.cuff} || (part==${G.top} && along>26.2))discard;
    if(along>13. && part==${G.top}){
      int white=${ci(N_.skin_shade)};
      float side=abs(vN.x);
@@ -156,31 +152,13 @@ void main(){ivec2 P=ivec2(gl_FragCoord.xy)*${SS};float pc[20];float cc[${HX.leng
  int c=0;b=0.;for(int i=0;i<${HX.length};i++)if(cc[i]*CW[i]>b){b=cc[i]*CW[i];c=i;}oA=vec4(float(c+1)/255.,float(p)/255.,g_/k,1);oN=m/k;}`),
 // pinholes close, loose dots go, a spot of one or two dots takes the colour around it
 tidy:prog(null,H+`uniform sampler2D uA,uN;uniform int uFirst;uniform float uPhone;
-uniform vec4 uPalm;
-const int HAND[${handPalette.length}]=${arr(handPalette,'int')};
 layout(location=0)out vec4 oA;layout(location=1)out vec4 oN;ivec2 g(ivec2 p){if(p.x<0||p.y<0||p.x>=${CW}||p.y>=${CH})return ivec2(0);return ivec2(texelFetch(uA,p,0).rg*255.+.5);}
 const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void main(){ivec2 P=ivec2(gl_FragCoord.xy),a=g(P),q=P;
- // Stamp after cleanup so a one-dot gap between knuckles stays open.
- if(uPalm.w>0.){
-   ivec2 v=P-ivec2(uPalm.xy);
-   bool rub=uPalm.w>1.5;
-   if(v.x>=0 && v.x<8 && v.y>=0 && v.y<(rub?6:7)){
-     int skin=HAND[(rub?${yawnHand.cover.length*8}:0)+v.y*8+v.x];
-     vec2 xy=(vec2(v)-vec2(3.5,rub?2.5:3.)) * vec2(1.,-1.);
-     float z=sqrt(max(1.,18.-dot(xy,xy)));
-     float depth=uPalm.z+z*${PX};
-     if(skin>=0 && depth>texelFetch(uN,P,0).w){
-       oA=vec4(float(skin+1)/255.,float(${G.hand})/255.,0.,1.);
-       oN=vec4(normalize(vec3(xy,z)),depth);
-       return;
-     }
-   }
- }
  if(uFirst==1){int n=0,e=0;for(int i=0;i<4;i++)if(g(P+D4[i]).x>0){n++;q=P+D4[i];}for(int y=-1;y<2;y++)for(int x=-1;x<2;x++)if((x|y)!=0&&g(P+ivec2(x,y)).x>0)e++;if(a.x==0&&n<3)q=P;else if(a.x>0){q=P;if(e<2){oA=vec4(0);oN=vec4(0,0,0,-9);return;}}a=g(q);}
  else if(a.x>0&&!(uPhone>.5&&a.y==${G.hand})&&!${isin('a.x',N_.keep.map(h=>ci(h)+1))}&&!${isin('a.y',[G.face,G.pin,G.gem,G.star,G.cuff,19])}){int n=0;ivec2 o=P;for(int i=0;i<4;i++)if(g(P+D4[i])==a){n++;o=P+D4[i];}int m=0;if(n==1)for(int i=0;i<4;i++)if(o+D4[i]!=P&&g(o+D4[i])==a)m++;
   if(n==0||n==1&&m==0){int best=0,bc=a.x;for(int i=0;i<9;i++){ivec2 v=g(P+ivec2(i%3-1,i/3-1));if(i==4||v.y!=a.y||v.x==a.x)continue;int c=0;for(int j=0;j<9;j++)if(j!=4&&g(P+ivec2(j%3-1,j/3-1))==v)c++;if(c>best){best=c;bc=v.x;}}a.x=bc;}}
  oA=vec4(vec2(a)/255.,texelFetch(uA,q,0).b,1);oN=texelFetch(uN,q,0);}`),
-ink:prog(null,H+`uniform sampler2D uA,uN,uE${L.stamps?',uK':''}${BLU?',uB':''};${BLU?`const int TI[${HX.length*2}]=${arr(TINT.flat(),'int')};`:''}${N_.edge_by?`const int EBY[${HX.length}]=${arr(HX.map(h=>h in N_.edge_by?ci(N_.edge_by[h]):-1),'int')};`:''}uniform float uOver,uTol,uRound,uYawnHand,uRaised;uniform vec2 uFold;uniform vec4 uCenters;layout(location=0)out vec4 oC;layout(location=1)out vec4 oN;layout(location=2)out vec4 oM;const int SH[${HX.length}]=${arr(L.shi,'int')};
+ink:prog(null,H+`uniform sampler2D uA,uN,uE${L.stamps?',uK':''}${BLU?',uB':''};${BLU?`const int TI[${HX.length*2}]=${arr(TINT.flat(),'int')};`:''}${N_.edge_by?`const int EBY[${HX.length}]=${arr(HX.map(h=>h in N_.edge_by?ci(N_.edge_by[h]):-1),'int')};`:''}uniform float uOver,uTol,uRound,uSimple,uRaised;uniform vec2 uFold;uniform vec4 uCenters;layout(location=0)out vec4 oC;layout(location=1)out vec4 oN;layout(location=2)out vec4 oM;const int SH[${HX.length}]=${arr(L.shi,'int')};
 ivec2 g(ivec2 p){if(p.x<0||p.y<0||p.x>=${CW}||p.y>=${CH})return ivec2(0);return ivec2(texelFetch(uA,p,0).rg*255.+.5);}float dp(ivec2 p){return g(p).x>0?texelFetch(uN,p,0).w:-9.;}const bool THR=${THRU?'true':'false'};const int TH[${HX.length}]=${arr(through,'int')};bool hr(int k){return ${isin('k',HAIR)};}
 const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));
 void main(){ivec2 P=ivec2(gl_FragCoord.xy),a=g(P);if(a.x==0){oC=vec4(0,0,0,1);oN=vec4(.498,.498,.498,1);oM=vec4(0,0,0,1);return;}if(uTol>0.&&${isin('a.y',[G.face,G.neck].filter(x=>x!==undefined))}){int n=0,h=-1;for(int i=0;i<9;i++)if(i!=4&&g(P+ivec2(i%3-1,i/3-1)).y==a.y)n++;for(int i=0;i<4;i++)if(hr(g(P+D4[i]).y))h=i;if(n==0&&h>=0)a=g(P+D4[h]);}int c=a.x-1,p=a.y;float d=dp(P);bool hair=hr(p),face=p==${G.face};
@@ -202,8 +180,8 @@ void main(){ivec2 P=ivec2(gl_FragCoord.xy),a=g(P);if(a.x==0){oC=vec4(0,0,0,1);oN
    vec2 l=gl_FragCoord.xy-uCenters.xy,r=gl_FragCoord.xy-uCenters.zw;
    bool left=dot(l,l)<dot(r,r);
    float curl=left?uFold.x:uFold.y;
-   if((uRaised>.5 && uRound>.5 && uRound<1.5 && curl<.05) ||
-      (uRound<0. && curl>.5) || (uYawnHand>.5 && left))c=a.x-1;
+   if(uSimple>.5 || (uRaised>.5 && uRound>.5 && uRound<1.5 && curl<.05) ||
+      (uRound<0. && curl>.5))c=a.x-1;
    else if(curl>.35){
      vec3 normal=texelFetch(uN,P,0).xyz;
      float light=dot(normal,vec3(-.4,.7,.5))*sign(normal.z);
@@ -213,25 +191,14 @@ void main(){ivec2 P=ivec2(gl_FragCoord.xy),a=g(P);if(a.x==0){oC=vec4(0,0,0,1);oN
      float line=abs(abs(v.x+v.y*.24)-(left?1.15:1.45));
      if(uRound>=0. && uRound<1.5 && line<.43 && abs(v.y-.4)<(left?1.5:1.65)*curl)c=${FACE[3]};
    }
-   if(uYawnHand>.5 && left){
-     for(int i=0;i<4;i++)if(g(P+D4[i]).y==${G.face})c=${yawnHand.contour};
-   }else if(uRound>1.5 && left){
-     // Keep the original round silhouette while the hand swings out.
-     bool cheek=false,edge=false;
-     for(int i=0;i<4;i++){
-       int other=g(P+D4[i]).y;
-       cheek=cheek || other==${G.face};
-       edge=edge || other!=p;
-     }
-     if(edge)c=cheek && !out_ ? ${FACE[3]} : ${ci(N_.ink)};
-   }else if((uRaised>.5 && uRound>=0. && uYawnHand<.5) || (uRound>.5 && uRound<1.5)){
+   if(uSimple>.5 || (uRaised>.5 && uRound>=0.) || (uRound>.5 && uRound<1.5)){
      bool cheek=false,border=false;
      for(int i=0;i<4;i++){
        int other=g(P+D4[i]).y;
        cheek=cheek || other==${G.face};
-       border=border || (other!=p && (other!=${G.cuff} || curl>.5));
+       border=border || (other!=p && (other!=${G.cuff} || (uSimple<.5 && curl>.5)));
      }
-     if(border)c=cheek && !out_ ? ${yawnHand.contour} : ${ci(N_.ink)};
+     if(border)c=cheek && !out_ ? ${ci('9a6f81')} : ${ci(N_.ink)};
    }
  }
  // Keep the contour on the hand only, not a second dark line in the hair.
@@ -242,7 +209,7 @@ void main(){ivec2 P=ivec2(gl_FragCoord.xy),a=g(P);if(a.x==0){oC=vec4(0,0,0,1);oN
  oC=vec4(vec3(float(c+1)/255.),1);oN=vec4(n*.5+.5,1);oM=vec4(float(255-m)/255.,out_||e||eh?0.:texelFetch(uA,P,0).b,clamp((d/${PX}*2.+128.)/255.,.004,1.),float(p)/255.);}`)};
 const drawPhone=phoneRenderer(gl,prog,H,L,CW,CH,SS);
 const drawSleeves=sleeveRenderer(gl,prog,H,L,CW,CH,SS);
-let grip,drawWrist,wristGaps;
+let grip,drawWrist;
 await prog.ready?.();
 // ---- the body
 const cuffs=cuffRig(L,raw), cuffSprings=new CuffSprings();
@@ -476,16 +443,9 @@ const render=(s,view,frameOnly=false)=>{pose(s);
  const uFold=s.chinRest?uFists:[0,0];
  const uDrape=folds.map(f=>f.coverage);
  const raised=uDrape.some(v=>v>0);
- const wrists=!s.chinRest && !s.phone && s.yawn===undefined && s.wrists;
- // 1 for a mesh, -1 for fading sleeves without painted creases, 0 otherwise.
- const uMesh=wrists ? wrists.map(w=>w?1:-1) : [0,0];
- // Negative curl keeps the existing prop, chin-rest or face-contact hand.
- const uCurl=uFists.map((v,i)=>uFold[i]>.05?-1:v);
+ const wrists=s.wrists;
+ const uMesh=wrists ? wrists.map(w=>w?1:0) : [0,0];
  const palms=[],cuffs=[];
- // Project the same palm centre as the folded mesh. Snap the whole hand,
- // never individual fingers, while the raised forearm points up and in.
- const noPalm=[0,0,0,0];
- let palm=noPalm;
  const uCenters=uFold[0]||uFold[1]?['foreL','foreR'].flatMap((name,i)=>{
    const r=M[id[name]].r,sign=i?-1:1;
    const point=worldAt(name,[7.45,sign*40.6,31].map(v=>v*PX));
@@ -497,26 +457,20 @@ const render=(s,view,frameOnly=false)=>{pose(s);
    }
    const roll=i && !s.phone ? uFold[i]*PX : 0;
    const cx=CW/2+((y+.95*roll)*Math.cos(h)-(x+.7*roll)*Math.sin(h))/PX,cy=(TOP-z-.9*roll)/PX+11;
-   if(!i && !s.phone && yawn!==undefined && uFold[0]>.5 && r[4]<0 && r[7]>0){
-     const rub=yawn==='rub';
-     palm=[Math.round(cx-4),Math.round(cy-(rub?3:3.5)),x*Math.cos(h)+y*Math.sin(h),rub?2:1];
-   }
    return [cx,cy];
  }):[0,0,0,0];
- (s.chinRest?P.chin:P.geo).use({uTidy:s.tidying?1:0,uWrist:[0,0,0,0],uMesh,uDrape,uCurl,uB:bone,uBristle,uFists,uFold,uAnkles,uYawnHand:palm[3],uPhone:s.phone?1:s.yawn!==undefined?-1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
+ (s.chinRest?P.chin:P.geo).use({uTidy:s.tidying?1:0,uWrist:[0,0,0,0],uMesh,uDrape,uB:bone,uBristle,uFists,uFold,uAnkles,uPhone:s.phone?1:s.yawn!==undefined?-1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
  if(raised){
    gl.bindVertexArray(empty);
-   drawSleeves(worldAt,h,folds,uCurl,eyeT,collision.support,stretch,uMesh);
+   drawSleeves(worldAt,h,folds,eyeT,collision.support,stretch,s.chinRest && s.yawn===undefined);
  }
- wristGaps=null;
  if(wrists){
-   wristGaps=[];
    drawWrist??=wristRenderer(gl,L,P.geo,skin);
    wrists.forEach((pose,i)=>{
      if(!pose)return;
      const side=i?-1:1,name=i?'foreR':'foreL';
      const wrist=worldAt(name,[7.45*PX,side*40.6*PX,31*PX]);
-     wristGaps.push(...drawWrist(pose,side,M[id[name]].r,wrist,[Math.cos(h),Math.sin(h)]));
+     drawWrist(pose,side,M[id[name]].r,wrist,[Math.cos(h),Math.sin(h)]);
    });
  }
  const hands=s.phone && palms.length===2 ? phoneGrip(palms,s.phone) : undefined;
@@ -524,11 +478,11 @@ const render=(s,view,frameOnly=false)=>{pose(s);
  if(hands){gl.bindVertexArray(empty);drawPhone(hands,[Math.cos(h),Math.sin(h)],uFold,cuffs,uDrape)}
  gl.disable(gl.DEPTH_TEST);
  full(P.vote,B.a,{},{uA:B.g.t[0],uN:B.g.t[1]});
- const keepHand=s.phone || (raised && !s.chinRest) ? 1 : 0;
- full(P.tidy,B.b,{uFirst:1,uPhone:keepHand,uPalm:noPalm},{uA:B.a.t[0],uN:B.a.t[1]});
- full(P.tidy,B.a,{uFirst:0,uPhone:keepHand,uPalm:noPalm},{uA:B.b.t[0],uN:B.b.t[1]});
- full(P.tidy,B.b,{uFirst:0,uPhone:keepHand,uPalm:palm},{uA:B.a.t[0],uN:B.a.t[1]});
- full(P.ink,B.o,{uFold,uCenters,uYawnHand:palm[3],uRaised:raised?1:0,uRound:s.phone?-1:s.yawn!==undefined && uFold[0]>.5?2:Math.max(...uFists),uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
+ const keepHand=wrists || s.phone || (raised && !s.chinRest) ? 1 : 0;
+ full(P.tidy,B.b,{uFirst:1,uPhone:keepHand},{uA:B.a.t[0],uN:B.a.t[1]});
+ full(P.tidy,B.a,{uFirst:0,uPhone:keepHand},{uA:B.b.t[0],uN:B.b.t[1]});
+ full(P.tidy,B.b,{uFirst:0,uPhone:keepHand},{uA:B.a.t[0],uN:B.a.t[1]});
+ full(P.ink,B.o,{uFold,uCenters,uSimple:Math.max(...uMesh),uRaised:raised?1:0,uRound:s.phone?-1:Math.max(...uFists),uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
  // ActorFrame reads this frame's colour and picking mask directly. The
  // delayed hit buffer and 16 room-light silhouettes are for scene users.
  if(frameOnly){gl.bindVertexArray(null);return}
@@ -537,4 +491,4 @@ const render=(s,view,frameOnly=false)=>{pose(s);
 // which dots are hers, a frame late, without waiting for the card
 const poll=()=>{if(!fence)return;const r=gl.clientWaitSync(fence,0,0);if(r===gl.ALREADY_SIGNALED||r===gl.CONDITION_SATISFIED){gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,seen);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);gl.deleteSync(fence);fence=null}};
 const wb=Uint8Array.from(atob(O.walk||''),c=>c.charCodeAt(0)),[WX,WY]=O.walkDim||[0,0],wall=(i,j)=>i<0||j<0||i>=WX||j>=WY||(wb[(j*WX+i)>>3]>>(7-((j*WX+i)&7))&1)===1;
-return{get wristGaps(){return wristGaps},get sleevesRaised(){return folds?.some(f=>f.coverage>0)},get clothMoving(){return cuffSprings.moving},resetCuffs:()=>cuffSprings.reset(),get phoneGrip(){return grip},bristleMs,CW,MOODS,collision,pose,render,poll,wall,WX,WY,cast:B.o.t[0],nor:B.o.t[1],mask:B.o.t[2],sil:B.s.t[0],B,hits:(u,v)=>u>=0&&v>=0&&u<CW&&v<CH&&seen[(v*CW+u)*4]>0,bone}};
+return{get sleevesRaised(){return folds?.some(f=>f.coverage>0)},get clothMoving(){return cuffSprings.moving},resetCuffs:()=>cuffSprings.reset(),get phoneGrip(){return grip},bristleMs,CW,MOODS,collision,pose,render,poll,wall,WX,WY,cast:B.o.t[0],nor:B.o.t[1],mask:B.o.t[2],sil:B.s.t[0],B,hits:(u,v)=>u>=0&&v>=0&&u<CW&&v<CH&&seen[(v*CW+u)*4]>0,bone}};

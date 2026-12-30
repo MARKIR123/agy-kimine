@@ -1,3 +1,4 @@
+import { motionWrists } from './wrist-pose.js';
 import { Cadence, FPS, type ActorRate } from './cadence.js';
 import { PetMotion } from './petting-pose.js';
 import type { Sleep } from '../stage/sleep.js';
@@ -107,6 +108,7 @@ export interface QuantizedActorFrame {
   yawn?: ActorPose['yawn'];
   cry?: ActorMoveOutput['cry'];
   fists?: [number,number];
+  wrists?: ActorPose['wrists'];
   downGaze?: number;
   sideGaze?: number;
   bristle?: number;
@@ -875,6 +877,7 @@ export class Actor3dController {
       quantized.seated=output.seated;
       if (output.yawn!==undefined) {
         quantized.yawn=output.yawn;
+        quantized.wrists=output.wrists;
         quantized.key+='|yawn'+output.yawn;
       }
       if (output.cry) {
@@ -1113,6 +1116,7 @@ export class Actor3dController {
       if (this.raisedMove() && pose.fists?.some(v=>v>0)) pose.raisedSleeves=true;
       if (this.activeMoveAnim==='tidy-nest') pose.tidying=true;
       if (this.activeMoveAnim==='idle_act_stretch' && pose.raisedSleeves) pose.stretch=true;
+      pose.wrists=q.wrists ?? motionWrists(this.activeMoveAnim,pose,(input.now-this.moveStartedAt)*.024);
       if (this.cryBlend) {
         const from=this.cryBlend.pose;
         blendFromPose(from,pose,cryAge/240*handoffDuration(from));

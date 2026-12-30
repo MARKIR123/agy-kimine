@@ -1,6 +1,5 @@
-import { yawnHand } from './yawn-face.js';
 import shapes from './wrist-mesh.json';
-import { mul, transformNormal } from './rig.js';
+import { mul } from './rig.js';
 
 function angle(value=0, limit) {
   return Math.max(-limit, Math.min(limit, value))*Math.PI/180;
@@ -28,72 +27,6 @@ export function wristBasis(fore, side, pose) {
   return mul(fore,mul(mirror,mul(twist,mul(bend,tilt))));
 }
 
-// Project with the same joint, camera and dot scale as the vertex shader.
-// Visibility belongs to a particular hand and shape, never to the other arm.
-export function projectCreases(creases,r,origin,view,visible,open=false) {
-  const [c,s]=view;
-  const project=point=>{
-    const [x,y,z]=[0,3,6].map(i=>r[i]*point[0]+r[i+1]*point[1]+r[i+2]*point[2]);
-    return [origin[0]+y*c-x*s,origin[1]-z,origin[2]+x*c+y*s];
-  };
-  const gaps=[];
-  creases.forEach(({anchors,normal,facing,thumb},i)=>{
-    const n=transformNormal(r,normal);
-    visible[i]=n[0]*c+n[1]*s>facing-(visible[i] ? .09 : 0);
-    if(!visible[i])return;
-    const [[x,y,z],[u,v]]=anchors.map(project);
-    if(Math.hypot(u-x,v-y)<.7)return;
-    const a=Math.round(Math.atan2(v-y,u-x)*4/Math.PI)*Math.PI/4;
-    gaps.push({x:Math.floor(x),y:Math.floor(y),z,open,thumb,
-      dx:Math.round(Math.cos(a)),dy:Math.round(Math.sin(a)),vertical:Math.abs(v-y)>Math.abs(u-x)});
-  });
-  return gaps;
-}
-
-// The native palette and part/depth buffers include the final outline.
-// Reserve whole strokes, fingers first, so a thumb can never join a gap.
-export function inkFingerGaps(gaps,L,width,color,mask) {
-  const ink=L.hex.indexOf(L.lines.ink)+1, line=L.hex.indexOf('da8096')+1;
-  const hand=p=>color[p] && mask[p+3]===L.G.hand;
-  const outline=p=>hand(p) && (color[p]===ink || color[p]===yawnHand.contour+1);
-  const skin=p=>hand(p) && !outline(p) && color[p]!==line;
-  const row=4*width;
-  const clear=p=>{
-    for(let y=-row;y<=row;y+=row)for(let x=-4;x<=4;x+=4)
-      if(hand(p+x+y) && color[p+x+y]===line)return false;
-    return true;
-  };
-  for(const {x,y,z,dx,dy,vertical,thumb,open} of gaps){
-    const step=4*dx+row*dy;
-    let edge=4*(y*width+x);
-    if(!hand(edge) || Math.abs((mask[edge+2]-128)*.5-z)>2.35)continue;
-    for(let i=0;i<3 && skin(edge);i++)edge-=step;
-    if(!outline(edge) && !(thumb && mask[edge+3]===L.G.cuff))continue;
-    // Diagonal rays hit a staircase. Use the better of its two inward
-    // normals for a straight, four-connected stroke without an elbow.
-    const axes=vertical ? [row*dy,4*dx] : [4*dx,row*dy];
-    for(const d of axes){
-      if(!d)continue;
-      const a=edge+d,b=a+d,c=b+d,across=Math.abs(d)===4 ? row : 4;
-      if(!skin(a) || !skin(b) || !clear(a) || !clear(b))continue;
-      // Only inset an exposed, flat silhouette. Never punch through
-      // cheek, sleeve or hair, or deepen an existing notch.
-      const notch=!thumb && !color[edge-d] && outline(edge-across) && outline(edge+across)
-        && skin(c) && clear(c);
-      const third=notch || (open && skin(c) && clear(c));
-      if(notch){
-        color[edge]=0;
-        mask.fill(0,edge,edge+4);
-        color[a]=ink;
-        mask[a]=255;
-      }else color[a]=line;
-      color[b]=line;
-      if(third)color[c]=line;
-      break;
-    }
-  }
-}
-
 function upload(gl,L,shape) {
   const vao=gl.createVertexArray();
   gl.bindVertexArray(vao);
@@ -115,15 +48,13 @@ function upload(gl,L,shape) {
 // Reuse the body's skin shader, depth buffer, palette, vote and ink. All
 // vertices carry weight 1 on the wrist joint, supplied as bone zero.
 export function wristRenderer(gl,L,geo,skin) {
-  const history=new Map();
   const meshes=new Map();
   return (pose,side,fore,wrist,uH)=>{
     const {shape}=pose;
     if(!meshes.has(shape))meshes.set(shape,upload(gl,L,shapes[shape]));
     const {vao,count}=meshes.get(shape);
-    const r=wristBasis(fore,side,pose);
-    // Lock the finger row to the pixel grid as the wrist travels. Apply
-    // one sub-dot correction to the joint, including all its anchors.
+    const r=wristBasis(fore,side,pose).map(v=>v*(pose.size??1));
+    // Snap the entire waving hand to keep its rounded edge steady.
     if(pose.wave){
       const [c,s]=uH;
       const x=(wrist[1]*c-wrist[0]*s)/L.px+8*(r[4]*c-r[1]*s);
@@ -133,16 +64,11 @@ export function wristRenderer(gl,L,geo,skin) {
     const uB=wrist.flatMap((t,i)=>[...r.slice(i*3,i*3+3),t]);
 
     const zero=[0,0];
-    geo.use({uB,uH,uDrape:zero,uCurl:zero,uFists:zero,uAnkles:zero,uBristle:zero,
-      uMesh:zero,uWrist:[...r.slice(6),shape==='fist'?3.92:4.5]},{uT:skin});
+    geo.use({uB,uH,uDrape:zero,uFists:zero,uAnkles:zero,uBristle:zero,
+      uMesh:zero,uTidy:0,uWrist:[...r.slice(6),shape==='fist'?3.92:4.5]},{uT:skin});
     gl.bindVertexArray(vao);
     gl.vertexAttribI4ui(4,0,0,0,0);
     gl.vertexAttrib4f(5,1,0,0,0);
     gl.drawArrays(gl.TRIANGLES,0,count);
-    const [x,y,z]=wrist.map(t=>t/L.px), [c,s]=uH;
-    const origin=[(L.width||128)/2+y*c-x*s,L.top/L.px+11-z,x*c+y*s];
-    const key=shape+side;
-    if(!history.has(key))history.set(key,[]);
-    return projectCreases(shapes[shape].creases,r,origin,uH,history.get(key),shape==='open');
   };
 }

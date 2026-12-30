@@ -277,6 +277,13 @@ export class GrabPlayer {
       scales:act.scales.map(([n,f,w])=>[n,f,(w??1)*(1-fall)]),
       ...fur,
     };
+    if (heldSide && !sleeping && act.fists) {
+      const grip=Math.max(...act.fists);
+      if(grip>.22){
+        const hand={shape:'fist' as const,size:.88+.12*Math.min(grip,age/.26)};
+        pose.wrists=heldSide===1?[hand,null]:[null,hand];
+      }
+    }
     if (this.pickupPose && !sleeping && !reduced) blendFromPose(this.pickupPose,pose,now-this.start);
     const voice = speechFor(speech,pose,frame.moods);
     if (voice) applySpeech(pose,voice);

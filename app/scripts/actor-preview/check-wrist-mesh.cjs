@@ -1,6 +1,5 @@
 // From app/, build ../art/source/actor-live/preview-full.html, then run
-// node scripts/actor-preview/check-wrist-mesh.cjs. Inspect actual native
-// pixels, independently of how the renderer chooses projected gap anchors.
+// node scripts/actor-preview/check-wrist-mesh.cjs.
 const path=require('node:path'),fs=require('node:fs'),os=require('node:os');
 if(!process.versions.electron){
   const tmp=fs.mkdtempDisposableSync(path.join(os.tmpdir(),'wrist-'));
@@ -15,78 +14,90 @@ app.setPath('userData',process.argv[2]);
 async function verify(){
   await ready;
   S.pause=true;
-  $('mesh-hands').checked=true;
   Math.random=()=>.5;
-  const {names,heads,px,G,tones,hex,lines}=data;
-  const ink=tones[0][hex.indexOf(lines.ink)],cheek=tones[0][44];
-  const results={};
-  function check(model,image,key,frame,open){
-    const {width:w,data:rgba}=image;
-    const part=i=>model.sample(i%w,Math.floor(i/w))?.part;
-    const is=(i,rgb)=>rgb.every((v,j)=>rgba[4*i+j]===v);
-    const dots=new Set(),neighbors=[1,-1,w,-w];
-    for(let i=0;i<rgba.length/4;i++){
-      if(rgba[4*i]===218 && rgba[4*i+1]===128 && rgba[4*i+2]===150 && part(i)===G.hand)dots.add(i);
+  wide.queue=undefined;
+  const {G,names,px}=data;
+  const report={frames:0,widths:0,switches:0,maxChange:0};
+  // Native contact poses, including ink. Measure the whole silhouette
+  // when both fists touch during the curl, before they separate.
+  const plans={
+    idle_act_stretch:[89,[18,42,60],8,10],cheer:[51,[20,24,31],8,10],
+    'cheer@big':[63,[18,21,26],8,10],wave_oh:[44,[12,19,26],9,10],
+    'tidy-nest':[107,[37,51,60],7,10],'yawn-a':[114,[42,52,65],8,10],
+    'yawn-b':[90,[60,68,73],7,9],...Object.fromEntries(['curl','side','prone'].map(name=>[name,[144,[61,83],6,10]])),
+    handL:[45,[10,29],8,10],handR:[45,[10,29],8,10]
+  };
+  for(const [key,[end,frames,min,max]] of Object.entries(plans)){
+    const grab=key.startsWith('hand');
+    const wake=['curl','side','prone'].includes(key);
+    const model=grab || wake || ['cheer@big','tidy-nest'].includes(key)?wide:her;
+    const {W,H,draw}=model,ctrl=new api.Controller({random:()=>.5});
+    let pose,stage,player,previous;
+    if(wake){
+      stage=new api.SleepStage(data,wide,bedLayer);
+      stage.jump('waking',key);
     }
-    const edge=i=>part(i)===G.cuff || (part(i)===G.hand && (is(i,ink)||is(i,cheek)));
-    const report=results[key]??={frames:0,lines:0};
-    report.frames++;
-    let count=0;
-    while(dots.size){
-      const p=dots.values().next().value;
-      const component=[p];
-      dots.delete(p);
-      for(const q of component)for(const d of neighbors)if(dots.delete(q+d))component.push(q+d);
-      const step=component[1]-p;
-      const fail=reason=>{throw Error(key+' '+frame+' at '+p%w+','+Math.floor(p/w)+' '+reason)};
-      if(component.length!==2 && !(open && component.length===3))fail('length '+component.length);
-      if(component.some((q,i)=>q!==p+i*step))fail('bent');
-      if(!edge(p-step) && !edge(component.at(-1)+step))fail('detached');
-      for(const q of component)for(const d of [w+1,w-1,-w+1,-w-1])if(dots.has(q+d))fail('touching');
-      report.lines++;
-      count++;
+    if(grab){
+      her.draw({t:0});
+      player=new api.grab.GrabPlayer(data,api.grab.findGrab(data,her,key),0,{x:0,y:0},.5);
     }
-    return count;
-  }
-  // Lift an isolated forearm about its actual elbow, then turn its wrist.
-  const posed={t:0,probe:{measure:true},noPhysics:true};
-  wide.draw(posed);
-  const fore=names.indexOf('foreL'),arm=names.indexOf('armL');
-  function isolated(shape,lift,roll){
-    const c=Math.cos(lift),s=Math.sin(lift),m=Math.cos(roll),n=Math.sin(roll);
-    const r=[m,0,n,s*n,c,-s*m,-c*n,s,c*m];
-    const matrices=posed.probe.matrices.slice();
-    const t=[18,63,24].map((v,i)=>v*px-heads[fore].reduce((u,f,j)=>u+f*r[i*3+j],0));
-    matrices[fore]=matrices[arm]={r,t};
-    return wide.draw({t:0,noPhysics:true,probe:{matrices,drape:[
-      {coverage:1,travel:0,rise:s},{coverage:0,travel:0,rise:0}]},
-      wrists:[{shape},null],fists:[shape==='fist'?1:0,0]});
-  }
-  for(const shape of ['fist','open']){
-    for(let i=0;i<=90;i++)check(wide,isolated(shape,i*Math.PI/180,0),shape+' sweep',i,shape==='open');
-    for(let i=0;i<8;i++){
-      const n=check(wide,isolated(shape,Math.PI/2,i*Math.PI/4),shape+' roll',i*45,shape==='open');
-      if(!i && n!==(shape==='fist'?3:2))throw Error(shape+' front: '+n);
-      if(i===4 && n)throw Error(shape+' back: '+n);
-      if(shape==='fist' && i%4===2 && n!==1)throw Error('profile: '+n);
-    }
-  }
-  for(const anim of ['idle_act_stretch','cheer@big','cheer','wave_oh']){
-    const controller=new api.Controller({random:()=>.5}),model=anim==='cheer@big'?wide:her;
     model.LM.collision.reset();
-    const proxy={LM:model.LM,draw(p,l){
-      p.wrists=previewWrists(anim,p,p.collision.now*.024);
-      return model.draw(p,l);
-    }};
-    const end=Math.ceil(api.getSpec(anim).durationMs*.024);
+    model.draw=(p,l)=>{pose=p;return draw(p,l)};
     for(let i=0;i<=end;i++){
-      const {image}=controller.render(proxy,{anim,now:i*1000/24,light:{mode:'off'},cursor:null,
-        reducedMotion:false,walkDeltaNative:3.5,moods:her.moods,px,bigNativeSize:{w:128,h:144}});
-      check(model,image,anim,i,anim==='wave_oh');
+      const now=i*1000/24;
+      const anim=key.startsWith('yawn')?'idle_act_yawn':
+        key==='wave_oh' && (i<3 || i>=34)?'idle':key;
+      if(stage && i)stage.advance(1000/24);
+      if(player && i===33)player.release(now);
+      const {image}=stage?stage.draw({x:0,y:0},false):
+        player?player.render(wide,now,{x:0,y:-80*Math.min(1,i/12)}):
+        ctrl.render(model,{anim,now,light:{mode:'off'},cursor:null,reducedMotion:false,
+          walkDeltaNative:3.5,moods:her.moods,px,bigNativeSize:{w:128,h:144},yawnVariant:key==='yawn-b'?'b':'a'});
+      const fail=msg=>{throw Error(key+' frame '+i+': '+msg)};
+      report.frames++;
+      // Group touching dots, then match to the actual posed wrist, not
+      // the screen half (the hands can cross in front of the body).
+      const dots=new Set(),pieces=[];
+      for(let p=0;p<W*H;p++){
+        if(model.sample(p%W,Math.floor(p/W))?.part!==G.hand)continue;
+        const rgb=image.data;
+        if(rgb[p*4]===218 && rgb[p*4+1]===128 && rgb[p*4+2]===150)fail('crease');
+        dots.add(p);
+      }
+      while(dots.size){
+        const part=[dots.values().next().value];
+        dots.delete(part[0]);
+        for(const p of part)for(const d of [-1,1,-W,W])if(dots.delete(p+d))part.push(p+d);
+        if(part.length<4)continue;
+        const x=part.map(p=>p%W),y=part.map(p=>Math.floor(p/W));
+        const mid=a=>(Math.min(...a)+Math.max(...a)+1)/2;
+        pieces.push({x:mid(x),y:mid(y),area:part.length,width:Math.max(...x)-Math.min(...x)+1});
+      }
+      if(frames.includes(i) && !pose.wrists?.some(Boolean))fail('missing posed hand');
+      previous=['L','R'].map((side,j)=>{
+        const m=model.LM.bone,b=names.indexOf('fore'+side)*12;
+        const at=k=>m[b+k+3]/px+7.45*m[b+k]+(j?-44:44)*m[b+k+1]+31*m[b+k+2];
+        const x=W/2+at(4),y=(H-144)/2+11+data.top/px-at(8);
+        const distance=p=>Math.hypot(x-p.x,y-p.y);
+        const palm=pieces.sort((a,b)=>distance(a)-distance(b))[0];
+        const active=!!pose.wrists?.[j],area=palm?.area??0;
+        if(active && frames.includes(i)){
+          if(!palm || distance(palm)>6 || palm.width<min || palm.width>max)fail(side+' width '+palm?.width);
+          report.widths++;
+        }
+        if(previous && previous[j].active!==active){
+          const before=previous[j].area,change=Math.abs(area-before)/before;
+          if(!(change<=.15))fail(side+' area '+before+' to '+area);
+          report.switches++;
+          report.maxChange=Math.max(report.maxChange,change);
+        }
+        return {active,area};
+      });
     }
-    if(!results[anim].lines)throw Error('No finger gaps in '+anim);
+    model.draw=draw;
   }
-  return results;
+  if(report.switches!==38)throw Error('missing hand transitions');
+  return report;
 }
 app.whenReady().then(async()=>{
   const win=new BrowserWindow({show:false,webPreferences:{backgroundThrottling:false}});

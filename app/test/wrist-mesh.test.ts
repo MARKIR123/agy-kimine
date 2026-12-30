@@ -1,9 +1,23 @@
 import { expect, it } from 'vitest';
-import { inkFingerGaps, projectCreases, wristBasis } from '../src/renderer/actor/wrist-mesh.js';
+import { wristBasis } from '../src/renderer/actor/wrist-mesh.js';
 import shapes from '../src/renderer/actor/wrist-mesh.json';
+import { motionWrists } from '../src/renderer/actor/wrist-pose.js';
 
 const identity = [1,0,0, 0,1,0, 0,0,1];
 const raised = [1,0,0, 0,0,-1, 0,1,0];
+
+it.each(['idle_act_stretch','cheer','cheer@big','tidy-nest'])('limits %s wrist keys and releases each hand separately', anim => {
+  for(let i=0;i<108;i++){
+    const wrists=motionWrists(anim,{t:0,fists:[1,0]},i)!;
+    expect(wrists[1]).toBeNull();
+    const hand=wrists[0]!;
+    expect(hand.shape).toBe('fist');
+    expect(Math.abs(hand.twist??0)).toBeLessThanOrEqual(90);
+    expect(Math.abs(hand.bend??0)).toBeLessThanOrEqual(50);
+    expect(Math.abs(hand.side??0)).toBeLessThanOrEqual(25);
+  }
+  expect(motionWrists(anim,{t:0,fists:[0,0]},0)).toBeUndefined();
+});
 
 it('keeps knuckles along each forearm as the palm rolls', () => {
   for (const side of [1,-1]) {
@@ -52,64 +66,4 @@ it('keeps the waving palm forward through forearm roll and tilt', () => {
     expect(r[4]).toBeGreaterThan(0);
     expect(r[4]).toBeLessThan(fore[4]);
   }
-});
-
-it('projects three front folds, one on each side and none behind the fist', () => {
-  const counts = [3,1,0,1];
-  counts.forEach((count, i) => {
-    const view = [Math.cos(i*Math.PI/2),Math.sin(i*Math.PI/2)];
-    const lines = projectCreases(shapes.fist.creases, raised, [32,32,10], view, []);
-    expect(lines.length).toBe(count);
-  });
-});
-
-it('drops foreshortened marks and keeps facing stable near the cutoff', () => {
-  const visible:boolean[] = [];
-  const count = (facing:number) => {
-    const line = (z:number,length:number) => ({
-      anchors:[[2,3,z],[2,3+length,z]],
-      normal:[facing,0,Math.sqrt(1-facing*facing)], facing:.38,
-    });
-    return projectCreases([line(0,1.4),line(4,.2)], raised,
-      [32,32.5,10], [1,0], visible).length;
-  };
-  expect([.32,.5,.32,.2,.32].map(count)).toEqual([0,1,1,0,0]);
-});
-
-const palette={hex:['ink','skin','da8096'],lines:{ink:'ink'},G:{hand:2,cuff:3}};
-const gap={x:4,y:3,z:0,dx:0,dy:1,vertical:true,thumb:false,open:false};
-function palm() {
-  const color=new Uint8Array(10*10*4),mask=new Uint8Array(color.length);
-  const at=(x:number,y:number)=>4*(x+y*10);
-  for(let x=1;x<9;x++)for(let y=1;y<9;y++){
-    color[at(x,y)]=x===1||x===8||y===1||y===8?1:2;
-    mask.set([252,0,128,2],at(x,y));
-  }
-  const draw=(...gaps:typeof gap[])=>inkFingerGaps(gaps,palette,10,color,mask);
-  const marks=()=>Array.from(color.keys()).filter(i=>color[i]===3).map(i=>i/4);
-  return {color,mask,at,draw,marks};
-}
-
-it('starts at a notched outline and drops a thumb that would meet a knuckle', () => {
-  const {draw,marks,at,color,mask}=palm();
-  draw(gap,{...gap,x:3,y:4,dx:1,dy:0,thumb:true});
-  expect(marks()).toEqual([34,44]);
-  expect(color[at(4,1)]).toBe(0);
-  expect(mask[at(4,1)+3]).toBe(0);
-  expect(color[at(4,2)]).toBe(1);
-});
-
-it('rejects a distant, occluded or interrupted path to the outline', () => {
-  const {draw,marks,at,mask}=palm();
-  mask[at(4,2)+3]=1;
-  draw(gap,{...gap,x:5,y:5},{...gap,x:6,z:4});
-  expect(marks()).toEqual([]);
-});
-
-it('permits a straight thumb from the cuff, and no loose dot at a short edge', () => {
-  const {draw,marks,at,mask}=palm();
-  mask[at(4,1)+3]=3;
-  mask[at(7,3)+3]=1;
-  draw({...gap,thumb:true},{...gap,x:7,y:2});
-  expect(marks()).toEqual([24,34]);
 });

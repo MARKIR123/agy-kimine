@@ -60,6 +60,17 @@ export function blendFromPose(from: ActorPose, target: ActorPose, ms: number) {
   if (from.fists || target.fists) {
     target.fists=[mix(from.fists?.[0],target.fists?.[0]),mix(from.fists?.[1],target.fists?.[1])];
   }
+  if(from.wrists || target.wrists){
+    const hand=(i:number)=>{
+      const a=from.wrists?.[i], b=target.wrists?.[i];
+      if(a && b)return k<.5?a:b;
+      const pose=a??b, weight=a ? 1-k : k;
+      if(!pose || weight<.15)return null;
+      const start=pose.wave ? .75 : .85;
+      return {...pose,size:start+((pose.size??1)-start)*weight};
+    };
+    target.wrists=[hand(0),hand(1)];
+  }
   if (from.chinRest || target.chinRest) {
     target.chinRest=true;
     target.downGaze=mix(from.downGaze,target.downGaze);
