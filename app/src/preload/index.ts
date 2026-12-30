@@ -1,12 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   BigCatStageGeometry,
-  BrainDebugInfo,
-  BrainIssueContext,
   ChatEntry,
   CursorPosition,
   DndState,
-  HeartbeatPayload,
   MemoryItem,
   MemoryUpdateResult,
   MenuAction,
@@ -17,7 +14,6 @@ import type {
   PetApi,
   PetWorkArea,
   ProgressView,
-  Proposal,
   SessionsPayload,
   Settings,
   WalkResult,
@@ -25,6 +21,9 @@ import type {
 } from '../shared/types.js';
 
 const petApi: PetApi = {
+  sleepState: (quiet,asleep)=>ipcRenderer.send('pet:sleep-state',{quiet,asleep}),
+  onTurnComplete(cb){ipcRenderer.on('pet:turn-complete',(_event,{id,valid})=>cb(id,valid));},
+  onRestPause(cb){ipcRenderer.on('pet:rest-pause',(_event,{reason,on})=>cb(reason,on));},
   loadTemper: () => ipcRenderer.invoke('pet:load-temper'),
   saveTemper: value => ipcRenderer.send('pet:save-temper', value),
   onMainBubble(cb) {
@@ -37,29 +36,6 @@ const petApi: PetApi = {
       cb(payload);
     });
   },
-  onProposals(cb: (p: Proposal[]) => void): void {
-    ipcRenderer.on('pet:proposals', (_event, proposals: Proposal[]) => {
-      cb(proposals);
-    });
-  },
-  onBrainChunk(cb: (s: string, done: boolean) => void): void {
-    ipcRenderer.on('pet:brain-chunk', (_event, chunk: string, done: boolean) => {
-      cb(chunk, done);
-    });
-  },
-  onBrainIssue(cb: (context: BrainIssueContext, message: string) => void): void {
-    ipcRenderer.on('pet:brain-issue', (_event, context: BrainIssueContext, message: string) => {
-      cb(context, message);
-    });
-  },
-  onBrainLog(cb: (update: BrainDebugInfo) => void): void {
-    ipcRenderer.on('pet:brain-log', (_event, update: BrainDebugInfo) => cb(update));
-  },
-  onSpeech(cb: (chunk: string, done: boolean) => void): void {
-    ipcRenderer.on('pet:speech', (_event, chunk: string, done: boolean) => {
-      cb(chunk, done);
-    });
-  },
   onSettings(cb: (s: Settings) => void): void {
     ipcRenderer.on('pet:settings', (_event, settings: Settings) => {
       cb(settings);
@@ -68,36 +44,8 @@ const petApi: PetApi = {
   getSessions(): Promise<SessionsPayload> {
     return ipcRenderer.invoke('pet:get-sessions') as Promise<SessionsPayload>;
   },
-  getBrainDebug(): Promise<BrainDebugInfo> {
-    return ipcRenderer.invoke('pet:get-brain-debug') as Promise<BrainDebugInfo>;
-  },
-  restartBrain(): Promise<void> {
-    return ipcRenderer.invoke('pet:restart-brain') as Promise<void>;
-  },
-  copyBrainLogs(text: string): Promise<void> {
-    return ipcRenderer.invoke('pet:copy-brain-logs', text) as Promise<void>;
-  },
-  openBrainLogDir(): Promise<void> {
-    return ipcRenderer.invoke('pet:open-brain-log-dir') as Promise<void>;
-  },
-  askBrain(text: string): void {
-    ipcRenderer.send('pet:ask-brain', text);
-  },
-  heartbeat(payload: HeartbeatPayload): void {
-    ipcRenderer.send('pet:heartbeat', payload);
-  },
-  send(id: string, text: string): Promise<void> {
-    return ipcRenderer.invoke('pet:send', id, text) as Promise<void>;
-  },
-  acceptProposal(id: string): void {
-    ipcRenderer.send('pet:accept-proposal', id);
-  },
-  rejectProposal(id: string): void {
-    ipcRenderer.send('pet:reject-proposal', id);
-  },
-  answerPermission(id: string, optionId: string | null): void {
-    ipcRenderer.send('pet:answer-permission', id, optionId);
-  },
+  recordInteraction: text=>ipcRenderer.send('pet:interaction',text),
+  activity: (mood,interacting)=>ipcRenderer.send('pet:activity',mood,interacting),
   markRead(id: string): void {
     ipcRenderer.send('pet:mark-read', id);
   },
@@ -154,8 +102,8 @@ const petApi: PetApi = {
       cb();
     });
   },
-  walkTo(x: number, speedPxPerSec: number): Promise<WalkResult> {
-    return ipcRenderer.invoke('pet:walk-to', x, speedPxPerSec) as Promise<WalkResult>;
+  walkTo(x: number, speedPxPerSec: number, nest?: boolean): Promise<WalkResult> {
+    return ipcRenderer.invoke('pet:walk-to', x, speedPxPerSec, nest) as Promise<WalkResult>;
   },
   cancelWalk(): void {
     ipcRenderer.send('pet:walk-cancel');
@@ -184,14 +132,11 @@ const petApi: PetApi = {
       ipcRenderer.send('pet:perform-result', request.id, result);
     });
   },
-  onPerformRelease(cb: () => void): void {
-    ipcRenderer.on('pet:perform-release', () => cb());
-  },
   setPerformCatalog(catalog: PerformCatalog): void {
     ipcRenderer.send('pet:perform-catalog', catalog);
   },
-  getChatHistory(): Promise<ChatEntry[]> {
-    return ipcRenderer.invoke('pet:get-chat-history') as Promise<ChatEntry[]>;
+  getChatHistory(legacy=false): Promise<ChatEntry[]> {
+    return ipcRenderer.invoke('pet:get-chat-history',legacy) as Promise<ChatEntry[]>;
   },
   clearChatHistory(): Promise<void> {
     return ipcRenderer.invoke('pet:clear-chat-history') as Promise<void>;

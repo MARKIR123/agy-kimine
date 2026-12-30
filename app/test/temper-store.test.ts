@@ -35,6 +35,16 @@ describe('TemperStore', () => {
     expect(store.load()).toBeNull();
   });
 
+  it.each(['{"bad":','{"version":2}'])('backs up invalid data before any replacement: %s',raw=>{
+    fs.writeFileSync(file,raw);
+    expect(store.load()).toBeNull();
+    store.save(save);
+    store.flush();
+    const copy=fs.readdirSync(dir).find(f=>f.startsWith('temper.json.corrupt-'));
+    expect(fs.readFileSync(path.join(dir,copy!),'utf8')).toBe(raw);
+    expect(store.load()).toEqual(save);
+  });
+
   it('creates the data directory and reads back the saved value', () => {
     const nested = path.join(dir, 'new');
     const first = new TemperStore(nested);

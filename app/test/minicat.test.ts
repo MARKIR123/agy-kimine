@@ -11,14 +11,13 @@ function makeView(
 ): SessionView {
   return {
     id: 's1',
-    source: 'hosted',
+    source: 'desktop', parentId:'main',
     title: 'test session',
     status,
     label: '',
     startedAt: 0,
     updatedAt: 0,
     unread: false,
-    commandable: true,
     ...overrides,
   };
 }

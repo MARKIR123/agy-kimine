@@ -1,6 +1,5 @@
 interface SpeechBubbleCallbacks {
   onClick(): void;
-  onViewBrainStatus?(): void;
   onIgnored(): void;
   onLayoutChange(): void;
 }
@@ -10,8 +9,6 @@ export class SpeechBubble {
   private readonly textEl = document.createElement('span');
   private readonly actionEl = document.createElement('span');
   private timer: number | null = null;
-  private streaming = false;
-  private dismissed = false;
   private mainAction?: () => void;
 
   constructor(private readonly callbacks: SpeechBubbleCallbacks) {
@@ -31,16 +28,14 @@ export class SpeechBubble {
 
     const tail = document.createElement('span');
     tail.className = 'px-bubble-tail';
-    this.actionEl.className = 'px-btn px-brain-issue-action';
+    this.actionEl.className = 'px-btn px-notice-action';
     this.actionEl.hidden = true;
     this.element.append(this.textEl, this.actionEl, tail);
     this.element.addEventListener('click', () => {
       if (!this.isVisible) return;
-      const showStatus = !this.actionEl.hidden;
       const action = this.mainAction;
       this.hide();
       if (action) action();
-      else if (showStatus) this.callbacks.onViewBrainStatus?.();
       else this.callbacks.onClick();
     });
   }
@@ -51,15 +46,13 @@ export class SpeechBubble {
 
   show(text: string): void {
     this.hide();
-    this.streaming = false;
     if (!text.trim()) return;
     this.render(text);
     this.startTimer();
   }
 
-  showMain(kind: 'say' | 'os' | 'reply' | 'notice', text: string, action?: () => void) {
+  showMain(kind: 'say' | 'os' | 'reply' | 'notice', text: string, action?: () => void, label?:string) {
     this.hide();
-    this.streaming = false;
     this.mainAction = action;
     if (kind === 'os') {
       this.element.style.border = '2px dashed currentColor';
@@ -67,37 +60,11 @@ export class SpeechBubble {
     }
     if (kind === 'reply' && Array.from(text).length > 60) text = Array.from(text).slice(0, 60).join('') + '…';
     if (action) {
-      this.actionEl.textContent = kind === 'reply' ? '查看全文' : '重试';
+      this.actionEl.textContent = label ?? (kind === 'reply' ? '查看全文' : '重试');
       this.actionEl.hidden = false;
     }
     this.render(text);
     this.startTimer(false);
-  }
-
-  showBrainIssue(message: string): void {
-    this.hide();
-    this.streaming = false;
-    this.actionEl.textContent = '查看大脑状态';
-    this.actionEl.hidden = false;
-    this.render(message);
-    this.startTimer(false);
-  }
-
-  appendChunk(chunk: string, done: boolean): void {
-    if (!this.streaming) {
-      if (!chunk) return;
-      this.hide();
-      this.textEl.textContent = '';
-      this.streaming = true;
-      this.dismissed = false;
-    }
-    if (chunk && !this.dismissed) {
-      this.render((this.textEl.textContent ?? '') + chunk);
-    }
-    if (done) {
-      this.streaming = false;
-      if (this.isVisible) this.startTimer();
-    }
   }
 
   hide(): void {
@@ -108,7 +75,6 @@ export class SpeechBubble {
       window.clearTimeout(this.timer);
       this.timer = null;
     }
-    this.dismissed = this.streaming;
     this.actionEl.textContent = '';
     this.actionEl.hidden = true;
     if (!this.isVisible) return;

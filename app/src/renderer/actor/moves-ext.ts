@@ -1,4 +1,6 @@
+import { FPS, type ActorRate } from './cadence.js';
 import type { ActorScale, ActorTurn } from './types.js';
+import { thinkPose } from './think.js';
 
 /** Default pixel scale in meters from actor.json (used when runtime px is unavailable in tests). */
 export const DEFAULT_ACTOR_PX = 0.010308477237048664;
@@ -132,6 +134,7 @@ export const TSUNDERE_SHY_PEEK_AVERT_MS = 400;
 export const TSUNDERE_SHY_PEEK_PERIOD_MS = 4800;
 
 export interface ActorMoveContext {
+  thinkReleaseMs?: number;
   /** Elapsed milliseconds since this move started. */
   elapsedMs: number;
   /** Smooth idle clock 0..1 (~3.2s cycle). */
@@ -161,6 +164,9 @@ export interface ActorMoveContext {
 }
 
 export interface ActorMoveOutput {
+  downGaze?: number;
+  fists?: [number, number];
+  ankles?: [number, number];
   /** Mood name to resolve via `her.moods.indexOf(moodName)`. */
   moodName: ActorMoodName;
   /** Explicit eye state (0 open, 1 shut, 2 happy); undefined allows natural random blinking. */
@@ -194,8 +200,8 @@ export interface ActorMoveSpec {
   readonly durationMs: number;
   /** Whether the animation loops when held beyond durationMs. */
   readonly loop: boolean;
-  /** Target update cadence: 8 fps calm, 16 fps active motion. */
-  readonly fps: 8 | 16;
+  /** Target update cadence: all scripted moves use the active cadence. */
+  readonly fps: ActorRate;
   /** Smooth strength fade-in duration in ms. */
   readonly fadeInMs: number;
   /** Smooth strength fade-out duration in ms (0 for looping/held poses). */
@@ -376,7 +382,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'wave_oh',
     durationMs: 2000,
     loop: true,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -425,7 +431,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'sulk',
     durationMs: 3000,
     loop: false,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 180,
     fadeOutMs: 200,
     evaluate(k, ctx) {
@@ -487,7 +493,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'idle_act_look_back',
     durationMs: 2330,
     loop: false,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 180,
     fadeOutMs: 220,
     evaluate(k, ctx) {
@@ -541,7 +547,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'idle_act_look_up',
     durationMs: 1596,
     loop: false,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 300,
     fadeOutMs: 320,
     evaluate(k, ctx) {
@@ -573,7 +579,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'cheer',
     durationMs: 2500,
     loop: true,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 140,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -619,7 +625,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'float_0',
     durationMs: 1200,
     loop: true,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -632,7 +638,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'dragged',
     durationMs: 1200,
     loop: true,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -645,7 +651,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'fall_0',
     durationMs: 530,
     loop: false,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 60,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -690,7 +696,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'land_0',
     durationMs: 870,
     loop: false,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 40,
     fadeOutMs: 0,
     evaluate(_k, ctx) {
@@ -745,7 +751,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'shocked',
     durationMs: 1200,
     loop: true,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 90,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -793,7 +799,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'cry',
     durationMs: 1800,
     loop: true,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 180,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -837,7 +843,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'dizzy',
     durationMs: 2200,
     loop: true,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 140,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -893,7 +899,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'doze',
     durationMs: 4000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 400,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -957,7 +963,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'idle_act_sit',
     durationMs: 3000,
     loop: false,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 440,
     fadeOutMs: 400,
     evaluate(k, ctx) {
@@ -1026,7 +1032,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'listen',
     durationMs: 1200,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 220,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1052,16 +1058,16 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     },
   },
 
-  /** Thinking (LLM working): calm face + head tilted & glancing slightly up-aside + hand near chin. */
+  /** Thinking holds until the controller starts its release. */
   think: {
     name: 'think',
     durationMs: 1400,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 260,
     fadeOutMs: 0,
-    evaluate(k, ctx) {
-      return evalThinkPose(k, ctx);
+    evaluate(_, ctx) {
+      return thinkPose(ctx, ctx.px ?? DEFAULT_ACTOR_PX, false);
     },
   },
 
@@ -1070,11 +1076,11 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'idle_act_think',
     durationMs: 1400,
     loop: false,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 260,
     fadeOutMs: 260,
-    evaluate(k, ctx) {
-      return evalThinkPose(k, ctx);
+    evaluate(_, ctx) {
+      return thinkPose(ctx, ctx.px ?? DEFAULT_ACTOR_PX, true);
     },
   },
 
@@ -1087,7 +1093,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'pet_enjoy',
     durationMs: 1100,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 160,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1109,7 +1115,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'pet_enjoy@head',
     durationMs: 1150,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 150,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1131,7 +1137,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'pet_enjoy@face',
     durationMs: 960,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 140,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1153,7 +1159,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'pet_enjoy@body',
     durationMs: 1100,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 160,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1175,7 +1181,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'pet_enjoy@smug',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 160,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1215,7 +1221,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_head_l_0',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1228,7 +1234,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_head_l_1',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1241,7 +1247,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_head_r_0',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1254,7 +1260,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_head_r_1',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1267,7 +1273,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_head_m_0',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1289,7 +1295,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_face_l_0',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1300,7 +1306,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_face_l_1',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1313,7 +1319,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_face_r_0',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1324,7 +1330,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_face_r_1',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1337,7 +1343,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_chin_0',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1350,7 +1356,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_chin_1',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1363,7 +1369,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_ear_twitch_0',
     durationMs: 680,
     loop: true,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 90,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1393,7 +1399,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_ear_shy_0',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 140,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1421,7 +1427,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_belly_shy_0',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 140,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1463,7 +1469,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_belly_guard_0',
     durationMs: 1000,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 120,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1476,7 +1482,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'rub_belly_angry_0',
     durationMs: 1000,
     loop: true,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 100,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1489,7 +1495,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'pet_annoyed',
     durationMs: 700,
     loop: true,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 90,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1580,7 +1586,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'hiss',
     durationMs: 1750,
     loop: false,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 90,
     fadeOutMs: 220,
     evaluate(k, ctx) {
@@ -1591,7 +1597,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'hiss@1',
     durationMs: 1650,
     loop: false,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 90,
     fadeOutMs: 220,
     evaluate(k, ctx) {
@@ -1602,7 +1608,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'hiss@2',
     durationMs: 1750,
     loop: false,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 90,
     fadeOutMs: 220,
     evaluate(k, ctx) {
@@ -1613,7 +1619,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'hiss@3',
     durationMs: 1650,
     loop: false,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 90,
     fadeOutMs: 220,
     evaluate(k, ctx) {
@@ -1624,7 +1630,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'hiss@4',
     durationMs: 1700,
     loop: false,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 90,
     fadeOutMs: 220,
     evaluate(k, ctx) {
@@ -1637,7 +1643,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'idle_act_yawn',
     durationMs: 2250,
     loop: false,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 320,
     fadeOutMs: 340,
     evaluate(k, ctx) {
@@ -1731,7 +1737,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'idle_act_scratch',
     durationMs: 2400,
     loop: false,
-    fps: 16,
+    fps: FPS.active,
     fadeInMs: 240,
     fadeOutMs: 320,
     evaluate(k, ctx) {
@@ -1806,7 +1812,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'face_scheme',
     durationMs: 1200,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 180,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -1849,7 +1855,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     name: 'face_moved',
     durationMs: 1200,
     loop: true,
-    fps: 8,
+    fps: FPS.active,
     fadeInMs: 180,
     fadeOutMs: 0,
     evaluate(k, ctx) {
@@ -2473,35 +2479,7 @@ function evalDraggedPose(
   };
 }
 
-function evalThinkPose(k: number, ctx: ActorMoveContext): ActorMoveOutput {
-  const headK = ctx.reducedMotion ? 1 : k;
-  const armK = staged(ctx.elapsedMs, 50, 200, ctx.reducedMotion) * k;
-  const subtleDrift = ctx.reducedMotion
-    ? 0
-    : 2 * Math.sin((ctx.elapsedMs / 1400) * Math.PI * 2);
-  // Right arm folds forward & inward toward chin/cheek while head tilts and glances slightly up-right
-  const turns: ActorTurn[] = [
-    ['head', 0, -5 * headK, 0, 0],
-    ['head', 1, (-11 + subtleDrift) * headK, 0, 0],
-    ['earL', 1, -5 * headK, 0, 0],
-    ['earR', 1, -5 * headK, 0, 0],
-    ['armR', 0, -28 * armK, 0, 0],
-    ['armR', 2, 58 * armK, 0, 0],
-    ['foreR', 0, -68 * armK, 0, 0],
-    ['foreR', 2, 62 * armK, 0, 0],
-  ];
-  return {
-    moodName: 'open',
-    yawDeg: 0,
-    lookDeg: 15 * headK,
-    wave: null,
-    air: 0,
-    crouch: 0,
-    turns,
-    shadowHeightDots: 0,
-    allowBlink: true,
-  };
-}
+
 
 export function getActorMoveSpec(anim: string): ActorMoveSpec | null {
   return isActorMove(anim) ? MOVE_SPECS[anim] : null;

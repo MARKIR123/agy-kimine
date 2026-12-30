@@ -201,22 +201,6 @@ export class ScreenContext {
     return false;
   }
 
-  async maybeCapture(
-    s: Settings,
-    reason: 'heartbeat' | 'summon',
-    fg?: ForegroundInfo | null,
-  ): Promise<Buffer | null> {
-    const allowed =
-      (s.screenWatch === 'watch' && reason === 'heartbeat') ||
-      (s.screenWatch === 'summon' && reason === 'summon');
-    if (!allowed) return null;
-
-    const currentFg = fg === undefined ? await this.foreground() : fg;
-    if (this.isBlocked(currentFg, s)) return null;
-
-    return this.captureForLook(false, () => {});
-  }
-
   coolingDown(): boolean {
     return this.lastCaptureAt !== null && this.deps.now() - this.lastCaptureAt < CAPTURE_COOLDOWN_MS;
   }

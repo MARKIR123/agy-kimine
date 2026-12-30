@@ -350,21 +350,7 @@
   background: #6c5ce8;
 }
 
-.px-btn--approve {
-  background: var(--px-done);
-  color: #ffffff;
-  box-shadow:
-    0 calc(-1 * var(--px)) 0 0 var(--px-outline),
-    0 var(--px) 0 0 var(--px-outline),
-    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
-    var(--px) 0 0 0 var(--px-outline),
-    inset 0 var(--px) 0 0 #6be69b,
-    inset 0 calc(-1 * var(--px)) 0 0 var(--px-done-dark);
-}
 
-.px-btn--approve:hover {
-  background: #2ca35d;
-}
 
 .px-btn--danger {
   background: #ffe0e5;
@@ -382,7 +368,7 @@
   background: #ffc7d0;
 }
 
-/* Gemini accent button: used ONLY on proposal "好" and send button */
+/* Send button */
 .px-btn--gemini {
   background: var(--px-gemini-grad);
   color: #ffffff;
@@ -424,19 +410,6 @@
   background: #ffebc4;
 }
 
-.px-card-permission-badge {
-  flex-shrink: 0;
-  padding: calc(1 * var(--px)) calc(2 * var(--px));
-  background: var(--px-waiting);
-  color: #ffffff;
-  font-size: var(--font-px);
-  line-height: 1;
-  box-shadow:
-    0 calc(-1 * var(--px)) 0 0 var(--px-waiting-dark),
-    0 var(--px) 0 0 var(--px-waiting-dark),
-    calc(-1 * var(--px)) 0 0 0 var(--px-waiting-dark),
-    var(--px) 0 0 0 var(--px-waiting-dark);
-}
 
 .px-card[data-status='working'] .px-titlebar,
 .px-card[data-status='thinking'] .px-titlebar {
@@ -741,7 +714,7 @@
 }
 
 /* ==========================================================================
-   Input Bubble & Streaming Brain Reply
+   Input Bubble & Main Reply
    ========================================================================== */
 
 .px-input-bubble {
@@ -749,7 +722,7 @@
   z-index: 35;
 }
 
-.px-brain-reply {
+.px-main-reply {
   padding: calc(4 * var(--px)) calc(5 * var(--px));
   background: var(--px-surface-alt);
   border-bottom: var(--px) solid #cfc2ed;
@@ -757,14 +730,10 @@
   overflow-y: auto;
 }
 
-.px-brain-reply-text {
+.px-main-reply-text {
   color: var(--px-text);
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.px-brain-reply-text--thinking {
-  color: var(--px-working-dark);
 }
 
 .px-input-notice {
@@ -780,69 +749,6 @@
 .px-input-notice--ok {
   background: #d8f5e3;
   color: var(--px-done-dark);
-}
-
-.px-mention-list {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(74 * var(--px));
-  overflow-y: auto;
-  border-bottom: var(--px) solid var(--px-outline);
-  background: var(--px-surface);
-  padding: calc(2 * var(--px));
-  gap: var(--px);
-}
-
-.px-mention-item {
-  appearance: none;
-  border: none;
-  width: 100%;
-  font-family: inherit;
-  font-size: var(--font-px);
-  line-height: 1.15;
-  padding: calc(2 * var(--px)) calc(3 * var(--px));
-  background: transparent;
-  color: var(--px-text);
-  display: flex;
-  align-items: center;
-  gap: calc(3 * var(--px));
-  cursor: pointer;
-  text-align: left;
-}
-
-.px-mention-item:hover:not(:disabled),
-.px-mention-item--active {
-  background: #e1d4ff;
-}
-
-.px-mention-item--disabled {
-  color: var(--px-text-muted);
-  cursor: not-allowed;
-  background: #f5f2fa;
-}
-
-.px-mention-slot {
-  flex-shrink: 0;
-  color: var(--px-working-dark);
-}
-
-.px-mention-item--disabled .px-mention-slot {
-  color: var(--px-text-muted);
-}
-
-.px-mention-title {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.px-mention-hint {
-  flex-shrink: 0;
-  padding: 0 calc(2 * var(--px));
-  background: #e9e4f2;
-  color: var(--px-text-muted);
 }
 
 .px-input-row {
@@ -882,42 +788,6 @@
 .px-send-btn {
   padding: calc(2 * var(--px)) calc(4 * var(--px));
   flex-shrink: 0;
-}
-
-/* ==========================================================================
-   Proposal Confirmation Bubble ("要转给 2 号：……？" + 好 / 不要)
-   ========================================================================== */
-
-.px-proposal-bubble {
-  width: calc(164 * var(--px));
-  z-index: 36;
-}
-
-.px-proposal-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.px-proposal-item {
-  padding: calc(4 * var(--px)) calc(5 * var(--px));
-  display: flex;
-  flex-direction: column;
-  gap: calc(4 * var(--px));
-}
-
-.px-proposal-item + .px-proposal-item {
-  border-top: var(--px) solid #d5c8f2;
-}
-
-.px-proposal-text {
-  color: var(--px-text);
-  word-break: break-word;
-}
-
-.px-proposal-actions {
-  display: flex;
-  gap: calc(4 * var(--px));
-  justify-content: flex-end;
 }
 
 /* ==========================================================================
@@ -975,28 +845,25 @@
    Crisp Pixel Scrollbars (for long replies, tray, progress drawer)
    ========================================================================== */
 
-.px-brain-reply::-webkit-scrollbar,
+.px-main-reply::-webkit-scrollbar,
 .px-tray-list::-webkit-scrollbar,
 .px-card-progress::-webkit-scrollbar,
-.px-mention-list::-webkit-scrollbar,
 .px-history-list::-webkit-scrollbar,
 .px-dev-preview-list::-webkit-scrollbar {
   width: calc(4 * var(--px));
 }
 
-.px-brain-reply::-webkit-scrollbar-track,
+.px-main-reply::-webkit-scrollbar-track,
 .px-tray-list::-webkit-scrollbar-track,
 .px-card-progress::-webkit-scrollbar-track,
-.px-mention-list::-webkit-scrollbar-track,
 .px-history-list::-webkit-scrollbar-track,
 .px-dev-preview-list::-webkit-scrollbar-track {
   background: var(--px-surface-inset);
 }
 
-.px-brain-reply::-webkit-scrollbar-thumb,
+.px-main-reply::-webkit-scrollbar-thumb,
 .px-tray-list::-webkit-scrollbar-thumb,
 .px-card-progress::-webkit-scrollbar-thumb,
-.px-mention-list::-webkit-scrollbar-thumb,
 .px-history-list::-webkit-scrollbar-thumb,
 .px-dev-preview-list::-webkit-scrollbar-thumb {
   background: #8e7cd6;
@@ -1360,7 +1227,7 @@
   display: flex;
   flex-direction: column;
   gap: calc(3 * var(--px));
-  max-height: calc(108 * var(--px));
+  max-height: calc(124 * var(--px));
   overflow-y: auto;
   padding: calc(4 * var(--px));
   background: var(--px-surface);
@@ -1587,53 +1454,7 @@
   padding: calc(1 * var(--px)) calc(3 * var(--px));
 }
 
-.px-brain-debug-panel {
-  width: calc(216 * var(--px));
-  z-index: 32;
-  display: flex;
-  flex-direction: column;
-  font-family: Consolas, 'Microsoft YaHei UI', monospace;
-}
-
-.px-brain-debug-status {
-  padding: calc(4 * var(--px));
-  background: var(--px-surface);
-}
-
-.px-brain-debug-status > div {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.px-brain-debug-log {
-  height: calc(80 * var(--px));
-  margin: 0;
-  overflow: auto;
-  padding: calc(4 * var(--px));
-  border-block: var(--px) solid var(--px-outline);
-  background: var(--px-surface-alt);
-  font: inherit;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
-.px-brain-debug-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: calc(4 * var(--px));
-  padding: calc(4 * var(--px));
-  background: var(--px-surface);
-}
-
-.px-brain-debug-message {
-  flex-basis: 100%;
-  color: var(--px-text-muted);
-}
-
-.px-brain-issue-action {
+.px-notice-action {
   display: block;
   width: fit-content;
   margin-top: calc(2 * var(--px));
@@ -1668,3 +1489,9 @@
 
 /* Leave overlay controls and their hover cursors alone. */
 canvas.actor-hand { cursor: none !important; }
+
+.px-history-item[data-kind="os"] .px-history-text {
+  color: #765686;
+  border-left: var(--px) dashed currentColor;
+  padding-left: calc(3 * var(--px));
+}

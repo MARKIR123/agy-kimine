@@ -1,0 +1,20 @@
+{
+  "w": 128,
+  "h": 66,
+  "anchor": [
+    64,
+    65
+  ],
+  "floor": [
+    64,
+    49
+  ],
+  "collision": {
+    "widthRadius": 51,
+    "depthRadius": 46,
+    "rimRadius": 7,
+    "rimRow": 46,
+    "cushionRow": 59,
+    "softness": 2
+  }
+}

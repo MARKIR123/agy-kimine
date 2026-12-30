@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>氖猫的窝 · 动作对照</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#1c192b;color:#f7f4fb;font:15px/1.45 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(96vw,1410px,calc((100vh - 180px)*1.7778));min-width:min(96vw,710px);margin:0 auto;padding:18px 0}
+header,section,footer,nav{display:flex;align-items:center;gap:12px}
+header{justify-content:space-between;margin:0 0 12px}
+h1{font-size:21px;margin:0;letter-spacing:1px}
+small,footer{color:#c4bdda;font-size:13px}
+#grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+figure{position:relative;margin:0;background:#f7f5ef;border-radius:10px;overflow:hidden}
+canvas{width:100%;display:block;aspect-ratio:16/9;image-rendering:pixelated}
+figure:first-child canvas{image-rendering:auto}
+figcaption{position:absolute;left:10px;top:9px;color:#50415d;font-weight:650;font-size:clamp(11px,1.22vw,16px)}
+figure:last-child figcaption{color:#6843b3}
+section{margin-top:12px;gap:10px;flex-wrap:wrap}
+button{font:inherit;cursor:pointer;color:inherit;background:#363048;border:none;border-radius:7px;padding:7px 13px}
+button:hover{background:#504663}
+button[aria-pressed=true],#play{background:#cfbaff;color:#271a40}
+nav{gap:4px}
+input{accent-color:#c8b3ff}
+input[type=range]{min-width:80px;flex:1}
+output{font-variant-numeric:tabular-nums}
+footer{margin-top:12px;justify-content:space-between}
+@media(max-width:720px){figcaption{top:4px;left:5px}section{font-size:13px}input[type=range]{order:-1;flex-basis:100%}small{display:none}button{padding:6px 9px}}
+</style>
+<main>
+<header><h1>氖猫 · 拖窝、跨入与侧卧</h1><small>6 秒　·　24 帧 / 秒　·　同步原速对照</small></header>
+<div id="grid">
+<figure><canvas width="640" height="360"></canvas><figcaption>参考视频</figcaption></figure>
+<figure><canvas width="320" height="180"></canvas><figcaption>现有手写版</figcaption></figure>
+<figure><canvas width="320" height="180"></canvas><figcaption>直接提取　<select id="rig" aria-label="切换提取骨骼"><option value="2">12 骨</option><option value="4">35 骨</option></select></figcaption></figure>
+<figure><canvas width="320" height="180"></canvas><figcaption>逐帧贴合与接触修正</figcaption></figure>
+</div>
+<section>
+<button id="play">播放</button>
+<nav><button id="prev" aria-label="上一帧">−1 帧</button><button id="next" aria-label="下一帧">+1 帧</button></nav>
+<input type="range" aria-label="时间轴" min="0" max="143" value="0" id="seek">
+<output>准备画面…</output>
+<nav><button data-speed="0.25">0.25×</button><button data-speed="0.5">0.5×</button><button data-speed="1" aria-pressed="true">1×</button></nav>
+<label><input id="loop" type="checkbox" checked> 循环</label>
+</section>
+<footer><span>手写版约 4 秒进入浅睡。直接提取使用视频测得的骨盆位移。</span><small>空格播放或暂停　← → 逐帧</small></footer>
+</main>
+<script>
+const sheets = __SHEETS__
+const $ = q => document.querySelector(q)
+const panels = Array.from(document.querySelectorAll('canvas'))
+const images = sheets.map(set=>set.map(src=>Object.assign(new Image(),{src})))
+let position=0, previous=-1, rate=1, playing=false, base=0, start=0
+function show(){
+  const frame=Math.min(143,Math.floor(position))
+  if(frame===previous)return
+  previous=frame
+  panels.forEach((panel,j)=>{
+    const ctx=panel.getContext('2d'),i=frame%24,w=panel.width,h=panel.height
+    ctx.drawImage(images[j===2?Number($('#rig').value):j][Math.floor(frame/24)],i%6*w,Math.floor(i/6)*h,w,h,0,0,w,h)
+  })
+  $('#seek').value=frame
+  $('output').textContent=(frame/24).toFixed(2)+' 秒  ·  '+String(frame).padStart(3,'0')+' 帧'
+}
+function resume(on){
+  if(on && position>=143)position=0
+  playing=on
+  $('#play').textContent=playing?'暂停':'播放'
+  base=position
+  start=performance.now()
+}
+function step(n){
+  resume(false)
+  const frame=Math.floor(position)+n
+  position=$('#loop').checked?(frame+144)%144:Math.min(143,Math.max(0,frame))
+  show()
+}
+function draw(now){
+  if(playing){
+    position=base+Math.max(0,now-start)*rate*24/1000
+    if(position>=144){
+      if($('#loop').checked)position%=144
+      else{position=143;resume(false)}
+    }
+    show()
+  }
+  requestAnimationFrame(draw)
+}
+Promise.all(images.flat().map(i=>i.decode())).then(()=>{
+  $('#play').onclick=()=>resume(!playing)
+  $('#rig').onchange=()=>{previous=-1;show()}
+  $('#seek').oninput=e=>{resume(false);position=Number(e.target.value);show()}
+  $('#prev').onclick=()=>step(-1)
+  $('#next').onclick=()=>step(1)
+  const speeds=document.querySelectorAll('[data-speed]')
+  speeds.forEach(btn=>btn.onclick=()=>{
+    rate=Number(btn.dataset.speed)
+    speeds.forEach(b=>b.setAttribute('aria-pressed',String(b===btn)))
+    resume(playing)
+  })
+  document.onkeydown=e=>{
+    if(!['Space','ArrowRight','ArrowLeft'].includes(e.code))return
+    e.preventDefault()
+    if(e.code==='Space')resume(!playing)
+    else step(e.code==='ArrowRight'?1:-1)
+  }
+  show()
+  resume(true)
+  requestAnimationFrame(draw)
+}).catch(()=>{$('output').textContent='画面解码失败，请重新打开文件'})
+</script>
+</html>

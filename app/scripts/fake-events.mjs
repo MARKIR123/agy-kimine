@@ -7,10 +7,6 @@
  *   2. fake-error-2 (external-cli) -> working -> error (shocked then reports)
  *   3. fake-wait-3  (desktop)      -> PreToolUse(run_command) backdated 35s -> maybe-waiting
  *
- * Note: Hosted session ACP `session/request_permission` requests originate from
- * AcpManager over JSON-RPC rather than /hook, so permission approval cards are
- * covered by unit tests (test/ui-logic.test.ts & test/ui-dom.test.ts) instead.
- *
  * Usage:
  *   node scripts/fake-events.mjs            # send 3 scripted sessions
  *   node scripts/fake-events.mjs --overflow # also add 5 extra sessions to show "+2" overflow badge
@@ -177,9 +173,7 @@ async function main() {
     console.log('[fake-events] --overflow: 已追加 5 个会话（共 8 个，触发 +2 溢出牌子）');
   }
 
-  console.log(
-    '[fake-events] 完成。提示：hosted 对话的 ACP 权限请求无法经由 /hook 模拟，已在单元测试覆盖。',
-  );
+  console.log('[fake-events] 完成。');
 }
 
 main().catch((err) => {

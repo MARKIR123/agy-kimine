@@ -19,28 +19,18 @@ function makeEvent(
 }
 
 describe('SessionRegistry', () => {
-  it('assigns source and commandable based on store and registerHosted', () => {
+  it('assigns source based on store', () => {
     const reg = new SessionRegistry();
 
     reg.applyHook(
       makeEvent({ ev: 'SessionStart', conversationId: 'd1', t: 1000, store: 'desktop' }),
     );
     expect(reg.get('d1')?.source).toBe('desktop');
-    expect(reg.get('d1')?.commandable).toBe(false);
 
     reg.applyHook(
       makeEvent({ ev: 'SessionStart', conversationId: 'c1', t: 1001, store: 'cli' }),
     );
     expect(reg.get('c1')?.source).toBe('external-cli');
-    expect(reg.get('c1')?.commandable).toBe(false);
-
-    reg.registerHosted('h1', 'hosted', 'Hosted Task');
-    reg.applyHook(
-      makeEvent({ ev: 'PreInvocation', conversationId: 'h1', t: 1002, store: 'cli' }),
-    );
-    expect(reg.get('h1')?.source).toBe('hosted');
-    expect(reg.get('h1')?.commandable).toBe(true);
-    expect(reg.get('h1')?.title).toBe('Hosted Task');
   });
 
   it('tracks thinking, working, maybe-waiting on approval tools, and return to working on PostToolUse', () => {
@@ -228,7 +218,7 @@ describe('SessionRegistry', () => {
     expect(reg.get('c-work')?.status).toBe('idle');
   });
 
-  it('keeps unread done, error, and waiting sessions out of the STALE_MS fallback', () => {
+  it('keeps unread done and error sessions out of the STALE_MS fallback', () => {
     const reg = new SessionRegistry();
 
     reg.applyHook(
@@ -251,26 +241,15 @@ describe('SessionRegistry', () => {
         fullyIdle: true,
       }),
     );
-    reg.registerHosted('h-wait', 'hosted');
-    reg.setPermission('h-wait', {
-      requestId: 42,
-      toolName: 'run_command',
-      summary: '运行 deploy',
-      options: [{ optionId: 'allow-once', kind: 'allow_once', name: '允许一次' }],
-    });
-
     reg.tick(1000 + STALE_MS + 60000);
 
     expect(reg.get('c-done')?.status).toBe('done');
     expect(reg.get('c-done')?.unread).toBe(true);
     expect(reg.get('c-err')?.status).toBe('error');
     expect(reg.get('c-err')?.unread).toBe(true);
-    expect(reg.get('h-wait')?.status).toBe('waiting');
-    expect(reg.get('h-wait')?.permission?.requestId).toBe(42);
-    expect(reg.visible().shown.map((s) => s.id)).toEqual([
+    expect(reg.listActive().map((s) => s.id)).toEqual([
       'c-done',
       'c-err',
-      'h-wait',
     ]);
   });
 
@@ -299,26 +278,26 @@ describe('SessionRegistry', () => {
     reg.markRead('c-read');
 
     reg.tick(1000 + MINI_RETIRE_MS - 1);
-    expect(reg.visible().shown.map((s) => s.id)).toEqual(['c-read', 'c-unread']);
+    expect(reg.listActive().map((s) => s.id)).toEqual(['c-read', 'c-unread']);
 
     reg.tick(1000 + MINI_RETIRE_MS);
-    expect(reg.visible().shown.map((s) => s.id)).toEqual(['c-unread']);
+    expect(reg.listActive().map((s) => s.id)).toEqual(['c-unread']);
 
     // Even much later, unread session is not retired
     reg.tick(1000 + MINI_RETIRE_MS * 5);
-    expect(reg.visible().shown.map((s) => s.id)).toEqual(['c-unread']);
+    expect(reg.listActive().map((s) => s.id)).toEqual(['c-unread']);
   });
 
-  it('limits visible().shown to MAX_MINIS in arrival order, reports overflow, and excludes brain', () => {
+  it('limits visible children to MAX_MINIS in arrival order', () => {
     const reg = new SessionRegistry();
 
-    reg.registerHosted('brain-1', 'brain', 'Neon Brain');
+    reg.setMain('main');
 
     for (let i = 1; i <= MAX_MINIS + 2; i++) {
       reg.applyHook(
         makeEvent({
           ev: 'PreInvocation',
-          conversationId: `s${i}`,
+          rootConversationId: 'main', conversationId: `s${i}`,
           t: 1000 + i,
           store: 'desktop',
         }),
@@ -329,63 +308,6 @@ describe('SessionRegistry', () => {
     expect(vis.shown).toHaveLength(MAX_MINIS);
     expect(vis.overflow).toBe(2);
     expect(vis.shown.map((s) => s.id)).toEqual(['s1', 's2', 's3', 's4', 's5', 's6']);
-    expect(vis.shown.some((s) => s.source === 'brain')).toBe(false);
-    expect(reg.get('brain-1')?.source).toBe('brain');
-  });
-
-  it('computes aggregate() by priority: waiting > error > unread done > working/thinking > idle', () => {
-    const reg = new SessionRegistry();
-
-    expect(reg.aggregate()).toBe('idle');
-
-    // Brain activity does not affect aggregate
-    reg.registerHosted('brain-1', 'brain');
-    reg.applyHook(
-      makeEvent({ ev: 'PreInvocation', conversationId: 'brain-1', t: 1000, store: 'cli' }),
-    );
-    expect(reg.aggregate()).toBe('idle');
-
-    // Add unread done + error -> error wins
-    reg.applyHook(
-      makeEvent({ ev: 'Stop', conversationId: 'c-done', t: 1001, store: 'desktop', fullyIdle: true }),
-    );
-    expect(reg.aggregate()).toBe('done');
-
-    reg.registerHosted('h-err', 'hosted');
-    reg.markError('h-err', 'ACP crashed');
-    expect(reg.aggregate()).toBe('error');
-
-    // Add waiting -> waiting beats error
-    reg.registerHosted('h-wait', 'hosted');
-    const perm: NonNullable<SessionView['permission']> = {
-      requestId: 1,
-      toolName: 'run_command',
-      summary: '运行 rm -rf',
-      options: [{ optionId: 'allow-once', kind: 'allow_once', name: '允许一次' }],
-    };
-    reg.setPermission('h-wait', perm);
-    expect(reg.get('h-wait')?.status).toBe('waiting');
-    expect(reg.aggregate()).toBe('waiting');
-
-    // Clearing permission returns hosted session to working; error now wins
-    reg.setPermission('h-wait', undefined);
-    expect(reg.get('h-wait')?.status).toBe('working');
-    expect(reg.get('h-wait')?.permission).toBeUndefined();
-    expect(reg.aggregate()).toBe('error');
-
-    // maybe-waiting also outranks error
-    reg.applyHook(
-      makeEvent({
-        ev: 'PreToolUse',
-        conversationId: 'c-maybe',
-        t: 2000,
-        store: 'desktop',
-        tool: { id: 'tm1', name: APPROVAL_TOOLS[0], label: '运行 deploy' },
-      }),
-    );
-    reg.tick(2000 + MAYBE_WAITING_MS);
-    expect(reg.get('c-maybe')?.status).toBe('maybe-waiting');
-    expect(reg.aggregate()).toBe('maybe-waiting');
   });
 
   it('supports desktopStopFallbackMs opt-in and keeps it disabled by default', () => {
@@ -471,5 +393,6 @@ it('shows only bound children and uses the main status, leaving other roots in t
   r.tick(5006);
   expect(r.visible().shown).toEqual([]);
   r.setMain(null);
-  expect(r.visible().shown[0].id).toBe('other');
+  expect(r.visible()).toEqual({shown:[],overflow:0});
+  expect(r.aggregate()).toBe('idle');
 });

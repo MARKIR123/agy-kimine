@@ -1,18 +1,6 @@
 const MAX_USER_INPUT_LEN = 200;
 const MAX_TOOL_LABEL_LEN = 60;
 
-const BRAIN_DENY_REASON = '氖猫的大脑只能用桌宠工具';
-const BRAIN_ALLOWED_TOOLS = new Set([
-  'mcp_pet-tools_list_sessions',
-  'mcp_pet-tools_read_progress',
-  'mcp_pet-tools_propose_send',
-  'mcp_pet-tools_propose_new_session',
-  'mcp_pet-tools_remember',
-  'mcp_pet-tools_recall',
-  'mcp_pet-tools_forget',
-  'mcp_pet-tools_update_memory',
-]);
-
 /**
  * Truncates text to at most `maxLen` characters.
  * @param {string} text
@@ -147,17 +135,6 @@ export function toolLabel(name, args) {
   return truncateLabel(label || toolName, MAX_TOOL_LABEL_LEN);
 }
 
-/**
- * Checks whether a PreToolUse toolCall is one of the 4 allowed pet-tools MCP tools.
- * Uses exact matching against observed `mcp_pet-tools_<toolName>` names.
- * @param {{ name?: unknown; args?: unknown } | null | undefined} toolCall
- * @returns {boolean}
- */
-export function isBrainToolAllowed(toolCall) {
-  if (!toolCall || typeof toolCall !== 'object') return false;
-  return typeof toolCall.name === 'string' && BRAIN_ALLOWED_TOOLS.has(toolCall.name);
-}
-
 export function isMain(payload, mainId) {
   return typeof mainId === 'string' && !!mainId && payload?.conversationId === mainId &&
     (payload.rootConversationId === undefined || payload.rootConversationId === mainId);
@@ -166,10 +143,10 @@ export function isMain(payload, mainId) {
 /**
  * @param {string} ev
  * @param {Record<string, any> | null} [payload]
- * @param {string | { brainId?: string | null, mainId?: string | null, injectSteps?: unknown[] } | null} [options]
+ * @param {{ mainId?: string | null, injectSteps?: unknown[] } | null} [options]
  */
 export function hookReply(ev, payload, options) {
-  const { brainId, mainId, injectSteps } = typeof options === 'string' ? { brainId: options } : options ?? {};
+  const {mainId,injectSteps}=options??{};
   const main = isMain(payload, mainId);
   if (main && ev === 'PreInvocation' && Array.isArray(injectSteps) && injectSteps.length) {
     return { injectSteps };
@@ -179,16 +156,6 @@ export function hookReply(ev, payload, options) {
     if (!main && (/^mcp_agy-mascot_pet_/.test(tool?.name) ||
         (tool?.name === 'call_mcp_tool' && String(tool.args?.ServerName).includes('agy-mascot')))) {
       return { decision: 'deny', reason: '这是氖猫主会话专用的工具' };
-    }
-    if (
-      typeof brainId === 'string' &&
-      brainId.length > 0 &&
-      payload &&
-      typeof payload === 'object' &&
-      payload.conversationId === brainId &&
-      !isBrainToolAllowed(payload.toolCall)
-    ) {
-      return { decision: 'deny', reason: BRAIN_DENY_REASON };
     }
     return { decision: 'allow' };
   }
@@ -270,5 +237,17 @@ export function toBridgeEvent(ev, payload, now = Date.now()) {
     event.fullyIdle = payload.fullyIdle;
   }
 
+  if (ev==='PreToolUse' && payload.toolCall) {
+    const {name,args}=payload.toolCall;
+    const wrapped=name==='call_mcp_tool' && String(args?.ServerName).includes('agy-mascot');
+    const key=wrapped ? args.ToolName : /^mcp_agy-mascot_pet_(.+)$/.exec(name)?.[1];
+    if (['neon_remember','neon_recall','neon_update_memory','neon_forget'].includes(key)) {
+      let data=wrapped ? args.Arguments : args;
+      if(typeof data==='string'){
+        try {data=JSON.parse(data)} catch {return event}
+      }
+      event.memoryCall={name:key,args:data??{}};
+    }
+  }
   return event;
 }

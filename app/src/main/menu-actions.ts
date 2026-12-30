@@ -1,4 +1,8 @@
-import type { LightingMode, MenuAction, ScreenWatch, Settings } from '../shared/types.js';
+import type { ChatterMode, LightingMode, MenuAction, ScreenWatch, Settings } from '../shared/types.js';
+
+export function isChatter(value:unknown):value is ChatterMode {
+  return value==='off' || value==='low' || value==='high';
+}
 
 export function isScreenWatch(value: unknown): value is ScreenWatch {
   return (
@@ -47,7 +51,7 @@ export type ParsedMenuAction =
   | { kind: 'hide' }
   | { kind: 'toggleVisible' }
   | { kind: 'setScale'; scale: 1 | 2 | 3 | 4 }
-  | { kind: 'setBrainModel'; model: string }
+  | { kind: 'setChatter'; mode: ChatterMode }
   | { kind: 'setScreenWatch'; mode: ScreenWatch }
   | { kind: 'setLighting'; mode: LightingMode }
   | { kind: 'setSoundMuted'; muted: boolean }
@@ -73,12 +77,9 @@ export function parseMenuAction(action: string): ParsedMenuAction | null {
     }
     return null;
   }
-  if (action.startsWith('setBrainModel:')) {
-    const model = action.slice('setBrainModel:'.length).trim();
-    if (model.length > 0) {
-      return { kind: 'setBrainModel', model };
-    }
-    return null;
+  if (action.startsWith('setChatter:')) {
+    const mode=action.slice('setChatter:'.length);
+    return isChatter(mode)?{kind:'setChatter',mode}:null;
   }
   if (action.startsWith('setScreenWatch:')) {
     const mode = action.slice('setScreenWatch:'.length);
@@ -144,8 +145,8 @@ export function dispatchMenuAction(
     case 'setScale':
       handlers.updateSettings({ scale: parsed.scale });
       return true;
-    case 'setBrainModel':
-      handlers.updateSettings({ brainModel: parsed.model });
+    case 'setChatter':
+      handlers.updateSettings({ chatter: parsed.mode });
       return true;
     case 'setScreenWatch':
       handlers.updateSettings({ screenWatch: parsed.mode });

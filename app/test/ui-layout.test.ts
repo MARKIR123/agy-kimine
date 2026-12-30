@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   fitsInBounds,
   placeFloatingRect,
-  placeStackedPair,
   placeToastAboveAnchor,
   rectsOverlap,
   resolveFloatingPanels,
@@ -11,80 +10,44 @@ import {
 } from '../src/renderer/ui/layout.js';
 
 describe('resolveFloatingPanels (mutual exclusion)', () => {
-  it('hides status cards and tray when input bubble is open, while allowing proposal alongside input', () => {
+  it('hides status cards and tray when input bubble is open', () => {
     expect(
       resolveFloatingPanels({
         inputOpen: true,
         trayOpen: true,
-        hasProposals: false,
         candidateCardId: 'mini-2',
       }),
     ).toEqual({
       showInput: true,
       showTray: false,
-      showProposal: false,
-      activeCardId: null,
-    });
-
-    expect(
-      resolveFloatingPanels({
-        inputOpen: true,
-        trayOpen: false,
-        hasProposals: true,
-        candidateCardId: 'mini-2',
-      }),
-    ).toEqual({
-      showInput: true,
-      showTray: false,
-      showProposal: true,
       activeCardId: null,
     });
   });
 
-  it('hides status cards and proposal when session tray is open', () => {
+  it('hides status cards when session tray is open', () => {
     expect(
       resolveFloatingPanels({
         inputOpen: false,
         trayOpen: true,
-        hasProposals: true,
         candidateCardId: 'mini-1',
       }),
     ).toEqual({
       showInput: false,
       showTray: true,
-      showProposal: false,
       activeCardId: null,
     });
   });
 
-  it('hides status cards when a standalone proposal is pending', () => {
+  it('shows the single focused status card only when input and tray are closed', () => {
     expect(
       resolveFloatingPanels({
         inputOpen: false,
         trayOpen: false,
-        hasProposals: true,
-        candidateCardId: 'mini-1',
-      }),
-    ).toEqual({
-      showInput: false,
-      showTray: false,
-      showProposal: true,
-      activeCardId: null,
-    });
-  });
-
-  it('shows the single focused status card only when input, tray, and proposal are closed', () => {
-    expect(
-      resolveFloatingPanels({
-        inputOpen: false,
-        trayOpen: false,
-        hasProposals: false,
         candidateCardId: 'mini-3',
       }),
     ).toEqual({
       showInput: false,
       showTray: false,
-      showProposal: false,
       activeCardId: 'mini-3',
     });
   });
@@ -137,44 +100,6 @@ describe('placeFloatingRect (flip & bounds clamping)', () => {
     const pRight = placeFloatingRect(nearRight, { width: 300, height: 120 }, bounds, 10);
     expect(pRight.left + pRight.width).toBe(bounds.width - bounds.margin);
     expect(fitsInBounds(pRight, bounds)).toBe(true);
-  });
-});
-
-describe('placeStackedPair (input + proposal never overlap or overflow)', () => {
-  it('stacks proposal directly above input bubble when vertical space permits', () => {
-    const bounds: StageBounds = { width: 720, height: 640, margin: 6 };
-    const bigAnchor: AnchorRect = { x: 16, y: 380, width: 154, height: 244 };
-
-    const { primary, secondary } = placeStackedPair(
-      bigAnchor,
-      { width: 336, height: 180 },
-      { width: 328, height: 120 },
-      bounds,
-      10,
-    );
-
-    expect(fitsInBounds(primary, bounds)).toBe(true);
-    expect(fitsInBounds(secondary, bounds)).toBe(true);
-    expect(rectsOverlap(primary, secondary)).toBe(false);
-    expect(secondary.top + secondary.height).toBeLessThanOrEqual(primary.top);
-  });
-
-  it('automatically shifts proposal to the side when vertical space cannot hold both stacked', () => {
-    const bounds: StageBounds = { width: 760, height: 420, margin: 6 };
-    const bigAnchor: AnchorRect = { x: 16, y: 170, width: 154, height: 244 };
-
-    const { primary, secondary } = placeStackedPair(
-      bigAnchor,
-      { width: 336, height: 150 },
-      { width: 328, height: 130 },
-      bounds,
-      10,
-    );
-
-    expect(fitsInBounds(primary, bounds)).toBe(true);
-    expect(fitsInBounds(secondary, bounds)).toBe(true);
-    expect(rectsOverlap(primary, secondary)).toBe(false);
-    expect(secondary.placement).toBe('right');
   });
 });
 

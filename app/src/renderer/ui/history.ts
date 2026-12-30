@@ -2,6 +2,7 @@ import type { ChatEntry } from '../../shared/types.js';
 import { createPixelIcon } from './icons.js';
 
 export interface ChatHistoryPanelCallbacks {
+  onSwitch?(legacy:boolean):void;
   onClear(): void | Promise<void>;
   onOpenChange?(open: boolean): void;
   onLayoutChange(): void;
@@ -33,6 +34,8 @@ export function formatChatSpeaker(
   if (entry.role === 'user') {
     return { name: '你' };
   }
+  if (entry.kind === 'os') return {name:'氖猫',tag:'（心声）'};
+  if (entry.kind === 'say') return {name:'氖猫',tag:'（说话）'};
   if (entry.kind === 'heartbeat') {
     return { name: '氖猫', tag: '（搭话）' };
   }
@@ -57,6 +60,8 @@ export class ChatHistoryPanel {
   private entries: ChatEntry[] = [];
   private _open = false;
   private clearArmed = false;
+  private legacy=false;
+  private archive=document.createElement('button');
   private clearTimer: number | null = null;
 
   constructor(callbacks: ChatHistoryPanelCallbacks) {
@@ -108,6 +113,10 @@ export class ChatHistoryPanel {
       this.handleClearClick();
     });
 
+    this.archive.className='px-btn';
+    this.archive.textContent='以前的记录';
+    this.archive.onclick=()=>this.callbacks.onSwitch?.(!this.legacy);
+    if(this.callbacks.onSwitch) footer.append(this.archive);
     footer.appendChild(this.clearBtn);
     this.element.append(titlebar, this.listEl, footer);
   }
@@ -116,7 +125,11 @@ export class ChatHistoryPanel {
     return this._open;
   }
 
-  open(entries?: readonly ChatEntry[]): void {
+  open(entries?: readonly ChatEntry[],legacy=false): void {
+    this.legacy=legacy;
+    this.clearBtn.hidden=legacy;
+    this.archive.textContent=legacy?'主会话记录':'以前的记录';
+    this.element.querySelector('.px-titlebar-text')!.textContent=legacy?'以前的记录 · 只读':'聊天记录';
     const wasOpen = this._open;
     if (entries !== undefined) {
       this.entries = [...entries].sort((a, b) => a.ts - b.ts);
@@ -142,6 +155,7 @@ export class ChatHistoryPanel {
   }
 
   appendEntry(entry: ChatEntry): void {
+    if(this.legacy)return;
     this.entries.push(entry);
     if (!this._open) return;
 
@@ -217,6 +231,7 @@ export class ChatHistoryPanel {
   }
 
   private handleClearClick(): void {
+    if(this.legacy)return;
     if (!this.clearArmed) {
       this.clearArmed = true;
       this.clearBtn.textContent = '确定清空？';

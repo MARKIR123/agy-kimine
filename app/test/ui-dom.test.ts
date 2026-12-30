@@ -1,13 +1,10 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import { SessionRegistry } from '../src/main/registry.js';
-import type { BrainDebugInfo, ChatEntry, MemoryItem, Proposal, SessionView } from '../src/shared/types.js';
+import type { ChatEntry, MemoryItem, SessionView } from '../src/shared/types.js';
 import type { AtlasJson } from '../src/renderer/sprites/atlas.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 import { MoodEngine } from '../src/renderer/stage/mood.js';
-import { BrainDebugPanel } from '../src/renderer/ui/brain-debug.js';
-import { PixelToast, ProposalBubble } from '../src/renderer/ui/bubble.js';
-import { StatusCardView } from '../src/renderer/ui/card.js';
+import {PixelToast} from '../src/renderer/ui/bubble.js';
 import { buildContextMenuModel } from '../src/renderer/ui/context-menu.js';
 import { ChatHistoryPanel } from '../src/renderer/ui/history.js';
 import { HoverBar, OverflowBadge } from '../src/renderer/ui/hoverbar.js';
@@ -22,129 +19,6 @@ import {
 import { SpeechBubble } from '../src/renderer/ui/speech.js';
 import { SessionTray } from '../src/renderer/ui/tray.js';
 
-function makeBrainDebugInfo(): BrainDebugInfo {
-  return {
-    revision: 1,
-    status: 'running',
-    commandLine: 'agy acp',
-    pid: 1234,
-    startedAt: 1796083200000,
-    exitCode: null,
-    initializeResponse: { protocolVersion: 1 },
-    accountHint: 'cat@example.test',
-    lastError: 'Verification Required',
-    logs: [{ seq: 1, ts: 1796083200000, source: 'stderr', text: 'first line' }],
-  };
-}
-
-describe('BrainDebugPanel', () => {
-  it('brain debug panel shows status and appends log lines', async () => {
-    const info = makeBrainDebugInfo();
-    const copy = vi.fn().mockResolvedValue(undefined);
-    const panel = new BrainDebugPanel({
-      getInfo: async () => info,
-      onRestart: vi.fn(),
-      copy,
-      onLayoutChange: vi.fn(),
-    });
-    await panel.open('neon-model');
-    expect(panel.element.textContent).toContain('运行中');
-    expect(panel.element.textContent).toContain('1234');
-    expect(panel.element.textContent).toContain('cat@example.test');
-    expect(panel.element.textContent).toContain('neon-model');
-    expect(panel.element.textContent).toContain('Verification Required');
-    panel.update({
-      ...info, revision: 2, status: 'exited', exitCode: 1,
-      logs: [...info.logs, { seq: 2, ts: 1796083200001, source: 'stdout', text: 'second line' }],
-    });
-    expect(panel.element.textContent).toContain('已退出');
-    expect(panel.logEl.textContent?.match(/first line/g)).toHaveLength(1);
-    expect(panel.logEl.textContent).toContain('second line');
-    expect(panel.logEl.scrollTop).toBe(panel.logEl.scrollHeight);
-    panel.copyBtn.click();
-    expect(copy).toHaveBeenCalledWith(expect.stringMatching(/first line[\s\S]*second line/));
-    panel.close();
-  });
-
-  it('reconnect needs confirmation', async () => {
-    const info = makeBrainDebugInfo();
-    const onRestart = vi.fn().mockResolvedValue(undefined);
-    const panel = new BrainDebugPanel({
-      getInfo: async () => info,
-      onRestart,
-      copy: vi.fn(),
-      onLayoutChange: vi.fn(),
-    });
-    await panel.open('neon-model');
-    panel.restartBtn.click();
-    expect(panel.restartBtn.textContent).toBe('确定重新连接？');
-    expect(onRestart).not.toHaveBeenCalled();
-    panel.restartBtn.click();
-    expect(onRestart).toHaveBeenCalledTimes(1);
-    panel.close();
-  });
-
-  it('brain debug panel offers open log folder', async () => {
-    const info: BrainDebugInfo = {
-      ...makeBrainDebugInfo(),
-      logFile: 'agy-2026-12-04.log',
-    };
-    const onOpenLogDir = vi.fn().mockResolvedValue(undefined);
-    const panel = new BrainDebugPanel({
-      getInfo: async () => info,
-      onRestart: vi.fn(),
-      copy: vi.fn(),
-      onOpenLogDir,
-      onLayoutChange: vi.fn(),
-    });
-    await panel.open('neon-model');
-
-    const titlebar = panel.element.querySelector('.px-titlebar-text');
-    expect(titlebar?.textContent).toContain('agy-2026-12-04.log');
-
-    const openDirBtn = Array.from(panel.element.querySelectorAll('.px-brain-debug-footer button'))
-      .find((btn) => btn.textContent === '打开日志文件夹') as HTMLButtonElement | undefined;
-    expect(openDirBtn).toBeDefined();
-    openDirBtn!.click();
-    expect(onOpenLogDir).toHaveBeenCalledTimes(1);
-
-    panel.update({ ...info, revision: 2, logFile: 'agy-2026-12-04-1.log', logs: [] });
-    expect(titlebar?.textContent).toContain('agy-2026-12-04-1.log');
-    panel.close();
-  });
-
-  it('brain issue actions open status from input and speech', () => {
-    const onViewBrainStatus = vi.fn();
-    const input = new InputBubble({
-      onSendDirect: vi.fn(),
-      onAskBrain: vi.fn(),
-      onOpenChange: vi.fn(),
-      onThinkingChange: vi.fn(),
-      onLayoutChange: vi.fn(),
-      onViewBrainStatus,
-    });
-    const onClick = vi.fn();
-    const speech = new SpeechBubble({
-      onClick, onViewBrainStatus, onIgnored: vi.fn(), onLayoutChange: vi.fn(),
-    });
-
-    input.showBrainIssue('Antigravity 需要验证账号');
-    const notice = input.element.querySelector('.px-input-notice');
-    expect(notice?.textContent).toContain('Antigravity 需要验证账号');
-    const button = notice?.querySelector('button');
-    expect(button?.textContent).toBe('查看大脑状态');
-    button?.click();
-    input.close();
-
-    speech.showBrainIssue('Antigravity 额度用完了');
-    expect(speech.element.textContent).toContain('Antigravity 额度用完了');
-    expect(speech.element.textContent).toContain('查看大脑状态');
-    speech.element.click();
-    expect(onViewBrainStatus).toHaveBeenCalledTimes(2);
-    expect(onClick).not.toHaveBeenCalled();
-  });
-});
-
 function makeSession(overrides: Partial<SessionView> & { id: string }): SessionView {
   return {
     source: 'desktop',
@@ -154,96 +28,13 @@ function makeSession(overrides: Partial<SessionView> & { id: string }): SessionV
     startedAt: 1000,
     updatedAt: 2000,
     unread: false,
-    commandable: (overrides.source ?? 'desktop') === 'hosted',
     ...overrides,
   };
 }
 
-describe('InputBubble DOM & streaming flow', () => {
-  const sessions: SessionView[] = [
-    makeSession({ id: 's1', source: 'desktop', title: '桌面端代码', commandable: false }),
-    makeSession({ id: 's2', source: 'hosted', title: '子代理B', commandable: true }),
-  ];
-
-  it('toggles open/listening, shows @ candidates with disabled non-commandable hint, routes @ vs askBrain, and streams reply', async () => {
-    const onSendDirect = vi.fn().mockResolvedValue(undefined);
-    const onAskBrain = vi.fn();
-    const onOpenChange = vi.fn();
-    const onThinkingChange = vi.fn();
-    const onLayoutChange = vi.fn();
-
-    const bubble = new InputBubble({
-      onSendDirect,
-      onAskBrain,
-      onOpenChange,
-      onThinkingChange,
-      onLayoutChange,
-    });
-    bubble.setSessions(sessions);
-    bubble.open();
-
-    expect(onOpenChange).toHaveBeenCalledWith(true);
-    expect(bubble.isOpen).toBe(true);
-
-    const input = bubble.element.querySelector('input') as HTMLInputElement;
-    expect(input).not.toBeNull();
-
-    // Typing @ shows candidate dropdown with read-only hint on desktop session
-    input.value = '@';
-    input.dispatchEvent(new Event('input'));
-
-    const items = bubble.element.querySelectorAll('.px-mention-item');
-    expect(items).toHaveLength(2);
-    expect((items[0] as HTMLButtonElement).disabled).toBe(true);
-    expect(items[0].textContent).toContain('只能去看看');
-    expect((items[1] as HTMLButtonElement).disabled).toBe(false);
-
-    // Submitting @1号 (desktop) shows inline error without calling send or askBrain
-    input.value = '@1号 停一下';
-    input.dispatchEvent(new Event('input'));
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-    expect(onSendDirect).not.toHaveBeenCalled();
-    expect(onAskBrain).not.toHaveBeenCalled();
-    expect(bubble.element.querySelector('.px-input-notice')?.textContent).toBe(
-      '这个对话只能去看看',
-    );
-
-    // Submitting @2号 跑测试 calls onSendDirect directly
-    input.value = '@2号 跑测试';
-    input.dispatchEvent(new Event('input'));
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-    expect(onSendDirect).toHaveBeenCalledWith('s2', '跑测试', '2号');
-    expect(onAskBrain).not.toHaveBeenCalled();
-
-    // Submitting without @ calls askBrain + sets thinking(true), then streams chunks until done
-    input.value = '大家干得怎么样';
-    input.dispatchEvent(new Event('input'));
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-    expect(onAskBrain).toHaveBeenCalledWith('大家干得怎么样');
-    expect(onThinkingChange).toHaveBeenCalledWith(true);
-
-    bubble.appendBrainChunk('2 号还在跑测试，', false);
-    bubble.appendBrainChunk('1 号已经搞定啦。', true);
-    expect(bubble.element.querySelector('.px-brain-reply-text')?.textContent).toBe(
-      '2 号还在跑测试，1 号已经搞定啦。',
-    );
-    expect(onThinkingChange).toHaveBeenLastCalledWith(false);
-
-    bubble.close();
-    expect(onOpenChange).toHaveBeenLastCalledWith(false);
-    expect(bubble.isOpen).toBe(false);
-  });
-});
-
-describe('SpeechBubble DOM & streaming flow', () => {
+describe('SpeechBubble', () => {
   it('speech bubble stays 4 to 8 seconds by length and opens input on click', () => {
-    const input = new InputBubble({
-      onSendDirect: vi.fn(),
-      onAskBrain: vi.fn(),
-      onOpenChange: vi.fn(),
-      onThinkingChange: vi.fn(),
-      onLayoutChange: vi.fn(),
-    });
+    const input=new InputBubble({onChoose:vi.fn(),onOpenChange:vi.fn(),onLayoutChange:vi.fn()});
     const onIgnored = vi.fn();
     const speech = new SpeechBubble({
       onClick: () => input.open(),
@@ -258,10 +49,7 @@ describe('SpeechBubble DOM & streaming flow', () => {
       vi.advanceTimersByTime(1);
       expect(speech.element.hidden).toBe(true);
 
-      speech.appendChunk('你在', false);
-      vi.advanceTimersByTime(8000);
-      expect(speech.element.hidden).toBe(false);
-      speech.appendChunk('忙什么？'.repeat(4), true);
+      speech.show('你在'+'忙什么？'.repeat(4));
       expect(speech.element.textContent).toBe('你在' + '忙什么？'.repeat(4));
       vi.advanceTimersByTime(7999);
       expect(speech.element.hidden).toBe(false);
@@ -280,216 +68,9 @@ describe('SpeechBubble DOM & streaming flow', () => {
     }
   });
 
-  it('clicking a streaming speech bubble keeps later chunks from reopening it', () => {
-    const onClick = vi.fn();
-    const onIgnored = vi.fn();
-    const speech = new SpeechBubble({ onClick, onIgnored, onLayoutChange: vi.fn() });
-    speech.appendChunk('喵，', false);
-    speech.element.click();
-    speech.appendChunk('晚点聊。', true);
-
-    expect(onClick).toHaveBeenCalledTimes(1);
-    expect(speech.element.hidden).toBe(true);
-    expect(onIgnored).not.toHaveBeenCalled();
-  });
-
-  it('offers 帮我看看 in summon mode', () => {
-    const state = {
-      visible: true,
-      scale: 2 as const,
-      brainModel: '',
-      lighting: 'time' as const,
-      soundVolume: 0.5,
-      soundMuted: false,
-      actor3d: false,
-    };
-    expect(buildContextMenuModel({ ...state, screenWatch: 'summon' })).toContainEqual(
-      expect.objectContaining({ kind: 'action', label: '帮我看看', action: 'summonScreen' }),
-    );
-    expect(buildContextMenuModel({ ...state, screenWatch: 'off' })).not.toContainEqual(
-      expect.objectContaining({ action: 'summonScreen' }),
-    );
-  });
 });
 
-describe('StatusCardView DOM & permission actions', () => {
-  it('renders permission card with pixel SVG icon and approve/reject/goLook buttons', () => {
-    const onApprove = vi.fn();
-    const onReject = vi.fn();
-    const onGoLook = vi.fn();
-    const onMarkRead = vi.fn();
-
-    const session = makeSession({
-      id: 'h1',
-      source: 'hosted',
-      title: '托管任务',
-      status: 'waiting',
-      commandable: true,
-      permission: {
-        requestId: 'r1',
-        toolName: 'run_command',
-        summary: 'npm test',
-        options: [
-          { optionId: 'allow-once', kind: 'allow_once', name: '允许一次' },
-          { optionId: 'allow-always', kind: 'allow_always', name: '总是允许' },
-        ],
-      },
-    });
-
-    const card = new StatusCardView(
-      {
-        session,
-        slotIndex: 2,
-        expanded: false,
-        progress: null,
-        loadingProgress: false,
-        pinnableClose: false,
-      },
-      {
-        onReply: vi.fn(),
-        onApprove,
-        onReject,
-        onGoLook,
-        onReadProgress: vi.fn().mockResolvedValue(null),
-        onMarkRead,
-        onClose: vi.fn(),
-        onHoverChange: vi.fn(),
-        onLayoutChange: vi.fn(),
-      },
-    );
-
-    expect(card.element.querySelector('svg')).not.toBeNull();
-    expect(card.element.textContent).toContain('run_command · npm test');
-
-    const buttons = Array.from(card.element.querySelectorAll('.px-card-actions button'));
-    expect(buttons.map((b) => b.textContent)).toEqual(['批准', '拒绝', '去看看', '展开']);
-
-    (buttons[0] as HTMLButtonElement).click();
-    expect(onApprove).toHaveBeenCalledWith(session, 'allow-once');
-
-    (buttons[1] as HTMLButtonElement).click();
-    expect(onReject).toHaveBeenCalledWith(session);
-
-    (buttons[2] as HTMLButtonElement).click();
-    expect(onGoLook).toHaveBeenCalledWith(session, true);
-    expect(onMarkRead).toHaveBeenCalledWith('h1');
-  });
-
-  it('a freshly created hosted mini shows pending permission with approve and deny', () => {
-    const registry = new SessionRegistry();
-    registry.registerHosted('fresh-hosted-1', 'hosted');
-    const [initialView] = registry.visible().shown;
-    expect(initialView.title).toBe('');
-    expect(initialView.status).toBe('idle');
-
-    const onApprove = vi.fn();
-    const onReject = vi.fn();
-    const callbacks = {
-      onReply: vi.fn(),
-      onApprove,
-      onReject,
-      onGoLook: vi.fn(),
-      onReadProgress: vi.fn().mockResolvedValue(null),
-      onMarkRead: vi.fn(),
-      onClose: vi.fn(),
-      onHoverChange: vi.fn(),
-      onLayoutChange: vi.fn(),
-    };
-
-    const card = new StatusCardView(
-      {
-        session: initialView,
-        slotIndex: 1,
-        expanded: false,
-        progress: null,
-        loadingProgress: false,
-        pinnableClose: false,
-      },
-      callbacks,
-    );
-
-    // Immediately requests permission before any title update arrives
-    registry.setPermission('fresh-hosted-1', {
-      requestId: 'req-fresh-1',
-      toolName: 'run_command',
-      summary: 'dir',
-      options: [
-        { optionId: 'allow-once', kind: 'allow_once', name: 'Allow once' },
-        { optionId: 'reject-once', kind: 'reject_once', name: 'Reject once' },
-      ],
-    });
-    const [waitingView] = registry.visible().shown;
-    expect(waitingView.status).toBe('waiting');
-    expect(waitingView.permission).toBeDefined();
-
-    card.update({
-      session: waitingView,
-      slotIndex: 1,
-      expanded: false,
-      progress: null,
-      loadingProgress: false,
-      pinnableClose: false,
-    });
-
-    expect(card.element.dataset.status).toBe('waiting');
-    expect(card.element.textContent).toContain('等你批准');
-    expect(card.element.textContent).toContain('小氖猫 1号');
-    expect(card.element.textContent).toContain('run_command · dir');
-
-    const buttons = Array.from(card.element.querySelectorAll('.px-card-actions button'));
-    const approveBtn = buttons.find((b) => b.textContent === '批准') as HTMLButtonElement | undefined;
-    const rejectBtn = buttons.find((b) => b.textContent === '拒绝') as HTMLButtonElement | undefined;
-    expect(approveBtn).toBeDefined();
-    expect(rejectBtn).toBeDefined();
-
-    approveBtn!.click();
-    expect(onApprove).toHaveBeenCalledWith(waitingView, 'allow-once');
-
-    rejectBtn!.click();
-    expect(onReject).toHaveBeenCalledWith(waitingView);
-  });
-});
-
-describe('ProposalBubble, SessionTray, HoverBar, OverflowBadge, PixelToast', () => {
-  it('renders proposal prompt and invokes accept/reject callbacks', () => {
-    const onAccept = vi.fn();
-    const onReject = vi.fn();
-    const sessions = [
-      makeSession({ id: 's1', title: '一' }),
-      makeSession({ id: 's2', source: 'hosted', title: '二' }),
-    ];
-    const proposal: Proposal = {
-      id: 'prop-1',
-      kind: 'send',
-      targetId: 's2',
-      text: '把类型错误也修掉',
-      state: 'pending',
-    };
-
-    const bubble = new ProposalBubble({
-      onAccept,
-      onReject,
-      onLayoutChange: vi.fn(),
-    });
-    bubble.setSessions(sessions);
-    bubble.setProposals([proposal]);
-
-    expect(bubble.element.hidden).toBe(false);
-    expect(bubble.element.textContent).toContain('要转给 2 号：把类型错误也修掉？');
-
-    const [acceptBtn, rejectBtn] = Array.from(
-      bubble.element.querySelectorAll('.px-proposal-actions button'),
-    ) as HTMLButtonElement[];
-    expect(acceptBtn.textContent).toBe('好');
-    expect(acceptBtn.classList.contains('px-btn--gemini')).toBe(true);
-    expect(rejectBtn.textContent).toBe('不要');
-
-    acceptBtn.click();
-    expect(onAccept).toHaveBeenCalledWith('prop-1');
-    rejectBtn.click();
-    expect(onReject).toHaveBeenCalledWith('prop-1');
-  });
-
+describe('SessionTray, HoverBar, OverflowBadge, PixelToast', () => {
   it('renders SessionTray in priority order and triggers selection', () => {
     const onSelectSession = vi.fn();
     const tray = new SessionTray({
@@ -669,7 +250,7 @@ describe('ChatHistoryPanel DOM & context menu entry', () => {
     const model = buildContextMenuModel({
       visible: true,
       scale: 2,
-      brainModel: '',
+      chatter: 'low',
       screenWatch: 'peek',
       lighting: 'time',
       soundVolume: 0.5,

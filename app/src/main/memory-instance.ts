@@ -4,7 +4,7 @@ let instance: MemoryStore | null = null;
 
 /**
  * Process-wide singleton MemoryStore using the default data directory.
- * Shared across IPC handlers and brain/MCP modules.
+ * Shared across IPC handlers and plugin MCP modules.
  */
 export function getMemoryStore(): MemoryStore {
   if (!instance) {

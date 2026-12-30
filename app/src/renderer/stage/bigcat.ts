@@ -75,7 +75,6 @@ const CURIOUS_IDLE_ACTIONS: ReadonlySet<string> = new Set([
   'idle_act_look_back',
   'idle_act_think',
 ]);
-const EARLY_DOZE_ENERGY_THRESHOLD = 10;
 const LOW_ENERGY_ACTION_THRESHOLD = 25;
 const HIGH_BOREDOM_ACTION_THRESHOLD = 60;
 const HIGH_CURIOSITY_ACTION_THRESHOLD = 60;
@@ -152,8 +151,6 @@ export interface BigCatOptions {
   idleActionChance?: number;
   /** Cooldown in ms after an idle action ends before another may trigger (default 20_000). */
   idleActionCooldownMs?: number;
-  /** Idle duration in ms before falling into doze (default 600_000). */
-  dozeAfterMs?: number;
   /** Sustained high-boredom duration in ms before wanting to roam (default 20_000). */
   roamBoredomMs?: number;
   /** Optional sprite atlas used to query hiss variants and animation durations. */
@@ -195,7 +192,11 @@ export class BigCatBrain {
   private readonly idleActionChance: number;
   private readonly idleActionCooldownMs: number;
   private readonly idleActionCandidates: readonly IdleActionAnim[];
-  private readonly dozeAfterMs: number;
+  private dozing = false;
+  setDozing(active:boolean) {
+    if (active !== this.dozing) this.clearIdleState();
+    this.dozing = active;
+  }
   private readonly roamBoredomMs: number;
   private readonly atlas: AtlasJson | null;
   private readonly animDurationLookup: ((anim: string) => number | null) | null;
@@ -293,7 +294,6 @@ export class BigCatBrain {
       Math.max(0, opts.idleActionChance ?? 0.3),
     );
     this.idleActionCooldownMs = Math.max(0, opts.idleActionCooldownMs ?? 20_000);
-    this.dozeAfterMs = Math.max(0, opts.dozeAfterMs ?? 600_000);
     this.roamBoredomMs = Math.max(0, opts.roamBoredomMs ?? DEFAULT_ROAM_BOREDOM_MS);
     this.atlas = opts.atlas ?? null;
     this.idleActionCandidates = collectIdleActions(this.atlas);
@@ -336,7 +336,7 @@ export class BigCatBrain {
   }
 
   get busyWithOtherAnim(): boolean {
-    return this.isInteractingOrBusy() || this.activePerformance !== null || this.isDozing(this.lastNow);
+    return this.isInteractingOrBusy() || this.activePerformance !== null || this.dozing;
   }
 
   setGaze(anim: GazeAnim | null): void {
@@ -346,7 +346,7 @@ export class BigCatBrain {
   get wantsRoam(): boolean {
     if (
       this.roaming || this.activePerformance || this.performanceQueue.length > 0 ||
-      this.isInteractingOrBusy() || this.isDozing(this.lastNow)
+      this.isInteractingOrBusy() || this.dozing
     ) {
       return false;
     }
@@ -463,7 +463,7 @@ export class BigCatBrain {
     now: number,
   ): IdleActionAnim | null {
     this.lastNow = Math.max(this.lastNow, now);
-    if (!this.atlas || this.isInteractingOrBusy() || this.isDozing(now)) {
+    if (!this.atlas || this.isInteractingOrBusy() || this.dozing) {
       return null;
     }
     const available = candidates.filter((anim) => hasAnyAnim(this.atlas!, anim));
@@ -652,6 +652,7 @@ export class BigCatBrain {
     this.petting.update(now);
     this.advanceDragPhase(now);
     this.advanceActiveReport(now);
+    if (this.dozing) return 'doze';
 
 
     if (this._dragPhase !== 'none') {
@@ -725,16 +726,9 @@ export class BigCatBrain {
     }
 
     const idleElapsed = Math.max(0, now - this.lastActivityAt);
-    const lowEnergyDoze =
-      this.mood !== null && this.mood.energy < EARLY_DOZE_ENERGY_THRESHOLD;
-    const shouldDoze = lowEnergyDoze || idleElapsed >= this.dozeAfterMs;
-    if (this.gazeAnim !== null && !shouldDoze) {
+    if (this.gazeAnim !== null) {
       this.clearIdleState();
       return this.gazeAnim;
-    }
-    if (shouldDoze) {
-      this.clearIdleState();
-      return 'doze';
     }
 
     this.expireIdleAction(now, idleElapsed);
@@ -1118,17 +1112,6 @@ export class BigCatBrain {
       this.petting.phase !== 'idle' || this.sulkUntil > this.lastNow ||
       this.menuListening
     );
-  }
-
-  private isDozing(now: number): boolean {
-    if (this.isInteractingOrBusy()) {
-      return false;
-    }
-    if (this.mood !== null && this.mood.energy < EARLY_DOZE_ENERGY_THRESHOLD) {
-      return true;
-    }
-    const idleElapsed = Math.max(0, now - this.lastActivityAt);
-    return idleElapsed >= this.dozeAfterMs;
   }
 
   private idleActionWeight(anim: IdleActionAnim): number {

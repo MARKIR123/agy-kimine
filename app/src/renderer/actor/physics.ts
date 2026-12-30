@@ -36,7 +36,9 @@ export interface Motion {
   yaw: number;             // continuous heading in degrees
   x: number; up: number;   // displacement since previous sample, native dots
   roll?: number; pitch?: number;
-  bodyRoll?: number; // hanging only: project gravity onto skirt and tail, too
+  bodyRoll?: number; bodyPitch?: number;
+  sleeping?: boolean;
+  continuous?: boolean;
   side?: number; back?: number; flare?: number;  // optional authored impulses
 }
 
@@ -136,11 +138,11 @@ export class BoneSprings {
         }
       }
     }
-    // Whole degrees are the only values entering the pose cache.
+    // Preserve quiet quantization without stepping a moving silhouette.
     const turns: ActorTurn[] = [];
     for (const j of this.joints) {
-      const angle = Math.round(j.value);
-      if (angle) turns.push([j.bone, j.axis, angle]);
+      const angle = m.continuous ? j.value : Math.round(j.value);
+      if (Math.abs(angle)>.001) turns.push([j.bone, j.axis, angle]);
     }
     return turns;
   }
@@ -163,13 +165,15 @@ export class BoneSprings {
     const gravity = -.65 * (m.roll ?? 0);
     const down = -Math.sin((m.bodyRoll ?? 0) * Math.PI / 180);
     const pitch = -.5 * (m.pitch ?? 0);
-    const hair = 1 + 1.4*(m.bristle ?? 0);
+    // A resting strand slides across the cushion. Reduce heading drag so its
+    // tip trails the head tilt rather than snapping ahead during a roll.
+    const hair = (m.sleeping ? .4 : 1) + 1.4*(m.bristle ?? 0);
     const tail = 1 + 1.6*(m.tailBristle ?? m.bristle ?? 0);
     for (const [i,h] of this.hair.entries()) {
       const push = !m.brush || !i ? 0 : i===1 ? m.brush.left : m.brush.right;
       // Hair hangs behind the pivot. A positive turn sweeps its base
       // toward -Y, so inertia deflects the hanging section toward +Y.
-      const root = advance(h.root, rear * .55 + gravity + push, hair);
+      const root = advance(h.root, rear * (m.sleeping ? .1 : .55) + gravity + push, hair);
       advance(h.tip, root * .95, hair);
       const bend = advance(h.back, back * .55 + pitch + lift * .55, hair);
       advance(h.end, bend, hair);
@@ -177,11 +181,12 @@ export class BoneSprings {
     for (const s of this.sides) {
       const push = !m.brush ? 0 : s.sign>0 ? m.brush.left : m.brush.right;
       advance(s.lock, side * .32 + gravity + push, hair);
-      advance(s.ear, -side * .16 + s.sign * lift * .25);
+      advance(s.ear, -side * .16 + s.sign * lift * .25 + (m.sleeping ? push : 0));
       advance(s.skirt, s.sign * flare + side * .24 + down * 12);
     }
-    advance(this.front, -flare + back * .3);
-    advance(this.back, flare + back * .6);
+    const hem = -Math.sin((m.bodyPitch ?? 0)*Math.PI/180)*8;
+    advance(this.front, -flare + back * .3 + hem);
+    advance(this.back, flare + back * .6 + hem);
     advance(this.ahoge, -side * .7 - gravity + (m.brush?.tuft ?? 0), hair);
     advance(this.bow, side * .55 + lift * .5);
 

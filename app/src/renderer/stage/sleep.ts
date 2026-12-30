@@ -1,13 +1,16 @@
+import { motionLength } from '../actor/library.js';
+
 export const SLEEP = {
   drowsyEnergy: 60, drowsyIdle: 300_000, tiredEnergy: 25, tiredIdle: 60_000,
-  nod: 90_000, nesting: 4_000, deepen: 300_000, wakeEnergy: 90,
+  nod: 90_000, nesting: motionLength('nest',4_000), deepen: 300_000, wakeEnergy: 90,
   pokesLight: 3, pokesDeep: 6, pokeForget: 20_000,
-  liftWake: 3_000, talkRest: 60_000, waking: 6_000, packing: 2_500,
+  liftWake: 3_000, talkRest: 60_000, waking: motionLength('wake',6_000), packing: 2_500,
   rollMin: 120_000, rollMax: 300_000,
+  breath: 3_800, rollDuration: 4_000,
 };
 
 export type SleepPhase = 'awake' | 'drowsy' | 'nesting' | 'asleep' | 'waking' | 'grumpy' | 'packing';
-export type SleepPose = 'side' | 'prone';
+export type SleepPose = 'curl' | 'side' | 'prone';
 export type PokeReaction = 'swat' | 'push' | 'roll' | 'glare' | 'wake';
 type WakeCause = 'rested' | 'poked' | 'lifted' | 'shaken' | 'dropped';
 export type SleepEvent = { kind: 'fell_asleep' } | { kind: 'woke'; cause: WakeCause; depth: number };
@@ -17,7 +20,10 @@ export class Sleep {
   phase: SleepPhase = 'awake';
   since = 0;
   depth = 0;
-  pose: SleepPose = 'side';
+  pose: SleepPose = 'curl';
+  rolledFrom: SleepPose = 'curl';
+  rolledAt = -Infinity;
+  grumpyMs = 4_000;
   pokes = 0;
   held = false;
   roused = false;
@@ -25,11 +31,23 @@ export class Sleep {
 
   private events: SleepEvent[] = [];
   private lastPoke = -Infinity;
-  private liftedAt = 0;
+  liftedAt = 0;
   private quietAt = 0;
   private rollAt = 0;
 
   constructor(private random = Math.random) {}
+
+  compact = false;
+  // Wall time still earns rest. Keep all animation deadlines on the visible clock.
+  delay(ms:number) {
+    this.since+=ms;
+    this.rolledAt+=ms;
+    this.liftedAt+=ms;
+    this.lastPoke+=ms;
+    this.quietAt+=ms;
+    this.rollAt+=ms;
+    if(this.last)this.last.at+=ms;
+  }
 
   get pokesNeeded() {
     return Math.round(SLEEP.pokesLight + this.depth * (SLEEP.pokesDeep - SLEEP.pokesLight));
@@ -46,8 +64,11 @@ export class Sleep {
     this.rollAt = now + SLEEP.rollMin + this.random() * (SLEEP.rollMax - SLEEP.rollMin);
   }
 
-  private roll(now: number) {
-    this.pose = this.pose === 'side' ? 'prone' : 'side';
+  roll(now: number) {
+    if (!this.sleeping || this.held || this.roused) return;
+    this.rolledAt = now;
+    this.rolledFrom = this.pose;
+    this.pose = this.pose==='curl' ? 'prone' : this.pose==='prone' ? 'side' : 'curl';
     this.scheduleRoll(now);
   }
 
@@ -58,6 +79,7 @@ export class Sleep {
   }
 
   update(now: number, input: SleepInput) {
+    this.grumpyMs = input.grumpyMs;
     const age = now - this.since;
     switch (this.phase) {
       case 'awake':
@@ -85,7 +107,7 @@ export class Sleep {
         break;
       case 'waking':
       case 'grumpy':
-        if (!this.held && age >= (this.phase === 'waking' ? SLEEP.waking : input.grumpyMs)) {
+        if (!this.held && age >= (this.phase === 'waking' ? SLEEP.waking : Math.max(input.grumpyMs,motionLength('grumpy',0)))) {
           this.enter('packing', now);
         }
         break;
@@ -95,10 +117,10 @@ export class Sleep {
     }
   }
 
-  startAsleep(now: number) {
+  startAsleep(now: number, pose: SleepPose = 'curl') {
     this.interrupt(now);
     this.enter('asleep', now);
-    this.pose = 'side';
+    this.pose = pose;
     this.scheduleRoll(now);
     this.events.push({ kind: 'fell_asleep' });
   }
@@ -156,6 +178,7 @@ export class Sleep {
   putDown(now: number, hard: boolean) {
     if (!this.held) return;
     this.held = false;
+    if (this.phase==='awake') this.since=now;
     if (!this.sleeping) return;
     if (hard) this.wake(now, 'dropped');
     else if (now - this.liftedAt >= SLEEP.liftWake) this.wake(now, 'lifted');
@@ -164,6 +187,7 @@ export class Sleep {
   interrupt(now: number) {
     this.enter('awake', now);
     this.pokes = this.depth = this.quietAt = 0;
+    this.rolledAt = -Infinity;
     this.held = this.roused = false;
     this.last = undefined;
   }

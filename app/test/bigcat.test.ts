@@ -3,7 +3,6 @@ import { BIG_CAT_ANIMS, type AtlasJson, type PetZone } from '../src/renderer/spr
 import { MoodEngine } from '../src/renderer/stage/mood.js';
 import { BigCatBrain, DIZZY_LANDING_SPEED } from '../src/renderer/stage/bigcat.js';
 import type { Mood } from '../src/renderer/stage/mood.js';
-import { TalkScheduler } from '../src/renderer/stage/talk-scheduler.js';
 
 const validBigAnims = new Set<string>(BIG_CAT_ANIMS);
 
@@ -53,10 +52,12 @@ describe('BigCatBrain', () => {
     });
 
     it('no gaze while dozing or rubbing', () => {
-      const brain = new BigCatBrain({ now: 0, atlas, dozeAfterMs: 1000 });
+      const brain = new BigCatBrain({ now: 0, atlas });
       brain.setGaze('gaze_l');
       expect(brain.update(999)).toBe('gaze_l');
+      brain.setDozing(true);
       expect(brain.update(1000)).toBe('doze');
+      brain.setDozing(false);
       brain.rubStart(1001, 'head_m');
       brain.rubStroke(1002, 'head_m');
       expect(brain.update(1002)).toBe('pet_enjoy');
@@ -239,35 +240,13 @@ describe('BigCatBrain', () => {
       expect(brain.idleVariant).toBe('none');
     });
 
-    it('enters doze after 10 minutes without events and wakes on any event', () => {
-      const brain = new BigCatBrain({ now: 0, random: () => 0.99 });
-
-      expect(brain.update(0)).toBe('idle');
-      expect(brain.update(599_999)).toBe('idle');
-      expect(brain.update(600_000)).toBe('doze');
-      expect(brain.idleVariant).toBe('none');
-
-      // Rubbing wakes from doze
-      brain.rubStart(601_000, 'head_m');
-      brain.rubStroke(601_000, 'head_m');
-      brain.rubEnd(601_000);
-      expect(brain.update(601_000)).toBe('pet_enjoy');
-      expect(brain.update(603_000)).toBe('idle');
-
-      // Falls asleep again 10 minutes after returning to idle
-      expect(brain.update(1_203_000)).toBe('doze');
-
-      // Report wakes from doze
-      brain.report('done', 1_205_000);
-      expect(brain.update(1_205_000)).toBe('cheer');
-      expect(brain.update(1_208_000)).toBe('idle');
-
-      // Falls asleep again, setListening wakes from doze
-      expect(brain.update(1_808_000)).toBe('doze');
-      brain.setListening(true);
-      expect(brain.update(1_808_100)).toBe('listen');
-      brain.setListening(false);
-      expect(brain.update(1_808_200)).toBe('idle');
+    it('only dozes while the external sleep controller requests it', () => {
+      const brain = new BigCatBrain({now:0,random:()=>.99});
+      expect(brain.update(600_000)).not.toBe('doze');
+      brain.setDozing(true);
+      expect(brain.update(600_001)).toBe('doze');
+      brain.setDozing(false);
+      expect(brain.update(600_002)).not.toBe('doze');
     });
   });
 
@@ -979,28 +958,26 @@ describe('BigCatBrain', () => {
     it('doze wins over idle actions', () => {
       const atlas = makeTwoActionAtlas();
 
-      // Case 1: doze starts while an idle action is in progress -> interrupts to doze
       const brain = new BigCatBrain({
         now: 0,
         atlas,
-        dozeAfterMs: 16_000,
         random: () => 0,
       });
       expect(brain.update(15_000)).toBe('idle_act_look_up');
       expect(brain.idleAction).toBe('idle_act_look_up');
+      brain.setDozing(true);
       expect(brain.update(16_000)).toBe('doze');
       expect(brain.idleAction).toBeNull();
       expect(brain.update(50_000)).toBe('doze');
       expect(brain.idleAction).toBeNull();
 
-      // Case 2: dozeAfterMs <= idleActionAfterMs -> never plays idle action
       const sleepyBrain = new BigCatBrain({
         now: 0,
         atlas,
-        dozeAfterMs: 10_000,
         idleActionAfterMs: 15_000,
         random: () => 0,
       });
+      sleepyBrain.setDozing(true);
       expect(sleepyBrain.update(10_000)).toBe('doze');
       expect(sleepyBrain.update(15_000)).toBe('doze');
       expect(sleepyBrain.update(40_000)).toBe('doze');
@@ -1194,34 +1171,10 @@ describe('BigCatBrain', () => {
       expect(boundaryCounts.idle_act_wave).toBe(20);
     });
 
-    it('very low energy dozes early', () => {
-      const atlas = makeMoodAtlas(['idle_act_yawn', 'idle_act_scratch']);
-      const brain = new BigCatBrain({
-        now: 0,
-        atlas,
-        dozeAfterMs: 600_000,
-        random: () => 0.99,
-      });
-
-      // Boundary: energy === 10 stays idle before dozeAfterMs
-      brain.setMood({ ...neutralMood, energy: 10 });
-      expect(brain.update(5_000)).toBe('idle');
-
-      // energy < 10 while idle immediately enters doze without waiting 10 minutes
-      brain.setMood({ ...neutralMood, energy: 9 });
-      expect(brain.update(5_100)).toBe('doze');
-
-      // Interaction wakes from low-energy doze
-      brain.setListening(true, 6_000);
-      expect(brain.update(6_000)).toBe('listen');
-
-      // Returns to doze once idle again if energy is still < 10
-      brain.setListening(false, 7_000);
-      expect(brain.update(7_000)).toBe('doze');
-
-      // Recovers to idle once energy rises back to >= 10
-      brain.setMood({ ...neutralMood, energy: 50 });
-      expect(brain.update(8_000)).toBe('idle');
+    it('does not doze from low energy alone',()=>{
+      const brain=new BigCatBrain({now:0});
+      brain.setMood({...neutralMood,energy:1});
+      expect(brain.update(5100)).not.toBe('doze');
     });
 
     it('bored prefers pace', () => {
@@ -1427,13 +1380,13 @@ describe('BigCatBrain', () => {
       brain.update(65_500); // cheerMs (2500ms) finished
       expect(brain.wantsRoam).toBe(true);
 
-      // Dozing (low energy or long idle) suppresses wantsRoam
+      // Low energy alone does not mean she has fallen asleep.
       brain.setMood({ ...neutralMood, boredom: 80, energy: 5 });
-      expect(brain.wantsRoam).toBe(false);
+      expect(brain.wantsRoam).toBe(true);
       brain.setMood({ ...neutralMood, boredom: 80, energy: 80 });
       expect(brain.wantsRoam).toBe(true);
 
-      // Long idle doze (10 minutes after last activity at 65_500 -> 665_500)
+      brain.setDozing(true);
       expect(brain.update(665_500)).toBe('doze');
       expect(brain.wantsRoam).toBe(false);
     });
@@ -1644,15 +1597,6 @@ describe('BigCatBrain', () => {
       const highBoredom: Mood = { boredom: 80, curiosity: 50, energy: 80, affection: 50 };
       brain.setMood(highBoredom, 0);
 
-      const talkScheduler = new TalkScheduler({
-        random: () => 0,
-        minMs: 1_000,
-        maxMs: 1_000,
-        maxPerHour: 12,
-        ignoreLimit: 3,
-      });
-      talkScheduler.due(0, { mood: highBoredom, dnd: false, interacting: false });
-
       brain.setBodyMotion(true, false, 500);
       brain.setBodyMotion(false, true, 600, DIZZY_LANDING_SPEED + 100);
 
@@ -1662,37 +1606,16 @@ describe('BigCatBrain', () => {
       expect(brain.triggerIdleAction(['idle_act_look_up'], 1500)).toBeNull();
       expect(brain.busyWithOtherAnim).toBe(true);
       expect(brain.wantsRoam).toBe(false);
-      expect(
-        talkScheduler.due(1500, {
-          mood: highBoredom,
-          dnd: false,
-          interacting: brain.dragPhase !== 'none',
-        }),
-      ).toBe(false);
 
       // During annoyed (2920..4119): still no idle actions or proactive talk
       expect(brain.update(3000)).toBe('pet_annoyed');
       expect(brain.idleAction).toBeNull();
       expect(brain.triggerIdleAction(['idle_act_look_up'], 3000)).toBeNull();
       expect(brain.busyWithOtherAnim).toBe(true);
-      expect(
-        talkScheduler.due(3000, {
-          mood: highBoredom,
-          dnd: false,
-          interacting: brain.dragPhase !== 'none',
-        }),
-      ).toBe(false);
 
       // After recovering from dizzy (4120+): idle actions and talk can trigger again
       expect(brain.update(4120)).toBe('idle_act_look_up');
       expect(brain.dragPhase).toBe('none');
-      expect(
-        talkScheduler.due(5200, {
-          mood: highBoredom,
-          dnd: false,
-          interacting: brain.dragPhase !== 'none',
-        }),
-      ).toBe(true);
     });
   });
 });

@@ -10,7 +10,23 @@ export type ActorTurn = [
 export type ActorScale = [bone: string, factors: [number, number, number], weight?: number];
 
 export interface ActorPose {
+  /** Logical animation time and support in native dots, before canvas padding. */
+  collision?: { now:number; floating?:boolean; floor?:number;
+    nest?: { x:number; z:number; height:number } };
+  noPhysics?:boolean;
+  /** Reusable unlit sample of an undisturbed sleep or idle cycle. */
+  loopKey?:string;
+  /** Curl left/right palms into fists without stretching them along with the sleeves. */
+  fists?: [number, number];
+  /** Shoe pitch relative to each shin, in degrees. */
+  ankles?: [number, number];
+  /** Turn the skirt ornament axes with a side-lying body. */
+  sideStars?: boolean;
   hanging?: boolean;
+  /** Use the chin-rest hand shape and roll the face with the head. */
+  chinRest?: boolean;
+  /** Lower the pupils within the thinking expression, 0..1. */
+  downGaze?: number;
   /** Fur shape key, with a separate tail weight while settling. */
   bristle?: number;
   tailBristle?: number;
@@ -19,7 +35,7 @@ export interface ActorPose {
   tailWidth?: number;
   /** Idle clock 0..1 (~3.2s per cycle: breath, ear twitch, tail & hair sway). */
   t?: number;
-  /** Step cycle phase 0..1 (driven by distance covered: 84 native dots per cycle). */
+  /** Step cycle phase 0..1, driven by native distance covered. */
   stride?: number;
   /** Walk blend 0..1. */
   walk?: number;
@@ -72,6 +88,7 @@ export interface ActorData {
 }
 
 export interface LiveModelInstance {
+  collision?: { reset():void };
   CW: number;
   bone?: Float32Array;
   MOODS: string[];
@@ -95,6 +112,9 @@ export interface ActorFrameInstance {
   readonly names: readonly string[];
   readonly LM: LiveModelInstance;
   draw(pose: ActorPose, light?: ActorLight): ImageData;
+  /** One outstanding unlit frame. Present commits pixels and picking data together. */
+  queue?(pose: ActorPose): void;
+  present?(): ImageData;
   has(x: number, y: number): boolean;
   sample?(x: number, y: number): { part: number; depth: number; yaw: number } | null;
 }

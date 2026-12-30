@@ -59,7 +59,6 @@ import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 import { listAllAtlasAnims } from '../src/renderer/sprites/variants.js';
 import type { StagePad } from '../src/renderer/stage/layout.js';
 import { buildContextMenuModel } from '../src/renderer/ui/context-menu.js';
-import { BRAIN_MODEL_HYDROGEN } from '../src/shared/config.js';
 
 // The local atlas is optional in a clean placeholder-only checkout.
 const neonPath = resolve(import.meta.dirname, '../src/renderer/sprites/neon/big.json');
@@ -233,7 +232,7 @@ describe('actor3d toggle and fallback behavior', () => {
     const offModel = buildContextMenuModel({
       visible: true,
       scale: 2,
-      brainModel: BRAIN_MODEL_HYDROGEN,
+      chatter: 'low',
       screenWatch: 'peek',
       lighting: 'time',
       soundVolume: 0.5,
@@ -252,7 +251,7 @@ describe('actor3d toggle and fallback behavior', () => {
     const onModel = buildContextMenuModel({
       visible: true,
       scale: 2,
-      brainModel: BRAIN_MODEL_HYDROGEN,
+      chatter: 'low',
       screenWatch: 'peek',
       lighting: 'time',
       soundVolume: 0.5,
@@ -367,7 +366,7 @@ describe('actor3d frame-rate throttling and pose caching', () => {
     expect(ctrl.totalDrawCalls).toBe(1);
   });
 
-  it('throttles idle redraws to 8 fps (125 ms)', () => {
+  it('reuses rounded idle phases between 30 Hz opportunities', () => {
     const ctrl = new Actor3dController({ random: () => 0.99 });
     const { frame } = makeMockFrame();
 
@@ -384,12 +383,24 @@ describe('actor3d frame-rate throttling and pose caching', () => {
       });
     }
 
-    // 1 initial draw + at most floor(1000 / 125) = 8 draws -> 8 or 9 total, never 60
-    expect(ctrl.totalDrawCalls).toBeGreaterThanOrEqual(7);
-    expect(ctrl.totalDrawCalls).toBeLessThanOrEqual(9);
+    expect(ctrl.totalDrawCalls).toBe(6);
   });
 
-  it('throttles walking to 16 fps (62.5 ms) and advances stride by distance / 84 dots', () => {
+  it('retains both ear flicks on the quiet cycle and leaves interactions uncached', () => {
+    const ctrl = new Actor3dController({random:()=>.99});
+    const {frame,calls}=makeMockFrame();
+    const input={anim:'idle',reducedMotion:false,cursor:null,light:OFF_LIGHT,
+      bigNativeSize:NEON_SIZE,bigLightPad:{x:20,top:0}};
+    for(let i=0;i<48;i++)ctrl.render(frame,{...input,now:i*1000/15});
+    const phases=calls.map(c=>c.pose.t!);
+    expect(phases.filter(t=>t>.56&&t<.60)).toHaveLength(1);
+    expect(phases.filter(t=>t>.66&&t<.70)).toHaveLength(1);
+    expect(calls[0].pose.loopKey).toBeTruthy();
+    ctrl.render(frame,{...input,now:3200,anim:'walk_l',walkDeltaNative:1});
+    expect(calls.at(-1)!.pose.loopKey).toBeUndefined();
+  });
+
+  it('throttles walking to 60 fps and advances stride by native distance', () => {
     const ctrl = new Actor3dController({ random: () => 0.99 });
     const { frame, calls } = makeMockFrame();
 
@@ -408,7 +419,7 @@ describe('actor3d frame-rate throttling and pose caching', () => {
     expect(calls[0].pose.yaw).toBeCloseTo(Math.PI / 2, 5);
     expect(calls[0].pose.stride).toBe(0);
 
-    // Advance 42 native dots (= 0.5 stride cycle) over 1000 ms at ~60fps
+    // Advance half a stride over 1000 ms at ~60fps
     const steps = 60;
     const dt = 1000 / steps;
     const deltaPerStep = (ACTOR_STRIDE_DOTS / 2) / steps;
@@ -425,13 +436,11 @@ describe('actor3d frame-rate throttling and pose caching', () => {
       });
     }
 
-    // At 16 fps over 1000 ms, expect ~15-17 draws (strictly > idle 8 fps, far below 60 fps)
-    expect(ctrl.totalDrawCalls).toBeGreaterThanOrEqual(12);
-    expect(ctrl.totalDrawCalls).toBeLessThanOrEqual(18);
+    expect(ctrl.totalDrawCalls).toBe(61);
     expect(calls[calls.length - 1].pose.stride).toBeCloseTo(0.5, 1);
   });
 
-  it('redraws promptly (>= 28 ms) on urgent eye blink or gaze changes instead of waiting 125 ms', () => {
+  it('redraws urgent eye or gaze changes on the next active frame', () => {
     const ctrl = new Actor3dController({ random: () => 0.99 });
     const { frame, calls } = makeMockFrame();
 
@@ -446,7 +455,7 @@ describe('actor3d frame-rate throttling and pose caching', () => {
     });
     expect(calls.length).toBe(1);
 
-    // 10 ms later: even an urgent blink waits until 28 ms
+    // 10 ms later: even an urgent blink waits for the next frame
     const tooEarly = ctrl.render(frame, {
       now: 10,
       anim: 'idle_blink',
@@ -458,7 +467,7 @@ describe('actor3d frame-rate throttling and pose caching', () => {
     });
     expect(tooEarly.redrawn).toBe(false);
 
-    // At 30 ms (< 125 ms idle interval, >= 28 ms urgent interval): blink redraws immediately
+    // After one active interval the blink redraws immediately
     const onTime = ctrl.render(frame, {
       now: ACTOR_URGENT_INTERVAL_MS + 2,
       anim: 'idle_blink',
@@ -470,8 +479,8 @@ describe('actor3d frame-rate throttling and pose caching', () => {
     });
     expect(onTime.redrawn).toBe(true);
     expect(calls[calls.length - 1].pose.eye).toBe(1);
-    expect(ACTOR_WALK_INTERVAL_MS).toBe(62.5);
-    expect(ACTOR_IDLE_INTERVAL_MS).toBe(125);
+    expect(ACTOR_WALK_INTERVAL_MS).toBe(1000/60);
+    expect(ACTOR_IDLE_INTERVAL_MS).toBe(1000/30);
   });
 });
 
@@ -613,7 +622,7 @@ describe('actor3d random idle head tilt', () => {
 
     for (let now = 50; now <= 120_000; now += 50) {
       const q = ctrl.step({ ...baseInput, now });
-      expect(Number.isInteger(q.tiltDeg)).toBe(true);
+      if(q.targetFps===30) expect(Number.isInteger(q.tiltDeg)).toBe(true);
       expect(Math.abs(q.tiltDeg)).toBeLessThanOrEqual(ACTOR_TILT_MAX_DEG);
 
       if (q.tiltDeg !== prevTilt) {
@@ -724,7 +733,7 @@ describe('actor3d random idle head tilt', () => {
     ]);
   });
 
-  it('respects 8fps idle throttle during tilt ease and hits cache when quantized pose is unchanged', () => {
+  it('renders at the active cadence during tilt ease and hits cache when quantized pose is unchanged', () => {
     const seq = [0.99, 0.0, 0.9, 0.75, 0.99]; // blink far away, initial hold 3000ms, +6°
     let idx = 0;
     const ctrl = new Actor3dController({ random: () => seq[idx++ % seq.length] });
@@ -743,14 +752,13 @@ describe('actor3d random idle head tilt', () => {
     ctrl.render(frame, { ...baseInput, now: 3000 });
     const drawsBeforeEase = ctrl.totalDrawCalls;
 
-    // Step at 60fps across the 300ms ease: tiltDeg changes 0->1->2->3->4->5->6,
-    // but must obey 8fps (125ms) idle throttle (<= 3 redraws in 300ms, NOT 10 redraws at 28ms).
+    // At 60 fps the 300 ms tilt should occupy about 18 draws.
     for (let t = 3016; t <= 3300; t += 16) {
       ctrl.render(frame, { ...baseInput, now: t });
     }
     const easeDraws = ctrl.totalDrawCalls - drawsBeforeEase;
-    expect(easeDraws).toBeGreaterThanOrEqual(2);
-    expect(easeDraws).toBeLessThanOrEqual(3);
+    expect(easeDraws).toBeGreaterThanOrEqual(16);
+    expect(easeDraws).toBeLessThanOrEqual(18);
 
     // During hold at the same timestamp / quantized pose, cache hits with 0 redraws
     const settledNow = 3500;

@@ -10,15 +10,15 @@ import {
   SERVER_TOKEN_HEADER,
 } from '../src/shared/config.js';
 import type {
-  BrainHttpHandlers,
   BridgeEvent,
-  ProgressView,
-  Proposal,
-  SessionView,
 } from '../src/shared/types.js';
 
 const tempDirs: string[] = [];
 const cleanups: Array<() => Promise<void>> = [];
+
+// Windows can assign ephemeral ports blocked by fetch. Let the server
+// select an available port in the same range as the collision test.
+function testPort(){return 20000+Math.floor(Math.random()*11000)}
 
 function makeTempHome(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mascot-state-test-'));
@@ -65,54 +65,6 @@ function closeHttpServer(srv: http.Server): Promise<void> {
   });
 }
 
-function makeBrainStub(overrides: Partial<BrainHttpHandlers> = {}): BrainHttpHandlers {
-  const sampleSession: SessionView = {
-    id: 's1',
-    source: 'hosted',
-    title: 'Test Session',
-    status: 'working',
-    label: '读 server.ts',
-    startedAt: 1000,
-    updatedAt: 2000,
-    unread: false,
-    commandable: true,
-  };
-  const sampleProgress: ProgressView = {
-    id: 's1',
-    title: 'Test Session',
-    status: 'working',
-    recent: [{ role: 'agent', text: 'Working on it' }],
-  };
-  const sampleProposal: Proposal = {
-    id: 'p1',
-    kind: 'send',
-    targetId: 's1',
-    text: 'hello',
-    state: 'pending',
-  };
-
-  return {
-    listSessions: overrides.listSessions ?? (() => [sampleSession]),
-    readProgress: overrides.readProgress ?? (async () => sampleProgress),
-    proposeSend: overrides.proposeSend ?? (() => sampleProposal),
-    perform: overrides.perform ?? (() => ({ ok: true })),
-    getPerformCatalog: overrides.getPerformCatalog ?? (() => ({ faces: [], poses: [] })),
-    remember: overrides.remember ?? (async () => ({ ok: true, id: 'm1' })),
-    recall: overrides.recall ?? (async () => []),
-    forget: overrides.forget ?? (async (id) => ({ ok: true, id })),
-    updateMemory: overrides.updateMemory ?? (async (id) => ({ ok: true, id })),
-    proposeNewSession:
-      overrides.proposeNewSession ??
-      ((cwd, text) => ({
-        id: 'p2',
-        kind: 'new',
-        cwd,
-        text,
-        state: 'pending',
-      })),
-  };
-}
-
 afterEach(async () => {
   while (cleanups.length > 0) {
     const fn = cleanups.pop();
@@ -125,42 +77,14 @@ afterEach(async () => {
 });
 
 describe('state-server', () => {
-  it('POST /brain/perform requires token and forwards action', async () => {
-    const result = { ok: false, error: '没有这个姿势：跳跃' } as const;
-    const perform = vi.fn(async () => result);
-    const srv = await startStateServer({
-      port: 0,
-      onHook: () => {},
-      brain: makeBrainStub({ perform }),
-      homeDir: makeTempHome(),
-    });
-    cleanups.push(() => srv.close());
-
-    const url = `http://127.0.0.1:${srv.port}/brain/perform`;
-    const action = { kind: 'pose', name: '跳跃', ms: 500 };
-    const send = (body: unknown, token?: string) => fetch(url, {
-      method: 'POST',
-      headers: token ? { [SERVER_TOKEN_HEADER]: token } : {},
-      body: JSON.stringify(body),
-    });
-    expect((await send(action)).status).toBe(401);
-    expect((await send({ kind: 'move', to: 'up' }, srv.token)).status).toBe(400);
-    expect(perform).not.toHaveBeenCalled();
-
-    const response = await send(action, srv.token);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(result);
-    expect(perform).toHaveBeenCalledExactlyOnceWith(action);
-  });
-
   it('returns 401 and does not call onHook when token is missing or wrong', async () => {
     const homeDir = makeTempHome();
     const onHook = vi.fn();
 
     const srv = await startStateServer({
-      port: 0,
+      port: testPort(),
       onHook,
-      brain: makeBrainStub(),
+
       homeDir,
     });
     cleanups.push(() => srv.close());
@@ -196,9 +120,9 @@ describe('state-server', () => {
     const onHook = vi.fn();
 
     const srv = await startStateServer({
-      port: 0,
+      port: testPort(),
       onHook,
-      brain: makeBrainStub(),
+
       homeDir,
     });
     cleanups.push(() => srv.close());
@@ -229,9 +153,9 @@ describe('state-server', () => {
     const homeDir = makeTempHome();
 
     const srv = await startStateServer({
-      port: 0,
+      port: testPort(),
       onHook: () => {},
-      brain: makeBrainStub(),
+
       homeDir,
     });
     cleanups.push(() => srv.close());
@@ -258,7 +182,7 @@ describe('state-server', () => {
     const srv = await startStateServer({
       port: basePort,
       onHook: () => {},
-      brain: makeBrainStub(),
+
       homeDir,
     });
     cleanups.push(() => srv.close());
@@ -266,181 +190,14 @@ describe('state-server', () => {
     expect(srv.port).toBe(basePort + 1);
   });
 
-  it('routes POST /brain/* handlers with JSON in and JSON out', async () => {
-    const homeDir = makeTempHome();
-    const readProgress = vi.fn(async (id: string) => ({
-      id,
-      title: 'Session ' + id,
-      status: 'done' as const,
-      recent: [{ role: 'user' as const, text: 'hi' }],
-    }));
-    const proposeSend = vi.fn((id: string, text: string) => ({
-      id: 'prop-1',
-      kind: 'send' as const,
-      targetId: id,
-      text,
-      state: 'pending' as const,
-    }));
-    const proposeNewSession = vi.fn((cwd: string, text: string) => ({
-      id: 'prop-2',
-      kind: 'new' as const,
-      cwd,
-      text,
-      state: 'pending' as const,
-    }));
-
-    const brain = makeBrainStub({ readProgress, proposeSend, proposeNewSession });
-    const srv = await startStateServer({
-      port: 0,
-      onHook: () => {},
-      brain,
-      homeDir,
-    });
-    cleanups.push(() => srv.close());
-
-    const headers = {
-      'content-type': 'application/json',
-      [SERVER_TOKEN_HEADER]: srv.token,
-    };
-
-    const listRes = await fetch(`http://127.0.0.1:${srv.port}/brain/list_sessions`, {
-      method: 'POST',
-      headers,
-      body: '{}',
-    });
-    expect(listRes.status).toBe(200);
-    const sessions = await listRes.json();
-    expect(sessions).toEqual(brain.listSessions());
-
-    const progRes = await fetch(`http://127.0.0.1:${srv.port}/brain/read_progress`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ id: 'c99' }),
-    });
-    expect(progRes.status).toBe(200);
-    expect(await progRes.json()).toEqual({
-      id: 'c99',
-      title: 'Session c99',
-      status: 'done',
-      recent: [{ role: 'user', text: 'hi' }],
-    });
-    expect(readProgress).toHaveBeenCalledWith('c99');
-
-    const sendRes = await fetch(`http://127.0.0.1:${srv.port}/brain/propose_send`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ id: 'c99', text: 'continue' }),
-    });
-    expect(sendRes.status).toBe(200);
-    expect(await sendRes.json()).toEqual({
-      id: 'prop-1',
-      kind: 'send',
-      targetId: 'c99',
-      text: 'continue',
-      state: 'pending',
-    });
-    expect(proposeSend).toHaveBeenCalledWith('c99', 'continue');
-
-    const newRes = await fetch(`http://127.0.0.1:${srv.port}/brain/propose_new_session`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ cwd: 'C:\\repo', text: 'fix bug' }),
-    });
-    expect(newRes.status).toBe(200);
-    expect(await newRes.json()).toEqual({
-      id: 'prop-2',
-      kind: 'new',
-      cwd: 'C:\\repo',
-      text: 'fix bug',
-      state: 'pending',
-    });
-    expect(proposeNewSession).toHaveBeenCalledWith('C:\\repo', 'fix bug');
-  });
-
-  it('routes memory endpoints (/brain/remember, recall, forget, update_memory) with validation', async () => {
-    const homeDir = makeTempHome();
-    const remember = vi.fn(async (kind: 'about_you' | 'diary' | 'self', text: string) =>
-      text.includes('密码')
-        ? ({ ok: false, error: '这个不能记' } as const)
-        : ({ ok: true, id: `${kind}-1` } as const),
-    );
-    const recall = vi.fn(async () => [
-      { id: 'm1', kind: 'about_you' as const, date: '2026-12-04', text: '喜欢猫' },
-    ]);
-    const forget = vi.fn(async (id: string) => ({ ok: true, id } as const));
-    const updateMemory = vi.fn(async (id: string) => ({ ok: true, id } as const));
-
-    const srv = await startStateServer({
-      port: 0,
-      onHook: () => {},
-      brain: makeBrainStub({ remember, recall, forget, updateMemory }),
-      homeDir,
-    });
-    cleanups.push(() => srv.close());
-
-    const headers = {
-      'content-type': 'application/json',
-      [SERVER_TOKEN_HEADER]: srv.token,
-    };
-
-    const badKind = await fetch(`http://127.0.0.1:${srv.port}/brain/remember`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ kind: 'invalid', text: 'hi' }),
-    });
-    expect(badKind.status).toBe(400);
-
-    const remRes = await fetch(`http://127.0.0.1:${srv.port}/brain/remember`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ kind: 'about_you', text: '喜欢猫' }),
-    });
-    expect(remRes.status).toBe(200);
-    expect(await remRes.json()).toEqual({ ok: true, id: 'about_you-1' });
-    expect(remember).toHaveBeenCalledWith('about_you', '喜欢猫');
-
-    const recallRes = await fetch(`http://127.0.0.1:${srv.port}/brain/recall`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ query: '猫', from: '2026-12-01', to: '2026-12-04' }),
-    });
-    expect(recallRes.status).toBe(200);
-    expect(await recallRes.json()).toEqual([
-      { id: 'm1', kind: 'about_you', date: '2026-12-04', text: '喜欢猫' },
-    ]);
-    expect(recall).toHaveBeenCalledWith({
-      query: '猫',
-      from: '2026-12-01',
-      to: '2026-12-04',
-    });
-
-    const updRes = await fetch(`http://127.0.0.1:${srv.port}/brain/update_memory`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ id: 'm1', text: '非常喜欢猫' }),
-    });
-    expect(updRes.status).toBe(200);
-    expect(await updRes.json()).toEqual({ ok: true, id: 'm1' });
-    expect(updateMemory).toHaveBeenCalledWith('m1', '非常喜欢猫');
-
-    const forgetRes = await fetch(`http://127.0.0.1:${srv.port}/brain/forget`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ id: 'm1' }),
-    });
-    expect(forgetRes.status).toBe(200);
-    expect(await forgetRes.json()).toEqual({ ok: true, id: 'm1' });
-    expect(forget).toHaveBeenCalledWith('m1');
-  });
-
   it('returns 413 when request body exceeds 64 KB', async () => {
     const homeDir = makeTempHome();
     const onHook = vi.fn();
 
     const srv = await startStateServer({
-      port: 0,
+      port: testPort(),
       onHook,
-      brain: makeBrainStub(),
+
       homeDir,
     });
     cleanups.push(() => srv.close());
@@ -470,9 +227,9 @@ describe('state-server', () => {
     const homeDir = makeTempHome();
 
     const srv = await startStateServer({
-      port: 0,
+      port: testPort(),
       onHook: () => {},
-      brain: makeBrainStub(),
+
       homeDir,
     });
 
@@ -484,9 +241,9 @@ describe('state-server', () => {
 
     // Now start another server, overwrite server.json with a different pid, and close()
     const srv2 = await startStateServer({
-      port: 0,
+      port: testPort(),
       onHook: () => {},
-      brain: makeBrainStub(),
+
       homeDir,
     });
     fs.writeFileSync(
@@ -509,7 +266,7 @@ it('authenticates main routes, injects only at root, and cancels disconnected po
     signal.addEventListener('abort', () => { aborted = true; resolve(null); });
   }));
   const srv = await startStateServer({
-    port: 0, homeDir: makeTempHome(), onHook: vi.fn(), brain: makeBrainStub(),
+    port: testPort(), homeDir: makeTempHome(), onHook: vi.fn(),
     main: { takeInjection, say, knockResult, nextKnock,
       look: async () => ({ ok: true, png: Buffer.from('abc'), app: 'a', title: 't' }) },
   });
@@ -519,7 +276,7 @@ it('authenticates main routes, injects only at root, and cancels disconnected po
       method: 'POST', headers: token ? { [SERVER_TOKEN_HEADER]: token } : {},
       body: JSON.stringify(data), signal,
     });
-  for (const url of ['/hook', '/sidecar/next', '/sidecar/result', '/pet/say', '/pet/look']) {
+  for (const url of ['/hook', '/sidecar/next', '/sidecar/result', '/pet/say', '/pet/look', '/pet/memory']) {
     expect((await post(url, {}, '')).status).toBe(401);
   }
   const e = { ev: 'PreInvocation', conversationId: 'a' };
@@ -540,4 +297,52 @@ it('authenticates main routes, injects only at root, and cancels disconnected po
   ac.abort();
   await poll;
   await vi.waitFor(() => expect(aborted).toBe(true));
+});
+
+it('accepts a memory call only once for the selected desktop root and the exact arguments',async()=>{
+  const dir=makeTempHome();
+  const {MemoryStore}=await import('../src/main/memory-store.js');
+  const {MemoryTools}=await import('../src/main/main-session/memory-tools.js');
+  const {toBridgeEvent}=await import('../../plugin/scripts/bridge-core.mjs');
+  let selected:{conversationId:string}|null=null;
+  const memory=new MemoryTools(new MemoryStore({dir,git:null}),()=>selected);
+  const srv=await startStateServer({port: testPort(),homeDir:dir,onHook:vi.fn(),memory});
+  cleanups.push(()=>srv.close());
+  const post=async(route:string,data:unknown)=>{
+    const r=await fetch('http://127.0.0.1:'+srv.port+route,{method:'POST',
+      headers:{[SERVER_TOKEN_HEADER]:srv.token},body:JSON.stringify(data)});
+    return r.status===204?null:r.json();
+  };
+  const authorize=(name:string,args:object,conversationId='a',rootConversationId='a')=>
+    post('/hook',toBridgeEvent('PreToolUse',{conversationId,rootConversationId,
+      toolCall:{name:'mcp_agy-mascot_pet_'+name,args}},Date.now()));
+  const call=(name:string,args:object)=>post('/pet/memory',{name,args});
+  const create='neon_remember', args={kind:'about_you',text:'喜欢烤布蕾'};
+  await authorize(create,args);
+  selected={conversationId:'a'};
+  // Step 1 plugins report a tool label but no memory operation or arguments.
+  await post('/hook',{ev:'PreToolUse',conversationId:'a',store:'desktop',
+    tool:{name:'mcp_agy-mascot_pet_neon_remember',label:'remember'},t:Date.now()});
+  expect(await call(create,args)).toMatchObject({ok:false});
+  await authorize(create,args,'b','b');
+  await authorize(create,args,'child');
+  await authorize(create,args,'a','b');
+  expect(await call(create,args)).toMatchObject({ok:false});
+  await authorize(create,args);
+  expect(await call(create,{...args,text:'换掉'})).toMatchObject({ok:false});
+  const {id}=await call(create,args);
+  expect(id).toBeTruthy();
+  expect(await call(create,args)).toMatchObject({ok:false});
+  await authorize('neon_recall',{});
+  expect(await call('neon_recall',{})).toMatchObject([{id,text:args.text}]);
+  const update={id,text:'喜欢果冻'};
+  await authorize('neon_update_memory',update);
+  expect(await call('neon_update_memory',update)).toMatchObject({id});
+  await authorize('neon_forget',{id});
+  selected={conversationId:'b'};
+  expect(await call('neon_forget',{id})).toMatchObject({ok:false});
+  await authorize('neon_forget',{id},'b','b');
+  expect(await call('neon_forget',{id})).toMatchObject({ok:true});
+  await authorize('neon_recall',{},'b','b');
+  expect(await call('neon_recall',{})).toEqual([]);
 });

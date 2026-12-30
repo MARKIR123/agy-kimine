@@ -6,6 +6,8 @@ export function createLook(deps: {
   screen: ScreenContext;
   getSettings(): Settings;
   askedByUser(): boolean;
+  /** Asleep or getting ready for bed. She stops looking on her own, but still helps when asked. */
+  resting?(): boolean;
   onLook(): void;
 }): () => Promise<LookResult> {
   return async () => {
@@ -14,6 +16,7 @@ export function createLook(deps: {
       const { screenWatch } = deps.getSettings();
       if (screenWatch === 'off') return '现在是不看屏幕模式';
       if (!deps.askedByUser() && screenWatch !== 'watch') return '需要用户先让我看屏幕';
+      if (deps.resting?.() && !deps.askedByUser()) return '正在休息，先不看';
       return null;
     };
     const denied = allowed();

@@ -1,4 +1,6 @@
+import {trayTemplate} from './tray-menu.js';
 import { anchorGrabResize } from './window-geometry.js';
+import { walkDistance } from '../shared/walk.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,12 +19,8 @@ import {
   shell,
   systemPreferences,
   type Display,
-  type MenuItemConstructorOptions,
 } from 'electron';
 import {
-  BRAIN_MODEL,
-  BRAIN_MODEL_HYDROGEN,
-  BRAIN_MODEL_NEON,
   STAGE_MARGIN_BOTTOM,
   STAGE_MARGIN_TOP,
   STAGE_MARGIN_X,
@@ -51,6 +49,7 @@ import {
   handleTrayQuit,
   isLightingMode,
   isScreenWatch,
+  isChatter,
   isValidSoundVolume,
   type MenuActionHandlers,
 } from './menu-actions.js';
@@ -95,7 +94,7 @@ const SETTINGS_FILENAME = 'settings.json';
 interface StoredSettings {
   watchConfirmed?: boolean;
   scale?: 1 | 2 | 3 | 4;
-  brainModel?: string;
+  chatter?: Settings['chatter'];
   reducedMotion?: boolean;
   screenWatch?: ScreenWatch;
   lighting?: LightingMode;
@@ -138,16 +137,21 @@ function getSettingsPath(): string {
 
 function readStoredSettings(): StoredSettings {
   try {
-    const raw = fs.readFileSync(getSettingsPath(), 'utf8');
+    return parseStoredSettings(fs.readFileSync(getSettingsPath(), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+export function parseStoredSettings(raw: string): StoredSettings {
+  try {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return {};
     const obj = parsed as Record<string, unknown>;
     const out: StoredSettings = {};
     if (obj.watchConfirmed === true) out.watchConfirmed = true;
     if (isValidScale(obj.scale)) out.scale = obj.scale;
-    if (typeof obj.brainModel === 'string' && obj.brainModel.trim().length > 0) {
-      out.brainModel = obj.brainModel.trim();
-    }
+    if (isChatter(obj.chatter)) out.chatter=obj.chatter;
     if (typeof obj.reducedMotion === 'boolean') {
       out.reducedMotion = obj.reducedMotion;
     }
@@ -416,7 +420,6 @@ export interface PetWindowOptions {
   mainMenu?(): Pick<MenuState, 'mainId' | 'mainCandidates'>;
   bindMain?(id: string | null): void;
   onQuit(): void;
-  onSettingsChanged?(settings: Settings): void;
 }
 
 export interface PetWindowController {
@@ -432,7 +435,7 @@ export interface PetWindowController {
   moveWindowTo(x: number, y: number): void;
   dragEnd(): void;
   getWorkArea(): PetWorkArea;
-  walkTo(x: number, speedPxPerSec: number): Promise<WalkResult>;
+  walkTo(x: number, speedPxPerSec: number, nest?:boolean): Promise<WalkResult>;
   cancelWalk(): void;
   getHome(): WindowPosition;
   setHome(pos?: { x: number; y: number; displayId?: number }): WindowPosition;
@@ -462,7 +465,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   const currentSettings = (): Settings => ({
     scale: stored.scale ?? 2,
-    brainModel: stored.brainModel ?? BRAIN_MODEL,
+    chatter: stored.chatter ?? 'low',
     reducedMotion: Boolean(stored.reducedMotion) || getSystemReducedMotion(),
     screenWatch: stored.screenWatch ?? DEFAULT_SCREEN_WATCH,
     lighting: stored.lighting ?? 'time',
@@ -599,6 +602,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   };
 
   interface ActiveWalk {
+    nest: boolean;
     requestedTargetX: number;
     targetX: number;
     walkY: number;
@@ -641,7 +645,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       taskbarSide: getTaskbarSide(display.bounds, display.workArea),
       x: Math.round(posX + inset.x),
       y: Math.round(posY + inset.y),
-      width: stageSize.width - 2*inset.x,
+      width: stageSize.width - inset.x - (inset.right??inset.x),
       footOffsetY: getFootOffset() - inset.y,
     };
   };
@@ -652,13 +656,14 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   const getWalkState = (): WalkState => {
     const { workArea } = getCurrentDisplay();
+    const inset=bigCatGeometry?.grabInset??{x:0,y:0};
     return {
-      x: Math.round(posX),
-      y: Math.round(posY),
+      x: Math.round(posX+inset.x),
+      y: Math.round(posY+inset.y),
       homeX: homePos.x,
       homeY: homePos.y,
       workArea: { ...workArea },
-      winWidth: stageSize.width,
+      winWidth: stageSize.width-inset.x-(inset.right??inset.x),
       walking: activeWalk !== null,
       direction: activeWalk?.direction ?? null,
     };
@@ -677,7 +682,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     current.resolve('cancelled');
   };
 
-  const walkTo = (x: number, speedPxPerSec: number): Promise<WalkResult> => {
+  const walkTo = (x: number, speedPxPerSec: number, nest=false): Promise<WalkResult> => {
     cancelWalk();
     if (
       win.isDestroyed() ||
@@ -689,7 +694,12 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     }
 
     const { workArea } = getCurrentDisplay();
-    const targetX = clampRoamTarget(homePos.x, x, workArea, stageSize.width);
+    // The nest route is constrained by visible geometry, not the transparent
+    // margins, the mini cats' row or the normal roaming radius.
+    const targetX = nest && bigCatGeometry
+      ? Math.round(Math.max(workArea.x,Math.min(x+bigCatGeometry.centerOffsetX,
+          workArea.x+workArea.width))-bigCatGeometry.centerOffsetX)
+      : clampRoamTarget(homePos.x, x, workArea, stageSize.width);
     const walkY = Math.round(getGroundY(workArea));
 
     if (Math.abs(targetX - posX) < 0.5) {
@@ -701,9 +711,12 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     }
 
     const direction: 'l' | 'r' = targetX < posX ? 'l' : 'r';
+    const origin = posX;
+    let elapsed = 0;
 
     return new Promise<WalkResult>((resolve) => {
       const walk: ActiveWalk = {
+        nest,
         requestedTargetX: x,
         targetX,
         walkY,
@@ -726,8 +739,9 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
           const now = Date.now();
           const dtSec = Math.min(0.1, Math.max(0, (now - walk.lastTickAt) / 1000));
           walk.lastTickAt = now;
-          const step = walk.speedPxPerSec * dtSec;
-          const diff = walk.targetX - posX;
+          elapsed += dtSec;
+          const diff = walk.targetX - origin;
+          const step = walkDistance(Math.abs(diff), walk.speedPxPerSec, elapsed);
 
           if (Math.abs(diff) <= step) {
             activeWalk = null;
@@ -738,7 +752,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
             return;
           }
 
-          const nextX = posX + (diff > 0 ? step : -step);
+          const nextX = origin + (diff > 0 ? step : -step);
           const roundedX = Math.round(nextX);
           const roundedY = Math.round(walk.walkY);
           if (roundedX !== walk.lastSentX || roundedY !== walk.lastSentY) {
@@ -761,7 +775,11 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     if (win.isDestroyed()) return;
     const bounds = win.getBounds();
     const display = getCurrentDisplay();
-    const clamped = clampPhysicsPosition(bounds, stageSize, getFootOffset(), display);
+    const inset=bigCatGeometry?.grabInset??{x:0,y:0};
+    const clamped = clampPhysicsPosition({x:bounds.x+inset.x,y:bounds.y+inset.y},
+      {...stageSize,width:stageSize.width-inset.x-(inset.right??inset.x)},getFootOffset()-inset.y,display);
+    clamped.x-=inset.x;
+    clamped.y-=inset.y;
     if (clamped.x !== bounds.x || clamped.y !== bounds.y) {
       applyBounds(clamped.x, clamped.y, stageSize.width, stageSize.height);
     } else {
@@ -769,8 +787,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       posY = bounds.y;
     }
     homePos = {
-      x: Math.round(posX),
-      y: Math.round(posY),
+      x: Math.round(posX+inset.x),
+      y: Math.round(posY+inset.y),
       displayId: display.id,
     };
     stored.position = { ...homePos };
@@ -813,15 +831,18 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     const ordered = getOrderedDisplays();
     const display = getCurrentDisplay();
     const homeDisplay = ordered.find((d) => d.id === homePos.displayId) ?? ordered[0];
-    const clampedHome = clampPhysicsPosition(homePos, stageSize, getFootOffset(), homeDisplay);
+    const inset=bigCatGeometry?.grabInset??{x:0,y:0};
+    const base={...stageSize,width:stageSize.width-inset.x-(inset.right??inset.x)};
+    const foot=getFootOffset()-inset.y;
+    const clampedHome = clampPhysicsPosition(homePos, base, foot, homeDisplay);
     homePos = {
       x: Math.round(clampedHome.x),
       y: Math.round(clampedHome.y),
       displayId: homeDisplay?.id ?? homePos.displayId,
     };
-    const clamped = clampPhysicsPosition({ x: posX, y: posY }, stageSize, getFootOffset(), display);
-    applyBounds(clamped.x, clamped.y, stageSize.width, stageSize.height);
-    if (activeWalk) {
+    const clamped = clampPhysicsPosition({ x: posX+inset.x, y: posY+inset.y }, base, foot, display);
+    applyBounds(clamped.x-inset.x, clamped.y-inset.y, stageSize.width, stageSize.height);
+    if (activeWalk && !activeWalk.nest) {
       const { workArea } = getCurrentDisplay();
       activeWalk.targetX = clampRoamTarget(
         homePos.x,
@@ -853,7 +874,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       display,
     );
     applyBounds(clamped.x, clamped.y, nextW, nextH);
-    if (activeWalk) {
+    if (activeWalk && !activeWalk.nest) {
       const { workArea } = getCurrentDisplay();
       activeWalk.targetX = clampRoamTarget(
         homePos.x,
@@ -878,7 +899,6 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   const notifySettings = (): void => {
     const snapshot = currentSettings();
     send('pet:settings', snapshot);
-    opts.onSettingsChanged?.(snapshot);
     refreshTrayMenu();
   };
 
@@ -890,12 +910,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
         scaleChanged = true;
       }
     }
-    if (
-      typeof partial.brainModel === 'string' &&
-      partial.brainModel.trim().length > 0
-    ) {
-      stored.brainModel = partial.brainModel.trim();
-    }
+    if(isChatter(partial.chatter)) stored.chatter=partial.chatter;
     if (typeof partial.reducedMotion === 'boolean') {
       stored.reducedMotion = partial.reducedMotion;
     }
@@ -1003,7 +1018,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       ...opts.mainMenu?.(),
       visible,
       scale: cfg.scale,
-      brainModel: cfg.brainModel,
+      chatter: cfg.chatter,
       screenWatch: cfg.screenWatch,
       lighting: cfg.lighting,
       soundVolume: cfg.soundVolume,
@@ -1016,120 +1031,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     dispatchMenuAction(action, menuActionHandlers);
   };
 
-  const buildPetMenu = (): Menu => {
-    const state = getMenuState();
-    const scales: Array<1 | 2 | 3 | 4> = [1, 2, 3, 4];
-    const screenWatchOptions: ReadonlyArray<{ mode: ScreenWatch; label: string }> = [
-      { mode: 'peek', label: '偷瞄' },
-      { mode: 'watch', label: '围观' },
-      { mode: 'summon', label: '叫我才看' },
-      { mode: 'off', label: '关闭' },
-    ];
-    const lightingOptions: ReadonlyArray<{ mode: LightingMode; label: string }> = [
-      { mode: 'time', label: '按时间' },
-      { mode: 'mouse', label: '跟随鼠标' },
-      { mode: 'off', label: '关闭' },
-    ];
-    const template: MenuItemConstructorOptions[] = [
-      {
-        label: state.visible ? '隐藏氖猫' : '显示氖猫',
-        click: () => handleMenuAction('toggleVisible'),
-      },
-      { type: 'separator' },
-      {
-        label: '主会话',
-        submenu: [
-          ...(state.mainCandidates ?? []).map(s => ({
-            label: (s.title || s.id).replaceAll('&', '&&') + ' · ' + new Date(s.updatedAt).toLocaleString('zh-CN'),
-            type: 'radio' as const, checked: s.id === state.mainId,
-            click: () => handleMenuAction(`bindMain:${s.id}`),
-          })),
-          { label: '不绑定', type: 'radio', checked: !state.mainId, click: () => handleMenuAction('bindMain:') },
-        ],
-      },
-      {
-        label: '缩放倍数',
-        submenu: scales.map((s) => ({
-          label: `${s}×`,
-          type: 'radio',
-          checked: state.scale === s,
-          click: () => {
-            handleMenuAction(`setScale:${s}`);
-          },
-        })),
-      },
-      {
-        label: '大脑模型',
-        submenu: [
-          {
-            label: 'Hydrogen（快速）',
-            type: 'radio',
-            checked: state.brainModel === BRAIN_MODEL_HYDROGEN,
-            click: () => {
-              handleMenuAction(`setBrainModel:${BRAIN_MODEL_HYDROGEN}`);
-            },
-          },
-          {
-            label: 'Neon（强力）',
-            type: 'radio',
-            checked: state.brainModel === BRAIN_MODEL_NEON,
-            click: () => {
-              handleMenuAction(`setBrainModel:${BRAIN_MODEL_NEON}`);
-            },
-          },
-        ],
-      },
-      {
-        label: '看屏幕',
-        submenu: screenWatchOptions.map(({ mode, label }) => ({
-          label,
-          type: 'radio',
-          checked: state.screenWatch === mode,
-          click: () => {
-            handleMenuAction(`setScreenWatch:${mode}`);
-          },
-        })),
-      },
-      {
-        label: '现在别看',
-        enabled: state.screenWatch !== 'off',
-        click: () => handleMenuAction('setScreenWatch:off'),
-      },
-      {
-        label: '光照',
-        submenu: lightingOptions.map(({ mode, label }) => ({
-          label,
-          type: 'radio',
-          checked: state.lighting === mode,
-          click: () => {
-            handleMenuAction(`setLighting:${mode}`);
-          },
-        })),
-      },
-      {
-        label: '静音',
-        type: 'checkbox',
-        checked: state.soundMuted,
-        click: () => {
-          handleMenuAction(state.soundMuted ? 'setSoundMuted:false' : 'setSoundMuted:true');
-        },
-      },
-      {
-        label: '3D 实时渲染',
-        type: 'checkbox',
-        checked: state.actor3d,
-        click: () => {
-          handleMenuAction(state.actor3d ? 'setActor3d:false' : 'setActor3d:true');
-        },
-      },
-      { type: 'separator' },
-      {
-        label: '退出',
-        click: () => handleMenuAction('quit'),
-      },
-    ];
-    return Menu.buildFromTemplate(template);
-  };
+  const buildPetMenu = (): Menu => Menu.buildFromTemplate(trayTemplate(getMenuState(),handleMenuAction));
 
   const refreshTrayMenu = (): void => {
     if (tray && !tray.isDestroyed()) {
@@ -1241,7 +1143,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       cancelWalk();
       const inset = bigCatGeometry?.grabInset ?? { x:0, y:0 };
       const next = clampPhysicsPosition({ x, y }, {
-        ...stageSize, width:stageSize.width-2*inset.x,
+        ...stageSize, width:stageSize.width-inset.x-(inset.right??inset.x),
       }, getFootOffset()-inset.y, getCurrentDisplay());
       next.x -= inset.x;
       next.y -= inset.y;

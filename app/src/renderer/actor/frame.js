@@ -89,28 +89,113 @@ if(signal){
 }
 let maskReady = false, yaw = 0;
 const read=(k,a)=>{gl.readBuffer(gl.COLOR_ATTACHMENT0+k);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,a)};
-const draw=(s,light)=>{check();yaw = s.yaw || 0; maskReady = Boolean(light); LM.render({t:0,yaw:0,...s},0,true);gl.bindFramebuffer(gl.FRAMEBUFFER,LM.B.o.f);read(0,C);if(light){read(1,N);read(2,M)}gl.readBuffer(gl.COLOR_ATTACHMENT0);gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+// Retain only unlit, settled phases. A cached pixel needs one palette index,
+// one part and one depth byte. Bound storage independently for each canvas.
+const loop=new Map();
+const limit=Math.floor(6*1024*1024/(W*H*3+LM.bone.byteLength));
+function draw(s,light){
+ check();
+ yaw=s.yaw||0;
+ const key=!light && s.loopKey;
+ const hit=key && loop.get(key);
+ if(hit){
+   LM.bone.set(hit.bone);
+   for(let i=0,j=0;i<C.length;i+=4){
+     C[i]=hit.raster[j++];
+     M[i+2]=hit.raster[j++];
+     M[i+3]=hit.raster[j++];
+   }
+   maskReady=true;
+   return colorize();
+ }
+ LM.render({t:0,yaw:0,...s},0,true);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,LM.B.o.f);
+ read(0,C);
+ if(light)read(1,N);
+ maskReady=Boolean(light || key);
+ if(maskReady)read(2,M);
+ gl.readBuffer(gl.COLOR_ATTACHMENT0);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+ if(key && limit){
+   if(loop.size>=limit)loop.delete(loop.keys().next().value);
+   const raster=new Uint8Array(W*H*3);
+   for(let i=0,j=0;i<C.length;i+=4){
+     raster[j++]=C[i];
+     raster[j++]=M[i+2];
+     raster[j++]=M[i+3];
+   }
+   loop.set(key,{bone:LM.bone.slice(),raster});
+ }
+ return colorize(light);
+};
+function colorize(light){
  const o=image.data,d=light&&light.dir,q=d?Math.hypot(...d):1;for(let i=0;i<o.length;i+=4){const c=C[i];if(!c){o[i]=o[i+1]=o[i+2]=o[i+3]=0;continue}let b=0;
   if(light){const m=255-M[i],n=[N[i]/127.5-1,N[i+1]/127.5-1,N[i+2]/127.5-1],w=m===3?.30:.08,k=light.key*Math.max((n[0]*d[0]+n[1]*d[1]+n[2]*d[2])/q+w,0)/(1+w),r=.72+.28*n[1]+.12*n[2]+k/light.ambient;b=m===5?0:r<(m===3?.40:.62)?1:r<(m===1||m===7?1.62:1.36)?0:r<4?2:3}
   const v=L.tones[b][c-1];o[i]=v[0];o[i+1]=v[1];o[i+2]=v[2];o[i+3]=255}
- return image};
+ return image;
+}
+
+// Keep the displayed joints and hit mask intact while the GPU writes the next
+// frame. Read both attachments in one transfer on the following animation tick.
+const pack=gl.PIXEL_PACK_BUFFER;
+const pixels=new Uint8Array(C.length+M.length);
+const displayed=LM.bone.slice(), next=LM.bone.slice();
+let buffer, nextYaw;
+function queue(s) {
+  check();
+  if(!buffer){
+    buffer=gl.createBuffer();
+    if(!buffer)throw Error('Cannot allocate actor readback');
+    gl.bindBuffer(pack,buffer);
+    gl.bufferData(pack,pixels.length,gl.STREAM_READ);
+    gl.bindBuffer(pack,null);
+  }
+  // Resolve the first synchronous frame's lazy mask before replacing the FBO.
+  if(!maskReady)readMask();
+  displayed.set(LM.bone);
+  LM.render({t:0,yaw:0,...s},0,true);
+  next.set(LM.bone);
+  LM.bone.set(displayed);
+  nextYaw=s.yaw||0;
+  gl.bindFramebuffer(gl.FRAMEBUFFER,LM.B.o.f);
+  gl.bindBuffer(pack,buffer);
+  read(0,0);
+  read(2,C.length);
+  gl.bindBuffer(pack,null);
+  gl.readBuffer(gl.COLOR_ATTACHMENT0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  gl.flush();
+}
+function present() {
+  check();
+  gl.bindBuffer(pack,buffer);
+  gl.getBufferSubData(pack,0,pixels);
+  gl.bindBuffer(pack,null);
+  C.set(pixels.subarray(0,C.length));
+  M.set(pixels.subarray(C.length));
+  maskReady=true;
+  LM.bone.set(next);
+  yaw=nextYaw;
+  return colorize();
+}
+function readMask(){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,LM.B.o.f);
+  read(2,M);
+  gl.readBuffer(gl.COLOR_ATTACHMENT0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  maskReady=true;
+}
 // Picking only needs a readback on pointer down. The mask's A channel
 // is the visible part after voting, B is front depth in half-dot units.
 function sample(x,y) {
   x = Math.floor(x); y = Math.floor(y);
   const i = 4*(y*W+x);
   if (x<0 || y<0 || x>=W || y>=H || !C[i]) return null;
-  if (!maskReady) {
-    gl.bindFramebuffer(gl.FRAMEBUFFER,LM.B.o.f);
-    read(2,M);
-    gl.readBuffer(gl.COLOR_ATTACHMENT0);
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-    maskReady = true;
-  }
+  if(!maskReady)readMask();
   return { part:M[i+3], depth:(M[i+2]-128)*.5, yaw };
 }
 signal?.removeEventListener('abort',dispose);
-return{W,H,draw,dispose,LM,get yaw(){return yaw},sample,moods:LM.MOODS,names:L.names,has:(x,y)=>x>=0&&y>=0&&x<W&&y<H&&C[(y*W+x)*4]>0};
+return{W,H,draw,queue,present,dispose,LM,get yaw(){return yaw},sample,moods:LM.MOODS,names:L.names,has:(x,y)=>x>=0&&y>=0&&x<W&&y<H&&C[(y*W+x)*4]>0};
 } catch(error){
   dispose();
   throw error;

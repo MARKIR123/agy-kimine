@@ -1,4 +1,5 @@
 import type { Petting } from '../stage/petting.js';
+import { SLEEP, type Sleep } from '../stage/sleep.js';
 import { isEnjoyPetMove, isHissMove, TSUNDERE_SHY_PEEK_START_MS, TSUNDERE_SHY_PEEK_PROB,
   TSUNDERE_SHY_PEEK_PERIOD_MS, TSUNDERE_SHY_PEEK_GLANCE_MS } from './moves-ext.js';
 import type { GrabKind } from './pickup.js';
@@ -11,6 +12,7 @@ export type FxName = keyof typeof FX_NAMES;
 export type FxMode = 'auto' | 'off' | FxName;
 
 export interface FxInput {
+  sleep?: Sleep;
   pet?: Petting;
   now: number;
   anim: string;
@@ -47,6 +49,15 @@ export function cuesFor(s: FxInput) {
     if(now>=start && now<start+duration)cues.push({name,age:now-start,duration});
   };
   const action=(name: FxName, delay: number, duration: number)=>add(name,started+delay,duration);
+  if (s.sleep) {
+    const p = s.sleep;
+    if (!p.sleeping || p.held || p.roused || s.reduced) return cues;
+    const quiet = Math.max(p.since, p.rolledAt + SLEEP.rollDuration,
+      p.last ? p.last.at + (p.last.kind === 'nuzzle' ? 900 : 3600) : 0);
+    const start = now - (now - p.since) % SLEEP.breath + 400;
+    if (start >= quiet) add('zzz', start, 1800);
+    return cues;
+  }
   if (s.dizzy || anim==='dizzy') action('star',0,Infinity);
   if (grip || anim==='dragged' || anim==='float_0' || anim==='shocked') action('exclaim',0,600);
   if (grip) {
@@ -63,7 +74,8 @@ export function cuesFor(s: FxInput) {
     else if (p.rubbing && !p.annoyed) {
       const t = now-p.session;
       const period = p.comfort>.85 ? 2650 : 4350;
-      if (p.comfort>.9 && t%11500<1200) add('heart',now-t%11500,1100);
+      if (p.peeking) add('heart',now-(p.activeMs-2100)%4800,280);
+      else if (p.comfort>.9 && t%11500<1200) add('heart',now-t%11500,1100);
       else if (p.comfort>.15) add('flower',now-t%period,1500);
     }
   } else if (anim==='pet_annoyed' || anim==='rub_belly_angry_0') {

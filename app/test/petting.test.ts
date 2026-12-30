@@ -104,19 +104,19 @@ const base={light:{mode:'off' as const,hour:12},bigNativeSize:{w:89,h:130},bigLi
   cursor:null,reducedMotion:false};
 
 describe('live petting',()=>{
-  it('ignores duplicate coordinates and settles to 8 fps while held',()=>{
+  it('ignores duplicate coordinates and settles to 30 fps while held',()=>{
     const p=new Petting(()=>0);
     const ctl=new Actor3dController();
     p.start(0,'head_m',{x:64,y:33});
     for(let now=0;now<=3000;now+=50) {
       p.move(now,'head_m',{x:65,y:33});
       const q=ctl.step({...base,now,anim:'pet_enjoy',pet:p});
-      if(now>=1000) expect(q.targetFps).toBe(8);
+      if(now>=1000) expect(q.targetFps).toBe(30);
     }
     expect(p.activeMs).toBe(PET.motion);
     expect(p.remainingMs).toBe(PET.limit-PET.motion);
     p.move(3050,'head_m',{x:66,y:33});
-    expect(ctl.step({...base,now:3050,anim:'pet_enjoy',pet:p}).targetFps).toBe(16);
+    expect(ctl.step({...base,now:3050,anim:'pet_enjoy',pet:p}).targetFps).toBe(60);
   });
 
   it('glances back shyly after a long session instead of dropping to a blank face',()=>{
@@ -164,7 +164,7 @@ describe('live petting',()=>{
       const q=ctl.step({...base,now,anim:i%2?'rub_chin_0':'rub_head_l_1',pet:p});
       expect(ctl.fxState.anim).toBe('idle');
       expect(q.bristle??0).toBe(0);
-      expect(q.targetFps).toBe(16);
+      expect(q.targetFps).toBe(60);
       if (prev) for(const key of Object.keys(max) as (keyof typeof max)[]) {
         max[key]=Math.max(max[key],Math.abs(prev[key]-q[key]));
       }

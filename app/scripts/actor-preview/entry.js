@@ -1,4 +1,10 @@
+export { FrameBudget, FPS } from '../../src/renderer/actor/cadence.ts';
+export { WALK_SPEED, STRIDE, walkDistance } from '../../src/shared/walk.ts';
+export { placeImage, screenPixel, visiblePixel } from '../../src/renderer/actor/placement.ts';
 export { PetStage } from './petting.js';
+export { SleepStage, loadNest } from './sleep-stage.js';
+export { drawVolumes } from './volumes.js';
+export { sleepFrame } from '../../src/renderer/actor/sleep-pose.ts';
 export { fx } from '@fx';
 // Bundled once per worktree by build.mjs; "@actor" points at that worktree's src/renderer/actor.
 import '@actor/live.js';

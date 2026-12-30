@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createLook } from '../src/main/main-session/look.js';
 import type { Settings } from '../src/shared/types.js';
 import {
   DEFAULT_MEETING_APPS,
@@ -12,7 +13,7 @@ import {
 function makeSettings(overrides: Partial<Settings> = {}): Settings {
   return {
     scale: 2,
-    brainModel: 'gemini-4-hydrogen-medium',
+    chatter: 'low',
     reducedMotion: false,
     screenWatch: DEFAULT_SCREEN_WATCH,
     lighting: 'time',
@@ -241,21 +242,6 @@ describe('ScreenContext', () => {
     ).toBe(false);
   });
 
-  it('peek never captures', async () => {
-    const deps = makeDeps();
-    const ctx = new ScreenContext(deps);
-    const s = makeSettings({ screenWatch: 'peek' });
-
-    await expect(ctx.maybeCapture(s, 'heartbeat')).resolves.toBeNull();
-    await expect(ctx.maybeCapture(s, 'summon')).resolves.toBeNull();
-    expect(deps.capture).not.toHaveBeenCalled();
-
-    const off = makeSettings({ screenWatch: 'off' });
-    await expect(ctx.maybeCapture(off, 'heartbeat')).resolves.toBeNull();
-    await expect(ctx.maybeCapture(off, 'summon')).resolves.toBeNull();
-    expect(deps.capture).not.toHaveBeenCalled();
-  });
-
   it('watch captures at most once per 3 minutes', async () => {
     let clock = 10_000;
     const png1 = Buffer.from('png-1');
@@ -271,49 +257,19 @@ describe('ScreenContext', () => {
         now: () => clock,
       }),
     );
-    const s = makeSettings({ screenWatch: 'watch' });
-
-    await expect(ctx.maybeCapture(s, 'heartbeat')).resolves.toBe(png1);
+    await expect(ctx.captureForLook(false, vi.fn())).resolves.toBe(png1);
     expect(capture).toHaveBeenCalledTimes(1);
     expect(capture).toHaveBeenCalledWith(1024);
 
     // Under 3 minutes (179_999 ms later): skipped
     clock += 179_999;
-    await expect(ctx.maybeCapture(s, 'heartbeat')).resolves.toBeNull();
+    await expect(ctx.captureForLook(false, vi.fn())).resolves.toBeNull();
     expect(capture).toHaveBeenCalledTimes(1);
 
     // At 3 minutes (180_000 ms later): allowed again
     clock += 1;
-    await expect(ctx.maybeCapture(s, 'heartbeat')).resolves.toBe(png2);
+    await expect(ctx.captureForLook(false, vi.fn())).resolves.toBe(png2);
     expect(capture).toHaveBeenCalledTimes(2);
-  });
-
-  it('summon captures only on summon', async () => {
-    const png = Buffer.from('summon-png');
-    const capture = vi.fn(async () => png);
-    const ctx = new ScreenContext(makeDeps({ capture }));
-    const s = makeSettings({ screenWatch: 'summon' });
-
-    await expect(ctx.maybeCapture(s, 'heartbeat')).resolves.toBeNull();
-    expect(capture).not.toHaveBeenCalled();
-
-    await expect(ctx.maybeCapture(s, 'summon')).resolves.toBe(png);
-    expect(capture).toHaveBeenCalledTimes(1);
-    expect(capture).toHaveBeenCalledWith(1024);
-  });
-
-  it('watch and summon share the three-minute capture cooldown', async () => {
-    let clock = 10_000;
-    const ctx = new ScreenContext(makeDeps({ now: () => clock }));
-    const watch = makeSettings({ screenWatch: 'watch' });
-    const summon = makeSettings({ screenWatch: 'summon' });
-
-    await expect(ctx.maybeCapture(watch, 'heartbeat')).resolves.toBeInstanceOf(Buffer);
-    await expect(ctx.maybeCapture(summon, 'summon')).resolves.toBeNull();
-    clock += 180_000;
-    await expect(ctx.maybeCapture(summon, 'summon')).resolves.toBeInstanceOf(Buffer);
-    await expect(ctx.maybeCapture(summon, 'summon')).resolves.toBeNull();
-    await expect(ctx.maybeCapture(watch, 'heartbeat')).resolves.toBeNull();
   });
 
   it('blocked window never captures', async () => {
@@ -329,19 +285,18 @@ describe('ScreenContext', () => {
       }),
     );
 
-    await expect(
-      ctx.maybeCapture(makeSettings({ screenWatch: 'watch' }), 'heartbeat'),
-    ).resolves.toBeNull();
-    await expect(
-      ctx.maybeCapture(makeSettings({ screenWatch: 'summon' }), 'summon'),
-    ).resolves.toBeNull();
+    for (const asked of [true, false]) {
+      const look = createLook({screen:ctx, onLook:vi.fn(), askedByUser:()=>asked,
+        getSettings:()=>makeSettings({screenWatch:'watch'})});
+      expect(await look()).toEqual({ok:false,reason:'这个窗口不能看'});
+    }
     expect(capture).not.toHaveBeenCalled();
   });
 });
 
-it('shares cooldown with main session and only bypasses it for user requests', async () => {
+it('bypasses cooldown only for user requests', async () => {
   const screen = new ScreenContext(makeDeps());
-  await screen.maybeCapture(makeSettings({ screenWatch: 'watch' }), 'heartbeat');
+  await screen.captureForLook(false, vi.fn());
   expect(screen.coolingDown()).toBe(true);
   expect(await screen.captureForLook(false, vi.fn())).toBeNull();
   expect(await screen.captureForLook(true, vi.fn())).toEqual(Buffer.from('fake-png'));

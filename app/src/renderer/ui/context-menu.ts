@@ -1,12 +1,9 @@
-import {
-  BRAIN_MODEL_HYDROGEN,
-  BRAIN_MODEL_NEON,
-} from '../../shared/config.js';
+import {chatterOptions} from '../../shared/chatter.js';
 import type { LightingMode, MenuAction, MenuState, ScreenWatch } from '../../shared/types.js';
 import { createPixelIcon, type PixelIconName } from './icons.js';
 import type { BoxSize, StageBounds } from './layout.js';
 
-type ContextMenuAction = MenuAction | 'summonScreen';
+type ContextMenuAction = MenuAction;
 
 export interface ContextMenuLeafItem {
   kind: 'action';
@@ -73,7 +70,6 @@ export interface ContextMenuNavResult {
 
 export interface PixelContextMenuCallbacks {
   onAction(action: MenuAction): void;
-  onSummonScreen?(): void;
   onOpenChange(open: boolean): void;
   onLayoutChange(): void;
 }
@@ -122,31 +118,13 @@ export function buildContextMenuModel(
           icon: 'star',
           action: 'debugRoam',
         },
-        {
-          kind: 'action',
-          id: 'debugTalk',
-          label: '调试：立刻说句话',
-          icon: 'chat',
-          action: 'debugTalk',
-        },
-        {
-          kind: 'action',
-          id: 'debugBrainTerminal',
-          label: '调试：大脑终端',
-          icon: 'brain',
-          action: 'debugBrainTerminal',
-        },
       ]
     : [];
-  const summonEntry: ContextMenuLeafItem[] = state.screenWatch === 'summon'
-    ? [{ kind: 'action', id: 'summonScreen', label: '帮我看看', icon: 'eye', action: 'summonScreen' }]
-    : [];
   return [
-    ...devEntries,
-    ...(state.mainCandidates ? [{
-      kind: 'submenu', id: 'mainSession', label: '主会话', icon: 'brain',
+    {
+      kind: 'submenu', id: 'mainSession', label: '主会话', icon: 'chat',
       children: [
-        ...state.mainCandidates.map(s => ({
+        ...(state.mainCandidates??[]).map(s => ({
           kind: 'action' as const, id: 'main-' + s.id, checked: s.id === state.mainId,
           label: (s.title || s.id).slice(0, 14) + ' · ' + new Date(s.updatedAt).toLocaleString('zh-CN',
             { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
@@ -154,7 +132,8 @@ export function buildContextMenuModel(
         })),
         { kind: 'action', id: 'main-off', label: '不绑定', action: 'bindMain:', checked: !state.mainId },
       ],
-    } satisfies ContextMenuSubmenuItem] : []),
+    },
+    ...devEntries,
     {
       kind: 'action',
       id: 'hide',
@@ -177,37 +156,12 @@ export function buildContextMenuModel(
     },
     {
       kind: 'submenu',
-      id: 'brainModel',
-      label: '大脑模型',
-      icon: 'brain',
-      children: [
-        {
-          kind: 'action',
-          id: 'model-hydrogen',
-          label: 'Hydrogen（快速）',
-          action: `setBrainModel:${BRAIN_MODEL_HYDROGEN}`,
-          checked: state.brainModel === BRAIN_MODEL_HYDROGEN,
-        },
-        {
-          kind: 'action',
-          id: 'model-neon',
-          label: 'Neon（强力）',
-          action: `setBrainModel:${BRAIN_MODEL_NEON}`,
-          checked: state.brainModel === BRAIN_MODEL_NEON,
-        },
-        {
-          kind: 'action',
-          id: 'viewBrainStatus',
-          label: '查看大脑状态',
-          action: 'viewBrainStatus',
-        },
-        {
-          kind: 'action',
-          id: 'restartBrain',
-          label: '重新连接大脑',
-          action: 'restartBrain',
-        },
-      ],
+      id: 'chatter', label: '碎碎念', icon: 'chat',
+      children: chatterOptions.map(({mode,label})=>({
+        kind:'action' as const, id:'chatter-'+mode,checked:state.chatter===mode,
+        label,
+        action:`setChatter:${mode}` as const,
+      })),
     },
     {
       kind: 'submenu',
@@ -222,7 +176,6 @@ export function buildContextMenuModel(
         checked: state.screenWatch === mode,
       })),
     },
-    ...summonEntry,
     {
       kind: 'action',
       id: 'screenWatchOff',
@@ -906,6 +859,12 @@ export class PixelContextMenu {
     this.submenuEl.dataset.parentId = parent.id;
     this.submenuEl.setAttribute('aria-label', parent.label);
 
+    if(parent.id==='mainSession' && parent.children.length===1){
+      const hint=document.createElement('div');
+      hint.className='px-menu-item';
+      hint.textContent='先在桌面端会话里说句话';
+      this.submenuEl.append(hint);
+    }
     parent.children.forEach((child, subIdx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -951,6 +910,8 @@ export class PixelContextMenu {
     this.submenuEl.hidden = false;
     this.restartPopAnimation(this.submenuEl);
     this.syncSelectionDom();
+    // The selected submenu can be wider than the initial size estimate.
+    this.callbacks.onLayoutChange();
   }
 
   private hideSubmenu(): void {
@@ -1015,10 +976,6 @@ export class PixelContextMenu {
   private triggerAction(action: ContextMenuAction): void {
     const immediate = action === 'hide' || action === 'quit';
     this.close({ immediate });
-    if (action === 'summonScreen') {
-      this.callbacks.onSummonScreen?.();
-      return;
-    }
     this.callbacks.onAction(action);
   }
 
