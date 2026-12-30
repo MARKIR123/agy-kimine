@@ -13,7 +13,6 @@ import type {
   PerformResult,
   PetApi,
   PetWorkArea,
-  ProgressView,
   SessionsPayload,
   Settings,
   WalkResult,
@@ -21,6 +20,9 @@ import type {
 } from '../shared/types.js';
 
 const petApi: PetApi = {
+  startCarry:()=>ipcRenderer.send('pet:carry'),
+  miniCard:(id,automatic)=>ipcRenderer.send('pet:mini-card',id,automatic),
+  onMiniAttention:cb=>{ipcRenderer.on('pet:mini-attention',(_,event)=>cb(event))},
   sleepState: (quiet,asleep)=>ipcRenderer.send('pet:sleep-state',{quiet,asleep}),
   onTurnComplete(cb){ipcRenderer.on('pet:turn-complete',(_event,{id,valid})=>cb(id,valid));},
   onRestPause(cb){ipcRenderer.on('pet:rest-pause',(_event,{reason,on})=>cb(reason,on));},
@@ -54,9 +56,6 @@ const petApi: PetApi = {
   },
   hide(): void {
     ipcRenderer.send('pet:hide');
-  },
-  readProgress(id: string): Promise<ProgressView> {
-    return ipcRenderer.invoke('pet:read-progress', id) as Promise<ProgressView>;
   },
   setInteractive(on: boolean): void {
     ipcRenderer.send('pet:set-interactive', on);

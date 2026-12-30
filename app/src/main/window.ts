@@ -24,13 +24,11 @@ import {
   STAGE_MARGIN_BOTTOM,
   STAGE_MARGIN_TOP,
   STAGE_MARGIN_X,
-  STAGE_MINI_GAP,
   TOGGLE_SHORTCUT,
 } from '../shared/config.js';
 import type {
   BigCatStageGeometry,
   DisplayWorkArea,
-  LightingMode,
   MenuAction,
   MenuState,
   PetWorkArea,
@@ -43,11 +41,11 @@ import type {
   WalkState,
   WindowPosition,
 } from '../shared/types.js';
-import { layoutMinis } from '../renderer/stage/layout.js';
+import { MiniWindows } from './mini-windows.js';
+import type { ProgressView, SessionView } from '../shared/types.js';
 import {
   dispatchMenuAction,
   handleTrayQuit,
-  isLightingMode,
   isScreenWatch,
   isChatter,
   isValidSoundVolume,
@@ -88,7 +86,6 @@ const windowModuleDir = path.dirname(fileURLToPath(import.meta.url));
 
 const DEFAULT_BIG_NATIVE_W = 77;
 const DEFAULT_BIG_NATIVE_H = 122;
-const DEFAULT_MINI_NATIVE_W = 48;
 const SETTINGS_FILENAME = 'settings.json';
 
 interface StoredSettings {
@@ -97,10 +94,8 @@ interface StoredSettings {
   chatter?: Settings['chatter'];
   reducedMotion?: boolean;
   screenWatch?: ScreenWatch;
-  lighting?: LightingMode;
   soundVolume?: number;
   soundMuted?: boolean;
-  actor3d?: boolean;
   screenBlacklist?: string[];
   meetingApps?: string[];
   position?: WindowPosition;
@@ -158,17 +153,11 @@ export function parseStoredSettings(raw: string): StoredSettings {
     if (isScreenWatch(obj.screenWatch)) {
       out.screenWatch = obj.screenWatch;
     }
-    if (isLightingMode(obj.lighting)) {
-      out.lighting = obj.lighting;
-    }
     if (isValidSoundVolume(obj.soundVolume)) {
       out.soundVolume = obj.soundVolume;
     }
     if (typeof obj.soundMuted === 'boolean') {
       out.soundMuted = obj.soundMuted;
-    }
-    if (typeof obj.actor3d === 'boolean') {
-      out.actor3d = obj.actor3d;
     }
     const blacklist = sanitizeStringList(obj.screenBlacklist);
     if (blacklist !== undefined) {
@@ -212,16 +201,9 @@ function getOrderedDisplays(): DisplayWorkArea[] {
 }
 
 export function computeStageSize(
-  miniCount: number,
   scale: 1 | 2 | 3 | 4,
 ): { width: number; height: number } {
-  const { width: catsW } = layoutMinis(
-    miniCount,
-    DEFAULT_BIG_NATIVE_W,
-    DEFAULT_MINI_NATIVE_W,
-    STAGE_MINI_GAP,
-  );
-  const nativeW = catsW + STAGE_MARGIN_X * 2;
+  const nativeW = DEFAULT_BIG_NATIVE_W + STAGE_MARGIN_X * 2;
   const nativeH = DEFAULT_BIG_NATIVE_H + STAGE_MARGIN_TOP + STAGE_MARGIN_BOTTOM;
   return {
     width: Math.max(1, Math.ceil(nativeW * scale)),
@@ -417,6 +399,8 @@ export async function goLookSession(
 }
 
 export interface PetWindowOptions {
+  readProgress(id:string):Promise<ProgressView|null>;
+  markRead(id:string):void;
   mainMenu?(): Pick<MenuState, 'mainId' | 'mainCandidates'>;
   bindMain?(id: string | null): void;
   onQuit(): void;
@@ -430,7 +414,7 @@ export interface PetWindowController {
   setInteractive(on: boolean): void;
   setFocusable(on: boolean): void;
   setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void;
-  updateMiniCount(count: number): void;
+  syncMinis(views:SessionView[]):void;
   moveBy(dx: number, dy: number): void;
   moveWindowTo(x: number, y: number): void;
   dragEnd(): void;
@@ -461,17 +445,14 @@ function getSystemReducedMotion(): boolean {
 export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   const stored = readStoredSettings();
   if (stored.screenWatch === 'watch' && !stored.watchConfirmed) stored.screenWatch = 'peek';
-  let miniCount = 0;
 
   const currentSettings = (): Settings => ({
     scale: stored.scale ?? 2,
     chatter: stored.chatter ?? 'low',
     reducedMotion: Boolean(stored.reducedMotion) || getSystemReducedMotion(),
     screenWatch: stored.screenWatch ?? DEFAULT_SCREEN_WATCH,
-    lighting: stored.lighting ?? 'time',
     soundVolume: stored.soundVolume ?? 0.5,
     soundMuted: stored.soundMuted ?? false,
-    actor3d: stored.actor3d ?? true,
     screenBlacklist: stored.screenBlacklist
       ? [...stored.screenBlacklist]
       : [...DEFAULT_SCREEN_BLACKLIST],
@@ -481,7 +462,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     ...(stored.position ? { position: { ...stored.position } } : {}),
   });
 
-  let stageSize = computeStageSize(miniCount, currentSettings().scale);
+  let stageSize = computeStageSize(currentSettings().scale);
 
   const displays = getOrderedDisplays();
   const initialPos = (() => {
@@ -518,7 +499,6 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   };
   let interactive = false;
   let visible = true;
-  let rendererControlledSize = false;
 
   const preloadPath = path.resolve(windowModuleDir, '../preload/index.cjs');
 
@@ -695,7 +675,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
     const { workArea } = getCurrentDisplay();
     // The nest route is constrained by visible geometry, not the transparent
-    // margins, the mini cats' row or the normal roaming radius.
+    // margins or the normal roaming radius.
     const targetX = nest && bigCatGeometry
       ? Math.round(Math.max(workArea.x,Math.min(x+bigCatGeometry.centerOffsetX,
           workArea.x+workArea.width))-bigCatGeometry.centerOffsetX)
@@ -887,18 +867,21 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     emitWalkState();
   };
 
-  const updateMiniCount = (count: number): void => {
-    miniCount = Math.max(0, Math.floor(count));
-    if (rendererControlledSize) return;
-    const next = computeStageSize(miniCount, currentSettings().scale);
-    setStageSize(next.width, next.height);
-  };
+  const minis = new MiniWindows({
+    owner:win, root:path.resolve(windowModuleDir,'..'), devUrl,
+    anchor:()=>({
+      x:posX+(bigCatGeometry?.centerOffsetX??stageSize.width/2),
+      y:posY+getFootOffset(),scale:stored.scale??2,reduced:Boolean(stored.reducedMotion)||getSystemReducedMotion(),
+    }),
+    mark:opts.markRead,read:opts.readProgress,look:view=>void goLookSession(view.id,view.source),
+  });
 
   let tray: Tray | null = null;
 
   const notifySettings = (): void => {
     const snapshot = currentSettings();
     send('pet:settings', snapshot);
+    minis.reflow();
     refreshTrayMenu();
   };
 
@@ -929,17 +912,11 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       }
       stored.screenWatch = partial.screenWatch;
     }
-    if (partial.lighting !== undefined && isLightingMode(partial.lighting)) {
-      stored.lighting = partial.lighting;
-    }
     if (typeof partial.soundVolume === 'number' && Number.isFinite(partial.soundVolume)) {
       stored.soundVolume = Math.min(1, Math.max(0, partial.soundVolume));
     }
     if (typeof partial.soundMuted === 'boolean') {
       stored.soundMuted = partial.soundMuted;
-    }
-    if (typeof partial.actor3d === 'boolean') {
-      stored.actor3d = partial.actor3d;
     }
     if (partial.screenBlacklist !== undefined) {
       const list = sanitizeStringList(partial.screenBlacklist);
@@ -960,7 +937,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     writeStoredSettings(stored);
 
     if (scaleChanged) {
-      const next = computeStageSize(miniCount, currentSettings().scale);
+      const next = computeStageSize(currentSettings().scale);
       setStageSize(next.width, next.height);
       persistCurrentPosition();
     }
@@ -1020,10 +997,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       scale: cfg.scale,
       chatter: cfg.chatter,
       screenWatch: cfg.screenWatch,
-      lighting: cfg.lighting,
       soundVolume: cfg.soundVolume,
       soundMuted: cfg.soundMuted,
-      actor3d: cfg.actor3d,
     };
   };
 
@@ -1117,7 +1092,6 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       const display = getCurrentDisplay();
       const oldInset = bigCatGeometry?.grabInset;
       bigCatGeometry = bigCat;
-      rendererControlledSize = true;
       if (oldInset || bigCat?.grabInset) {
         // The transparent margin may extend beyond the display. Clamping
         // the expanded window here would pull the grab away from the mouse.
@@ -1129,8 +1103,9 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
         setStageSize(width, height, oldFoot, display);
       }
       emitWorkArea();
+      minis.reflow();
     },
-    updateMiniCount,
+    syncMinis:views=>minis.sync(views),
     moveBy(dx: number, dy: number): void {
       if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
       cancelWalk();
@@ -1154,6 +1129,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     dragEnd(): void {
       cancelWalk();
       setHome();
+      minis.carry(false);
     },
     walkTo,
     cancelWalk,
@@ -1176,6 +1152,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     hide,
     send,
     dispose(): void {
+      minis.dispose();
       clearInterval(cursorTimer);
       cancelWalk();
       screen.removeListener('display-added', onDisplayChanged);

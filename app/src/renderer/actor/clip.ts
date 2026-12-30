@@ -13,7 +13,11 @@ export interface MotionClip {
   frames: number[][];
   secondary: [bone:string, axis:0|1|2, values:number[]][];
   scales?: [bone:string, values:[number,number,number][]][];
+  /** Local up and forward displacement in native dots. */
+  offsets?: [bone:string, values:[number,number][]][];
   tracks: {
+    reveal?:number[]; transfer?:number[]; point?:number[]; slide?:number[];
+    step?: number[]; tap?: number[]; gaze?: number[];
     bedX?: number[]; bedVisible?: number[];
     gripL?: number[]; gripR?: number[];
     side:number[]; prone:number[]; seated:number[]; breath:number[];
@@ -40,9 +44,12 @@ export function readClip(input:unknown):MotionClip {
   if(c.scales!==undefined) check(Array.isArray(c.scales) && c.scales.every(t=>Array.isArray(t) &&
     t.length===2 && name(t[0]) && Array.isArray(t[1]) && t[1].length===count &&
     t[1].every(v=>row(v,3) && v.every(n=>n>0))),'scales');
-  for(const key of ['bedX','bedVisible','gripL','gripR','side','prone','seated','breath'] as const) {
+  if(c.offsets!==undefined) check(Array.isArray(c.offsets) && c.offsets.every(t=>Array.isArray(t) &&
+    t.length===2 && name(t[0]) && Array.isArray(t[1]) && t[1].length===count &&
+    t[1].every(v=>row(v,2))),'offsets');
+  for(const key of ['bedX','bedVisible','gripL','gripR','side','prone','seated','breath','step','tap','gaze','reveal','transfer','point','slide'] as const) {
     const a = c.tracks?.[key];
-    if (a===undefined && ['bedX','bedVisible','gripL','gripR'].includes(key)) continue;
+    if (a===undefined && ['bedX','bedVisible','gripL','gripR','step','tap','gaze','reveal','transfer','point','slide'].includes(key)) continue;
     check(a && row(a) && (key==='bedX' || a.every(n=>n>=0 && n<=1)),key);
   }
   for(const key of ['events','moods'] as const) {
@@ -108,6 +115,9 @@ export function sampleClip(clip:MotionClip,ms:number,{mirror=false,strength=1}={
   let mood = 'shut', at = -1;
   for (const [n,m] of clip.moods) if (n<=i && n>=at) { mood=m; at=n; }
   return { turns, scales, mood, x:sign*value(n=>rows[n][0]), z:value(n=>rows[n][1]),
+    offsets:clip.offsets?.map(([bone,a])=>[side(bone),value(n=>a[n][0]),value(n=>a[n][1])] as const),
+    reveal:track('reveal'), transfer:track('transfer'), point:track('point'), slide:track('slide'),
+    step:track('step'), tap:track('tap'), gaze:track('gaze'),
     bedX:bed ? sign*value(n=>bed[n]) : 0, bedVisible:track('bedVisible',1),
     gripL:track(mirror?'gripR':'gripL'), gripR:track(mirror?'gripL':'gripR'),
     side:track('side'), prone:track('prone'), seated:track('seated'), breath:track('breath') };

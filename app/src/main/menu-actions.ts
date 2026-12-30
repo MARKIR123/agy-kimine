@@ -1,4 +1,4 @@
-import type { ChatterMode, LightingMode, MenuAction, ScreenWatch, Settings } from '../shared/types.js';
+import type { ChatterMode, MenuAction, ScreenWatch, Settings } from '../shared/types.js';
 
 export function isChatter(value:unknown):value is ChatterMode {
   return value==='off' || value==='low' || value==='high';
@@ -11,10 +11,6 @@ export function isScreenWatch(value: unknown): value is ScreenWatch {
     value === 'summon' ||
     value === 'off'
   );
-}
-
-export function isLightingMode(value: unknown): value is LightingMode {
-  return value === 'time' || value === 'mouse' || value === 'off';
 }
 
 export function isValidSoundVolume(value: unknown): value is number {
@@ -53,10 +49,8 @@ export type ParsedMenuAction =
   | { kind: 'setScale'; scale: 1 | 2 | 3 | 4 }
   | { kind: 'setChatter'; mode: ChatterMode }
   | { kind: 'setScreenWatch'; mode: ScreenWatch }
-  | { kind: 'setLighting'; mode: LightingMode }
   | { kind: 'setSoundMuted'; muted: boolean }
   | { kind: 'setSoundVolume'; volume: number }
-  | { kind: 'setActor3d'; enabled: boolean }
   | { kind: 'quit' };
 
 export function parseMenuAction(action: string): ParsedMenuAction | null {
@@ -88,13 +82,6 @@ export function parseMenuAction(action: string): ParsedMenuAction | null {
     }
     return null;
   }
-  if (action.startsWith('setLighting:')) {
-    const mode = action.slice('setLighting:'.length);
-    if (isLightingMode(mode)) {
-      return { kind: 'setLighting', mode };
-    }
-    return null;
-  }
   if (action.startsWith('setSoundMuted:')) {
     const raw = action.slice('setSoundMuted:'.length);
     if (raw === 'true' || raw === 'false') {
@@ -108,13 +95,6 @@ export function parseMenuAction(action: string): ParsedMenuAction | null {
     const raw = Number(rawStr);
     if (isValidSoundVolume(raw)) {
       return { kind: 'setSoundVolume', volume: raw };
-    }
-    return null;
-  }
-  if (action.startsWith('setActor3d:')) {
-    const raw = action.slice('setActor3d:'.length);
-    if (raw === 'true' || raw === 'false') {
-      return { kind: 'setActor3d', enabled: raw === 'true' };
     }
     return null;
   }
@@ -151,17 +131,11 @@ export function dispatchMenuAction(
     case 'setScreenWatch':
       handlers.updateSettings({ screenWatch: parsed.mode });
       return true;
-    case 'setLighting':
-      handlers.updateSettings({ lighting: parsed.mode });
-      return true;
     case 'setSoundMuted':
       handlers.updateSettings({ soundMuted: parsed.muted });
       return true;
     case 'setSoundVolume':
       handlers.updateSettings({ soundVolume: parsed.volume });
-      return true;
-    case 'setActor3d':
-      handlers.updateSettings({ actor3d: parsed.enabled });
       return true;
     case 'quit':
       handlers.quit();

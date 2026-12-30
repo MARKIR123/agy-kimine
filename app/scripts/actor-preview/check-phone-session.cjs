@@ -1,0 +1,61 @@
+// node scripts/actor-preview/batch3.cjs --phone, with the production preload
+// and renderer under a temporary userData. All events are synthetic.
+module.exports=async({js,tick,wc,wait,sessions,errors,pointerScript})=>{
+  const assert=require('node:assert/strict');
+  const rows=[];
+  const mark=async(label,ms)=>{
+    const data=await tick(ms,Math.max(1,Math.ceil(ms/33)));
+    const note=await js("document.querySelector('.px-speech-bubble:not([hidden]) span')?.textContent");
+    rows.push({label,anim:data.bigAnim,note});
+    assert.equal(data.bigMode,'actor3d');
+    return data.bigAnim;
+  };
+  const change=async aggregate=>{
+    wc.send('pet:sessions',{...sessions(),aggregate});
+    await wait(25);
+  };
+  await js(pointerScript);
+  await mark('idle',350);
+  await change('thinking');
+  assert.equal(await mark('chin',1050),'think');
+  await change('working');
+  assert.equal(await mark('reach',680),'phone');
+  assert.equal(await mark('tap',820),'phone');
+  await change('thinking');
+  assert.equal(await mark('short thought',520),'phone');
+  await change('working');
+  await mark('continue',450);
+  await change('waiting');
+  assert.equal(await mark('approval',400),'phone');
+  await change('working');
+  await mark('resume',600);
+  await change('done');
+  await mark('put away',200);
+  wc.send('pet:main-bubble',{kind:'reply',text:'做完了！'});
+  await wait(40);
+  await mark('still stowing',350);
+  assert.equal(rows.at(-1).note,undefined);
+  await mark('speak',300);
+  assert.equal(rows.at(-1).note,'做完了！');
+  assert.notEqual(rows.at(-1).anim,'phone');
+  await change('working');
+  await mark('new work',1720);
+  await js("press('down');press('move',-60,-110)");
+  assert.notEqual(await mark('lift',180),'phone');
+  await js("press('up',-60,-110)");
+  await change('idle');
+  await mark('land',2200);
+  await change('working');
+  await mark('again',1680);
+  await js("press('down',0,0,0);press('up',0,0,0)");
+  assert.notEqual(await mark('poke',130),'phone');
+  await mark('settled',2500);
+  await js("press('down',0,0,0);press('move',30,0,0)");
+  assert.ok(await js("stage.dataset.lastPetZone"),'stroke did not reach petting');
+  assert.notEqual(await mark('rub',300),'phone');
+  await js("press('up',30,0,0)");
+  await change('idle');
+  await mark('stop',850);
+  console.log(rows);
+  assert.deepEqual(errors,[]);
+};

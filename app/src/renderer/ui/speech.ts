@@ -1,6 +1,7 @@
 interface SpeechBubbleCallbacks {
   onClick(): void;
   onIgnored(): void;
+  onVoice?(text?: string): void;
   onLayoutChange(): void;
 }
 
@@ -48,6 +49,7 @@ export class SpeechBubble {
     this.hide();
     if (!text.trim()) return;
     this.render(text);
+    this.callbacks.onVoice?.(text);
     this.startTimer();
   }
 
@@ -64,6 +66,7 @@ export class SpeechBubble {
       this.actionEl.hidden = false;
     }
     this.render(text);
+    this.callbacks.onVoice?.(kind === 'say' || kind === 'reply' ? text : undefined);
     this.startTimer(false);
   }
 
@@ -79,6 +82,7 @@ export class SpeechBubble {
     this.actionEl.hidden = true;
     if (!this.isVisible) return;
     this.element.hidden = true;
+    this.callbacks.onVoice?.();
     this.callbacks.onLayoutChange();
   }
 

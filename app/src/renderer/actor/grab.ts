@@ -1,4 +1,6 @@
 import { Cadence, FPS } from './cadence.js';
+import { applySpeech, speechFor, type SpeechFrame } from './speech.js';
+import { blendFromPose } from './think-transition.js';
 import { BristleResponse } from './bristle-response.js';
 import type { ActorData, ActorFrameInstance, ActorLight, ActorPose, ActorScale, ActorTurn } from './types.js';
 import { Pendulum, SWING, type Point } from './pendulum.js';
@@ -179,6 +181,7 @@ export function liftOffset(anchor: Anchor, center: Point, seconds: number, reduc
 }
 
 export class GrabPlayer {
+  pickupPose?: ActorPose;
   readonly cadence = new Cadence();
   readonly origin: Point;
   readonly swing: Pendulum;
@@ -220,7 +223,7 @@ export class GrabPlayer {
   }
 
   render(frame: ActorFrameInstance, now: number, point: Point, reduced = false,
-    light?: ActorLight, bristleOverride?: number, sleeping?: ActorPose): GrabImage {
+    light?: ActorLight, bristleOverride?: number, sleeping?: ActorPose, speech?: SpeechFrame): GrabImage {
     const age = Math.max(0,(now-this.start)/1000);
     const dt = Math.max(0,(now-this.lastAt)/1000);
     this.lastAt = now;
@@ -267,6 +270,9 @@ export class GrabPlayer {
       scales:act.scales.map(([n,f,w])=>[n,f,(w??1)*(1-fall)]),
       ...fur,
     };
+    if (this.pickupPose && !sleeping && !reduced) blendFromPose(this.pickupPose,pose,now-this.start);
+    const voice = speechFor(speech,pose,frame.moods);
+    if (voice) applySpeech(pose,voice);
     const key = JSON.stringify([pose,light,fall]);
     if (!sliding && this.cached && key===this.key) return { ...this.cached, redrawn:false };
     pose.collision = { now, floating:true };

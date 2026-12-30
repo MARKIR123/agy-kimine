@@ -7,6 +7,7 @@ export interface InputBubbleCallbacks {
   onGoMain?(id: string): void;
   onChoose(): void;
   onOpenChange(open: boolean): void;
+  onVoice?(text?: string): void;
   onLayoutChange(): void;
 }
 
@@ -166,11 +167,13 @@ export class InputBubble {
     this._open = false;
     this.element.hidden = true;
     this.clearNotice();
+    this.callbacks.onVoice?.();
     this.callbacks.onOpenChange(false);
     this.callbacks.onLayoutChange();
   }
 
-  setPreviewReply(text: string): void {
+  setPreviewReply(text: string, speak = false): void {
+    if (this._open) this.callbacks.onVoice?.(speak ? text : undefined);
     this.replyBox.hidden = text.length === 0;
     this.replyTextEl.textContent = text;
     this.callbacks.onLayoutChange();

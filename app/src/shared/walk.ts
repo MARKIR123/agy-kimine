@@ -1,7 +1,6 @@
-/** Cruising speed in native actor pixels per second. */
-export const WALK_SPEED = 46;
-/** One complete left/right cycle, in native actor pixels. */
-export const STRIDE = 48;
+/** v3 ankle moves +11.30 to -9.84 dots over 12 of 24 frames. */
+export const STRIDE = 42.28;
+export const WALK_SPEED = STRIDE;
 export const WALK_RAMP = .2;
 
 // Integral of a trapezoidal velocity profile. Very short walks have no cruise.

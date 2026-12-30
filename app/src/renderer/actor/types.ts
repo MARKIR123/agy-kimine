@@ -10,6 +10,7 @@ export type ActorTurn = [
 export type ActorScale = [bone: string, factors: [number, number, number], weight?: number];
 
 export interface ActorPose {
+  speech?: import('./speech.js').SpeechFrame;
   /** Logical animation time and support in native dots, before canvas padding. */
   collision?: { now:number; floating?:boolean; floor?:number;
     nest?: { x:number; z:number; height:number } };
@@ -25,8 +26,10 @@ export interface ActorPose {
   hanging?: boolean;
   /** Use the chin-rest hand shape and roll the face with the head. */
   chinRest?: boolean;
+  phone?: import('./phone.js').PhonePose;
   /** Lower the pupils within the thinking expression, 0..1. */
   downGaze?: number;
+  sideGaze?: number;
   /** Fur shape key, with a separate tail weight while settling. */
   bristle?: number;
   tailBristle?: number;

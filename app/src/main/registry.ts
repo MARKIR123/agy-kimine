@@ -170,7 +170,9 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
       record.unread = false;
       changed = true;
     }
-    if (record.status === 'done' || record.status === 'error') {
+    // Opening the report must not replace a child's five-second exit with
+    // the ten-minute idle timeout used for ordinary sessions.
+    if ((record.status === 'done' || record.status === 'error') && record.parentId !== this.mainId) {
       record.status = 'idle';
       record.retireSince = now;
       changed = true;
@@ -269,7 +271,11 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
 
       case 'PostInvocation': {
         record.retireSince = undefined;
-        if (record.status === 'idle') {
+        // The bridge has no token event. A completed model invocation is
+        // the first output signal for a bound root with no tool calls.
+        if (record.id === this.mainId && (record.status === 'thinking' || record.status === 'idle')) {
+          record.status = 'working';
+        } else if (record.status === 'idle') {
           record.status = 'thinking';
         }
         if (

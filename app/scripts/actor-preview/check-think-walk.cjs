@@ -85,10 +85,10 @@ async function film({before,baseline,quick}) {
         if(marks.includes(i))stamp(row,marks.indexOf(i),o,marks.indexOf(i)*12.5+'%')
         if(i<cycle*60*.5)continue
         for(const side of ['L','R']){
-          const phase=(q.stride+(side==='L'?0:.5)+(before ? .75 : 0))%1
+          const phase=(q.stride+(side==='L'?0:.5)+(before ? .75 : .25))%1
           for(const toe of [true,false]){
             const key=side+toe
-            if(phase>(before ? .5 : .52)){delete planted[key];continue}
+            if(phase>.5){delete planted[key];continue}
             const [screenX,z]=sole(q,side,toe)
             const x=screenX+sign*speed*i/60
             const contact=planted[key]??={min:x,max:x}

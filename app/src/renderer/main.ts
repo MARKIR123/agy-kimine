@@ -1,7 +1,6 @@
 import type { Anchor } from './actor/pickup.js';
 import './ui/style.css';
 import {
-  STAGE_MINI_GAP,
 } from '../shared/config.js';
 import type {
   ChatEntry,
@@ -9,7 +8,6 @@ import type {
   DndState,
   MenuState,
   PetWorkArea,
-  ProgressView,
   SessionsPayload,
   SessionView,
   Settings,
@@ -33,12 +31,7 @@ import {
   type WalkAnimSample,
 } from './audio/triggers.js';
 import {
-  applyLighting,
-  bigLightState,
-  COMPILED_RAMPS,
-  isLightingActive,
-  miniLightState,
-  type LightState,
+  COMPILED_RAMPS, DAYLIGHT, type LightState,
 } from './pixelfx/lighting.js';
 import { PixelPipeline } from './pixelfx/pipeline.js';
 import { drawShadow, shadowRect } from './pixelfx/shadow.js';
@@ -59,10 +52,13 @@ import {
   type BodyDeform,
   type DragSample,
 } from './stage/body-physics.js';
-import { GazeController, hasGazeAnims } from './stage/gaze.js';
+import { GazeController, hasGazeAnims, pickGazeDir } from './stage/gaze.js';
 import { classifyPointerDown, RubSession } from './stage/input.js';
-import { bigStagePad, layoutMinis } from './stage/layout.js';
-import { MiniCatActor, type MiniCatFrame } from './stage/minicat.js';
+import { bigStagePad } from './stage/layout.js';
+import { PhoneSequence } from './stage/phone-sequence.js';
+import type { PhoneTime } from './actor/phone.js';
+import { BubbleSpeech } from './stage/bubble-speech.js';
+import { MiniJealousy } from './stage/minicat.js';
 import { SleepWiring, extent } from './stage/sleep-wiring.js';
 import {isDizzyLanding} from './stage/body-physics.js';
 import { buildPerformCatalog, executePerform } from './stage/perform.js';
@@ -70,11 +66,6 @@ import { PET } from './stage/petting.js';
 import { RoamController } from './stage/roam.js';
 import { WALK_SPEED } from '../shared/walk.js';
 import type { RubSide } from './stage/rub-anims.js';
-import {
-  DEFAULT_TOAST_DURATION_MS,
-  PixelToast,
-} from './ui/bubble.js';
-import { StatusCardView } from './ui/card.js';
 import { PixelContextMenu } from './ui/context-menu.js';
 import { ChatHistoryPanel } from './ui/history.js';
 import { HoverBar, OverflowBadge } from './ui/hoverbar.js';
@@ -82,8 +73,6 @@ import { InputBubble } from './ui/input.js';
 import { MemoryPanel } from './ui/memory-panel.js';
 import {
   placeFloatingRect,
-  placeToastAboveAnchor,
-  resolveFloatingPanels,
   type AnchorRect,
   type PlacedRect,
   type StageBounds,
@@ -96,8 +85,6 @@ import { SessionTray } from './ui/tray.js';
 const spritePack = resolveSpritePack();
 const bigAtlas = spritePack.big.atlas;
 const bigPngUrl = spritePack.big.imageUrl;
-const miniAtlas = spritePack.mini.atlas;
-const miniPngUrl = spritePack.mini.imageUrl;
 const baseStagePad = bigStagePad(bigAtlas);
 const actorAlignment = computeActorAlignment(bigAtlas.nativeSize, bigAtlas.baseline);
 let stagePad = baseStagePad;
@@ -105,7 +92,6 @@ let stagePad = baseStagePad;
 // Native-pixel space reserved below Big Cat's feet so the hoverbar never shifts the stage.
 const HOVER_BAR_SPACE = 18;
 const OVERFLOW_BADGE_SPACE = 32;
-const AUTO_SHOW_CARD_MS = 5000;
 const HOVER_LEAVE_DELAY_MS = 280;
 const PET_ZONE_LABELS: Record<PetZone, string> = {
   head_l: '头',
@@ -123,16 +109,6 @@ const REPORT_EVENTS: Record<ReportKind, string> = {
   error: '小氖猫遇到了错误',
   waiting: '小氖猫在等用户',
 };
-
-interface MiniEntry {
-  id: string;
-  view: SessionView;
-  actor: MiniCatActor;
-  player: SpritePlayer;
-  frame: MiniCatFrame;
-  wasReporting: boolean;
-  leaving: boolean;
-}
 
 interface DragState {
   anchor?: Anchor | null;
@@ -158,14 +134,6 @@ interface BodyRun {
   frameX: number;
   frameY: number;
   lastShear: number;
-}
-
-interface MiniClickState {
-  pointerId: number;
-  hit: string;
-  startScreenX: number;
-  startScreenY: number;
-  moved: boolean;
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -207,12 +175,8 @@ async function boot(): Promise<void> {
     throw new Error('Missing #ui-root container element');
   }
 
-  const [bigImg, miniImg] = await Promise.all([
-    loadImage(bigPngUrl),
-    loadImage(miniPngUrl),
-  ]);
+  const bigImg = await loadImage(bigPngUrl);
   const bigImageData = extractImageData(bigImg);
-  const miniImageData = extractImageData(miniImg);
 
   const bigPlayer = new SpritePlayer(bigAtlas, bigImg, bigImageData);
   const bigPuppetPlayer = bigAtlas.puppet
@@ -224,6 +188,9 @@ async function boot(): Promise<void> {
   const bigCat = new BigCatBrain({ now: bootNow, atlas: bigAtlas });
   const gaze = hasGazeAnims(bigAtlas) ? new GazeController(bigAtlas) : null;
   let gazeCursor: CursorPosition | null = null;
+  const voice = new BubbleSpeech();
+  const phone = new PhoneSequence();
+  let phoneTime: PhoneTime | undefined;
   const rest=new SleepWiring(bigCat,window.pet??{},savedTemper,bootNow,Date.now());
   const mood = rest.mood;
   bigCat.setMood(mood.mood, bootNow);
@@ -299,7 +266,7 @@ async function boot(): Promise<void> {
       }
     },
     onLinger: (now) => {
-      bigCat.triggerIdleAction(['idle_act_look_back', 'idle_act_sit'], now);
+      bigCat.triggerIdleAction(['idle_act_look_back', 'idle_act_look_up'], now);
     },
   });
 
@@ -314,12 +281,14 @@ async function boot(): Promise<void> {
       bodyRun = null;
       pendingDrop = null;
       bodyDeform = { ...ZERO_DEFORM };
+      window.pet?.startCarry?.();
       roam.onDragStarted();
+      voice.change();
       rest.lift(now);
       nestPin=rest.sleep.inNest && workArea && dragState?.anchor ? {
         x:workArea.x,y:workArea.y,startX:dragState.startScreenX,startY:dragState.startScreenY,
       } : undefined;
-      if (settings.actor3d && dragState?.anchor) {
+      if (dragState?.anchor) {
         actor3d.beginGrab(dragState.anchor,now,{
           x:dragState.startScreenX/settings.scale, y:dragState.startScreenY/settings.scale,
         });
@@ -391,7 +360,10 @@ async function boot(): Promise<void> {
   let contextMenuOpenSeq = 0;
   let historyOpenSeq = 0;
 
-  const minis: MiniEntry[] = [];
+  let shownIds = new Set<string>();
+  let miniBusy = false;
+  let miniLook: {cursor: CursorPosition; until: number}|undefined;
+  const jealousy = new MiniJealousy();
   let allSessions: SessionView[] = [];
   let mainId: string | undefined;
   let mainStatus: SessionView['status'] | undefined;
@@ -404,10 +376,8 @@ async function boot(): Promise<void> {
     chatter: 'low',
     reducedMotion: reducedMotionQuery.matches,
     screenWatch: 'peek',
-    lighting: 'time',
     soundVolume: 0.5,
     soundMuted: false,
-    actor3d: true,
     screenBlacklist: [],
     meetingApps: [],
   };
@@ -438,7 +408,6 @@ async function boot(): Promise<void> {
   let interactive = false;
   let dragState: DragState | null = null;
   let rubPress: { pointerId: number; screenX: number; screenY: number; x: number; y: number } | null = null;
-  let miniClickState: MiniClickState | null = null;
   const rubTarget = {
     rubStart: (now: number, zone: PetZone, side?: RubSide): void => {
       resetBodyDeform(now, true);
@@ -464,23 +433,11 @@ async function boot(): Promise<void> {
     },
   };
   const rubSession = new RubSession(rubTarget, bigAtlas.petZones);
-  let lastLayoutXs: number[] = [];
 
   // UI state
   let hoverOverBigFeet = false;
   let hoverOverBar = false;
   let hoverBarHideTimer: number | null = null;
-
-  let hoveredMiniId: string | null = null;
-  let hoveredCardId: string | null = null;
-  let cardHideTimer: number | null = null;
-  let pinnedCardId: string | null = null;
-
-  const expandedCardIds = new Set<string>();
-  const progressCache = new Map<string, ProgressView | null>();
-  const loadingProgressIds = new Set<string>();
-  const autoShowUntil = new Map<string, number>();
-  const cardViews = new Map<string, StatusCardView>();
 
   const isReducedMotion = (): boolean =>
     settings.reducedMotion || reducedMotionQuery.matches;
@@ -523,9 +480,6 @@ async function boot(): Promise<void> {
     if (bigPuppetPlayer && bigPuppetPlayer.current) {
       bigPuppetPlayer.play(bigPuppetPlayer.current, { restart: true });
     }
-    for (const entry of minis) {
-      entry.player.play(entry.player.current, { restart: true });
-    }
   };
 
   // --- UI Components ---
@@ -540,24 +494,9 @@ async function boot(): Promise<void> {
     });
   };
 
-  const toast = new PixelToast(() => scheduleLayoutSync());
-
-  const closeAllStatusCards = (): void => {
-    if (cardHideTimer !== null) {
-      window.clearTimeout(cardHideTimer);
-      cardHideTimer = null;
-    }
-    hoveredMiniId = null;
-    hoveredCardId = null;
-    pinnedCardId = null;
-    autoShowUntil.clear();
-    for (const view of cardViews.values()) {
-      view.element.remove();
-    }
-    cardViews.clear();
-  };
-
+  const closeAllStatusCards = () => window.pet?.miniCard?.(null);
   const inputBubble = new InputBubble({
+    onVoice: voice.change,
     onMain: async (id, text) => {
       const now = performance.now();
       noteUserInteraction(now);
@@ -595,7 +534,6 @@ async function boot(): Promise<void> {
         }
       }
       bigCat.setListening(open, now);
-      syncStatusCards(now);
       refreshHoverBarState();
       scheduleLayoutSync();
     },
@@ -604,6 +542,7 @@ async function boot(): Promise<void> {
   inputBubble.element.addEventListener('input', () => bigCat.cancelPerformances());
 
   const speechBubble = new SpeechBubble({
+    onVoice: voice.change,
     onClick: () => {
       inputBubble.open();
     },
@@ -614,16 +553,10 @@ async function boot(): Promise<void> {
     onSelectSession: (session) => {
       sessionTray.close();
       window.pet?.markRead(session.id);
-      if (!mainId || session.parentId !== mainId) {
-        window.pet?.goLook(session.id);
-        return;
-      }
-      pinnedCardId = session.id;
-      syncStatusCards(performance.now());
-      scheduleLayoutSync();
+      if (mainId && session.parentId === mainId && shownIds.has(session.id)) window.pet?.miniCard?.(session.id);
+      else window.pet?.goLook(session.id);
     },
     onClose: () => {
-      syncStatusCards(performance.now());
       refreshHoverBarState();
       scheduleLayoutSync();
     },
@@ -656,7 +589,6 @@ async function boot(): Promise<void> {
       } else {
         historyOpenSeq++;
       }
-      syncStatusCards(performance.now());
       refreshHoverBarState();
       syncStageDimensions();
       positionUiElements();
@@ -710,7 +642,6 @@ async function boot(): Promise<void> {
       ) {
         window.pet?.setFocusable(false);
       }
-      syncStatusCards(performance.now());
       refreshHoverBarState();
       syncStageDimensions();
       positionUiElements();
@@ -753,7 +684,6 @@ async function boot(): Promise<void> {
         }
         closeAllStatusCards();
         sessionTray.open();
-        syncStatusCards(performance.now());
       }
       refreshHoverBarState();
     },
@@ -798,7 +728,6 @@ async function boot(): Promise<void> {
       closeAllStatusCards();
     }
     sessionTray.toggle();
-    syncStatusCards(performance.now());
     refreshHoverBarState();
   });
 
@@ -810,8 +739,6 @@ async function boot(): Promise<void> {
       }
       if (action === 'debugRoam') {
         const now = performance.now();
-        mood.setBoredom(90);
-        bigCat.setMood(mood.mood, now);
         bigCat.forceRoamSoon(now);
         return;
       }
@@ -872,7 +799,6 @@ async function boot(): Promise<void> {
       ) {
         window.pet?.setFocusable(false);
       }
-      syncStatusCards(now);
       refreshHoverBarState();
       syncStageDimensions();
       positionUiElements();
@@ -922,12 +848,14 @@ async function boot(): Promise<void> {
       ) {
         window.pet?.setFocusable(false);
       }
-      syncStatusCards(now);
       refreshHoverBarState();
       syncStageDimensions();
       positionUiElements();
     },
-    onLayoutChange: () => scheduleLayoutSync(),
+    onLayoutChange: () => {
+      voice.change(quitPlea.isVisible ? quitPlea.textEl.textContent ?? '' : '');
+      scheduleLayoutSync();
+    },
     bigCat,
     atlas: bigAtlas,
     mood,
@@ -944,7 +872,6 @@ async function boot(): Promise<void> {
     quitPlea.element,
     historyPanel.element,
     memoryPanel.element,
-    toast.element,
     contextMenu.element,
   );
 
@@ -977,7 +904,6 @@ async function boot(): Promise<void> {
             if (sessionTray.isOpen) sessionTray.close();
             closeAllStatusCards();
           }
-          syncStatusCards(performance.now());
         },
         onLayoutChange: () => scheduleLayoutSync(),
       },
@@ -1031,187 +957,6 @@ async function boot(): Promise<void> {
           hoverBar.setVisible(false);
         }
       }, HOVER_LEAVE_DELAY_MS);
-    }
-  };
-
-  const toggleCardProgress = async (sessionId: string): Promise<ProgressView | null> => {
-    if (expandedCardIds.has(sessionId)) {
-      expandedCardIds.delete(sessionId);
-      syncStatusCards(performance.now());
-      scheduleLayoutSync();
-      return progressCache.get(sessionId) ?? null;
-    }
-
-    pinnedCardId = sessionId;
-    expandedCardIds.add(sessionId);
-    loadingProgressIds.add(sessionId);
-    syncStatusCards(performance.now());
-    scheduleLayoutSync();
-
-    try {
-      const progress = window.pet?.readProgress
-        ? await window.pet.readProgress(sessionId)
-        : null;
-      progressCache.set(sessionId, progress);
-      return progress;
-    } catch {
-      progressCache.set(sessionId, null);
-      return null;
-    } finally {
-      loadingProgressIds.delete(sessionId);
-      syncStatusCards(performance.now());
-      scheduleLayoutSync();
-    }
-  };
-
-  const syncStatusCards = (now: number): void => {
-    const activeIds = new Set<string>();
-    const sessionById = new Map<string, { session: SessionView; slotIndex: number }>();
-
-    for (let i = 0; i < allSessions.length; i++) {
-      const s = allSessions[i];
-      sessionById.set(s.id, { session: s, slotIndex: i + 1 });
-    }
-    for (let i = 0; i < minis.length; i++) {
-      const entry = minis[i];
-      if (!sessionById.has(entry.id)) {
-        sessionById.set(entry.id, { session: entry.view, slotIndex: i + 1 });
-      }
-    }
-
-    // Expire elapsed auto-show timers
-    for (const [id, until] of autoShowUntil.entries()) {
-      if (now >= until) {
-        autoShowUntil.delete(id);
-      }
-    }
-
-    if (pinnedCardId && !sessionById.has(pinnedCardId)) {
-      pinnedCardId = null;
-    }
-
-    // Pick a single focused candidate status card, then apply global floating-panel exclusivity.
-    // Priority: hovered mini/card > pinned card > most recently triggered auto-show.
-    let candidateCardId: string | null = null;
-    if (hoveredMiniId && sessionById.has(hoveredMiniId)) {
-      candidateCardId = hoveredMiniId;
-    } else if (hoveredCardId && sessionById.has(hoveredCardId)) {
-      candidateCardId = hoveredCardId;
-    } else if (pinnedCardId && sessionById.has(pinnedCardId)) {
-      candidateCardId = pinnedCardId;
-    } else {
-      if (!candidateCardId) {
-        let latestUntil = 0;
-        for (const [id, until] of autoShowUntil.entries()) {
-          if (until > now && until > latestUntil && sessionById.has(id)) {
-            latestUntil = until;
-            candidateCardId = id;
-          }
-        }
-      }
-    }
-
-    const visibility = resolveFloatingPanels({
-      inputOpen: inputBubble.isOpen,
-      trayOpen: sessionTray.isOpen,
-      candidateCardId,
-      contextMenuOpen:
-        contextMenu.isOpen ||
-        memoryPanel.isOpen ||
-        quitPlea.isVisible,
-    });
-
-
-    if (visibility.activeCardId) {
-      activeIds.add(visibility.activeCardId);
-    }
-
-    let changed = false;
-
-    // Remove hidden cards
-    for (const [id, view] of cardViews.entries()) {
-      if (!activeIds.has(id)) {
-        view.element.remove();
-        cardViews.delete(id);
-        changed = true;
-      }
-    }
-
-    // Add or update visible cards
-    for (const id of activeIds) {
-      const info = sessionById.get(id);
-      if (!info) continue;
-      const renderOpts = {
-        session: info.session,
-        slotIndex: info.slotIndex,
-        expanded: expandedCardIds.has(id),
-        progress: progressCache.get(id) ?? null,
-        loadingProgress: loadingProgressIds.has(id),
-        pinnableClose: pinnedCardId === id || expandedCardIds.has(id),
-      };
-
-      const existing = cardViews.get(id);
-      if (existing) {
-        existing.update(renderOpts);
-      } else {
-        const card = new StatusCardView(renderOpts, {
-          onGoLook: (session, copiesId) => {
-            window.pet?.goLook(session.id);
-            if (copiesId) {
-                if (pinnedCardId === session.id) pinnedCardId = null;
-                if (hoveredCardId === session.id) hoveredCardId = null;
-                if (hoveredMiniId === session.id) hoveredMiniId = null;
-                autoShowUntil.delete(session.id);
-                syncStatusCards(performance.now());
-              toast.show('已复制对话 ID', {
-                anchorSessionId: session.id,
-                durationMs: DEFAULT_TOAST_DURATION_MS,
-              });
-            }
-          },
-          onReadProgress: (sessionId) => toggleCardProgress(sessionId),
-          onMarkRead: (sessionId) => {
-            window.pet?.markRead(sessionId);
-          },
-          onClose: (sessionId) => {
-            if (pinnedCardId === sessionId) pinnedCardId = null;
-            expandedCardIds.delete(sessionId);
-            autoShowUntil.delete(sessionId);
-            if (hoveredCardId === sessionId) hoveredCardId = null;
-            syncStatusCards(performance.now());
-            scheduleLayoutSync();
-          },
-          onHoverChange: (sessionId, hovered) => {
-            if (hovered) {
-              if (cardHideTimer !== null) {
-                window.clearTimeout(cardHideTimer);
-                cardHideTimer = null;
-              }
-              hoveredCardId = sessionId;
-            } else if (hoveredCardId === sessionId) {
-              if (cardHideTimer !== null) {
-                window.clearTimeout(cardHideTimer);
-              }
-              cardHideTimer = window.setTimeout(() => {
-                cardHideTimer = null;
-                if (hoveredCardId === sessionId) {
-                  hoveredCardId = null;
-                  syncStatusCards(performance.now());
-                  scheduleLayoutSync();
-                }
-              }, HOVER_LEAVE_DELAY_MS);
-            }
-          },
-          onLayoutChange: () => scheduleLayoutSync(),
-        });
-        cardViews.set(id, card);
-        uiRoot.appendChild(card.element);
-        changed = true;
-      }
-    }
-
-    if (changed) {
-      scheduleLayoutSync();
     }
   };
 
@@ -1273,20 +1018,14 @@ async function boot(): Promise<void> {
       const minBothW = mainNativeW + subNativeW + marginNative * 3;
       const desiredRightW =
         Math.ceil(contextMenuAnchorNativeX) + mainNativeW + subNativeW + marginNative * 2;
-      const catsSpanNativeW =
-        lastLayoutXs.length > 0
-          ? lastLayoutXs[lastLayoutXs.length - 1] + miniAtlas.nativeSize.w + stagePad.x * 2
-          : bigAtlas.nativeSize.w + stagePad.x * 2;
+      const catsSpanNativeW = bigAtlas.nativeSize.w + stagePad.x * 2;
       // The menu opens beside the clicked cat, so always leave room to its right.
       const menuTargetW = Math.max(minBothW, desiredRightW, catsSpanNativeW);
       minTotalWidthNative = Math.max(minTotalWidthNative, menuTargetW);
 
       const neededMenuH = Math.max(mainNativeH, subNativeH) + marginNative * 2;
       const baseStageH =
-        Math.max(
-          bigAtlas.nativeSize.h,
-          bigAtlas.baseline - miniAtlas.baseline + miniAtlas.nativeSize.h,
-        ) +
+        bigAtlas.nativeSize.h +
         stagePad.top +
         stagePad.bottom +
         HOVER_BAR_SPACE;
@@ -1308,60 +1047,12 @@ async function boot(): Promise<void> {
 
       const neededPanelH = panelNativeH + marginNative * 2;
       const baseStageH =
-        Math.max(
-          bigAtlas.nativeSize.h,
-          bigAtlas.baseline - miniAtlas.baseline + miniAtlas.nativeSize.h,
-        ) +
+        bigAtlas.nativeSize.h +
         stagePad.top +
         stagePad.bottom +
         HOVER_BAR_SPACE;
       if (neededPanelH > baseStageH) {
         topPadNative = Math.max(topPadNative, neededPanelH - baseStageH);
-      }
-    }
-
-    // Status Cards above Mini Cats (only visible when input/tray are closed)
-    const miniHeadOffsetFromBigTop = bigAtlas.baseline - miniAtlas.baseline;
-    for (const [id, card] of cardViews.entries()) {
-      const measuredH = card.element.offsetHeight > 0 ? Math.ceil(card.element.offsetHeight / scale) : 76;
-      const measuredW = card.element.offsetWidth > 0 ? Math.ceil(card.element.offsetWidth / scale) : 150;
-      const neededAboveBigTop = Math.max(0, measuredH + 14 - miniHeadOffsetFromBigTop);
-      topPadNative = Math.max(topPadNative, neededAboveBigTop);
-
-      const miniIdx = minis.findIndex((m) => m.id === id);
-      if (miniIdx >= 0) {
-        const baseX = lastLayoutXs[miniIdx] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-        const centerNativeX = stagePad.x + baseX + miniAtlas.nativeSize.w / 2;
-        const cardRightEdge = centerNativeX + measuredW / 2 + 6;
-        minTotalWidthNative = Math.max(minTotalWidthNative, Math.ceil(cardRightEdge));
-      } else {
-        minTotalWidthNative = Math.max(minTotalWidthNative, measuredW + stagePad.x * 2);
-      }
-    }
-
-    if (toast.isVisible) {
-      const toastH = toast.element.offsetHeight > 0 ? Math.ceil(toast.element.offsetHeight / scale) : 20;
-      const toastW = toast.element.offsetWidth > 0 ? Math.ceil(toast.element.offsetWidth / scale) : 108;
-      const anchorId = toast.anchorSessionId;
-      const anchorCard = anchorId ? cardViews.get(anchorId) : undefined;
-      if (anchorCard) {
-        const cardH = anchorCard.element.offsetHeight > 0 ? Math.ceil(anchorCard.element.offsetHeight / scale) : 76;
-        const neededAboveBigTop = Math.max(0, cardH + toastH + 22 - miniHeadOffsetFromBigTop);
-        topPadNative = Math.max(topPadNative, neededAboveBigTop);
-      } else {
-        const neededAboveBigTop = Math.max(0, toastH + 12 - miniHeadOffsetFromBigTop);
-        topPadNative = Math.max(topPadNative, neededAboveBigTop);
-      }
-      const miniIdx = anchorId ? minis.findIndex((m) => m.id === anchorId) : -1;
-      if (miniIdx >= 0) {
-        const baseX = lastLayoutXs[miniIdx] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-        const centerNativeX = stagePad.x + baseX + miniAtlas.nativeSize.w / 2;
-        minTotalWidthNative = Math.max(
-          minTotalWidthNative,
-          Math.ceil(centerNativeX + toastW / 2 + 6),
-        );
-      } else {
-        minTotalWidthNative = Math.max(minTotalWidthNative, toastW + stagePad.x * 2);
       }
     }
 
@@ -1379,27 +1070,9 @@ async function boot(): Promise<void> {
   nativeBodyCanvas.height = bigBaseH + bigPadT + bigPadB;
   const nativeBodyCtx = nativeBodyCanvas.getContext('2d', { willReadFrequently: true });
 
-  let miniMinX = 0;
-  let miniMinY = 0;
-  let miniMaxX = miniAtlas.nativeSize.w;
-  let miniMaxY = miniAtlas.nativeSize.h;
-  for (const frame of Object.values(miniAtlas.frames)) {
-    const ox = frame.ox ?? 0;
-    const oy = frame.oy ?? 0;
-    miniMinX = Math.min(miniMinX, ox);
-    miniMinY = Math.min(miniMinY, oy);
-    miniMaxX = Math.max(miniMaxX, ox + frame.w);
-    miniMaxY = Math.max(miniMaxY, oy + frame.h);
-  }
-  const miniPadX = -miniMinX;
-  const miniPadY = -miniMinY;
-  const nativeMiniCanvas = document.createElement('canvas');
-  nativeMiniCanvas.width = miniMaxX - miniMinX;
-  nativeMiniCanvas.height = miniMaxY - miniMinY;
-  const nativeMiniCtx = nativeMiniCanvas.getContext('2d', { willReadFrequently: true });
-  const miniLightOut = new Uint8ClampedArray(nativeMiniCanvas.width * nativeMiniCanvas.height * 4);
-
   const actor3d = new Actor3dRuntime();
+  actor3d.ensureLoaded();
+  let entering = true;
   window.addEventListener('beforeunload', () => {
     rest.dispose(performance.now(),Date.now());
     actor3d.dispose();
@@ -1412,9 +1085,9 @@ async function boot(): Promise<void> {
   let margin = { x:0, right:0, y:0 };
   let grabStage = false;
   function updateGrabStage() {
-    const normal=computeActorStagePad(baseStagePad,bigAtlas.nativeSize,bigAtlas.baseline,settings.actor3d);
-    const grab=settings.actor3d && (actor3d.grabbing || actor3d.hands.visible);
-    const inNest=settings.actor3d && actor3d.canNest && rest.sleep.inNest;
+    const normal=computeActorStagePad(baseStagePad,bigAtlas.nativeSize,bigAtlas.baseline,true);
+    const grab=(actor3d.grabbing || actor3d.hands.visible);
+    const inNest=actor3d.canNest && rest.sleep.inNest;
     const entering=inNest && rest.sleep.phase==='nesting' && !rest.sleep.compact && !isReducedMotion();
     const left=normal.x+actorAlignment.offsetX+64;
     const right=normal.x+bigAtlas.nativeSize.w-actorAlignment.offsetX-64;
@@ -1443,17 +1116,20 @@ async function boot(): Promise<void> {
   let bigRenderedWithActor3d = false;
 
   const drawBigCat = (x: number, y: number, scale: number, light: LightState): void => {
-    if (settings.actor3d && actor3d.isReady && (!rest.quiet || actor3d.canNest)) {
-      const drawn3d = actor3d.draw({
+    if (actor3d.isReady) {
+      // The dialog owns the 3D pose even when the atlas skips animations
+      // for reduced motion. The 2D fallback keeps its original selection.
+      const pleading=quitPlea.isPleading;
+      const params = {
         ctx,
         x,
         y,
         scale,
         alignment: actorAlignment,
-        sleep:devPreviewAnim===null?rest.visual(actor3d.canNest):undefined,
+        sleep:!pleading && devPreviewAnim===null?rest.visual(actor3d.canNest):undefined,
         interacting: isUserInteracting() || !!dragState || speechBubble.isVisible,
-        pet: devPreviewAnim===null && bigCat.petting.phase!=='idle' ? bigCat.petting : undefined,
-        restSide: devPreviewAnim===null ? roam.restSide : 0,
+        pet: !pleading && devPreviewAnim===null && bigCat.petting.phase!=='idle' ? bigCat.petting : undefined,
+        restSide: !pleading && devPreviewAnim===null ? roam.restSide : 0,
         grabPoint: dragState ? {
           x:dragState.lastScreenX/scale,y:dragState.lastScreenY/scale,
         } : nestPin && workArea && rest.sleep.inNest ? {
@@ -1462,9 +1138,10 @@ async function boot(): Promise<void> {
         } : undefined,
         bodyDeform,
         now: lastRenderNow,
-        anim: lastBigAnimName,
+        phoneTime,
+        anim: pleading ? 'cry' : lastBigAnimName,
         reducedMotion: isReducedMotion(),
-        cursor: gazeCursor,
+        cursor: miniLook?.cursor ?? gazeCursor,
         light,
         bigNativeSize: bigAtlas.nativeSize,
         bigLightPad,
@@ -1475,7 +1152,14 @@ async function boot(): Promise<void> {
           : undefined,
         bodyShear: bodyDeform.shearPerRow,
         restart: pendingActor3dRestart,
-      });
+      } satisfies Parameters<Actor3dRuntime['draw']>[0];
+      voice.draw(actor3d.speech, params.now, !!dragState?.dragging || actor3d.grabbing || !rest.canSpeak);
+      // A cold rig only activates on an unoccupied idle or sleep frame.
+      // If interrupted during warm-up, prime idle rather than painting the atlas.
+      const drawn3d = actor3d.draw(params) || (actor3d.isReady && actor3d.draw({
+        ...params, anim: 'idle', interacting: false, pet: undefined, restSide: 0,
+        grabPoint: undefined, rubPoint: undefined,
+      }));
       pendingActor3dRestart = false;
       handCursor(canvas,drawn3d && actor3d.hands.hidesPointer);
       if (drawn3d) {
@@ -1486,7 +1170,9 @@ async function boot(): Promise<void> {
     } else {
       pendingActor3dRestart = false;
     }
+    if (actor3d.state !== 'failed') return;
     bigRenderedWithActor3d = false;
+    canvas.dataset.bigMode = activeBigMode;
 
     bigPipeline.setBodyDeform(bodyDeform);
     bigPipeline.setLight(light);
@@ -1522,12 +1208,8 @@ async function boot(): Promise<void> {
   };
 
   const drawStage = (heightAboveGround = 0): void => {
-    if (document.hidden) return;
+    if (document.hidden || (!actor3d.isReady && actor3d.state !== 'failed')) return;
     const scale = settings.scale;
-    const hour = new Date().getHours();
-    const bigLight = bigLightState(settings.lighting, hour, gazeCursor, bigLightPad);
-    const miniLight = miniLightState(settings.lighting, hour);
-    const miniLit = isLightingActive(miniLight) && nativeMiniCtx !== null;
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = false;
@@ -1536,10 +1218,10 @@ async function boot(): Promise<void> {
     const bigDrawY = Math.round(stageOffsetY + stagePad.top * scale);
     const groundY = stagePad.top + bigAtlas.baseline;
     const effectiveShadowHeight =
-      heightAboveGround >= 0 && settings.actor3d && bigRenderedWithActor3d
+      heightAboveGround >= 0 && bigRenderedWithActor3d
         ? heightAboveGround + actor3d.shadowHeightDots
         : heightAboveGround;
-    if (!(settings.actor3d && actor3d.canNest && rest.sleep.inNest) && !actor3d.grabbing && effectiveShadowHeight >= 0) drawShadow(
+    if (!(actor3d.canNest && rest.sleep.inNest) && !actor3d.grabbing && effectiveShadowHeight >= 0) drawShadow(
       ctx,
       bigDrawX + (bigAtlas.nativeSize.w * scale) / 2,
       Math.round(stageOffsetY + groundY * scale),
@@ -1554,57 +1236,22 @@ async function boot(): Promise<void> {
       ctx.rect(clip.workArea.x-clip.x+margin.x*scale,0,clip.workArea.width,lastStageH);
       ctx.clip();
     }
-    drawBigCat(bigDrawX, bigDrawY, scale, bigLight);
+    drawBigCat(bigDrawX, bigDrawY, scale, DAYLIGHT);
     if(clip)ctx.restore();
-    // On startup let the atlas draw first, including when 3D was saved on.
-    if (settings.actor3d && actor3d.state === 'idle') actor3d.ensureLoaded();
-
-    const miniDrawY = Math.round(stageOffsetY + (groundY - miniAtlas.baseline) * scale);
-    const miniW = nativeMiniCanvas.width;
-    const miniH = nativeMiniCanvas.height;
-    for (let i = 0; i < minis.length; i++) {
-      const entry = minis[i];
-      const baseX = lastLayoutXs[i] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-      const miniDrawX = Math.round((stagePad.x + baseX + entry.frame.dx) * scale);
-      if (miniLit && nativeMiniCtx) {
-        nativeMiniCtx.clearRect(0, 0, miniW, miniH);
-        entry.player.draw(nativeMiniCtx, miniPadX, miniPadY, 1);
-        const imgData = nativeMiniCtx.getImageData(0, 0, miniW, miniH);
-        applyLighting(imgData.data, miniW, miniH, miniLightOut, miniLight, COMPILED_RAMPS);
-        imgData.data.set(miniLightOut);
-        nativeMiniCtx.putImageData(imgData, 0, 0);
-        ctx.drawImage(
-          nativeMiniCanvas,
-          0, 0, miniW, miniH,
-          miniDrawX - miniPadX * scale,
-          miniDrawY - miniPadY * scale,
-          miniW * scale,
-          miniH * scale,
-        );
-      } else {
-        entry.player.draw(ctx, miniDrawX, miniDrawY, scale);
-      }
+    if (entering && (bigRenderedWithActor3d || actor3d.state === 'failed')) {
+      entering = false;
+      if (!isReducedMotion()) canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
     }
+
   };
 
   const syncStageDimensions = (): void => {
-    const layout = layoutMinis(
-      minis.length,
-      bigAtlas.nativeSize.w,
-      miniAtlas.nativeSize.w,
-      STAGE_MINI_GAP,
-    );
-    lastLayoutXs = layout.xs;
-
     const { topPadNative, minTotalWidthNative, rightPadNative } =
       computeRequiredUiSpace();
 
-    const baseNativeW = layout.width + (stagePad.x-margin.x) * 2 + rightPadNative;
+    const baseNativeW = bigAtlas.nativeSize.w + (stagePad.x-margin.x) * 2 + rightPadNative;
     const nativeW = Math.max(baseNativeW, minTotalWidthNative)+margin.x+margin.right;
-    const stageCatsH = Math.max(
-      bigAtlas.nativeSize.h,
-      bigAtlas.baseline - miniAtlas.baseline + miniAtlas.nativeSize.h,
-    );
+    const stageCatsH = bigAtlas.nativeSize.h;
     const nativeH =
       topPadNative +
       stageCatsH +
@@ -1775,22 +1422,6 @@ async function boot(): Promise<void> {
     el.dataset.placement = rect.placement;
   };
 
-  const getMiniAnchorRect = (miniIdx: number): AnchorRect => {
-    const scale = settings.scale;
-    const entry = minis[miniIdx];
-    const baseX = lastLayoutXs[miniIdx] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-    const miniX = (stagePad.x + baseX + entry.frame.dx) * scale;
-    const miniY =
-      stageOffsetY +
-      (stagePad.top + bigAtlas.baseline - miniAtlas.baseline) * scale;
-    return {
-      x: miniX,
-      y: miniY,
-      width: miniAtlas.nativeSize.w * scale,
-      height: miniAtlas.nativeSize.h * scale,
-    };
-  };
-
   const positionUiElements = (): void => {
     const scale = settings.scale;
     const margin = 3 * scale;
@@ -1816,12 +1447,9 @@ async function boot(): Promise<void> {
 
     positionHoverBar();
 
-    // 2. "+N" overflow badge beside last Mini Cat
-    if (overflowCount > 0 && minis.length > 0) {
-      const lastIdx = minis.length - 1;
-      const lastAnchor = getMiniAnchorRect(lastIdx);
-      const badgeX = lastAnchor.x + lastAnchor.width + 3 * scale;
-      const badgeY = lastAnchor.y + Math.round(lastAnchor.height * 0.48);
+    if (overflowCount > 0) {
+      const badgeX = bigAnchor.x + bigAnchor.width + 3 * scale;
+      const badgeY = bigAnchor.y + bigAnchor.height * .6;
       overflowBadge.element.style.left = `${Math.round(badgeX)}px`;
       overflowBadge.element.style.top = `${Math.round(badgeY)}px`;
     }
@@ -1864,40 +1492,6 @@ async function boot(): Promise<void> {
       );
     }
 
-    // 5. Active Status Card anchored cleanly above its Mini Cat
-    const placedCards = new Map<string, PlacedRect>();
-    for (const [id, card] of cardViews.entries()) {
-      const miniIdx = minis.findIndex((m) => m.id === id);
-      const cardSize = {
-        width: card.element.offsetWidth || 144 * scale,
-        height: card.element.offsetHeight || 76 * scale,
-      };
-      const anchor = miniIdx >= 0 ? getMiniAnchorRect(miniIdx) : bigAnchor;
-      const placed = placeFloatingRect(anchor, cardSize, bounds, gap, 'top');
-      placedCards.set(id, placed);
-      applyPlacedRect(card.element, placed);
-    }
-
-    // 6. Pixel Toast anchored directly above the clicked Mini Cat's head
-    if (toast.isVisible) {
-      const toastSize = {
-        width: toast.element.offsetWidth || 100 * scale,
-        height: toast.element.offsetHeight || 18 * scale,
-      };
-      const anchorId = toast.anchorSessionId;
-      const miniIdx = anchorId ? minis.findIndex((m) => m.id === anchorId) : -1;
-      const anchor = miniIdx >= 0 ? getMiniAnchorRect(miniIdx) : bigAnchor;
-      const avoidRect = anchorId ? (placedCards.get(anchorId) ?? null) : null;
-      const placed = placeToastAboveAnchor(
-        anchor,
-        toastSize,
-        bounds,
-        4 * scale,
-        avoidRect,
-      );
-      applyPlacedRect(toast.element, placed);
-    }
-
     // 7. Pixel Context Menu anchored at right-click pointer (with edge flip/clamp)
     if (contextMenu.isVisible) {
       const pointer = {
@@ -1929,29 +1523,10 @@ async function boot(): Promise<void> {
   };
 
   const applySettings = (next: Settings): void => {
-    const prevActor3d = settings.actor3d;
     settings = next;
-    stagePad = computeActorStagePad(
-      baseStagePad,
-      bigAtlas.nativeSize,
-      bigAtlas.baseline,
-      Boolean(next.actor3d),
-    );
-    if (next.actor3d) {
-      if (grabStage) stagePad = { x:stagePad.x+margin.x, top:stagePad.top+margin.y,
-        bottom:stagePad.bottom+margin.y };
-    } else if (prevActor3d) {
-      interruptHands();
-      cancelActiveRub(performance.now());
-      bigCat.petting.cancel(performance.now());
-      roam.interruptRetreat();
-      actor3d.dispose();
-      nestPin=undefined;
-      grabStage = false;
-      margin={x:0,right:0,y:0};
-      rest.land(performance.now(),false,Date.now());
-      bigRenderedWithActor3d = false;
-    }
+    stagePad = computeActorStagePad(baseStagePad,bigAtlas.nativeSize,bigAtlas.baseline,true);
+    if (grabStage) stagePad = { x:stagePad.x+margin.x, top:stagePad.top+margin.y,
+      bottom:stagePad.bottom+margin.y };
     sfx.setVolume(next.soundVolume);
     sfx.setMuted(next.soundMuted);
     const rm = isReducedMotion();
@@ -1979,6 +1554,8 @@ async function boot(): Promise<void> {
     if (mainId !== bound) {
       rest.stopTalking(now);
       mainId = bound;
+      phone.reset();
+      phoneTime = undefined;
       mainStatus = undefined;
       speechBubble.hide();
       closeAllStatusCards();
@@ -1991,80 +1568,31 @@ async function boot(): Promise<void> {
     }
     if (mainId && payload.aggregate !== mainStatus) {
       mainStatus = payload.aggregate;
+      phone.change(mainStatus,now);
       bigCat.setThinking(mainStatus === 'thinking' || mainStatus === 'working', now);
       if(rest.quiet)rest.sleep.notice(now);
-      if (mainStatus === 'waiting' || mainStatus === 'maybe-waiting') reportBigCat('waiting', now);
-      if (mainStatus === 'done' || mainStatus === 'error') reportBigCat(mainStatus, now);
+      if (!phone.active && (mainStatus === 'waiting' || mainStatus === 'maybe-waiting')) reportBigCat('waiting', now);
+      if ((!phone.active && mainStatus === 'done') || mainStatus === 'error') reportBigCat(mainStatus, now);
+    }
+    if (!miniBusy && !rest.quiet && !dndActive && !speechIsObstructed()) {
+      const report = payload.shown.find(view =>
+        ['waiting','maybe-waiting','done','error'].includes(view.status) &&
+        allSessions.find(prev=>prev.id===view.id)?.status !== view.status);
+      if (report) window.pet?.miniCard?.(report.id,true);
     }
     overflowCount = payload.overflow;
     allSessions = payload.all && payload.all.length > 0 ? payload.all : payload.shown;
 
-    const shownMap = new Map<string, SessionView>();
-    for (const view of payload.shown) {
-      shownMap.set(view.id, view);
-    }
-
-    // Mark departed minis as leaving
-    for (const entry of minis) {
-      if (!shownMap.has(entry.id) && !entry.leaving) {
-        entry.leaving = true;
-        entry.actor.leave(now);
-      }
-    }
-
-    // Sync existing minis and add new ones
-    for (const view of payload.shown) {
-      const existing = minis.find((m) => m.id === view.id);
-      if (existing) {
-        const prevStatus = existing.view.status;
-        existing.view = view;
-        existing.leaving = false;
-        existing.actor.sync(view, now);
-        if (
-          (view.status === 'waiting' || view.status === 'maybe-waiting') &&
-          prevStatus !== 'waiting' &&
-          prevStatus !== 'maybe-waiting'
-        ) {
-          autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
-        } else if (
-          (view.status === 'done' && prevStatus !== 'done') ||
-          (view.status === 'error' && prevStatus !== 'error')
-        ) {
-          autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
-        }
-      } else {
-        const actor = new MiniCatActor(view);
-        const player = new SpritePlayer(miniAtlas, miniImg, miniImageData);
-        const initialFrame = actor.update(now);
-        minis.push({
-          id: view.id,
-          view,
-          actor,
-          player,
-          frame: initialFrame,
-          wasReporting: initialFrame.reporting,
-          leaving: false,
-        });
-        if (view.status === 'waiting' || view.status === 'maybe-waiting') {
-          autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
-        } else if (view.status === 'done') {
-          autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
-        } else if (view.status === 'error') {
-          autoShowUntil.set(view.id, now + AUTO_SHOW_CARD_MS);
-        }
-      }
-    }
-
+    shownIds = new Set(payload.shown.map(s=>s.id));
     overflowBadge.setCount(overflowCount);
     sessionTray.setSessions(allSessions);
     refreshHoverBarState();
-    syncStatusCards(now);
     syncStageDimensions();
     positionUiElements();
   };
 
   const isOverBigCat = (x: number, y: number): boolean => {
-    if (settings.actor3d && bigRenderedWithActor3d) {
+    if (bigRenderedWithActor3d) {
       if(rest.sleep.inNest && workArea && !rest.sleep.held){
         const screenX=workArea.x+(stagePad.x-margin.x+x)*settings.scale;
         const area=workArea.workArea;
@@ -2081,22 +1609,12 @@ async function boot(): Promise<void> {
 
   const hitTest = (clientX: number, clientY: number): 'big' | string | null => {
     const scale = settings.scale;
+    if (!bigRenderedWithActor3d && actor3d.state !== 'failed') return null;
     const nx = clientX / scale;
     const ny = (clientY - stageOffsetY) / scale;
 
     if (isOverBigCat(nx - stagePad.x, ny - stagePad.top)) {
       return 'big';
-    }
-
-    const groundY = stagePad.top + bigAtlas.baseline;
-    const miniY = groundY - miniAtlas.baseline;
-    for (let i = minis.length - 1; i >= 0; i--) {
-      const entry = minis[i];
-      const baseX = lastLayoutXs[i] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-      const miniX = stagePad.x + baseX + entry.frame.dx;
-      if (entry.player.alphaAt(nx - miniX, ny - miniY) > 0) {
-        return entry.id;
-      }
     }
 
     return null;
@@ -2116,29 +1634,6 @@ async function boot(): Promise<void> {
       ny >= bigY + bigH * 0.42 &&
       ny <= bigY + bigH + HOVER_BAR_SPACE
     );
-  };
-
-  const updateHoveredMini = (nextMiniId: string | null): void => {
-    if (nextMiniId === hoveredMiniId) return;
-    if (nextMiniId !== null) {
-      if (cardHideTimer !== null) {
-        window.clearTimeout(cardHideTimer);
-        cardHideTimer = null;
-      }
-      hoveredMiniId = nextMiniId;
-      syncStatusCards(performance.now());
-      positionUiElements();
-    } else {
-      if (cardHideTimer !== null) {
-        window.clearTimeout(cardHideTimer);
-      }
-      cardHideTimer = window.setTimeout(() => {
-        cardHideTimer = null;
-        hoveredMiniId = null;
-        syncStatusCards(performance.now());
-        scheduleLayoutSync();
-      }, HOVER_LEAVE_DELAY_MS);
-    }
   };
 
   const toBigNative = (clientX: number, clientY: number): { x: number; y: number } => {
@@ -2312,19 +1807,6 @@ async function boot(): Promise<void> {
       return;
     }
 
-    if (miniClickState && miniClickState.pointerId === e.pointerId) {
-      if (
-        !miniClickState.moved &&
-        isDrag(
-          e.screenX - miniClickState.startScreenX,
-          e.screenY - miniClickState.startScreenY,
-        )
-      ) {
-        miniClickState.moved = true;
-      }
-      return;
-    }
-
     const overUi =
       e.target instanceof Element && e.target.closest('.px-interactive') !== null;
 
@@ -2343,11 +1825,6 @@ async function boot(): Promise<void> {
     hoverOverBigFeet = (!rest.sleep.inNest || hit==='big') && isInBigFeetZone(e.clientX, e.clientY);
     updateHoverBarVisibility();
 
-    if (hit && hit !== 'big') {
-      updateHoveredMini(hit);
-    } else {
-      updateHoveredMini(null);
-    }
   });
 
   // Prevent Windows middle-click auto-scroll and allow middle-button drag to interrupt an active rub.
@@ -2394,6 +1871,7 @@ async function boot(): Promise<void> {
 
   canvas.addEventListener('pointerdown', (e: PointerEvent) => {
     const hit = hitTest(e.clientX, e.clientY);
+    if (hit) roam.stopStroll();
     const action = classifyPointerDown(e.button, e.altKey, hit);
     if (!action || !hit) return;
 
@@ -2414,7 +1892,6 @@ async function boot(): Promise<void> {
     }
 
     if (action === 'drag') {
-      miniClickState = null;
       dragState = {
         pointerId: e.pointerId,
         button: e.button,
@@ -2433,8 +1910,8 @@ async function boot(): Promise<void> {
     }
 
     if (action === 'rub') {
+      phone.interrupt(now);
       resetBodyDeform(now, true);
-      miniClickState = null;
       const { x, y } = toBigNative(e.clientX, e.clientY);
       rest.touch(now);
       if(rest.sleep.sleeping){
@@ -2444,15 +1921,6 @@ async function boot(): Promise<void> {
       rubPress = { pointerId: e.pointerId, screenX: e.screenX, screenY: e.screenY, x, y };
       return;
     }
-
-    resetBodyDeform(now, true);
-    miniClickState = {
-      pointerId: e.pointerId,
-      hit,
-      startScreenX: e.screenX,
-      startScreenY: e.screenY,
-      moved: false,
-    };
   });
 
   const finishPointer = (e: PointerEvent, allowClick: boolean): void => {
@@ -2510,28 +1978,6 @@ async function boot(): Promise<void> {
       return;
     }
 
-    if (miniClickState && miniClickState.pointerId === e.pointerId) {
-      const state = miniClickState;
-      miniClickState = null;
-      releaseCaptureSafe(e.pointerId);
-
-      if (allowClick && !state.moved) {
-        // Clicking a mini cat closes competing floating panels and toggles its status card.
-        if (contextMenu.isVisible) {
-          contextMenuOpenSeq++;
-          contextMenu.close({ immediate: true });
-        }
-        if (inputBubble.isOpen) inputBubble.close();
-        if (sessionTray.isOpen) sessionTray.close();
-        pinnedCardId = pinnedCardId === state.hit ? null : state.hit;
-        window.pet?.markRead(state.hit);
-        syncStatusCards(now);
-        scheduleLayoutSync();
-      }
-
-      const hit = hitTest(e.clientX, e.clientY);
-      setInteractive(hit !== null);
-    }
   };
 
   canvas.addEventListener('pointerup', (e: PointerEvent) => {
@@ -2543,7 +1989,7 @@ async function boot(): Promise<void> {
   });
 
   canvas.addEventListener('lostpointercapture', (e: PointerEvent) => {
-    if (settings.actor3d && (dragState?.pointerId === e.pointerId || rubSession.activePointerId === e.pointerId ||
+    if ((dragState?.pointerId === e.pointerId || rubSession.activePointerId === e.pointerId ||
         rubPress?.pointerId === e.pointerId)) {
       finishPointer(e,false);
     }
@@ -2551,11 +1997,10 @@ async function boot(): Promise<void> {
 
   document.addEventListener('pointerleave', () => {
     cancelActiveRub(performance.now());
-    if (!dragState && !miniClickState) {
+    if (!dragState) {
       hoverOverBigFeet = false;
       hoverOverBar = false;
       updateHoverBarVisibility();
-      updateHoveredMini(null);
       setInteractive(false);
     }
   });
@@ -2598,20 +2043,7 @@ async function boot(): Promise<void> {
     }
     resetBodyDeform(performance.now(), true);
 
-    const scale = settings.scale;
-    // Open the menu beside the cat that was clicked, not on top of her.
-    const MENU_GAP_NATIVE = 3;
-    let catRightNative = e.clientX / scale;
-    if (hit === 'big') {
-      catRightNative = stagePad.x + bigAtlas.nativeSize.w;
-    } else {
-      const miniIdx = minis.findIndex((m) => m.id === hit);
-      if (miniIdx >= 0) {
-        const baseX = lastLayoutXs[miniIdx] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
-        catRightNative = stagePad.x + baseX + miniAtlas.nativeSize.w;
-      }
-    }
-    contextMenuAnchorNativeX = catRightNative + MENU_GAP_NATIVE;
+    contextMenuAnchorNativeX = stagePad.x + bigAtlas.nativeSize.w + 3;
     openMenu(e.clientY);
   });
 
@@ -2639,10 +2071,8 @@ async function boot(): Promise<void> {
       scale: settings.scale,
       chatter: settings.chatter,
       screenWatch: settings.screenWatch,
-      lighting: settings.lighting,
       soundVolume: settings.soundVolume,
       soundMuted: settings.soundMuted,
-      actor3d: settings.actor3d,
     };
 
     if (window.pet?.getMenuState) {
@@ -2681,7 +2111,7 @@ async function boot(): Promise<void> {
 
   window.pet?.onCursor?.((cursor) => {
     if (!document.hidden) gazeCursor = cursor;
-    if(rest.sleep.inNest && !isUserInteracting() && !dragState && !miniClickState && cursor){
+    if(rest.sleep.inNest && !isUserInteracting() && !dragState && cursor){
       const x=(cursor.x+stagePad.x)*settings.scale;
       const y=(cursor.y+stagePad.top)*settings.scale+stageOffsetY;
       const ui=document.elementFromPoint(x,y)?.closest('.px-interactive');
@@ -2691,35 +2121,51 @@ async function boot(): Promise<void> {
   document.addEventListener('visibilitychange', () => {
     rest.pause('hidden',document.hidden,performance.now(),Date.now());
     if (document.hidden) {
-      if (settings.actor3d) {
-        const now = performance.now();
-        cancelActiveRub(now);
-        resetBodyDeform(now,true);
-        updateGrabStage();
-      }
+      const now = performance.now();
+      cancelActiveRub(now);
+      resetBodyDeform(now,true);
+      updateGrabStage();
+      roam.stopStroll();
+      entering = true;
       quitPlea.cancel();
+      voice.change();
       gazeCursor = null;
       gaze?.update(performance.now(), null, { busyWithOtherAnim: true, overCat: false });
     }
   });
 
   if (window.pet) {
+    window.pet.onMiniAttention?.(({busy,look,lifted,rubbed})=>{
+      miniBusy=busy;
+      if(busy)roam.stopStroll();
+      if(rubbed)rememberEvent('用户摸了小猫');
+      if(!look || rest.quiet || dndActive)return;
+      const now=performance.now();
+      const reaction=lifted && !speechIsObstructed() ? jealousy.react(now) : undefined;
+      const until=Math.max(now+(reaction==='' ? 2500 : 1600),miniLook?.until ?? 0);
+      miniLook={cursor:toBigNative(look.x-window.screenX,look.y-window.screenY),until};
+      if(reaction)speechBubble.show(reaction);
+    });
     window.pet.onSettings(applySettings);
     window.pet.onSessions(applySessions);
     window.pet.onTurnComplete?.((id,valid)=>rest.completed(id,valid,performance.now(),Date.now()));
     window.pet.onRestPause?.((reason,on)=>rest.pause(reason,on,performance.now(),Date.now()));
-    window.pet.onMainBubble(message=>rest.bubble(message,performance.now(),({ kind, text: raw, retryId, choose }) => {
+    window.pet.onMainBubble(message=>rest.bubble(message,performance.now(),({ kind: source, text: raw, retryId, choose }) => {
+      // The initial choose-main prompt also arrives as a "say".
+      const kind = choose || retryId ? 'notice' : source;
       const text = plainText(raw);
-      if (inputBubble.isOpen && kind !== 'notice') {
-        inputBubble.setPreviewReply(kind === 'os' ? '（心声）' + text : text);
-        return;
-      }
-      const action = choose ? () => chooseMain() : retryId ? () => window.pet?.retryMain(retryId) : kind === 'reply' ? () => {
-        inputBubble.open();
-        inputBubble.setPreviewReply(text);
-      } : undefined;
-      speechBubble.showMain(kind,text,action,choose?'选择主会话':undefined);
-      if (kind !== 'notice') triggerSpeechBlips(text, sfx);
+      phone.bubble(kind==='reply' || kind==='say',performance.now(),()=>{
+        if (inputBubble.isOpen && kind !== 'notice') {
+          inputBubble.setPreviewReply(kind === 'os' ? '（心声）' + text : text, kind !== 'os');
+          return;
+        }
+        const action = choose ? () => chooseMain() : retryId ? () => window.pet?.retryMain(retryId) : kind === 'reply' ? () => {
+          inputBubble.open();
+          inputBubble.setPreviewReply(text);
+        } : undefined;
+        speechBubble.showMain(kind,text,action,choose?'选择主会话':undefined);
+        if (kind !== 'notice') triggerSpeechBlips(text, sfx);
+      });
     }));
     window.pet.onChatAppended?.((entry: ChatEntry) => {
       historyPanel.appendEntry(entry);
@@ -2790,10 +2236,9 @@ async function boot(): Promise<void> {
   }
 
   window.setInterval(() => {
-    if (!document.hidden && !rest.suspended) window.pet?.activity(mood.summary(),speechIsObstructed());
+    if (!document.hidden && !rest.suspended && (bigRenderedWithActor3d || actor3d.state==='failed')) window.pet?.activity(mood.summary(),miniBusy || speechIsObstructed());
   }, 1000);
 
-  let lastCardSweepAt = 0;
   let lastPerformanceSequence = bigCat.performanceSequence;
   let wasLooking = false;
   let lastGazeRewardAt = -Infinity;
@@ -2824,53 +2269,10 @@ async function boot(): Promise<void> {
       bigPipeline.step(dtMs, { vx, vy });
     }
 
-    // Advance mini cats and trigger big cat reports on rising edge of reporting
-    let removedAny = false;
-    let anyMiniMoved = false;
-    for (let i = minis.length - 1; i >= 0; i--) {
-      const entry = minis[i];
-      const prevDx = entry.frame.dx;
-      const frame = entry.actor.update(now);
-      entry.frame = frame;
-      if (Math.abs(frame.dx - prevDx) > 0.01) {
-        anyMiniMoved = true;
-      }
-
-      if (frame.reporting && !entry.wasReporting) {
-        autoShowUntil.set(entry.id, now + AUTO_SHOW_CARD_MS);
-        syncStatusCards(now);
-      }
-      entry.wasReporting = frame.reporting;
-
-      entry.player.play(frame.anim);
-      if (!reduced) {
-        entry.player.update(now);
-      }
-
-      if (entry.leaving && entry.actor.left) {
-        minis.splice(i, 1);
-        removedAny = true;
-      }
-    }
-
-    if (removedAny) {
-      syncStatusCards(now);
-      syncStageDimensions();
-      positionUiElements();
-    } else if (anyMiniMoved && (cardViews.size > 0 || toast.isVisible)) {
-      positionUiElements();
-    }
-
-    // Periodically sweep expired auto-shown cards
-    if (autoShowUntil.size > 0 && now - lastCardSweepAt >= 250) {
-      lastCardSweepAt = now;
-      syncStatusCards(now);
-    }
-
     const pet = bigCat.petting;
     const wall=Date.now();
     const scale=settings.scale;
-    const room=workArea && actor3d.canNest && settings.actor3d && !reduced ? {
+    const room=workArea && actor3d.canNest && !reduced ? {
       ...workArea.workArea,windowX:workArea.x,scale,
       center:workArea.x+(stagePad.x-margin.x+actorAlignment.offsetX+64)*scale,
     }:undefined;
@@ -2887,17 +2289,28 @@ async function boot(): Promise<void> {
       nextPetMoodAt = now+PET.moodEvery;
     }
 
+    // The phone is a 3D main-session action. The fallback atlas still gets
+    // its original think/idle keys, and direct manipulation always wins.
+    phoneTime=phone.draw(now,!actor3d.isReady || rest.quiet || dndActive || !!devPreviewAnim ||
+      !!dragState || actor3d.grabbing || bigCat.dragPhase!=='none' || !!rubPress ||
+      rubSession.isActive || pet.phase!=='idle' || quitPlea.isVisible ||
+      (!!miniLook && now<miniLook.until),reduced);
+
     // Advance roaming state before big cat updates its animation
     roam.update(now, {
       wantsRoam: !rest.quiet && bigCat.wantsRoam,
-      dnd: dndActive,
+      dnd: dndActive || reduced || rest.quiet || mainStatus === 'working' ||
+        mainStatus === 'thinking' || mainStatus === 'waiting' || mainStatus === 'maybe-waiting',
       busy: userBusy,
-      interacting: isUserInteracting() || devPreviewAnim !== null,
+      interacting: speechIsObstructed() || !!dragState || miniBusy || !!phoneTime,
       dragging: Boolean(dragState?.dragging),
     });
 
     // Advance big cat
-    const gazeAnim = gaze?.update(now, gazeCursor, {
+    if (miniLook && (now >= miniLook.until || rest.quiet || dndActive)) miniLook = undefined;
+    const gazeAnim = miniLook
+      ? `gaze_${pickGazeDir(miniLook.cursor.x-bigAtlas.nativeSize.w/2,miniLook.cursor.y-bigAtlas.nativeSize.h*.4)}` as const
+      : roam.phase === 'lingering' ? null : gaze?.update(now, gazeCursor, {
       busyWithOtherAnim: document.hidden || devPreviewAnim !== null || bigCat.busyWithOtherAnim,
       overCat: gazeCursor !== null && isOverBigCat(gazeCursor.x, gazeCursor.y),
     }) ?? null;
@@ -2955,11 +2368,11 @@ async function boot(): Promise<void> {
     lastWalkSample = walkSample;
     syncPurr();
     canvas.dataset.sleepPhase = rest.sleep.phase;
-    canvas.dataset.bigAnim = sel.anim;
-    canvas.dataset.bigMode = activeBigMode;
+    canvas.dataset.bigAnim = phoneTime ? 'phone' : sel.anim;
     // Keep the atlas player primed with its own fallback if the 3D draw fails.
-    lastBigAnimName = settings.actor3d && devPreviewAnim === null
-      ? bigCat.preferredRubPose ?? rawBigAnim : rawBigAnim;
+    lastBigAnimName = phoneTime ? 'phone'
+      : phone.replying && rawBigAnim==='think' ? 'idle'
+      : devPreviewAnim === null ? bigCat.preferredRubPose ?? rawBigAnim : rawBigAnim;
     lastRenderNow = now;
     if (rawBigAnim === 'walk_l' || rawBigAnim === 'walk_r') {
       const currScreenX =
@@ -2975,7 +2388,7 @@ async function boot(): Promise<void> {
       } else {
         lastWalkScreenX = null;
         // Stationary preview walk (e.g. devPreviewAnim): match RoamController's cruising speed.
-        lastWalkDeltaNative = WALK_SPEED * (Math.min(dtMs, 100) / 1000);
+        lastWalkDeltaNative = devPreviewAnim ? WALK_SPEED * (Math.min(dtMs, 100) / 1000) : 0;
       }
     } else {
       lastWalkScreenX = null;

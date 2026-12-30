@@ -63,6 +63,14 @@ export class RoamController {
   private lingerDurationMs = DEFAULT_LINGER_MIN_MS;
   private dragSuspended = false;
   private retreat = false;
+  private strolling = false;
+
+  stopStroll() {
+    if (!this.strolling) return;
+    ++this.walkSeq;
+    if (this._phase === 'walking_out') this.deps.cancelWalk();
+    this.finish(false);
+  }
   private inPlace = false;
 
   /** Side facing away from the hand, only while resting after petting. */
@@ -112,6 +120,7 @@ export class RoamController {
   }
 
   private finish(completed:boolean) {
+    this.strolling = false;
     this.retreat = false;
     this._phase = 'home';
     this.deps.setWalking(null);
@@ -187,9 +196,19 @@ export class RoamController {
       return;
     }
 
+    if (this.strolling && (s.dnd || s.interacting)) {
+      this.stopStroll();
+      return;
+    }
+
     if (this._phase === 'home') {
       if (s.wantsRoam && !s.dnd && !s.interacting) {
-        this.startWalkingOut(now);
+        const geo = this.deps.getGeometry();
+        const target = this.pickOutboundTarget(geo);
+        if (target !== null) {
+          this.strolling = true;
+          this.startWalkingOut(now, geo, target);
+        }
       }
       return;
     }
@@ -207,7 +226,8 @@ export class RoamController {
         return;
       }
       if (now - this.lingerStartedAt >= this.lingerDurationMs) {
-        this.startWalkingHome();
+        if (this.strolling) this.finish(true);
+        else this.startWalkingHome();
       }
     }
   }
@@ -217,6 +237,7 @@ export class RoamController {
       return;
     }
     this.dragSuspended = true;
+    this.strolling = false;
     this.retreat = false;
     if (this._phase === 'walking_out' || this._phase === 'walking_home') {
       this.walkSeq += 1;
@@ -263,19 +284,13 @@ export class RoamController {
     }
 
     const r = clampUnit(this.random());
-    let candidate = Math.round(minReach + r * span);
-    const minStep = Math.min(MIN_ROAM_STEP_PX, Math.floor(span / 2));
-    if (Math.abs(candidate - homeX) < minStep) {
-      const leftRoom = Math.max(0, homeX - minReach);
-      const rightRoom = Math.max(0, maxReach - homeX);
-      candidate = leftRoom >= rightRoom ? homeX - minStep : homeX + minStep;
+    const distance = Math.round((70 + 50 * Math.abs(2 * r - 1)) * geo.scale);
+    const side = r < .5 ? -1 : 1;
+    for (const sign of [side, -side]) {
+      const target = clampRoamTarget(homeX, currentX + sign * distance, workArea, winWidth);
+      if ((target - currentX) * sign >= Math.min(distance * .6, span / 2)) return target;
     }
-
-    const clamped = clampRoamTarget(homeX, candidate, workArea, winWidth);
-    if (Math.abs(clamped - currentX) < 1) {
-      return null;
-    }
-    return clamped;
+    return null;
   }
 
   private walkSpeed(scale: number): number {

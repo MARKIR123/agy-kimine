@@ -87,7 +87,6 @@ export interface WindowPosition {
 
 export type ScreenWatch = 'peek' | 'watch' | 'summon' | 'off';
 
-export type LightingMode = 'time' | 'mouse' | 'off';
 
 export interface ForegroundInfo {
   app: string;
@@ -147,10 +146,8 @@ export interface Settings {
   chatter: ChatterMode;
   reducedMotion: boolean;
   screenWatch: ScreenWatch;
-  lighting: LightingMode;
   soundVolume: number;
   soundMuted: boolean;
-  actor3d: boolean;
   screenBlacklist: string[];
   meetingApps: string[];
   position?: WindowPosition;
@@ -163,10 +160,8 @@ export interface MenuState {
   scale: 1 | 2 | 3 | 4;
   chatter: ChatterMode;
   screenWatch: ScreenWatch;
-  lighting: LightingMode;
   soundVolume: number;
   soundMuted: boolean;
-  actor3d: boolean;
 }
 
 export type ChatEntryRole = 'user' | 'cat';
@@ -190,10 +185,8 @@ export type MenuAction =
   | `setScale:${1 | 2 | 3 | 4}`
   | `setChatter:${ChatterMode}`
   | `setScreenWatch:${ScreenWatch}`
-  | `setLighting:${LightingMode}`
   | `setSoundMuted:${'true' | 'false'}`
   | `setSoundVolume:${number}`
-  | `setActor3d:${'true' | 'false'}`
   | 'quit'
   /** Renderer-only panel actions. */
   | 'chatHistory'
@@ -266,6 +259,9 @@ export interface BigCatStageGeometry {
 }
 
 export interface PetApi {
+  startCarry?():void;
+  miniCard?(id:string|null,automatic?:boolean):void;
+  onMiniAttention?(cb:(event:import('./mini.js').MiniAttention)=>void):void;
   sleepState?(quiet:boolean, asleep:boolean): void;
   onTurnComplete?(cb:(id:string,valid:boolean)=>void):void;
   onRestPause?(cb:(reason:string,on:boolean)=>void):void;
@@ -282,7 +278,6 @@ export interface PetApi {
   markRead(id: string): void;
   goLook(id: string): void;
   hide?(): void;
-  readProgress?(id: string): Promise<ProgressView>;
   setInteractive(on: boolean): void;
   setFocusable(on: boolean): void;
   setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void;

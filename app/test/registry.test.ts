@@ -390,9 +390,24 @@ it('shows only bound children and uses the main status, leaving other roots in t
   expect(r.get('child')?.status).toBe('done');
   r.applyHook(makeEvent({ ev: 'Stop', conversationId: 'm', fullyIdle: false, t: 6 }));
   expect(r.aggregate()).toBe('done');
+  r.markRead('child');
+  expect(r.get('child')?.status).toBe('done');
   r.tick(5006);
   expect(r.visible().shown).toEqual([]);
   r.setMain(null);
   expect(r.visible()).toEqual({shown:[],overflow:0});
   expect(r.aggregate()).toBe('idle');
+});
+
+it('reports the output phase for the bound root alone, without overriding approvals or stop',()=>{
+  const r=new SessionRegistry();
+  r.setMain('root');
+  for(const id of ['root','other']){
+    r.applyHook(makeEvent({ev:'PreInvocation',conversationId:id,t:1}));
+    r.applyHook(makeEvent({ev:'PostInvocation',conversationId:id,t:2}));
+  }
+  expect(r.aggregate()).toBe('working');
+  expect(r.get('other')?.status).toBe('thinking');
+  r.applyHook(makeEvent({ev:'Stop',conversationId:'root',t:3}));
+  expect(r.aggregate()).toBe('done');
 });

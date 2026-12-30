@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { STRIDE, WALK_RAMP, WALK_SPEED, walkDistance } from '../src/shared/walk.js';
 import { Actor3dController, buildActorPose, type Actor3dFrameInput } from '../src/renderer/actor/controller.js';
-import { thinkingEyes } from '../src/renderer/actor/think-eyes.js';
+import { keepIrisWidth, thinkingEyes } from '../src/renderer/actor/think-eyes.js';
 import { inverse, product, rotations } from '../src/renderer/actor/rotation.js';
 import { DEFAULT_ACTOR_PX, evaluateActorMove } from '../src/renderer/actor/moves-ext.js';
-import { toeTap } from '../src/renderer/actor/think.js';
+import { HANDOFF_MS, blendFromPose } from '../src/renderer/actor/think-transition.js';
+import { shouldPlayWalkStep, walkFrameFromStride } from '../src/renderer/audio/triggers.js';
+import { readClip, sampleClip } from '../src/renderer/actor/clip.js';
+import raw from '../src/renderer/actor/clips/think.json';
 import { gait } from '../src/renderer/actor/gait.js';
-import type { ActorTurn } from '../src/renderer/actor/types.js';
+import type { ActorPose, ActorTurn } from '../src/renderer/actor/types.js';
 
 const input=(anim:string,now:number,walkDeltaNative=0):Actor3dFrameInput=>({
   anim,now,reducedMotion:false,cursor:null,light:{mode:'off',hour:12},
@@ -18,24 +21,44 @@ const think=(elapsedMs:number,short=false,still=false)=>
   evaluateActorMove(short?'idle_act_think':'think',{elapsedMs,reducedMotion:still,idleClock:0}).output;
 
 describe('chin rest',()=>{
-  it('moves the irises together within the lids without changing the source expression',()=>{
-    const grid=Array.from({length:14},(_,y)=>Array.from({length:34},(_,x)=>100*y+x));
-    for(const start of [4,22]){
-      for(let y=4;y<8;y++)grid[y][start]=34;
-      grid[7][start+1]=-1;
+  it('preserves the seven projected columns of each iris without moving the surface',()=>{
+    const samples=new Map<number,[number,number]>();
+    for(let x=27;x<=60;x++) samples.set(x,[x+(x<35?-1:x>=39&&x<50?1:0),x/10]);
+    keepIrisWidth(samples,true);
+    for(const mid of [36,53]) {
+      for(let x=mid-3;x<=mid+3;x++) expect(samples.get(x)).toEqual([x,x/10]);
     }
-    const copy=structuredClone(grid);
-    const down=thinkingEyes(grid,27,1);
-    expect(thinkingEyes(grid,27,0)).toBe(grid);
-    expect(grid).toEqual(copy);
-    expect(down.slice(0,4)).toEqual(grid.slice(0,4));
-    expect(down.slice(8)).toEqual(grid.slice(8));
-    for(const start of [4,22]){
-      expect(down[4][start+3]).toBe(34);
-      expect(down[5][start+3]).toBe(grid[4][start+5]);
-      expect(down[7][start+1]).toBe(-1);
-      expect(down[7][start+4]).toBe(grid[6][start+6]);
+    expect(samples.get(28)).toEqual([27,2.8]);
+  });
+
+  it('lowers the full standing layer one row and keeps its lashes during glances',()=>{
+    const grid=(n:number)=>Array.from({length:n},()=>Array(34).fill(-1));
+    const open={y:0,g:grid(7)},shut={y:-4,g:grid(10)};
+    for(const [iris,top] of [[5,3],[22,1]]) {
+      for(let y=0;y<7;y++) {
+        open.g[y][iris-1]=34;
+        open.g[y].splice(iris,7,...(y<top?Array(7).fill(0):[0,18,29,0,6,29,0]));
+        open.g[y][iris===5?2:31]=4;
+      }
     }
+    shut.g[8].fill(0,3,10);
+    const copy=structuredClone(open);
+    const down=thinkingEyes(open,27,false),aside=thinkingEyes(open,27,true);
+    const blink=thinkingEyes(open,27,true,shut);
+    expect(open).toEqual(copy);
+    expect(down.slice(1,8)).toEqual(open.g);
+    for(const face of [down,aside,blink])
+      expect(face.slice(8).flat().filter(v=>v>=0)).toEqual([44,44,44]);
+    for(const [iris,top,lash] of [[5,3,2],[22,1,31]]){
+      for(let y=1;y<8;y++) {
+        const shift=y>top?1:0;
+        expect(aside[y][lash]).toBe(down[y][lash]);
+        expect(aside[y].slice(iris+shift,iris+7+shift)).toEqual(down[y].slice(iris,iris+7));
+        if(shift) expect(aside[y][iris]).toBe(34);
+      }
+    }
+    expect(blink[4]).toEqual(shut.g[8]);
+    expect(blink.slice(0,8).flat().filter(v=>v>=0)).toEqual(Array(7).fill(0));
   });
 
   it('lowers the eyes before the head and keeps the effect specific to thinking',()=>{
@@ -43,12 +66,15 @@ describe('chin rest',()=>{
     c.step(input('think',0));
     const early=buildActorPose(c.step(input('think',510)));
     expect(early.downGaze).toBe(1);
-    expect(angle(early.turns!,'head',1)).toBe(0);
+    expect(angle(early.turns!,'head',1)).toBeCloseTo(0,1);
     const hold=buildActorPose(c.step(input('think',950)));
     expect(hold.chinRest).toBe(true);
-    expect(angle(hold.turns!,'head',0)).toBe(9);
-    expect(angle(hold.turns!,'head',1)).toBe(12);
-    expect(think(7200).downGaze).toBe(0);
+    const tilt=angle(hold.turns!,'head',0)+angle(hold.turns!,'chest',0);
+    expect(tilt).toBeGreaterThanOrEqual(3);
+    expect(tilt).toBeLessThanOrEqual(5);
+    expect(angle(hold.turns!,'head',1)).toBeCloseTo(5,1);
+    expect(think(7200).downGaze).toBe(1);
+    expect(think(7200).sideGaze).toBe(1);
     c.step(input('idle',1000));
     expect(c.step(input('idle',1060)).downGaze).toBeLessThan(.5);
     expect(buildActorPose(c.step(input('idle',1500))).chinRest).toBeUndefined();
@@ -71,14 +97,14 @@ describe('chin rest',()=>{
   });
 
   it('shifts weight, folds the support, lifts the other hand, then lowers the head',()=>{
-    const early=think(125),mid=think(360),hold=think(900);
+    const early=think(80),mid=think(360),hold=think(875);
     expect(angle(early.turns,'root',0)).toBeLessThan(0);
     expect(early.fists).toEqual([0,0]);
     expect(mid.fists![0]).toBeGreaterThan(mid.fists![1]);
     expect(angle(mid.turns,'head',1)).toBe(0);
-    expect(angle(hold.turns,'head',1)).toBeGreaterThan(5);
+    expect(angle(hold.turns,'head',1)).toBeCloseTo(5,1);
     expect(hold.fists).toEqual([1,1]);
-    expect(hold.moodName).toBe('annoyed');
+    expect(hold.moodName).toBe('open');
     expect(think(825,true).turns).toEqual(hold.turns);
     expect(think(1400,true).fists).toEqual([0,0]);
     expect(think(1200,false,true)).toEqual(think(7350,false,true));
@@ -88,7 +114,7 @@ describe('chin rest',()=>{
   it('opens the eyes first and finishes a half-second release through blink changes',()=>{
     const c=new Actor3dController();
     c.step(input('think',0));
-    expect(c.step(input('think',1000)).mood).toBeGreaterThan(0);
+    expect(c.step(input('think',1000))).toMatchObject({mood:0,downGaze:1});
     c.step(input('idle',1100));
     const eyes=c.step(input('idle_blink',1200));
     expect(eyes.mood).toBe(0);
@@ -100,24 +126,43 @@ describe('chin rest',()=>{
     expect(c.step(input('walk_l',3000)).fists).toBeUndefined();
   });
 
-  it('keeps the toes still between groups of uneven length',()=>{
-    const peaks:number[]=[];
-    for(let i=1;i<7800;i++)if(toeTap(i)>.99&&toeTap(i-1)<=.99)peaks.push(i);
-    const bursts:number[][]=[];
-    for(const p of peaks){
-      if(!bursts.length||p-bursts.at(-1)!.at(-1)!>500)bursts.push([]);
-      bursts.at(-1)!.push(p);
+  it('has a continuous seam, two distinct groups of taps and fully flat pauses',()=>{
+    const clip=readClip(raw);
+    const [,start,end]=clip.events.map(([i])=>i*1000/24);
+    expect(sampleClip(clip,start)).toEqual(sampleClip(clip,end));
+    const groups:number[][]=[];
+    let prev=0;
+    for(let ms=start;ms<end;ms+=10){
+      const v=sampleClip(clip,ms).tap;
+      if(v>.9&&prev<=.9){
+        if(!groups.length||ms-groups.at(-1)!.at(-1)!>800)groups.push([]);
+        groups.at(-1)!.push(ms);
+      }
+      prev=v;
     }
-    expect(bursts.map(b=>b.length)).toEqual([2,4,3,2]);
-    expect(toeTap(1120)).toBe(0);
-    expect(toeTap(7800+195)).toBeCloseTo(toeTap(195));
+    expect(groups.map(b=>b.length)).toEqual([2,3]);
+    expect(sampleClip(clip,2800).tap).toBe(0);
+  });
+
+  it('carries a half-folded arm into a grab or interruption without snapping',()=>{
+    const from={...think(420),chinRest:true};
+    const target=()=>({turns:[['head',1,15]] as ActorTurn[],fists:[0,0] as [number,number]});
+    const first=target(),end=target();
+    blendFromPose(from,first,0);
+    expect(first.fists).toEqual(from.fists);
+    for(const name of ['armL','armR','foreL','foreR']){
+      const a=rotations(first.turns).get(name)!,b=rotations(from.turns).get(name)!;
+      expect(Math.abs(product(a,inverse(b))[3])).toBeCloseTo(1,6);
+    }
+    blendFromPose(from,end,HANDOFF_MS);
+    expect(end).toEqual(target());
   });
 });
 
 describe('distance driven gait',()=>{
   it('ramps both ends and preserves duration at different desktop scales',()=>{
-    expect(STRIDE/WALK_SPEED).toBeGreaterThanOrEqual(.95);
-    expect(STRIDE/WALK_SPEED).toBeLessThanOrEqual(1.15);
+    expect(STRIDE/WALK_SPEED).toBeCloseTo(1);
+    expect(WALK_SPEED).toBeCloseTo(42.28);
     for(const scale of [1,2,3]){
       const speed=WALK_SPEED*scale;
       for(const span of [1,160*scale]){
@@ -133,22 +178,84 @@ describe('distance driven gait',()=>{
     }
   });
 
-  it('keeps both soles level and planted through the entire loaded phase',()=>{
+  it('cancels window travel during each loaded half-cycle and closes the seam',()=>{
     const rad=Math.PI/180;
     for(const [side,sign] of [['L',1],['R',-1]] as const){
-      const x:number[]=[];
-      for(let i=0;i<=52;i++){
-        const p=i/100,pose=gait((p+(sign===1?0:.5))%1,1,DEFAULT_ACTOR_PX);
-        const hip=angle(pose.turns,'thigh'+side,1)*rad;
-        const shin=hip+angle(pose.turns,'shin'+side,1)*rad;
-        const twist=angle(pose.turns,'hips',2)*rad;
-        const dx=8.73-6.79-.485*Math.cos(hip)-19.4*Math.sin(hip)-11.3*Math.sin(shin);
-        x.push(STRIDE*p+dx*Math.cos(twist)-sign*8.25*Math.sin(twist));
-        expect(shin/rad+pose.ankles[sign===1?0:1]).toBeCloseTo(0);
-        expect(angle(pose.turns,'chest',2)).toBeCloseTo(-2*twist/rad);
+      const travel:number[]=[];
+      for(let i=0;i<=320;i++){
+        const p=i/640,pose=gait(p+(sign===1?.75:.25),1,DEFAULT_ACTOR_PX);
+        const get=(name:string,k:0|1|2)=>angle(pose.turns,name,k)*rad;
+        const hip=get('thigh'+side,1),shin=hip+get('shin'+side,1);
+        const roll=get('hips',0),pitch=get('hips',1),yaw=get('hips',2);
+        const x=1.94-.485*Math.cos(hip)-19.402*Math.sin(hip)-11.3*Math.sin(shin);
+        const z=.485*Math.sin(hip)-19.402*Math.cos(hip)-11.3*Math.cos(shin);
+        const y=sign*8.246;
+        const up=y*Math.sin(roll)+z*Math.cos(roll),left=y*Math.cos(roll)-z*Math.sin(roll);
+        const forward=x*Math.cos(pitch)+up*Math.sin(pitch);
+        const sole=shin+pitch+pose.ankles[sign===1?0:1]*rad;
+        travel.push(STRIDE*p+forward*Math.cos(yaw)-left*Math.sin(yaw)-8.67*Math.sin(sole));
       }
-      expect(Math.max(...x)-Math.min(...x)).toBeLessThan(2);
+      expect(Math.max(...travel)-Math.min(...travel)).toBeLessThan(.2);
     }
+    expect(gait(0,1,1)).toEqual(gait(1,1,1));
+  });
+
+  it('opens the shoulders and counter-rotates the head with walk weight',()=>{
+    for(const weight of [0,.5,1]){
+      for(let i=0;i<32;i++){
+        const {turns}=gait(i/32,weight,DEFAULT_ACTOR_PX);
+        const pelvis=angle(turns,'hips',1),chest=angle(turns,'chest',1);
+        const gaze=pelvis+chest+angle(turns,'head',1);
+        expect(pelvis).toBeLessThanOrEqual(-weight);
+        expect(chest).toBeLessThanOrEqual(-4*weight);
+        expect(Math.abs(angle(turns,'chest',2))).toBeLessThanOrEqual(5.5*weight);
+        expect(gaze).toBeGreaterThanOrEqual(-3.3*weight);
+        expect(gaze).toBeLessThanOrEqual(0);
+        expect(angle(turns,'armL',0)).toBeGreaterThanOrEqual(3*weight);
+        expect(angle(turns,'armR',0)).toBeCloseTo(-angle(turns,'armL',0));
+      }
+    }
+  });
+
+  it('matches both heel strikes to the step sounds',()=>{
+    const heard:number[]=[];
+    let last=null as Parameters<typeof shouldPlayWalkStep>[0];
+    for(let i=0;i<48;i++){
+      const next={anim:'walk_r',frameIndex:walkFrameFromStride(i/24)};
+      if(shouldPlayWalkStep(last,next))heard.push(i);
+      last=next;
+    }
+    expect(heard).toEqual([6,18,30,42]);
+  });
+
+  it('carries the displayed walk into a pickup or a click without chin-rest controls',()=>{
+    const c=new Actor3dController(),poses:ActorPose[]=[];
+    const frame={draw(pose:ActorPose){poses.push(pose);return {} as ImageData;}};
+    for(let i=0;i<20;i++)c.render(frame,input('walk_r',i*20,1));
+    const from=c.pickupPose!;
+    expect(from).toBe(poses.at(-1));
+    const grab:ActorPose={yaw:0,t:0,hanging:true};
+    blendFromPose(from,grab,0);
+    expect(grab.ankles).toEqual(from.ankles);
+    expect(grab.chinRest).toBeUndefined();
+    c.render(frame,input('rub_head_r_0',400));
+    expect(poses.at(-1)?.ankles).toEqual(from.ankles);
+    expect(poses.at(-1)?.yaw).toBeCloseTo(from.yaw!);
+    c.render(frame,input('rub_head_r_0',680));
+    expect(c.pickupPose).toBeUndefined();
+  });
+
+  it('reaches for the phone out of a stride instead of snapping to a stand',()=>{
+    const c=new Actor3dController(),poses:ActorPose[]=[];
+    const frame={draw(pose:ActorPose){poses.push(pose);return {} as ImageData;}};
+    for(let i=0;i<20;i++)c.render(frame,input('walk_r',i*20,1));
+    const from=poses.at(-1)!;
+    c.render(frame,{...input('phone',400),phoneTime:{ms:0,lookUp:0}});
+    expect(poses.at(-1)?.ankles).toEqual(from.ankles);
+    expect(poses.at(-1)?.yaw).toBeCloseTo(from.yaw!);
+    for(let t=420;t<=700;t+=20)c.render(frame,{...input('phone',t),phoneTime:{ms:t-400,lookUp:0}});
+    expect(poses.at(-1)?.phone).toBeDefined();
+    expect(Math.abs(poses.at(-1)!.ankles?.[0]??0)).toBeLessThan(.01);
   });
 
   it('turns continuously without advancing the clock on a stationary frame',()=>{

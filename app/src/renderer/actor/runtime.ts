@@ -1,4 +1,6 @@
 import { FrameBudget } from './cadence.js';
+import { Speech } from './speech.js';
+export type { SpeechBeat } from './speech.js';
 import { placeImage, visiblePixel } from './placement.js';
 import { prepareActor } from './prepare.js';
 import { HandMotion, HeadPress, type RubPoint } from './hands.js';
@@ -23,7 +25,7 @@ import type { ActorData, ActorFrameInstance } from './types.js';
 
 export type Actor3dStatus = 'idle' | 'loading' | 'ready' | 'failed';
 
-export interface Actor3dRuntimeDrawParams extends Actor3dFrameInput {
+export interface Actor3dRuntimeDrawParams extends Omit<Actor3dFrameInput,'speech'> {
   ctx: CanvasRenderingContext2D;
   /** Big Cat top-left in stage canvas pixels (same x, y passed to drawBigCat). */
   x: number;
@@ -42,6 +44,12 @@ export interface Actor3dRuntimeDeps {
 }
 
 export class Actor3dRuntime {
+  /**
+   * Use draw's now in ms. Call speech.setSpeaking(true, now) at the start,
+   * speech.beat('normal' | 'stress' | 'pause', now) per displayed character,
+   * then speech.setSpeaking(false, now). Omit beats for automatic pacing.
+   */
+  readonly speech = new Speech();
   readonly controller: Actor3dController;
   private readonly deps: Actor3dRuntimeDeps;
 
@@ -61,6 +69,7 @@ export class Actor3dRuntime {
   private nest?: NestLayer;
   private sleeping?: SleepImage;
   private placed?: SleepImage;
+  private cryFade?: { canvas:HTMLCanvasElement; placed?:SleepImage; start:number };
   private budget = new FrameBudget();
   private actorPx = DEFAULT_ACTOR_PX;
   private loadPromise: Promise<void> | null = null;
@@ -126,7 +135,10 @@ export class Actor3dRuntime {
   }
 
   beginGrab(a: Anchor, now: number, cursor: Point) {
-    if (this.data && this.wide) this.player = new GrabPlayer(this.data,a,now,cursor);
+    if (this.data && this.wide) {
+      this.player = new GrabPlayer(this.data,a,now,cursor);
+      this.player.pickupPose = this.controller.pickupPose;
+    }
   }
 
   releaseGrab(now: number) {
@@ -193,7 +205,7 @@ export class Actor3dRuntime {
 
     if (!this.active) {
       const idle = params.anim === 'idle' || params.anim.startsWith('gaze_');
-      if (!sleep && (!idle || params.interacting || params.pet || params.restSide || params.grabPoint || params.rubPoint || params.impatience !== undefined)) {
+      if (!sleep && params.anim!=='cry' && (!idle || params.interacting || params.pet || params.restSide || params.grabPoint || params.rubPoint || params.impatience !== undefined)) {
         return false;
       }
       this.active = true;
@@ -203,10 +215,21 @@ export class Actor3dRuntime {
       this.hands.update(params.now,this.player && !this.released ? this.player.anchor.kind : undefined,
         params.reducedMotion);
     }
-    const touch = this.headPress.update(params.now,this.player ? undefined : params.rubPoint,params.reducedMotion);
-    const target = (sleep || this.player) && this.wide ? this.wide : this.frame;
+    const crying=params.anim==='cry' && !sleep;
+    const player=crying ? undefined : this.player;
+    const touch = this.headPress.update(params.now,this.player || crying ? undefined : params.rubPoint,params.reducedMotion);
+    const target = (sleep || player) && this.wide ? this.wide : this.frame;
     const w = target.W || ACTOR_NATIVE_W;
     const h = target.H || ACTOR_NATIVE_H;
+    // Sleeping and lifting use a wider, separately posed rig. Keep the
+    // outgoing canvas briefly when crossing between that rig and the plea.
+    if (this.offscreenCanvas && this.offscreenCanvas.width!==w &&
+        (crying || this.controller.currentQuantized?.cry)) {
+      this.cryFade={canvas:this.offscreenCanvas,placed:this.placed,start:params.now};
+      this.offscreenCanvas=this.offscreenCtx=null;
+      this.controller.reset();
+    }
+    if (this.cryFade && (params.reducedMotion || params.now-this.cryFade.start>=180)) this.cryFade=undefined;
     this.ensureCanvases(w, h);
     if (!this.offscreenCanvas || !this.offscreenCtx) {
       this.fail('Failed to acquire 2D canvas for 3D actor blit', null);
@@ -218,21 +241,22 @@ export class Actor3dRuntime {
     if(this.nest) this.nest.cadence.ceiling=this.budget.rate;
     if(this.player) this.player.cadence.ceiling=this.budget.rate;
     let rendered: { image: ImageData; redrawn: boolean };
+    const speech = this.speech.sample(params.now,params.reducedMotion);
     try {
       if (sleep && this.nest && this.data) {
         const light = mapLightStateToActorLight(params.light,params.bigNativeSize,params.bigLightPad);
         const current = this.nest.render(this.data,target,sleep,params.now,params.reducedMotion,light,
-          this.player,params.grabPoint);
+          this.player,params.grabPoint,speech);
         rendered = { image:current.image, redrawn:current !== this.sleeping && current.redrawn!==false };
         this.sleeping = current;
-      } else if (this.player) {
+      } else if (player) {
         const light = mapLightStateToActorLight(params.light,params.bigNativeSize,params.bigLightPad);
-        this.hanging = this.player.render(target,params.now,params.grabPoint ?? { x:0, y:0 },
-          params.reducedMotion,light);
+        this.hanging = player.render(target,params.now,params.grabPoint ?? { x:0, y:0 },
+          params.reducedMotion,light,undefined,undefined,speech);
         rendered = this.hanging;
       } else {
         rendered = this.controller.render(this.frame, {
-          ...params, touch, moods: this.frame.moods, px: this.actorPx,
+          ...params, touch:crying ? undefined : touch, speech, moods: this.frame.moods, px: this.actorPx,
         });
       }
     } catch (err: unknown) {
@@ -246,7 +270,7 @@ export class Actor3dRuntime {
 
     const { ctx, x, y, scale, alignment, bodyDeform, reducedMotion } = params;
     const ox=x+alignment.offsetX*scale, oy=y+alignment.offsetY*scale;
-    const source = this.sleeping ?? this.hanging;
+    const source = this.sleeping ?? (player ? this.hanging : undefined);
     const wide = this.placed = source && placeImage(source,ox,oy,scale);
     const dstX = ox+(wide?.dx??0)*scale;
     const dstY = oy+(wide?.dy??0)*scale;
@@ -284,10 +308,20 @@ export class Actor3dRuntime {
 
     ctx.imageSmoothingEnabled = false;
     const stamps=this.hands.layout(wide?.contacts);
+    if(this.cryFade){
+      const {canvas,placed,start}=this.cryFade;
+      const k=Math.max(0,(params.now-start)/180);
+      ctx.save();
+      ctx.globalAlpha=1-k;
+      this.nest?.draw(ctx,placed?.bed,ox,oy,scale);
+      ctx.drawImage(canvas,ox+(placed?.dx??0)*scale,oy+(placed?.dy??0)*scale,canvas.width*scale,canvas.height*scale);
+      ctx.globalAlpha=k;
+    }
     this.nest?.draw(ctx,this.sleeping?.bed,ox,oy,scale);
     this.handArt?.drawHands(ctx,stamps,'back',ox,oy,scale);
     ctx.drawImage(sourceCanvas, 0, 0, w, h, dstX, dstY, dstW, dstH);
     this.handArt?.drawHands(ctx,stamps,'front',ox,oy,scale);
+    if(this.cryFade)ctx.restore();
     if(this.data && this.fx && this.fxInput)this.fx.draw(ctx,this.data,target,shiftedDeform ? this.deformImageData! : rendered.image,{
       ...this.fxInput(params.now,this.controller,this.player),reduced:reducedMotion,sleep,
       rubbing:params.pet?.rubbing ?? params.impatience!==undefined,impatience:params.impatience,
@@ -385,6 +419,7 @@ export class Actor3dRuntime {
     this.wide = undefined;
     this.data = undefined;
     this.nest = this.sleeping = undefined;
+    this.cryFade=undefined;
     this.player = this.hanging = this.placed = undefined;
     this.hands.clear();
     this.headPress.clear();
@@ -393,6 +428,7 @@ export class Actor3dRuntime {
     this.fxInput = undefined;
     this.handArt = undefined;
     this.controller.reset();
+    this.speech.reset();
   }
 
   private ensureCanvases(w: number, h: number): void {
