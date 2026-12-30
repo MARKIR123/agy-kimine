@@ -1,7 +1,6 @@
-/** Cruising speed in native actor pixels per second. */
-export const WALK_SPEED = 46;
-/** One complete left/right cycle, in native actor pixels. */
-export const STRIDE = 48;
+/** Native pixels per pair of steps. The reference takes 32 frames at 24 fps. */
+export const STRIDE = 78;
+export const WALK_SPEED = STRIDE * 24 / 32;
 export const WALK_RAMP = .2;
 
 // Integral of a trapezoidal velocity profile. Very short walks have no cruise.

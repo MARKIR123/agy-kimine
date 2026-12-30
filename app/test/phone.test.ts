@@ -1,6 +1,6 @@
 import {it,expect} from 'vitest';
 import { phonePose,PHONE_HOLD,PHONE_RELEASE,PHONE_END } from '../src/renderer/actor/phone.js';
-import { leaveThinking } from '../src/renderer/actor/think-transition.js';
+import { blendFromPose } from '../src/renderer/actor/think-transition.js';
 import { rotations } from '../src/renderer/actor/rotation.js';
 import type {ActorPose} from '../src/renderer/actor/types.js';
 
@@ -32,7 +32,7 @@ it('interrupts a swipe from its current pose, then clears the prop before the ar
   const pose:ActorPose={t:0,turns:from.turns,phone:from.phone,fists:from.fists};
   for(const ms of [0,60,145,170,421]){
     const target:ActorPose={t:0};
-    leaveThinking(pose,target,ms);
+    blendFromPose(pose,target,ms);
     expect(target.phone?.fade??0).toBeCloseTo(Math.max(0,1-ms/150));
   }
 });

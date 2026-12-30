@@ -136,7 +136,7 @@ export class Actor3dRuntime {
   beginGrab(a: Anchor, now: number, cursor: Point) {
     if (this.data && this.wide) {
       this.player = new GrabPlayer(this.data,a,now,cursor);
-      this.player.thinkingPose = this.controller.thinkingPose;
+      this.player.pickupPose = this.controller.pickupPose;
     }
   }
 
