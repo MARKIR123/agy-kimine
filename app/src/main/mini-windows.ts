@@ -25,6 +25,7 @@ interface Child {
   card:boolean;
   pressed:boolean;
   offset?:Point;
+  drop?:{speed:number; settle?:number};
   retiring?:NodeJS.Timeout;
   autoClose?:NodeJS.Timeout;
   last?:string;
@@ -113,7 +114,10 @@ export class MiniWindows {
       if(!c)return;
       c.slot=i+1;
       c.target=targets[i];
-      if(!c.pressed && !this.carried && a.reduced)c.pos={...c.target};
+      if(!c.pressed && !this.carried && a.reduced){
+        c.drop=undefined;
+        c.pos={...c.target};
+      }
       this.paint(c);
     });
     this.start();
@@ -203,6 +207,7 @@ export class MiniWindows {
         break;
       }
       case 'hold': {
+        c.drop=undefined;
         this.card(c,false);
         const p=this.cursor();
         c.offset={x:c.pos.x-p.x,y:c.pos.y-p.y};
@@ -220,6 +225,12 @@ export class MiniWindows {
       case 'rub': this.attention({rubbed:true}); break;
       case 'release':
       case 'drop':
+        if(action==='drop' && c.offset && this.anchor){
+          // Start at the visible feet, even when the cursor travelled past an edge.
+          const {bounds}=miniBounds(c.pos,this.areaAt(c.pos),this.anchor.scale,false);
+          c.pos={x:bounds.x+bounds.width/2,y:bounds.y+bounds.height};
+          c.drop={speed:0};
+        }
         c.pressed=false;
         c.offset=undefined;
         this.attention();
@@ -232,25 +243,60 @@ export class MiniWindows {
     }
   }
 
+  private areaAt(pos:Point){
+    return screen.getDisplayNearestPoint({x:Math.round(pos.x),y:Math.round(pos.y-1)}).workArea;
+  }
+
   private moving(c:Child){
     return !this.carried && !c.retiring && !c.pressed && !c.card &&
-      (c.pos.x!==c.target.x || c.pos.y!==c.target.y);
+      (!!c.drop || c.pos.x!==c.target.x || c.pos.y!==c.target.y);
   }
 
   private paint(c:Child) {
     if(c.win.isDestroyed() || !this.anchor)return;
     const {scale,reduced}=this.anchor;
-    const area=screen.getDisplayNearestPoint({x:Math.round(c.pos.x),y:Math.round(c.pos.y-1)}).workArea;
+    const area=this.areaAt(c.pos);
     const {bounds,left,top}=miniBounds(c.pos,area,scale,c.card);
     const b=c.win.getBounds();
     if(b.x!==bounds.x || b.y!==bounds.y || b.width!==bounds.width || b.height!==bounds.height)c.win.setBounds(bounds);
     if(!c.ready)return;
     const state:MiniState={view:c.view,slot:c.slot,scale,reduced,left,top,card:c.card,leaving:!!c.retiring,
-      walking:this.moving(c)?(c.target.x<c.pos.x?-1:1):0};
+      drop:c.drop && (c.drop.settle===undefined?'fall':'land'),
+      walking:!c.drop && this.moving(c)?(c.target.x<c.pos.x?-1:1):0};
     const key=JSON.stringify(state);
     if(c.last===key)return;
     c.last=key;
     c.win.webContents.send('mini:state',state);
+  }
+
+  private advance(c:Child,dt:number){
+    const scale=this.anchor!.scale;
+    if(c.drop){
+      if(c.drop.settle!==undefined){
+        c.drop.settle-=dt;
+        if(c.drop.settle<=0)c.drop=undefined;
+        return;
+      }
+      const area=this.areaAt(c.pos);
+      const floor=area.y+area.height;
+      const acceleration=1450*scale;
+      c.pos.y=Math.min(floor,c.pos.y+(c.drop.speed+acceleration*dt/2)*dt);
+      c.drop.speed+=acceleration*dt;
+      if(c.pos.y===floor)c.drop.settle=.12;
+      return;
+    }
+    // Walk on the local floor across side-by-side displays. Stacked displays
+    // still need vertical travel to cross their shared horizontal edge.
+    const dest=this.areaAt(c.target), here=this.areaAt(c.pos);
+    const across=c.target.y===dest.y+dest.height &&
+      (dest.x>=here.x+here.width || here.x>=dest.x+dest.width);
+    const target=across?{x:c.target.x,y:c.pos.y}:c.target;
+    const distance=Math.hypot(c.pos.x-target.x,c.pos.y-target.y);
+    c.pos=stepMini(c.pos,target,dt*Math.max(100*scale,distance/1.3));
+    if(across){
+      const area=this.areaAt(c.pos);
+      c.pos.y=area.y+area.height;
+    }
   }
 
   private stop(){
@@ -267,8 +313,7 @@ export class MiniWindows {
       let moving=false;
       for(const c of this.children.values()){
         if(!this.moving(c))continue;
-        const distance=Math.hypot(c.pos.x-c.target.x,c.pos.y-c.target.y);
-        c.pos=stepMini(c.pos,c.target,dt*Math.max(100*this.anchor!.scale,distance/1.3));
+        this.advance(c,dt);
         this.paint(c);
         moving ||= this.moving(c);
       }

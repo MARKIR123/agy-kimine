@@ -66,7 +66,7 @@ function draw(){
   const frame=actor.update(now);
   if(actor.left){port.send('left');return}
   const heart=now<heartUntil && !state.leaving;
-  const anim=state.leaving?'leave':press?.drag?'shocked':heart?'idle':state.walking?'walk':frame.anim;
+  const anim=state.leaving?'leave':press?.drag || state.drop==='fall'?'shocked':state.drop==='land'?'idle':heart?'idle':state.walking?'walk':frame.anim;
   player.play(anim);
   if(!state.reduced)player.update(now);
   const index=player.currentFrameIndex;

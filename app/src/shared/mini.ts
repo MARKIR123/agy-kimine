@@ -11,6 +11,7 @@ export interface MiniState {
   reduced: boolean;
   left: number;
   top: number;
+  drop?: 'fall' | 'land';
   walking: -1 | 0 | 1;
   leaving: boolean;
   card: boolean;
