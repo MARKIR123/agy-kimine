@@ -259,6 +259,9 @@ export interface BigCatStageGeometry {
 }
 
 export interface PetApi {
+  startCarry?():void;
+  miniCard?(id:string|null,automatic?:boolean):void;
+  onMiniAttention?(cb:(event:import('./mini.js').MiniAttention)=>void):void;
   sleepState?(quiet:boolean, asleep:boolean): void;
   onTurnComplete?(cb:(id:string,valid:boolean)=>void):void;
   onRestPause?(cb:(reason:string,on:boolean)=>void):void;
@@ -275,7 +278,6 @@ export interface PetApi {
   markRead(id: string): void;
   goLook(id: string): void;
   hide?(): void;
-  readProgress?(id: string): Promise<ProgressView>;
   setInteractive(on: boolean): void;
   setFocusable(on: boolean): void;
   setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void;

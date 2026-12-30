@@ -390,6 +390,8 @@ it('shows only bound children and uses the main status, leaving other roots in t
   expect(r.get('child')?.status).toBe('done');
   r.applyHook(makeEvent({ ev: 'Stop', conversationId: 'm', fullyIdle: false, t: 6 }));
   expect(r.aggregate()).toBe('done');
+  r.markRead('child');
+  expect(r.get('child')?.status).toBe('done');
   r.tick(5006);
   expect(r.visible().shown).toEqual([]);
   r.setMain(null);

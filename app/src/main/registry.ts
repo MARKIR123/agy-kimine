@@ -170,7 +170,9 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
       record.unread = false;
       changed = true;
     }
-    if (record.status === 'done' || record.status === 'error') {
+    // Opening the report must not replace a child's five-second exit with
+    // the ten-minute idle timeout used for ordinary sessions.
+    if ((record.status === 'done' || record.status === 'error') && record.parentId !== this.mainId) {
       record.status = 'idle';
       record.retireSince = now;
       changed = true;

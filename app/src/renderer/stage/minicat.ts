@@ -184,3 +184,13 @@ export class MiniCatActor {
     }
   }
 }
+
+export class MiniJealousy {
+  private next = 0;
+
+  react(now:number, random = Math.random):boolean {
+    if (now < this.next || random() >= .25) return false;
+    this.next = now + 90_000;
+    return true;
+  }
+}

@@ -217,7 +217,14 @@ if (!gotSingleInstanceLock) {
       }, 1000);
 
       // 6. Create transparent click-through pet window + tray
+      const readProgress = async (id:string) => {
+        const view=registry.get(id);
+        if (!view) throw new Error('找不到会话');
+        const file=registry.getTranscriptPath(id);
+        return {id,title:view.title,status:view.status,recent:file?await readTranscriptTail(file):[]};
+      };
       petWindow = createPetWindow({
+        readProgress, markRead:id=>registry.markRead(id),
         mainMenu: () => ({ mainId: main.state().bound?.conversationId, mainCandidates: main.candidates() }),
         bindMain: id => main.bind(id),
         onQuit: () => {
@@ -238,7 +245,7 @@ if (!gotSingleInstanceLock) {
 
       const pushSessions = (): void => {
         const payload = buildSessionsPayload();
-        petWindow?.updateMiniCount(payload.shown.length);
+        petWindow?.syncMinis(payload.shown);
         petWindow?.send('pet:sessions', payload);
       };
 
@@ -330,13 +337,6 @@ if (!gotSingleInstanceLock) {
 
       ipcMain.on('pet:hide', () => {
         petWindow?.hide();
-      });
-
-      ipcMain.handle('pet:read-progress', async (_event, id: string) => {
-        const view=registry.get(id);
-        if (!view) throw new Error('找不到会话');
-        const file=registry.getTranscriptPath(id);
-        return {id,title:view.title,status:view.status,recent:file?await readTranscriptTail(file):[]};
       });
 
       ipcMain.on('pet:set-interactive', (_event, on: boolean) => {
