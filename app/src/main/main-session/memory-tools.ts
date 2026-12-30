@@ -10,7 +10,7 @@ const denied = {ok:false,error:'请在已绑定的主会话中调用记忆工具
 // observed in the selected root's PreToolUse, for one call and one binding.
 export class MemoryTools {
   private grants:Grant[]=[];
-  constructor(private store:MemoryStore,private selected:()=>Bound|null){}
+  constructor(private store:MemoryStore,private selected:()=>Bound|null,private changed?:()=>void){}
 
   authorize(event:BridgeEvent){
     const owner=this.selected();
@@ -39,7 +39,9 @@ export class MemoryTools {
         return owner===this.selected()?items:denied;
       }
       if(name==='neon_forget' && typeof id==='string' && id){
-        return await this.store.forget(id)?{ok:true,id}:{ok:false,error:'找不到这条记忆'};
+        if(!await this.store.forget(id))return {ok:false,error:'找不到这条记忆'};
+        this.changed?.();
+        return {ok:true,id};
       }
       if(typeof text!=='string')return invalid;
       const result=name==='neon_remember' && (kind==='about_you'||kind==='diary'||kind==='self')
@@ -48,6 +50,7 @@ export class MemoryTools {
       if(!result)return invalid;
       if('rejected' in result)return {ok:false,error:{sensitive:'含敏感信息',duplicate:'已经记过了',
         empty:'内容为空',not_found:'找不到这条记忆'}[result.rejected]};
+      this.changed?.();
       return {ok:true,id:result.id};
     } catch { return {ok:false,error:'记忆读写失败'}; }
   }

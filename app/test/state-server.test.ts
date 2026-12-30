@@ -16,6 +16,10 @@ import type {
 const tempDirs: string[] = [];
 const cleanups: Array<() => Promise<void>> = [];
 
+// Windows can assign ephemeral ports blocked by fetch. Let the server
+// select an available port in the same range as the collision test.
+function testPort(){return 20000+Math.floor(Math.random()*11000)}
+
 function makeTempHome(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mascot-state-test-'));
   tempDirs.push(dir);
@@ -78,7 +82,7 @@ describe('state-server', () => {
     const onHook = vi.fn();
 
     const srv = await startStateServer({
-      port: 0,
+      port: testPort(),
       onHook,
 
       homeDir,
@@ -116,7 +120,7 @@ describe('state-server', () => {
     const onHook = vi.fn();
 
     const srv = await startStateServer({
-      port: 0,
+      port: testPort(),
       onHook,
 
       homeDir,
@@ -149,7 +153,7 @@ describe('state-server', () => {
     const homeDir = makeTempHome();
 
     const srv = await startStateServer({
-      port: 0,
+      port: testPort(),
       onHook: () => {},
 
       homeDir,
@@ -191,7 +195,7 @@ describe('state-server', () => {
     const onHook = vi.fn();
 
     const srv = await startStateServer({
-      port: 0,
+      port: testPort(),
       onHook,
 
       homeDir,
@@ -223,7 +227,7 @@ describe('state-server', () => {
     const homeDir = makeTempHome();
 
     const srv = await startStateServer({
-      port: 0,
+      port: testPort(),
       onHook: () => {},
 
       homeDir,
@@ -237,7 +241,7 @@ describe('state-server', () => {
 
     // Now start another server, overwrite server.json with a different pid, and close()
     const srv2 = await startStateServer({
-      port: 0,
+      port: testPort(),
       onHook: () => {},
 
       homeDir,
@@ -262,7 +266,7 @@ it('authenticates main routes, injects only at root, and cancels disconnected po
     signal.addEventListener('abort', () => { aborted = true; resolve(null); });
   }));
   const srv = await startStateServer({
-    port: 0, homeDir: makeTempHome(), onHook: vi.fn(),
+    port: testPort(), homeDir: makeTempHome(), onHook: vi.fn(),
     main: { takeInjection, say, knockResult, nextKnock,
       look: async () => ({ ok: true, png: Buffer.from('abc'), app: 'a', title: 't' }) },
   });
@@ -302,7 +306,7 @@ it('accepts a memory call only once for the selected desktop root and the exact 
   const {toBridgeEvent}=await import('../../plugin/scripts/bridge-core.mjs');
   let selected:{conversationId:string}|null=null;
   const memory=new MemoryTools(new MemoryStore({dir,git:null}),()=>selected);
-  const srv=await startStateServer({port:0,homeDir:dir,onHook:vi.fn(),memory});
+  const srv=await startStateServer({port: testPort(),homeDir:dir,onHook:vi.fn(),memory});
   cleanups.push(()=>srv.close());
   const post=async(route:string,data:unknown)=>{
     const r=await fetch('http://127.0.0.1:'+srv.port+route,{method:'POST',
@@ -316,6 +320,10 @@ it('accepts a memory call only once for the selected desktop root and the exact 
   const create='neon_remember', args={kind:'about_you',text:'喜欢烤布蕾'};
   await authorize(create,args);
   selected={conversationId:'a'};
+  // Step 1 plugins report a tool label but no memory operation or arguments.
+  await post('/hook',{ev:'PreToolUse',conversationId:'a',store:'desktop',
+    tool:{name:'mcp_agy-mascot_pet_neon_remember',label:'remember'},t:Date.now()});
+  expect(await call(create,args)).toMatchObject({ok:false});
   await authorize(create,args,'b','b');
   await authorize(create,args,'child');
   await authorize(create,args,'a','b');

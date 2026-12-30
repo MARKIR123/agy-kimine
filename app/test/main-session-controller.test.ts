@@ -138,7 +138,8 @@ it.each(['idle','error','working','waiting'] as const)('handles 20 second timeou
   if (status === 'working') registry.applyHook(event('PreToolUse'));
   if (status === 'waiting') {
     registry.applyHook(event('PreToolUse',{tool:{id:'1',name:'run_command',label:'命令'}}));
-    registry.tick(Date.now()+10000);
+    registry.tick(Date.now()+30001);
+    expect(registry.aggregate()).toBe('maybe-waiting');
   }
   if (status === 'error') registry.applyHook(event('Stop',{terminationReason:'ERROR'}));
   c.send('内容');
@@ -205,6 +206,7 @@ it('filters foreground desktop replies and speaks once per turn while children r
   expect(c.askedByUser()).toBe(true);
   row(1, 'PLANNER_RESPONSE', '前台');
   await c.onHook(event('Stop'));
+  expect(completed).toHaveBeenCalledExactlyOnceWith(expect.any(String),true);
   foreground = false;
   c.takeInjection(event('PreInvocation'));
   registry.applyHook(event('PreInvocation', { conversationId: 'child', rootConversationId: 'a' }));
@@ -326,6 +328,15 @@ it('fails a busy message when no follow-up turn picks it up', async () => {
 });
 
 const pulse = {mode:'low' as const,dnd:false,quiet:false,fullscreen:false,idle:0,interacting:false,mood:'很开心'};
+it('delays the unbound reminder until awake and undisturbed, even without a sidecar', () => {
+  const c = create();
+  for (const block of [{quiet:true},{dnd:true},{interacting:true},{fullscreen:true}]) c.pulse({...pulse,...block});
+  expect(bubble).not.toHaveBeenCalled();
+  c.pulse(pulse);
+  c.pulse(pulse);
+  expect(bubble).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({choose:true}));
+  expect(c.state().bound).toBeNull();
+});
 it.each(['ARCHIVED','DELETED'])('invalidates a %s root and opens the selector',async reason=>{
   const {c}=ready();
   c.send('待发');

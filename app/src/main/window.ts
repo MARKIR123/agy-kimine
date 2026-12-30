@@ -1,3 +1,4 @@
+import {trayTemplate} from './tray-menu.js';
 import { anchorGrabResize } from './window-geometry.js';
 import { walkDistance } from '../shared/walk.js';
 import { spawn } from 'node:child_process';
@@ -18,12 +19,8 @@ import {
   shell,
   systemPreferences,
   type Display,
-  type MenuItemConstructorOptions,
 } from 'electron';
 import {
-  BRAIN_MODEL,
-  BRAIN_MODEL_HYDROGEN,
-  BRAIN_MODEL_NEON,
   STAGE_MARGIN_BOTTOM,
   STAGE_MARGIN_TOP,
   STAGE_MARGIN_X,
@@ -52,6 +49,7 @@ import {
   handleTrayQuit,
   isLightingMode,
   isScreenWatch,
+  isChatter,
   isValidSoundVolume,
   type MenuActionHandlers,
 } from './menu-actions.js';
@@ -96,7 +94,7 @@ const SETTINGS_FILENAME = 'settings.json';
 interface StoredSettings {
   watchConfirmed?: boolean;
   scale?: 1 | 2 | 3 | 4;
-  brainModel?: string;
+  chatter?: Settings['chatter'];
   reducedMotion?: boolean;
   screenWatch?: ScreenWatch;
   lighting?: LightingMode;
@@ -139,16 +137,21 @@ function getSettingsPath(): string {
 
 function readStoredSettings(): StoredSettings {
   try {
-    const raw = fs.readFileSync(getSettingsPath(), 'utf8');
+    return parseStoredSettings(fs.readFileSync(getSettingsPath(), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+export function parseStoredSettings(raw: string): StoredSettings {
+  try {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return {};
     const obj = parsed as Record<string, unknown>;
     const out: StoredSettings = {};
     if (obj.watchConfirmed === true) out.watchConfirmed = true;
     if (isValidScale(obj.scale)) out.scale = obj.scale;
-    if (typeof obj.brainModel === 'string' && obj.brainModel.trim().length > 0) {
-      out.brainModel = obj.brainModel.trim();
-    }
+    if (isChatter(obj.chatter)) out.chatter=obj.chatter;
     if (typeof obj.reducedMotion === 'boolean') {
       out.reducedMotion = obj.reducedMotion;
     }
@@ -417,7 +420,6 @@ export interface PetWindowOptions {
   mainMenu?(): Pick<MenuState, 'mainId' | 'mainCandidates'>;
   bindMain?(id: string | null): void;
   onQuit(): void;
-  onSettingsChanged?(settings: Settings): void;
 }
 
 export interface PetWindowController {
@@ -463,7 +465,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   const currentSettings = (): Settings => ({
     scale: stored.scale ?? 2,
-    brainModel: stored.brainModel ?? BRAIN_MODEL,
+    chatter: stored.chatter ?? 'low',
     reducedMotion: Boolean(stored.reducedMotion) || getSystemReducedMotion(),
     screenWatch: stored.screenWatch ?? DEFAULT_SCREEN_WATCH,
     lighting: stored.lighting ?? 'time',
@@ -897,7 +899,6 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   const notifySettings = (): void => {
     const snapshot = currentSettings();
     send('pet:settings', snapshot);
-    opts.onSettingsChanged?.(snapshot);
     refreshTrayMenu();
   };
 
@@ -909,12 +910,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
         scaleChanged = true;
       }
     }
-    if (
-      typeof partial.brainModel === 'string' &&
-      partial.brainModel.trim().length > 0
-    ) {
-      stored.brainModel = partial.brainModel.trim();
-    }
+    if(isChatter(partial.chatter)) stored.chatter=partial.chatter;
     if (typeof partial.reducedMotion === 'boolean') {
       stored.reducedMotion = partial.reducedMotion;
     }
@@ -1022,7 +1018,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       ...opts.mainMenu?.(),
       visible,
       scale: cfg.scale,
-      brainModel: cfg.brainModel,
+      chatter: cfg.chatter,
       screenWatch: cfg.screenWatch,
       lighting: cfg.lighting,
       soundVolume: cfg.soundVolume,
@@ -1035,120 +1031,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     dispatchMenuAction(action, menuActionHandlers);
   };
 
-  const buildPetMenu = (): Menu => {
-    const state = getMenuState();
-    const scales: Array<1 | 2 | 3 | 4> = [1, 2, 3, 4];
-    const screenWatchOptions: ReadonlyArray<{ mode: ScreenWatch; label: string }> = [
-      { mode: 'peek', label: '偷瞄' },
-      { mode: 'watch', label: '围观' },
-      { mode: 'summon', label: '叫我才看' },
-      { mode: 'off', label: '关闭' },
-    ];
-    const lightingOptions: ReadonlyArray<{ mode: LightingMode; label: string }> = [
-      { mode: 'time', label: '按时间' },
-      { mode: 'mouse', label: '跟随鼠标' },
-      { mode: 'off', label: '关闭' },
-    ];
-    const template: MenuItemConstructorOptions[] = [
-      {
-        label: state.visible ? '隐藏氖猫' : '显示氖猫',
-        click: () => handleMenuAction('toggleVisible'),
-      },
-      { type: 'separator' },
-      {
-        label: '主会话',
-        submenu: [
-          ...(state.mainCandidates ?? []).map(s => ({
-            label: (s.title || s.id).replaceAll('&', '&&') + ' · ' + new Date(s.updatedAt).toLocaleString('zh-CN'),
-            type: 'radio' as const, checked: s.id === state.mainId,
-            click: () => handleMenuAction(`bindMain:${s.id}`),
-          })),
-          { label: '不绑定', type: 'radio', checked: !state.mainId, click: () => handleMenuAction('bindMain:') },
-        ],
-      },
-      {
-        label: '缩放倍数',
-        submenu: scales.map((s) => ({
-          label: `${s}×`,
-          type: 'radio',
-          checked: state.scale === s,
-          click: () => {
-            handleMenuAction(`setScale:${s}`);
-          },
-        })),
-      },
-      {
-        label: '大脑模型',
-        submenu: [
-          {
-            label: 'Hydrogen（快速）',
-            type: 'radio',
-            checked: state.brainModel === BRAIN_MODEL_HYDROGEN,
-            click: () => {
-              handleMenuAction(`setBrainModel:${BRAIN_MODEL_HYDROGEN}`);
-            },
-          },
-          {
-            label: 'Neon（强力）',
-            type: 'radio',
-            checked: state.brainModel === BRAIN_MODEL_NEON,
-            click: () => {
-              handleMenuAction(`setBrainModel:${BRAIN_MODEL_NEON}`);
-            },
-          },
-        ],
-      },
-      {
-        label: '看屏幕',
-        submenu: screenWatchOptions.map(({ mode, label }) => ({
-          label,
-          type: 'radio',
-          checked: state.screenWatch === mode,
-          click: () => {
-            handleMenuAction(`setScreenWatch:${mode}`);
-          },
-        })),
-      },
-      {
-        label: '现在别看',
-        enabled: state.screenWatch !== 'off',
-        click: () => handleMenuAction('setScreenWatch:off'),
-      },
-      {
-        label: '光照',
-        submenu: lightingOptions.map(({ mode, label }) => ({
-          label,
-          type: 'radio',
-          checked: state.lighting === mode,
-          click: () => {
-            handleMenuAction(`setLighting:${mode}`);
-          },
-        })),
-      },
-      {
-        label: '静音',
-        type: 'checkbox',
-        checked: state.soundMuted,
-        click: () => {
-          handleMenuAction(state.soundMuted ? 'setSoundMuted:false' : 'setSoundMuted:true');
-        },
-      },
-      {
-        label: '3D 实时渲染',
-        type: 'checkbox',
-        checked: state.actor3d,
-        click: () => {
-          handleMenuAction(state.actor3d ? 'setActor3d:false' : 'setActor3d:true');
-        },
-      },
-      { type: 'separator' },
-      {
-        label: '退出',
-        click: () => handleMenuAction('quit'),
-      },
-    ];
-    return Menu.buildFromTemplate(template);
-  };
+  const buildPetMenu = (): Menu => Menu.buildFromTemplate(trayTemplate(getMenuState(),handleMenuAction));
 
   const refreshTrayMenu = (): void => {
     if (tray && !tray.isDestroyed()) {

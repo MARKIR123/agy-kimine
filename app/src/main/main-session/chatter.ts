@@ -2,7 +2,7 @@ import {localDate} from '../../renderer/stage/bond.js';
 import type {ChatterMode} from '../../shared/types.js';
 import {readJson,writeJson} from './binding.js';
 
-const limits = {low:{minutes:45,max:8},high:{minutes:15,max:30}};
+import {chatterOptions} from '../../shared/chatter.js';
 export interface Pulse {
   mode: ChatterMode;
   dnd: boolean;
@@ -28,7 +28,7 @@ export class Chatter {
   }
   reserve(p:Pulse,now:number) {
     if(p.mode==='off' || p.quiet || p.interacting || p.dnd || p.fullscreen || p.idle>=1800)return false;
-    const limit=limits[p.mode];
+    const limit=chatterOptions.find(row=>row.mode===p.mode);
     if(!limit || now-this.last<limit.minutes*60000)return false;
     const day=localDate(now);
     const count=day===this.day ? this.count : 0;

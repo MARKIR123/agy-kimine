@@ -84,7 +84,7 @@ export class MainSessionController implements MainHandlers {
     if (b && !this.deps.registry.get(b.conversationId)) {
       // 重启后主会话可能还没产生新事件，菜单仍应能看到当前选择。
       roots.push({ id: b.conversationId, source: 'desktop', title: b.title, status: 'idle', label: '',
-        startedAt: b.boundAt, updatedAt: b.boundAt, unread: false, commandable: false });
+        startedAt: b.boundAt, updatedAt: b.boundAt, unread: false });
       roots.sort((a, b) => b.updatedAt - a.updatedAt);
     }
     return roots;
@@ -107,7 +107,7 @@ export class MainSessionController implements MainHandlers {
   }
 
   prompt(allowed:boolean) {
-    if (!allowed || this.bound || this.prompted || Date.now()>=this.onlineUntil) return;
+    if (!allowed || this.bound || this.prompted) return;
     this.prompted = true;
     this.deps.bubble({kind:'say',text:'选个主会话嘛',choose:true});
   }
@@ -353,9 +353,11 @@ export class MainSessionController implements MainHandlers {
     }
     // One Stop per turn, independent of the number of speech bubbles and
     // whether the answer was already visible in the foreground editor.
-    if(turn.items.length || read.userTexts.length){
+    // Desktop input may already have been written before PreInvocation.
+    const desktopInput = !turn.items.length && turn.asked;
+    if (turn.items.length || read.userTexts.length || desktopInput) {
       this.deps.completed?.(confirmed[0] ?? randomUUID(),
-        !cancelled && read.hasBody && !!(confirmed.length || read.userTexts.length));
+        !cancelled && read.hasBody && !!(confirmed.length || read.userTexts.length || desktopInput));
     }
     this.outbox.confirm(confirmed);
     this.outbox.fail(failed);

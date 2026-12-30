@@ -22,7 +22,7 @@ export interface BridgeEvent {
   fullyIdle?: boolean;
 }
 
-export type SessionSource = 'brain' | 'hosted' | 'external-cli' | 'desktop';
+export type SessionSource = 'external-cli' | 'desktop';
 
 export type SessionStatus =
   | 'thinking'
@@ -43,13 +43,6 @@ export interface SessionView {
   startedAt: number;
   updatedAt: number;
   unread: boolean;
-  commandable: boolean; // source === 'hosted'
-  permission?: {
-    requestId: string | number;
-    toolName: string;
-    summary: string;
-    options: { optionId: string; kind: string; name: string }[];
-  };
 }
 
 export interface ServerInfo {
@@ -65,15 +58,6 @@ export interface ProgressView {
   recent: { role: 'user' | 'agent' | 'tool'; text: string }[];
 }
 
-export interface Proposal {
-  id: string;
-  kind: 'send' | 'new';
-  targetId?: string;
-  cwd?: string;
-  text: string;
-  state: 'pending';
-}
-
 export type MemoryKind = 'about_you' | 'diary' | 'self';
 
 export interface MemoryItem {
@@ -81,27 +65,6 @@ export interface MemoryItem {
   kind: MemoryKind;
   date: string;
   text: string;
-}
-
-export interface MemoryRecallQuery {
-  query?: string;
-  from?: string;
-  to?: string;
-}
-
-export type MemoryWriteResult = { ok: true; id: string } | { ok: false; error: string };
-
-export interface BrainHttpHandlers {
-  listSessions(): SessionView[];
-  readProgress(id: string): Promise<ProgressView>;
-  proposeSend(id: string, text: string): Proposal;
-  proposeNewSession(cwd: string, text: string): Proposal;
-  perform(action: PerformAction): PerformResult | Promise<PerformResult>;
-  getPerformCatalog(): PerformCatalog;
-  remember(kind: MemoryKind, text: string): Promise<MemoryWriteResult>;
-  recall(opts?: MemoryRecallQuery): Promise<MemoryItem[]>;
-  forget(id: string): Promise<MemoryWriteResult>;
-  updateMemory(id: string, text: string): Promise<MemoryWriteResult>;
 }
 
 export interface Rect {
@@ -179,19 +142,9 @@ export interface PerformRequest {
   waitForSpeech: boolean;
 }
 
-export type HeartbeatReason = 'heartbeat' | 'summon';
-
-export interface HeartbeatPayload {
-  mood: Mood;
-  moodSummary: string;
-  events: string[];
-  interacting: boolean;
-  reason: HeartbeatReason;
-}
-
 export interface Settings {
   scale: 1 | 2 | 3 | 4;
-  brainModel: string;
+  chatter: ChatterMode;
   reducedMotion: boolean;
   screenWatch: ScreenWatch;
   lighting: LightingMode;
@@ -208,7 +161,7 @@ export interface MenuState {
   mainId?: string;
   visible: boolean;
   scale: 1 | 2 | 3 | 4;
-  brainModel: string;
+  chatter: ChatterMode;
   screenWatch: ScreenWatch;
   lighting: LightingMode;
   soundVolume: number;
@@ -231,42 +184,11 @@ export type ChatEntry = {
 export type MemoryUpdateRejectReason = 'sensitive' | 'empty' | 'not_found';
 export type MemoryUpdateResult = MemoryItem | { rejected: MemoryUpdateRejectReason };
 
-export interface BrainRpcSummary {
-  direction: 'send' | 'receive';
-  method: string | null;
-  id: string | number | null;
-  sessionId?: string;
-  error: boolean;
-  errorMessage?: string;
-}
-
-export type BrainLogEntry =
-  | { source: 'stdout' | 'stderr' | 'event'; text: string; rpc?: never }
-  | { source: 'rpc'; text?: never; rpc: BrainRpcSummary };
-
-export type BrainLogLine = BrainLogEntry & { seq: number; ts: number };
-
-export interface BrainDebugInfo {
-  revision: number;
-  status: 'not-started' | 'running' | 'exited';
-  commandLine: string;
-  pid: number | null;
-  startedAt: number | null;
-  exitCode: number | null;
-  initializeResponse: unknown;
-  accountHint: string;
-  lastError: string | null;
-  logFile?: string;
-  logs: BrainLogLine[];
-}
-
-export type BrainIssueContext = 'ask' | 'heartbeat' | 'stderr';
-
 export type MenuAction =
   | `bindMain:${string}`
   | 'hide'
   | `setScale:${1 | 2 | 3 | 4}`
-  | `setBrainModel:${string}`
+  | `setChatter:${ChatterMode}`
   | `setScreenWatch:${ScreenWatch}`
   | `setLighting:${LightingMode}`
   | `setSoundMuted:${'true' | 'false'}`
@@ -276,13 +198,9 @@ export type MenuAction =
   /** Renderer-only panel actions. */
   | 'chatHistory'
   | 'memoryPanel'
-  | 'viewBrainStatus'
-  | 'restartBrain'
   /** Dev-only: handled in the renderer, never sent to main. */
   | 'devPreview'
-  | 'debugRoam'
-  | 'debugTalk'
-  | 'debugBrainTerminal';
+  | 'debugRoam';
 
 export interface MainState {
   bound: { conversationId: string; title: string; boundAt: number } | null;
@@ -357,23 +275,10 @@ export interface PetApi {
   onMainBubble(cb: (message: MainBubble) => void): void;
   sendMain(id: string, text: string): Promise<void>;
   retryMain(id: string): void;
-  onProposals(cb: (p: Proposal[]) => void): void;
-  onBrainChunk(cb: (s: string, done: boolean) => void): void;
-  onBrainIssue(cb: (context: BrainIssueContext, message: string) => void): void;
-  onBrainLog(cb: (update: BrainDebugInfo) => void): void;
-  onSpeech(cb: (chunk: string, done: boolean) => void): void;
   onSettings(cb: (s: Settings) => void): void;
   getSessions(): Promise<SessionsPayload>;
-  getBrainDebug(): Promise<BrainDebugInfo>;
-  restartBrain(): Promise<void>;
-  copyBrainLogs(text: string): Promise<void>;
-  openBrainLogDir(): Promise<void>;
-  askBrain(text: string): void;
-  heartbeat(payload: HeartbeatPayload): void;
-  send(id: string, text: string): Promise<void>;
-  acceptProposal(id: string): void;
-  rejectProposal(id: string): void;
-  answerPermission(id: string, optionId: string | null): void;
+  recordInteraction(text:string): void;
+  activity(mood:string,interacting:boolean): void;
   markRead(id: string): void;
   goLook(id: string): void;
   hide?(): void;
@@ -399,9 +304,8 @@ export interface PetApi {
   onDndState?(cb: (state: DndState) => void): void;
   onCursor?(cb: (cursor: CursorPosition) => void): void;
   onPerform(cb: (request: PerformRequest) => PerformResult): void;
-  onPerformRelease(cb: () => void): void;
   setPerformCatalog(catalog: PerformCatalog): void;
-  getChatHistory(): Promise<ChatEntry[]>;
+  getChatHistory(legacy?:boolean): Promise<ChatEntry[]>;
   clearChatHistory(): Promise<void>;
   onChatAppended(cb: (entry: ChatEntry) => void): void;
   listMemories(): Promise<MemoryItem[]>;

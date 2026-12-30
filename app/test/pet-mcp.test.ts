@@ -22,5 +22,5 @@ it('sends memory operations to the dedicated route',async()=>{
       expect(data).toEqual({name:'neon_recall',args:{query:'点心'}});
       return [{text:'布丁'}];
     });
-  expect(answer.result.content[0].text).toContain('布丁');
+  expect(answer).toMatchObject({result:{content:[{text:expect.stringContaining('布丁')}]}});
 });
