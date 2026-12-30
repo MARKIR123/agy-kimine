@@ -28,6 +28,11 @@ export interface WalkAnimSample {
   frameIndex: number;
 }
 
+/** The 3D gait lands one foot at stride 0 and the other at 0.5, matching atlas frames 0 and 2. */
+export function walkFrameFromStride(stride: number): number {
+  return Math.floor((((stride % 1) + 1) % 1) * 4) % 4;
+}
+
 export function shouldPlayWalkStep(
   prev: WalkAnimSample | null,
   curr: WalkAnimSample,

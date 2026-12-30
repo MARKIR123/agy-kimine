@@ -18,6 +18,7 @@ import {
   shouldPlayWalkStep,
   shouldPurr,
   triggerSpeechBlips,
+  walkFrameFromStride,
 } from '../src/renderer/audio/triggers.js';
 
 interface ParamEvent {
@@ -595,6 +596,14 @@ describe('sfx wiring helpers', () => {
       shouldPlayWalkStep({ anim: 'walk_l', frameIndex: 3 }, { anim: 'walk_l', frameIndex: 0 }),
     ).toBe(true);
     expect(shouldPlayWalkStep(null, { anim: 'walk_r', frameIndex: 2 })).toBe(true);
+    let last = null as Parameters<typeof shouldPlayWalkStep>[0];
+    const heard: number[] = [];
+    for (let i = 0; i < 100; i++) {
+      const sample = { anim: 'walk_r', frameIndex: walkFrameFromStride(i / 50) };
+      if (shouldPlayWalkStep(last, sample)) heard.push(i);
+      last = sample;
+    }
+    expect(heard).toEqual([0, 25, 50, 75]);
     expect(
       shouldPlayWalkStep({ anim: 'walk_r', frameIndex: 2 }, { anim: 'walk_r', frameIndex: 1 }),
     ).toBe(false);

@@ -29,8 +29,10 @@ import { Sfx } from './audio/sfx.js';
 import {
   normalizeLandingStrength,
   shouldPlayWalkStep,
+  purrLevel,
   shouldPurr,
   triggerSpeechBlips,
+  walkFrameFromStride,
   type WalkAnimSample,
 } from './audio/triggers.js';
 import {
@@ -442,7 +444,7 @@ async function boot(): Promise<void> {
 
   const syncPurr = (): void => {
     const pet = bigCat.petting;
-    sfx.purr(shouldPurr(pet), 1-pet.release);
+    sfx.purr(shouldPurr(pet), purrLevel(pet));
   };
   let lastReducedMotion = settings.reducedMotion || reducedMotionQuery.matches;
   let stageRatio = 1;
@@ -3148,7 +3150,11 @@ async function boot(): Promise<void> {
       }
       activeFrameIndex = bigPlayer.currentFrameIndex;
     }
-    const walkSample: WalkAnimSample = { anim: sel.anim, frameIndex: activeFrameIndex };
+    const stride = bigRenderedWithActor3d ? actor3d.controller.currentQuantized?.stride : undefined;
+    const walkSample: WalkAnimSample = {
+      anim: sel.anim,
+      frameIndex: stride === undefined ? activeFrameIndex : walkFrameFromStride(stride),
+    };
     if (shouldPlayWalkStep(lastWalkSample, walkSample)) {
       sfx.step();
     }
