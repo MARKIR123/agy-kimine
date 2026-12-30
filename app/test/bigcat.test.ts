@@ -3,7 +3,6 @@ import { BIG_CAT_ANIMS, type AtlasJson, type PetZone } from '../src/renderer/spr
 import { MoodEngine } from '../src/renderer/stage/mood.js';
 import { BigCatBrain, DIZZY_LANDING_SPEED } from '../src/renderer/stage/bigcat.js';
 import type { Mood } from '../src/renderer/stage/mood.js';
-import { TalkScheduler } from '../src/renderer/stage/talk-scheduler.js';
 
 const validBigAnims = new Set<string>(BIG_CAT_ANIMS);
 
@@ -1598,15 +1597,6 @@ describe('BigCatBrain', () => {
       const highBoredom: Mood = { boredom: 80, curiosity: 50, energy: 80, affection: 50 };
       brain.setMood(highBoredom, 0);
 
-      const talkScheduler = new TalkScheduler({
-        random: () => 0,
-        minMs: 1_000,
-        maxMs: 1_000,
-        maxPerHour: 12,
-        ignoreLimit: 3,
-      });
-      talkScheduler.due(0, { mood: highBoredom, dnd: false, interacting: false });
-
       brain.setBodyMotion(true, false, 500);
       brain.setBodyMotion(false, true, 600, DIZZY_LANDING_SPEED + 100);
 
@@ -1616,37 +1606,16 @@ describe('BigCatBrain', () => {
       expect(brain.triggerIdleAction(['idle_act_look_up'], 1500)).toBeNull();
       expect(brain.busyWithOtherAnim).toBe(true);
       expect(brain.wantsRoam).toBe(false);
-      expect(
-        talkScheduler.due(1500, {
-          mood: highBoredom,
-          dnd: false,
-          interacting: brain.dragPhase !== 'none',
-        }),
-      ).toBe(false);
 
       // During annoyed (2920..4119): still no idle actions or proactive talk
       expect(brain.update(3000)).toBe('pet_annoyed');
       expect(brain.idleAction).toBeNull();
       expect(brain.triggerIdleAction(['idle_act_look_up'], 3000)).toBeNull();
       expect(brain.busyWithOtherAnim).toBe(true);
-      expect(
-        talkScheduler.due(3000, {
-          mood: highBoredom,
-          dnd: false,
-          interacting: brain.dragPhase !== 'none',
-        }),
-      ).toBe(false);
 
       // After recovering from dizzy (4120+): idle actions and talk can trigger again
       expect(brain.update(4120)).toBe('idle_act_look_up');
       expect(brain.dragPhase).toBe('none');
-      expect(
-        talkScheduler.due(5200, {
-          mood: highBoredom,
-          dnd: false,
-          interacting: brain.dragPhase !== 'none',
-        }),
-      ).toBe(true);
     });
   });
 });

@@ -1,9 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import {
-  BRAIN_MODEL_HYDROGEN,
-  BRAIN_MODEL_NEON,
-} from '../src/shared/config.js';
+import {trayTemplate} from '../src/main/tray-menu.js';
 import type { MenuAction, MenuState, Settings } from '../src/shared/types.js';
 import {
   CONFIRM_QUIT_CHANNEL,
@@ -37,7 +34,7 @@ describe('buildContextMenuModel', () => {
   const baseMenuState = (overrides: Partial<MenuState> = {}): MenuState => ({
     visible: true,
     scale: 2,
-    brainModel: BRAIN_MODEL_NEON,
+    chatter: 'high',
     screenWatch: 'peek',
     lighting: 'time',
     soundVolume: 0.5,
@@ -46,144 +43,27 @@ describe('buildContextMenuModel', () => {
     ...overrides,
   });
 
-  it('brain model submenu offers reconnect and status', () => {
-    const model = buildContextMenuModel(baseMenuState());
-    const brain = model.find((entry) => entry.id === 'brainModel');
-    expect(brain).toMatchObject({
-      kind: 'submenu',
-      children: expect.arrayContaining([
-        expect.objectContaining({ label: '重新连接大脑', action: 'restartBrain' }),
-        expect.objectContaining({ label: '查看大脑状态', action: 'viewBrainStatus' }),
-      ]),
-    });
-  });
-
-  it('debug brain terminal item only in dev', () => {
-    const state = baseMenuState();
-    expect(buildContextMenuModel(state).some((entry) => entry.id === 'debugBrainTerminal')).toBe(false);
-    expect(buildContextMenuModel(state, { devPreview: true })).toContainEqual(
-      expect.objectContaining({
-        id: 'debugBrainTerminal', label: '调试：大脑终端', action: 'debugBrainTerminal',
-      }),
-    );
-  });
-
-  it('adds the dev preview item first only when devPreview is enabled', () => {
-    const state = baseMenuState();
-    expect(buildContextMenuModel(state).some((e) => e.id === 'devPreview')).toBe(false);
-    const dev = buildContextMenuModel(state, { devPreview: true });
-    expect(dev[0]).toMatchObject({ kind: 'action', id: 'devPreview', action: 'devPreview' });
-  });
-
-  it('debug roam and talk items only in dev', () => {
-    const state = baseMenuState();
-
-    const prod = buildContextMenuModel(state);
-    expect(prod.some((e) => e.id === 'debugRoam')).toBe(false);
-    expect(prod.some((e) => e.id === 'debugTalk')).toBe(false);
-    expect(
-      prod.some((e) => e.kind === 'action' && (e.label === '调试：立刻出门' || e.label === '调试：立刻说句话')),
-    ).toBe(false);
-
-    const dev = buildContextMenuModel(state, { devPreview: true });
-    expect(dev).toContainEqual(
-      expect.objectContaining({
-        kind: 'action',
-        id: 'debugRoam',
-        label: '调试：立刻出门',
-        action: 'debugRoam',
-      }),
-    );
-    expect(dev).toContainEqual(
-      expect.objectContaining({
-        kind: 'action',
-        id: 'debugTalk',
-        label: '调试：立刻说句话',
-        action: 'debugTalk',
-      }),
-    );
-  });
-
-  it('builds menu items matching the native tray menu with active checkmarks for scale and brainModel', () => {
-    const state = baseMenuState({ scale: 3 });
-    const model = buildContextMenuModel(state);
-
-    expect(model.map((e) => e.id)).toEqual([
-      'hide',
-      'scale',
-      'brainModel',
-      'screenWatch',
-      'screenWatchOff',
-      'lighting',
-      'actor3d',
-      'sound',
-      'chatHistory',
-      'memoryPanel',
-      'sep-quit',
-      'quit',
-    ]);
-
-    expect(model[0]).toMatchObject({
-      kind: 'action',
-      label: '隐藏氖猫',
-      icon: 'eyeClosed',
-      action: 'hide',
-    });
-
-    const scaleItem = model[1] as ContextMenuSubmenuItem;
-    expect(scaleItem.kind).toBe('submenu');
-    expect(scaleItem.icon).toBe('magnifier');
-    expect(scaleItem.children.map((c) => [c.label, c.action, c.checked])).toEqual([
-      ['1×', 'setScale:1', false],
-      ['2×', 'setScale:2', false],
-      ['3×', 'setScale:3', true],
-      ['4×', 'setScale:4', false],
-    ]);
-
-    const brainItem = model[2] as ContextMenuSubmenuItem;
-    expect(brainItem.kind).toBe('submenu');
-    expect(brainItem.icon).toBe('brain');
-    expect(brainItem.children.slice(0, 2).map((c) => [c.label, c.action, c.checked])).toEqual([
-      ['Hydrogen（快速）', `setBrainModel:${BRAIN_MODEL_HYDROGEN}`, false],
-      ['Neon（强力）', `setBrainModel:${BRAIN_MODEL_NEON}`, true],
-    ]);
-
-    expect(model[4]).toMatchObject({
-      kind: 'action',
-      label: '现在别看',
-      icon: 'eyeClosed',
-      action: 'setScreenWatch:off',
-    });
-
-    expect(model[8]).toMatchObject({
-      kind: 'action',
-      label: '聊天记录',
-      icon: 'chat',
-      action: 'chatHistory',
-    });
-
-    expect(model[9]).toMatchObject({
-      kind: 'action',
-      label: '她的记忆',
-      icon: 'memory',
-      action: 'memoryPanel',
-    });
-
-    expect(model[10]).toMatchObject({ kind: 'separator' });
-    expect(model[11]).toMatchObject({
-      kind: 'action',
-      label: '退出',
-      icon: 'door',
-      action: 'quit',
-      danger: true,
-    });
+  it.each(['low','high','off'] as const)('keeps the selector first and matches tray chatter (%s)',chatter=>{
+    const state=baseMenuState({chatter});
+    const action=vi.fn();
+    const tray=trayTemplate(state,action);
+    const menu=buildContextMenuModel(state,{devPreview:true});
+    expect(menu[0].id).toBe('mainSession');
+    expect(tray[0].label).toBe('主会话');
+    expect(menu.map(t=>t.id)).toContain('debugRoam');
+    const pixel=menu.find(t=>t.id==='chatter') as ContextMenuSubmenuItem;
+    expect(pixel.children.find(t=>t.checked)?.action).toBe('setChatter:'+chatter);
+    const items=tray.find(t=>t.label==='碎碎念')!.submenu;
+    if(!Array.isArray(items))throw Error('missing chatter controls');
+    expect(items.map(t=>[t.label,t.checked])).toEqual(pixel.children.map(t=>[t.label,t.checked]));
+    expect((menu.find(t=>t.id==='scale') as ContextMenuSubmenuItem).children.find(t=>t.checked)?.action).toBe('setScale:2');
   });
 
   it('screen watch submenu shows four modes with current checked', () => {
     const modes = ['peek', 'watch', 'summon', 'off'] as const;
     for (const mode of modes) {
       const model = buildContextMenuModel(
-        baseMenuState({ brainModel: BRAIN_MODEL_HYDROGEN, screenWatch: mode }),
+        baseMenuState({ chatter: 'low', screenWatch: mode }),
       );
 
       const screenItem = model.find((e) => e.id === 'screenWatch') as ContextMenuSubmenuItem;
@@ -212,7 +92,7 @@ describe('buildContextMenuModel', () => {
     const modes = ['time', 'mouse', 'off'] as const;
     for (const mode of modes) {
       const model = buildContextMenuModel(
-        baseMenuState({ brainModel: BRAIN_MODEL_HYDROGEN, lighting: mode }),
+        baseMenuState({ chatter: 'low', lighting: mode }),
       );
 
       const lightingItem = model.find((e) => e.id === 'lighting') as ContextMenuSubmenuItem;
@@ -231,7 +111,7 @@ describe('buildContextMenuModel', () => {
     const model = buildContextMenuModel({
       visible: true,
       scale: 2,
-      brainModel: BRAIN_MODEL_HYDROGEN,
+      chatter: 'low',
       screenWatch: 'peek',
       lighting: 'time',
       soundVolume: 0.75,
@@ -255,7 +135,7 @@ describe('buildContextMenuModel', () => {
     const mutedModel = buildContextMenuModel({
       visible: true,
       scale: 2,
-      brainModel: BRAIN_MODEL_HYDROGEN,
+      chatter: 'low',
       screenWatch: 'peek',
       lighting: 'time',
       soundVolume: 0.5,
@@ -270,24 +150,9 @@ describe('buildContextMenuModel', () => {
     });
   });
 
-  it('marks Hydrogen checked when brainModel is hydrogen and scale 1 checked when scale is 1', () => {
-    const model = buildContextMenuModel(
-      baseMenuState({ scale: 1, brainModel: BRAIN_MODEL_HYDROGEN }),
-    );
-
-    const scaleItem = model[1] as ContextMenuSubmenuItem;
-    const brainItem = model[2] as ContextMenuSubmenuItem;
-    expect(scaleItem.children.filter((c) => c.checked).map((c) => c.id)).toEqual([
-      'scale-1',
-    ]);
-    expect(brainItem.children.filter((c) => c.checked).map((c) => c.id)).toEqual([
-      'model-hydrogen',
-    ]);
-  });
-
   it('context menu offers 她的记忆', () => {
     const model = buildContextMenuModel(
-      baseMenuState({ brainModel: BRAIN_MODEL_HYDROGEN }),
+      baseMenuState({ chatter: 'low' }),
     );
     const chatIdx = model.findIndex((e) => e.id === 'chatHistory');
     const memIdx = model.findIndex((e) => e.kind === 'action' && e.label === '她的记忆');
@@ -384,7 +249,7 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
   const entries = buildContextMenuModel({
     visible: true,
     scale: 3,
-    brainModel: BRAIN_MODEL_HYDROGEN,
+    chatter: 'low',
     screenWatch: 'peek',
     lighting: 'time',
     soundVolume: 0.5,
@@ -394,21 +259,13 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
 
   it('moves up/down skipping separators and wrapping around', () => {
     let nav = createInitialNavState(entries);
-    expect(nav.activeIndex).toBe(0); // hide
-
-    // ArrowUp from 0 wraps to quit (index 11), skipping separator (index 10)
+    expect(entries[nav.activeIndex].id).toBe('mainSession');
     nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
-    expect(nav.activeIndex).toBe(11);
-
-    // ArrowUp from quit (11) skips separator (10) and lands on memoryPanel (9)
+    expect(entries[nav.activeIndex].id).toBe('quit');
     nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
-    expect(nav.activeIndex).toBe(9);
-
-    // ArrowDown from memoryPanel (9) skips separator (10) and lands on quit (11)
+    expect(entries[nav.activeIndex].id).toBe('memoryPanel');
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
-    expect(nav.activeIndex).toBe(11);
-
-    // ArrowDown from quit (11) wraps back to hide (0)
+    expect(entries[nav.activeIndex].id).toBe('quit');
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
     expect(nav.activeIndex).toBe(0);
   });
@@ -416,11 +273,12 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
   it('opens submenu with ArrowRight focusing the checked child, navigates inside, and exits with ArrowLeft', () => {
     let nav = createInitialNavState(entries);
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
-    expect(nav.activeIndex).toBe(1); // scale submenu
+    nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
+    expect(nav.activeIndex).toBe(2);
 
     // ArrowRight opens scale submenu with checked scale=3 (sub index 2) focused
     nav = reduceContextMenuKey(entries, nav, 'ArrowRight').state;
-    expect(nav.openSubmenuIndex).toBe(1);
+    expect(nav.openSubmenuIndex).toBe(2);
     expect(nav.subActiveIndex).toBe(2);
 
     // ArrowDown moves to 4× (sub index 3), then wraps to 1× (sub index 0)
@@ -437,7 +295,7 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
     // ArrowLeft closes submenu and keeps focus on scale parent item
     const back = reduceContextMenuKey(entries, nav, 'ArrowLeft');
     expect(back.state).toEqual({
-      activeIndex: 1,
+      activeIndex: 2,
       openSubmenuIndex: null,
       subActiveIndex: -1,
     });
@@ -445,7 +303,7 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
 
   it('triggers top-level actions on Enter and closes on Escape', () => {
     const initial = createInitialNavState(entries);
-    const hideRes = reduceContextMenuKey(entries, initial, 'Enter');
+    const hideRes=reduceContextMenuKey(entries,{...initial,activeIndex:1},'Enter');
     expect(hideRes.triggerAction).toBe('hide');
     expect(hideRes.close).toBe(true);
 
@@ -459,7 +317,7 @@ describe('main menu-actions dispatcher', () => {
   function makeHandlers() {
     let currentSettings: Settings = {
       scale: 2,
-      brainModel: BRAIN_MODEL_HYDROGEN,
+      chatter: 'low',
       reducedMotion: false,
       screenWatch: 'peek',
       lighting: 'time',
@@ -481,7 +339,7 @@ describe('main menu-actions dispatcher', () => {
     return handlers;
   }
 
-  it('dispatches hide, toggleVisible, setScale, setBrainModel, setScreenWatch, and quit via shared handlers', () => {
+  it('dispatches hide, toggleVisible, setScale, setChatter, setScreenWatch, and quit via shared handlers', () => {
     const h = makeHandlers();
 
     expect(dispatchMenuAction('hide', h)).toBe(true);
@@ -493,9 +351,9 @@ describe('main menu-actions dispatcher', () => {
     expect(dispatchMenuAction('setScale:4', h)).toBe(true);
     expect(h.updateSettings).toHaveBeenCalledWith({ scale: 4 });
 
-    expect(dispatchMenuAction(`setBrainModel:${BRAIN_MODEL_NEON}`, h)).toBe(true);
+    expect(dispatchMenuAction('setChatter:high', h)).toBe(true);
     expect(h.updateSettings).toHaveBeenCalledWith({
-      brainModel: BRAIN_MODEL_NEON,
+      chatter: 'high',
     });
 
     expect(dispatchMenuAction('setScreenWatch:watch', h)).toBe(true);
@@ -536,7 +394,7 @@ describe('main menu-actions dispatcher', () => {
     const h = makeHandlers();
     expect(parseMenuAction('setScale:5')).toBeNull();
     expect(parseMenuAction('setScale:0')).toBeNull();
-    expect(parseMenuAction('setBrainModel:   ')).toBeNull();
+    expect(parseMenuAction('setChatter:   ')).toBeNull();
     expect(parseMenuAction('setScreenWatch:invalid')).toBeNull();
     expect(parseMenuAction('setLighting:invalid')).toBeNull();
     expect(parseMenuAction('setSoundMuted:maybe')).toBeNull();
@@ -555,19 +413,17 @@ describe('main menu-actions dispatcher', () => {
 });
 
 describe('floating panel mutual exclusion with context menu', () => {
-  it('hides input, tray, proposals, and status cards whenever contextMenuOpen is true', () => {
+  it('hides input, tray and status cards whenever contextMenuOpen is true', () => {
     expect(
       resolveFloatingPanels({
         inputOpen: true,
         trayOpen: true,
-        hasProposals: true,
         candidateCardId: 'mini-1',
         contextMenuOpen: true,
       }),
     ).toEqual({
       showInput: false,
       showTray: false,
-      showProposal: false,
       activeCardId: null,
     });
   });
@@ -640,7 +496,7 @@ describe('PixelContextMenu DOM interactions', () => {
       {
         visible: true,
         scale: 2,
-        brainModel: BRAIN_MODEL_HYDROGEN,
+        chatter: 'low',
         screenWatch: 'peek',
         lighting: 'time',
         soundVolume: 0.5,
@@ -657,10 +513,10 @@ describe('PixelContextMenu DOM interactions', () => {
 
     expect(menu.isOpen).toBe(true);
     expect(openChanges).toEqual([true]);
-    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(11);
+    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(12);
     expect(menu.menuEl.querySelectorAll('.px-menu-sep').length).toBe(1);
 
-    // Keyboard: ArrowDown -> scale -> ArrowRight -> ArrowDown -> Enter (setScale:3)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     expect(menu.submenuEl.hidden).toBe(false);
@@ -722,7 +578,7 @@ describe('PixelContextMenu DOM interactions', () => {
       {
         visible: true,
         scale: 2,
-        brainModel: BRAIN_MODEL_HYDROGEN,
+        chatter: 'low',
         screenWatch: 'peek',
         lighting: 'time',
         soundVolume: 0.5,
@@ -773,7 +629,7 @@ describe('PixelContextMenu DOM interactions', () => {
     const state: MenuState = {
       visible: true,
       scale: 2,
-      brainModel: BRAIN_MODEL_HYDROGEN,
+      chatter: 'low',
       screenWatch: 'peek',
       lighting: 'time',
       soundVolume: 0.5,

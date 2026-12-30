@@ -1,51 +1,16 @@
 import type { ProgressView, SessionStatus, SessionView } from '../../shared/types.js';
 import { createPixelIcon, iconForSessionStatus } from './icons.js';
 
-export type CardActionKind = 'approve' | 'reject' | 'reply' | 'expand' | 'goLook';
+export type CardActionKind = 'expand' | 'goLook';
 
 export interface CardActionSpec {
   kind: CardActionKind;
   label: string;
-  emphasis?: 'approve' | 'danger' | 'primary' | 'default';
+  emphasis?: 'default';
   copiesId?: boolean;
 }
 
-export function pickAllowOnceOptionId(
-  options: readonly { optionId: string; kind: string; name: string }[],
-): string | null {
-  const allowOnce = options.find((opt) => opt.kind === 'allow_once');
-  if (allowOnce) return allowOnce.optionId;
-  const anyAllow = options.find((opt) => opt.kind.includes('allow'));
-  if (anyAllow) return anyAllow.optionId;
-  return options[0]?.optionId ?? null;
-}
-
-/**
- * Determine which action buttons appear on a session's status card based on
- * its source and pending permission state (Design Doc 6.3 & 7.3).
- */
 export function getCardActions(session: SessionView): CardActionSpec[] {
-  if (session.permission) {
-    return [
-      { kind: 'approve', label: '批准', emphasis: 'approve' },
-      { kind: 'reject', label: '拒绝', emphasis: 'danger' },
-      {
-        kind: 'goLook',
-        label: '去看看',
-        emphasis: 'default',
-        copiesId: session.source !== 'desktop',
-      },
-      { kind: 'expand', label: '展开', emphasis: 'default' },
-    ];
-  }
-
-  if (session.source === 'hosted') {
-    return [
-      { kind: 'reply', label: '回复', emphasis: 'primary' },
-      { kind: 'expand', label: '展开', emphasis: 'default' },
-    ];
-  }
-
   const copiesId = session.source === 'external-cli';
   return [
     { kind: 'expand', label: '展开', emphasis: 'default' },
@@ -74,21 +39,14 @@ export function statusDisplayLabel(status: SessionStatus): string {
 
 export function sourceBadgeText(source: SessionView['source']): string {
   switch (source) {
-    case 'hosted':
-      return '托管';
     case 'desktop':
       return '桌面';
     case 'external-cli':
       return '终端';
-    case 'brain':
-      return '大脑';
   }
 }
 
 export interface StatusCardCallbacks {
-  onReply(session: SessionView, slotIndex: number): void;
-  onApprove(session: SessionView, optionId: string | null): void;
-  onReject(session: SessionView): void;
   onGoLook(session: SessionView, copiesId: boolean): void;
   onReadProgress(sessionId: string): Promise<ProgressView | null>;
   onMarkRead(sessionId: string): void;
@@ -164,13 +122,6 @@ export class StatusCardView {
 
     titlebar.append(dots, slotTag);
 
-    if (session.permission) {
-      const permBadge = document.createElement('span');
-      permBadge.className = 'px-card-permission-badge';
-      permBadge.textContent = statusDisplayLabel('waiting');
-      titlebar.appendChild(permBadge);
-    }
-
     if (pinnableClose) {
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
@@ -207,15 +158,7 @@ export class StatusCardView {
 
     const labelLine = document.createElement('div');
     labelLine.className = 'px-card-label';
-    if (session.permission) {
-      const summary = session.permission.summary || session.label;
-      labelLine.textContent =
-        summary && summary !== session.permission.toolName
-          ? `${session.permission.toolName} · ${summary}`
-          : session.permission.toolName;
-    } else {
-      labelLine.textContent = session.label.trim() || statusDisplayLabel(session.status);
-    }
+    labelLine.textContent = session.label.trim() || statusDisplayLabel(session.status);
 
     textCol.append(titleLine, labelLine);
     body.append(iconWrap, textCol);
@@ -278,19 +221,6 @@ export class StatusCardView {
         this.callbacks.onMarkRead(session.id);
 
         switch (action.kind) {
-          case 'reply':
-            this.callbacks.onReply(session, slotIndex);
-            break;
-          case 'approve': {
-            const optId = session.permission
-              ? pickAllowOnceOptionId(session.permission.options)
-              : null;
-            this.callbacks.onApprove(session, optId);
-            break;
-          }
-          case 'reject':
-            this.callbacks.onReject(session);
-            break;
           case 'goLook':
             this.callbacks.onGoLook(session, Boolean(action.copiesId));
             break;

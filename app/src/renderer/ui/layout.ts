@@ -37,7 +37,6 @@ export interface PlacedRect {
 export interface FloatingPanelState {
   inputOpen: boolean;
   trayOpen: boolean;
-  hasProposals: boolean;
   candidateCardId: string | null;
   contextMenuOpen?: boolean;
 }
@@ -45,15 +44,12 @@ export interface FloatingPanelState {
 export interface FloatingPanelVisibility {
   showInput: boolean;
   showTray: boolean;
-  showProposal: boolean;
   activeCardId: string | null;
 }
 
 /**
  * Enforce single-floating-panel exclusivity:
- * - Only one of: Context Menu / Input Bubble / Session Tray / Proposal Card / Mini Cat Status Card is shown.
- * - Exception: Proposal Card may stack adjacent to Input Bubble (never overlapping).
- * - Whenever Context Menu, Input Bubble, Session Tray, or Proposal Card is visible, all Status Cards are hidden.
+ * Only the foremost panel accepts input.
  */
 export function resolveFloatingPanels(
   state: FloatingPanelState,
@@ -62,7 +58,6 @@ export function resolveFloatingPanels(
     return {
       showInput: false,
       showTray: false,
-      showProposal: false,
       activeCardId: null,
     };
   }
@@ -70,7 +65,6 @@ export function resolveFloatingPanels(
     return {
       showInput: true,
       showTray: false,
-      showProposal: state.hasProposals,
       activeCardId: null,
     };
   }
@@ -78,22 +72,12 @@ export function resolveFloatingPanels(
     return {
       showInput: false,
       showTray: true,
-      showProposal: false,
-      activeCardId: null,
-    };
-  }
-  if (state.hasProposals) {
-    return {
-      showInput: false,
-      showTray: false,
-      showProposal: true,
       activeCardId: null,
     };
   }
   return {
     showInput: false,
     showTray: false,
-    showProposal: false,
     activeCardId: state.candidateCardId,
   };
 }
@@ -218,109 +202,6 @@ export function placeFloatingRect(
     height: panel.height,
     placement: preferred,
   };
-}
-
-/**
- * Place two related floating panels (e.g. Input Bubble + Proposal Card) adjacent
- * to each other above the anchor, automatically switching the secondary panel to
- * the opposite side or shifting the stack if vertical space is tight.
- * Guarantees the two rects do not overlap and stay within `bounds` whenever
- * the stage can accommodate both panels.
- */
-export function placeStackedPair(
-  anchor: AnchorRect,
-  primarySize: BoxSize,
-  secondarySize: BoxSize,
-  bounds: StageBounds,
-  gap: number,
-): { primary: PlacedRect; secondary: PlacedRect } {
-  const primary = placeFloatingRect(anchor, primarySize, bounds, gap, 'top');
-  const primaryAnchor: AnchorRect = {
-    x: primary.left,
-    y: primary.top,
-    width: primary.width,
-    height: primary.height,
-  };
-
-  // Try placing secondary directly adjacent to primary: top -> right -> left -> bottom
-  const tryAroundPrimary = (
-    p: PlacedRect,
-  ): PlacedRect | null => {
-    const pAnchor: AnchorRect = {
-      x: p.left,
-      y: p.top,
-      width: p.width,
-      height: p.height,
-    };
-    const sides: PanelPlacement[] = ['top', 'right', 'left', 'bottom'];
-    for (const side of sides) {
-      const cand = candidateForSide(pAnchor, secondarySize, bounds, gap, side);
-      if (fitsInBounds(cand, bounds) && !rectsOverlap(cand, p)) {
-        return cand;
-      }
-    }
-    return null;
-  };
-
-  const direct = tryAroundPrimary(primary);
-  if (direct) {
-    return { primary, secondary: direct };
-  }
-
-  // If vertical stack fits inside stage height, pin secondary at top margin and primary right below it
-  const totalStackH = secondarySize.height + gap + primarySize.height;
-  if (bounds.margin * 2 + totalStackH <= bounds.height) {
-    const maxSecLeft = bounds.width - bounds.margin - secondarySize.width;
-    const maxPriLeft = bounds.width - bounds.margin - primarySize.width;
-    const centerX = anchor.x + anchor.width / 2;
-    const secondary: PlacedRect = {
-      left: clampCoord(centerX - secondarySize.width / 2, bounds.margin, maxSecLeft),
-      top: bounds.margin,
-      width: secondarySize.width,
-      height: secondarySize.height,
-      placement: 'top',
-    };
-    const shiftedPrimary: PlacedRect = {
-      left: clampCoord(centerX - primarySize.width / 2, bounds.margin, maxPriLeft),
-      top: secondary.top + secondary.height + gap,
-      width: primarySize.width,
-      height: primarySize.height,
-      placement: 'top',
-    };
-    return { primary: shiftedPrimary, secondary };
-  }
-
-  // If horizontal side-by-side fits inside stage width, place primary left & secondary right
-  const totalSideW = primarySize.width + gap + secondarySize.width;
-  if (bounds.margin * 2 + totalSideW <= bounds.width) {
-    const shiftedPrimary: PlacedRect = {
-      left: bounds.margin,
-      top: clampCoord(
-        primary.top,
-        bounds.margin,
-        bounds.height - bounds.margin - primarySize.height,
-      ),
-      width: primarySize.width,
-      height: primarySize.height,
-      placement: primary.placement,
-    };
-    const secondary: PlacedRect = {
-      left: shiftedPrimary.left + shiftedPrimary.width + gap,
-      top: clampCoord(
-        shiftedPrimary.top,
-        bounds.margin,
-        bounds.height - bounds.margin - secondarySize.height,
-      ),
-      width: secondarySize.width,
-      height: secondarySize.height,
-      placement: 'right',
-    };
-    return { primary: shiftedPrimary, secondary };
-  }
-
-  // Absolute fallback: clamp secondary cleanly without crashing
-  const fallback = placeFloatingRect(primaryAnchor, secondarySize, bounds, gap, 'right');
-  return { primary, secondary: fallback };
 }
 
 /**

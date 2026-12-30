@@ -59,7 +59,6 @@ import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 import { listAllAtlasAnims } from '../src/renderer/sprites/variants.js';
 import type { StagePad } from '../src/renderer/stage/layout.js';
 import { buildContextMenuModel } from '../src/renderer/ui/context-menu.js';
-import { BRAIN_MODEL_HYDROGEN } from '../src/shared/config.js';
 
 // The local atlas is optional in a clean placeholder-only checkout.
 const neonPath = resolve(import.meta.dirname, '../src/renderer/sprites/neon/big.json');
@@ -233,7 +232,7 @@ describe('actor3d toggle and fallback behavior', () => {
     const offModel = buildContextMenuModel({
       visible: true,
       scale: 2,
-      brainModel: BRAIN_MODEL_HYDROGEN,
+      chatter: 'low',
       screenWatch: 'peek',
       lighting: 'time',
       soundVolume: 0.5,
@@ -252,7 +251,7 @@ describe('actor3d toggle and fallback behavior', () => {
     const onModel = buildContextMenuModel({
       visible: true,
       scale: 2,
-      brainModel: BRAIN_MODEL_HYDROGEN,
+      chatter: 'low',
       screenWatch: 'peek',
       lighting: 'time',
       soundVolume: 0.5,

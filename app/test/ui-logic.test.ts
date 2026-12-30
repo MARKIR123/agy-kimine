@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Proposal, SessionView } from '../src/shared/types.js';
-import { getCardActions, pickAllowOnceOptionId } from '../src/renderer/ui/card.js';
-import { formatProposalPrompt } from '../src/renderer/ui/bubble.js';
+import type {SessionView} from '../src/shared/types.js';
+import {getCardActions} from '../src/renderer/ui/card.js';
 import { sortSessionsForTray } from '../src/renderer/ui/tray.js';
 
 function makeSession(overrides: Partial<SessionView> & { id: string }): SessionView {
@@ -13,7 +12,6 @@ function makeSession(overrides: Partial<SessionView> & { id: string }): SessionV
     startedAt: 1000,
     updatedAt: 2000,
     unread: false,
-    commandable: (overrides.source ?? 'desktop') === 'hosted',
     ...overrides,
   };
 }
@@ -48,44 +46,7 @@ describe('sortSessionsForTray', () => {
   });
 });
 
-describe('getCardActions & pickAllowOnceOptionId', () => {
-  it('returns approve/reject/goLook/expand when permission is pending', () => {
-    const session = makeSession({
-      id: 'h1',
-      source: 'hosted',
-      status: 'waiting',
-      commandable: true,
-      permission: {
-        requestId: 'req-1',
-        toolName: 'run_command',
-        summary: 'npm test',
-        options: [
-          { optionId: 'always', kind: 'allow_always', name: 'Always' },
-          { optionId: 'once', kind: 'allow_once', name: 'Allow Once' },
-          { optionId: 'deny', kind: 'reject_once', name: 'Reject' },
-        ],
-      },
-    });
-
-    expect(getCardActions(session).map((a) => a.kind)).toEqual([
-      'approve',
-      'reject',
-      'goLook',
-      'expand',
-    ]);
-    expect(pickAllowOnceOptionId(session.permission!.options)).toBe('once');
-  });
-
-  it('returns reply and expand for hosted session without permission', () => {
-    const session = makeSession({
-      id: 'h2',
-      source: 'hosted',
-      status: 'working',
-      commandable: true,
-    });
-    expect(getCardActions(session).map((a) => a.kind)).toEqual(['reply', 'expand']);
-  });
-
+describe('getCardActions',()=>{
   it('returns expand and goLook for desktop and external-cli sessions', () => {
     const desktop = makeSession({ id: 'd1', source: 'desktop' });
     const cli = makeSession({ id: 'c1', source: 'external-cli' });
@@ -98,38 +59,5 @@ describe('getCardActions & pickAllowOnceOptionId', () => {
 
     expect(cActions.map((a) => a.kind)).toEqual(['expand', 'goLook']);
     expect(cActions.find((a) => a.kind === 'goLook')?.copiesId).toBe(true);
-  });
-});
-
-describe('formatProposalPrompt', () => {
-  const sessions: SessionView[] = [
-    makeSession({ id: 's1', source: 'desktop', title: '任务一' }),
-    makeSession({ id: 's2', source: 'hosted', title: '修复测试' }),
-  ];
-
-  it('formats send proposal with 1-based slot number', () => {
-    const proposal: Proposal = {
-      id: 'p1',
-      kind: 'send',
-      targetId: 's2',
-      text: '跑一遍全量测试',
-      state: 'pending',
-    };
-    expect(formatProposalPrompt(proposal, sessions)).toBe(
-      '要转给 2 号：跑一遍全量测试？',
-    );
-  });
-
-  it('formats new session proposal with short cwd', () => {
-    const proposal: Proposal = {
-      id: 'p2',
-      kind: 'new',
-      cwd: 'C:\\work\\agy-mascot',
-      text: '修一下样式',
-      state: 'pending',
-    };
-    expect(formatProposalPrompt(proposal, sessions)).toBe(
-      '要新开对话（agy-mascot）：修一下样式？',
-    );
   });
 });

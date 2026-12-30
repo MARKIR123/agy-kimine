@@ -24,7 +24,6 @@ export type PixelIconName =
   | 'check'
   | 'eyeClosed'
   | 'magnifier'
-  | 'brain'
   | 'chat'
   | 'memory'
   | 'sound'
@@ -172,15 +171,6 @@ const ICON_SVG: Record<PixelIconName, string> = {
     <path fill="#ffffff" d="M2 2h1v1H2zM1 3h1v1H1z"/>
     <path fill="#7c6cf5" d="M5 6h2v1h1v1h1v1H7V8H6V7H5z"/>
     <path fill="#2a2238" d="M2 0h3v1H2zM1 1h1v1H1zm4 0h1v1H5zM0 2h1v3H0zm6 0h1v3H6zM1 5h1v1H1zm4 0h1v1H5zm1 0h1v1H6zM2 6h3v1H2zm5 0h1v1H7zM5 7h1v1H5zm3 0h1v1H8zM6 8h1v1H6zm3 0h1v1H9zM7 9h2v1H7z"/>
-  </svg>`,
-
-  // 10x10 pixel Gemini purple-pink brain (context menu: brain model)
-  brain: `<svg viewBox="0 0 10 10" shape-rendering="crispEdges" aria-hidden="true">
-    <path fill="#b28dff" d="M2 2h2v1h1v3H4v1H3V6H2V5H1V3h1z"/>
-    <path fill="#dfd0ff" d="M2 3h1v1H2z"/>
-    <path fill="#f094d8" d="M6 2h2v1h1v2H8v1H7v1H6V6H5V3h1z"/>
-    <path fill="#ffd4f2" d="M7 3h1v1H7z"/>
-    <path fill="#2a2238" d="M2 1h2v1H2zm4 0h2v1H6zM1 2h1v1H1zm3 0h2v1H4zm4 0h1v1H8zM0 3h1v3H0zm9 0h1v3H9zM2 4h1v1H2zm5 0h1v1H7zM1 6h1v1H1zm3 0h2v2H4zm4 0h1v1H8zM2 7h1v1H2zm5 0h1v1H7zM3 8h4v1H3z"/>
   </svg>`,
 
   // 10x10 pixel chat bubble (context menu: chat history)
