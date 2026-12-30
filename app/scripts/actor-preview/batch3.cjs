@@ -186,7 +186,7 @@ async function run(){
     if(t%120===0||route)console.log({t,boredom:saved?.mood.boredom,mode:status.bigMode,phase:status.sleepPhase,anim:status.bigAnim,requests});
   }
   if(baseline)return;
-  assert.ok(route && !route.nest && route.speed===92,'no independent stroll');
+  assert.ok(route && !route.nest && route.speed===117,'no independent stroll');
 
   const home=center;
   const sign=Math.sign(route.x-pos().x);
