@@ -5,8 +5,9 @@ import { BristleResponse } from './bristle-response.js';
 import type { ActorData, ActorFrameInstance, ActorLight, ActorPose, ActorScale, ActorTurn } from './types.js';
 import { Pendulum, SWING, type Point } from './pendulum.js';
 import { BoneSprings } from './physics.js';
+import { slideMs } from './hands.js';
 import { stretch } from './accents.js';
-import { GRAB_SIZE, isLift, liftPoint, project, type Anchor, type GrabKind } from './pickup.js';
+import { fistPoint, GRAB_SIZE, isLift, liftPoint, project, type Anchor, type GrabKind } from './pickup.js';
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 function ease(x: number) {
@@ -34,7 +35,7 @@ function legBeat(kind: GrabKind, sameSide: boolean, t: number) {
 
 // Local choreography. All signs are the cat's own left (+Y) and right (-Y).
 // The hands reach deliberately. Physics only adds bounded secondary rotations.
-export function performancePose(kind: GrabKind, seconds: number, pause: number, relaxed: boolean, weight = 1) {
+export function performancePose(kind: GrabKind, seconds: number, pause: number, relaxed: boolean, weight = 1, px=.01) {
   const turns: ActorTurn[] = [];
   const scales: ActorScale[] = [];
   const intro = ease(seconds/.42);
@@ -77,7 +78,7 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
   } else if (hand) {
     mood = seconds < .75 ? 'shock' : 'shy';
     look = -side*(24*ease((seconds-.4)/.35)-18*beat*energy);
-    tilt = side*5*intro;
+    tilt = side*12*intro;
   } else if (waist) {
     mood = seconds < .5 ? 'shock' : seconds < 4 ? 'shy' : 'annoyed';
     pitch = 5*intro - 3*glance;
@@ -93,7 +94,7 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
   turns.push(['head',0,tilt],['head',1,pitch-5*peek]);
   for (const s of [1,-1]) {
     const suffix = s>0 ? 'L' : 'R';
-    let lift = 0, forward = 0, lower = 0, elbow = 0, bend = 0;
+    let lift = 0, forward = 0, lower = 0, elbow = 0, bend = 0, up = 0;
     if (kind === 'head') {
       // Cross low, then lift the stacked sleeves. Follow the same arc in
       // reverse on release (the player multiplies every angle by weight).
@@ -104,23 +105,23 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
       lower = 54*fold;
       bend = 98*intro + 38*fold;
     } else if (kind === 'ahoge' || (ear && side === s)) {
-      // Chibi proportions: extend the reaching sleeve above the cheek.
-      scales.push(['arm'+suffix,[1,ear ? 1.35 : 1.53,1],intro]);
-      lift = (107 + 13*energy*beat)*intro;
-      elbow = (28+12*energy*flick)*intro + 45*flinch;
-      forward = 20*intro + 43*flinch;
+      lift = (91 + 5*energy*beat)*intro;
+      elbow = (49+7*energy*flick)*intro + 45*flinch;
+      forward = 8*intro + 43*flinch;
       bend = 28*flinch;
+      up = 5*px*intro;
     } else if (hand && side === s) {
-      scales.push(['arm'+suffix,[1,1.78,1],intro]);
-      lift = 134*intro;
-      elbow = 10*intro;
+      // The body rolls away under the grip. Leave room outside the ear
+      // and align the forearm with the upper arm at full extension.
+      lift = 103*intro;
+      elbow = -3*intro;
+      up = 5*px*intro;
     } else if (waist) {
       const brace = (1-startle)*(1-settled)*pulse(elapsed%2.72,s>0 ? .035 : .22,.51);
       lift = raised*(78+24*startle+4*brace+10*settled);
       forward = 12*raised;
       elbow = raised*(31-2*startle+5*brace-61*settled)
         + settled*(2*wave(.54*seconds+.12*s)+3*glance);
-      if (startle) scales.push(['arm'+suffix,[1,1.13,1],raised*startle]);
       turns.push(['arm'+suffix,0,0,.023*shoulder]);
     } else if (kind === 'tail') {
       const protest = s*wave(2.3*t)*energy*(.2+.8*pulse(t,0,2.4));
@@ -140,7 +141,7 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
     const thigh = sameSide ? 20 : 10;
     const shin = (sameSide ? 74 : 33) + s*settled*7*wave(seconds*.64);
     const twist = ear ? 10*energy*flick : 0;
-    turns.push(['arm'+suffix,0,s*lift],['arm'+suffix,2,-s*forward],['arm'+suffix,1,lower],
+    turns.push(['arm'+suffix,0,s*lift,up],['arm'+suffix,2,-s*forward],['arm'+suffix,1,lower],
       ['fore'+suffix,0,s*elbow],['fore'+suffix,2,-s*bend],
       ['thigh'+suffix,0,(s*(sameSide ? 6 : 2)+twist+6*s*knee)*intro],
       ['thigh'+suffix,1,-(thigh+(38-thigh)*knee)*intro],
@@ -154,7 +155,9 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
     const wag = 5*wave(.48*seconds-.048*i);
     turns.push(['tail'+i,2,(kind==='head' ? 7 : 4)*swish*energy*(1-settled)+settled*wag]);
   }
-  return { turns, scales, look, mood };
+  const grip=ease(seconds*1000/slideMs)*weight;
+  const fists:[number,number]|undefined=hand ? (side===1 ? [grip,0] : [0,grip]) : undefined;
+  return { turns, scales, look, mood, fists };
 }
 
 export interface GrabImage {
@@ -229,7 +232,10 @@ export class GrabPlayer {
     this.lastAt = now;
     const m = this.swing;
     if (!reduced) m.advance(age,this.released ? this.lastPoint : point);
-    const roll = reduced ? this.anchor.rest : m.angle;
+    const heldSide = this.anchor.kind==='handL' ? 1 : this.anchor.kind==='handR' ? -1 : 0;
+    // A hard reverse swing can otherwise carry the elbow above the grip.
+    const roll = reduced ? this.anchor.rest : heldSide*m.angle<0 && !sleeping
+      ? 18*Math.tanh(m.angle/18) : m.angle;
     const follow = reduced ? 0 : m.follow;
     const reaction = this.released ? 'fall_0' : this.anchor.kind === 'tail' ? 'grabTail' : 'dragged';
     const fur = this.fur.step(now, reaction, now-this.start, reduced);
@@ -247,11 +253,12 @@ export class GrabPlayer {
     this.lastOverride = bristleOverride;
     if (!changedFur && this.cached && !this.cadence.due(now,FPS.active)) return { ...this.cached, redrawn:false };
     const fall = reduced || this.releaseAt === undefined ? 0 : ease((now-this.releaseAt)/310);
-    const act = performancePose(this.anchor.kind,reduced ? .46 : age,this.pause,m.quiet>SWING.quietSeconds,1-fall);
+    const act = performancePose(this.anchor.kind,reduced ? .46 : age,this.pause,m.quiet>SWING.quietSeconds,1-fall,this.data.px);
     const turns: ActorTurn[] = [['hips',0,roll],['head',0,follow*.65]];
     for (const [bone,axis,d,up] of act.turns) turns.push([bone,axis,d*(1-fall),up && up*(1-fall)]);
     for (const suffix of ['L','R']) {
       for (const [bone,k] of [['arm',.75],['fore',.45],['thigh',.55],['shin',.5]] as const) {
+        if(this.anchor.kind==='hand'+suffix && (bone==='arm' || bone==='fore'))continue;
         turns.push([bone+suffix,0,follow*k]);
       }
     }
@@ -264,7 +271,7 @@ export class GrabPlayer {
       ...sleeping,
       turns: [...(sleeping.turns ?? []), ['hips',0,roll], ['head',0,follow*.65]],
     } : {
-      hanging:true, t:0, yaw:0, look:act.look*(1-fall),
+      hanging:true, t:0, yaw:0, look:act.look*(1-fall),fists:act.fists,
       mood:Math.max(0,frame.moods.indexOf(mood)),
       turns:turns.filter(t=>t[2] || t[3]),
       scales:act.scales.map(([n,f,w])=>[n,f,(w??1)*(1-fall)]),
@@ -274,13 +281,20 @@ export class GrabPlayer {
     const voice = speechFor(speech,pose,frame.moods);
     if (voice) applySpeech(pose,voice);
     const key = JSON.stringify([pose,light,fall]);
-    if (!sliding && this.cached && key===this.key) return { ...this.cached, redrawn:false };
+    if (!sliding && !frame.LM.clothMoving && this.cached && key===this.key) return { ...this.cached, redrawn:false };
     pose.collision = { now, floating:true };
     pose.noPhysics = reduced || sleeping?.noPhysics;
     const image = frame.draw(pose,light);
     const offset = lifting
       ? liftOffset(this.anchor,liftPoint(this.data,frame),age,reduced)
       : pin(this.anchor,project(this.data,frame,this.anchor));
+    if (heldSide && !sleeping && !this.released) {
+      // Transfer a cuff or fingertip click to the fist as the glove closes.
+      const k=reduced ? 1 : ease(age*1000/slideMs);
+      const grip=pin(this.anchor,fistPoint(this.data,frame,this.anchor));
+      offset.dx+=(grip.dx-offset.dx)*k;
+      offset.dy+=(grip.dy-offset.dy)*k;
+    }
     if (this.releaseOffset) {
       offset.dx = this.releaseOffset.x;
       offset.dy = this.releaseOffset.y;

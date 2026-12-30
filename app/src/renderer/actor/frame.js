@@ -96,7 +96,7 @@ const limit=Math.floor(6*1024*1024/(W*H*3+LM.bone.byteLength));
 function draw(s,light){
  check();
  yaw=s.yaw||0;
- const key=!light && s.loopKey;
+ const key=!light && !LM.clothMoving && !LM.sleevesRaised && s.loopKey;
  const hit=key && loop.get(key);
  if(hit){
    LM.bone.set(hit.bone);
@@ -116,7 +116,7 @@ function draw(s,light){
  if(maskReady)read(2,M);
  gl.readBuffer(gl.COLOR_ATTACHMENT0);
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
- if(key && limit){
+ if(key && limit && !LM.clothMoving){
    if(loop.size>=limit)loop.delete(loop.keys().next().value);
    const raster=new Uint8Array(W*H*3);
    for(let i=0,j=0;i<C.length;i+=4){

@@ -92,6 +92,23 @@ describe('grab attachment',()=>{
 });
 
 describe('grab choreography',()=>{
+  it.each(['L','R'] as const)('lifts the held shoulder without scaling the %s arm',side=>{
+    const px=.01031;
+    for(let frame=0;frame<=120;frame++){
+      const {turns,scales,fists}=performancePose(`hand${side}`,frame/60,.4,false,1,px);
+      expect(scales.some(([bone])=>/^(arm|fore)/.test(bone))).toBe(false);
+      const shoulder=turns.find(([bone,k])=>bone==='arm'+side && k===0)!;
+      const rise=(shoulder[3]??0)/px;
+      expect(rise).toBeLessThanOrEqual(5);
+      if(frame>=26){
+        expect(rise).toBeCloseTo(5);
+        expect(fists).toEqual(side==='L'?[1,0]:[0,1]);
+        const elbow=turns.find(([bone,k])=>bone==='fore'+side && k===0)!;
+        expect(Math.abs(elbow[2])).toBeLessThanOrEqual(5);
+      }
+    }
+  });
+
   function angle(kind: GrabKind, t: number, bone: string, axis: number, weight=1) {
     const {turns}=performancePose(kind,t,.36,false,weight);
     return weight*(turns.find(([b,k])=>b===bone && k===axis)?.[2]??0);

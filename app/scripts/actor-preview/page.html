@@ -434,7 +434,7 @@ function advance(dt){
   const rig=anim==='cheer@big'&&!reduced.matches&&wide?wide:her;
   if(cell.width!==rig.W){cell.width=rig.W;cell.height=rig.H;ctl.invalidateCache()}
   const manual=S.bristle==null?{}:{bristle:S.bristle,tailBristle:S.bristle};
-  const proxy={draw:(p,l)=>rig.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180,
+  const proxy={LM:rig.LM,draw:(p,l)=>rig.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180,
     loopKey:S.bristle==null&&!S.yaw&&!$('colliders').checked?p.loopKey:undefined},l)};
   const out=ctl.render(proxy,{now:S.clock,anim,yawnVariant:S.anim==='yawn-b'?'b':'a',touch,speech,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,...(livePet?S.sample:{}),moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px,S.py],bodyShear:0});
   shown=rig===wide?{image:out.image,dx:(her.W-rig.W)/2,dy:(her.H-rig.H)/2,bounds:{x:0,w:her.W}}:null;
