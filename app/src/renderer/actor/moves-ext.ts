@@ -1,5 +1,6 @@
 import { FPS, type ActorRate } from './cadence.js';
 import type { ActorScale, ActorTurn } from './types.js';
+import { thinkPose } from './think.js';
 
 /** Default pixel scale in meters from actor.json (used when runtime px is unavailable in tests). */
 export const DEFAULT_ACTOR_PX = 0.010308477237048664;
@@ -133,6 +134,7 @@ export const TSUNDERE_SHY_PEEK_AVERT_MS = 400;
 export const TSUNDERE_SHY_PEEK_PERIOD_MS = 4800;
 
 export interface ActorMoveContext {
+  thinkReleaseMs?: number;
   /** Elapsed milliseconds since this move started. */
   elapsedMs: number;
   /** Smooth idle clock 0..1 (~3.2s cycle). */
@@ -162,6 +164,8 @@ export interface ActorMoveContext {
 }
 
 export interface ActorMoveOutput {
+  fists?: [number, number];
+  ankles?: [number, number];
   /** Mood name to resolve via `her.moods.indexOf(moodName)`. */
   moodName: ActorMoodName;
   /** Explicit eye state (0 open, 1 shut, 2 happy); undefined allows natural random blinking. */
@@ -1053,7 +1057,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     },
   },
 
-  /** Thinking (LLM working): calm face + head tilted & glancing slightly up-aside + hand near chin. */
+  /** Thinking holds until the controller starts its release. */
   think: {
     name: 'think',
     durationMs: 1400,
@@ -1061,8 +1065,8 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     fps: FPS.active,
     fadeInMs: 260,
     fadeOutMs: 0,
-    evaluate(k, ctx) {
-      return evalThinkPose(k, ctx);
+    evaluate(_, ctx) {
+      return thinkPose(ctx, ctx.px ?? DEFAULT_ACTOR_PX, false);
     },
   },
 
@@ -1074,8 +1078,8 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     fps: FPS.active,
     fadeInMs: 260,
     fadeOutMs: 260,
-    evaluate(k, ctx) {
-      return evalThinkPose(k, ctx);
+    evaluate(_, ctx) {
+      return thinkPose(ctx, ctx.px ?? DEFAULT_ACTOR_PX, true);
     },
   },
 
@@ -2474,35 +2478,7 @@ function evalDraggedPose(
   };
 }
 
-function evalThinkPose(k: number, ctx: ActorMoveContext): ActorMoveOutput {
-  const headK = ctx.reducedMotion ? 1 : k;
-  const armK = staged(ctx.elapsedMs, 50, 200, ctx.reducedMotion) * k;
-  const subtleDrift = ctx.reducedMotion
-    ? 0
-    : 2 * Math.sin((ctx.elapsedMs / 1400) * Math.PI * 2);
-  // Right arm folds forward & inward toward chin/cheek while head tilts and glances slightly up-right
-  const turns: ActorTurn[] = [
-    ['head', 0, -5 * headK, 0, 0],
-    ['head', 1, (-11 + subtleDrift) * headK, 0, 0],
-    ['earL', 1, -5 * headK, 0, 0],
-    ['earR', 1, -5 * headK, 0, 0],
-    ['armR', 0, -28 * armK, 0, 0],
-    ['armR', 2, 58 * armK, 0, 0],
-    ['foreR', 0, -68 * armK, 0, 0],
-    ['foreR', 2, 62 * armK, 0, 0],
-  ];
-  return {
-    moodName: 'open',
-    yawDeg: 0,
-    lookDeg: 15 * headK,
-    wave: null,
-    air: 0,
-    crouch: 0,
-    turns,
-    shadowHeightDots: 0,
-    allowBlink: true,
-  };
-}
+
 
 export function getActorMoveSpec(anim: string): ActorMoveSpec | null {
   return isActorMove(anim) ? MOVE_SPECS[anim] : null;

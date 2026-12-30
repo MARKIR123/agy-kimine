@@ -18,9 +18,13 @@ export interface ActorPose {
   loopKey?:string;
   /** Curl left/right palms into fists without stretching them along with the sleeves. */
   fists?: [number, number];
+  /** Shoe pitch relative to each shin, in degrees. */
+  ankles?: [number, number];
   /** Turn the skirt ornament axes with a side-lying body. */
   sideStars?: boolean;
   hanging?: boolean;
+  /** Let the eyes and mouth follow the head's roll. */
+  rollFace?: boolean;
   /** Fur shape key, with a separate tail weight while settling. */
   bristle?: number;
   tailBristle?: number;
@@ -29,7 +33,7 @@ export interface ActorPose {
   tailWidth?: number;
   /** Idle clock 0..1 (~3.2s per cycle: breath, ear twitch, tail & hair sway). */
   t?: number;
-  /** Step cycle phase 0..1 (driven by distance covered: 84 native dots per cycle). */
+  /** Step cycle phase 0..1, driven by native distance covered. */
   stride?: number;
   /** Walk blend 0..1. */
   walk?: number;

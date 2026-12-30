@@ -1,4 +1,5 @@
 import { PET, type Petting } from './petting.js';
+import { WALK_SPEED } from '../../shared/walk.js';
 import type { PerformAction, Rect, WalkResult } from '../../shared/types.js';
 import { clampRoamTarget } from '../../main/window-geometry.js';
 
@@ -37,8 +38,6 @@ export interface RoamUpdateState {
   dragging?: boolean;
 }
 
-// Matches the walk cycle: 3 native px per 180 ms frame, so feet don't slide.
-const DEFAULT_BASE_SPEED_PX_PER_SEC = 17;
 const DEFAULT_LINGER_MIN_MS = 4_000;
 const DEFAULT_LINGER_MAX_MS = 10_000;
 const MIN_ROAM_SPAN_PX = 20;
@@ -132,7 +131,7 @@ export class RoamController {
     this.random = deps.random ?? Math.random;
     this.baseSpeedPxPerSec = Math.max(
       1,
-      deps.baseSpeedPxPerSec ?? DEFAULT_BASE_SPEED_PX_PER_SEC,
+      deps.baseSpeedPxPerSec ?? WALK_SPEED,
     );
     const minMs = Math.max(0, deps.lingerMinMs ?? DEFAULT_LINGER_MIN_MS);
     const maxMs = Math.max(minMs, deps.lingerMaxMs ?? DEFAULT_LINGER_MAX_MS);

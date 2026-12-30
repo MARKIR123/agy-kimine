@@ -97,7 +97,7 @@ describe('performance tools', () => {
   it('move toward the cursor uses the roam work area', () => {
     const { ctx, walkTo } = fixture();
     expect(executePerform({ kind: 'move', to: 'toward_cursor' }, ctx)).toEqual({ ok: true });
-    expect(walkTo).toHaveBeenCalledWith(850, 17);
+    expect(walkTo).toHaveBeenCalledWith(850, 46);
   });
 
   it('set_mood clamps delta', () => {
@@ -132,6 +132,6 @@ describe('performance tools', () => {
     expect(ctx.brain.update(50)).toBe('idle_act_stretch');
     expect(walkTo).not.toHaveBeenCalled();
     ctx.brain.update(150);
-    expect(walkTo).toHaveBeenCalledExactlyOnceWith(530, 17);
+    expect(walkTo).toHaveBeenCalledExactlyOnceWith(530, 46);
   });
 });

@@ -401,7 +401,7 @@ describe('actor3d frame-rate throttling and pose caching', () => {
     expect(calls.at(-1)!.pose.loopKey).toBeUndefined();
   });
 
-  it('throttles walking to 60 fps and advances stride by distance / 84 dots', () => {
+  it('throttles walking to 60 fps and advances stride by native distance', () => {
     const ctrl = new Actor3dController({ random: () => 0.99 });
     const { frame, calls } = makeMockFrame();
 
@@ -420,7 +420,7 @@ describe('actor3d frame-rate throttling and pose caching', () => {
     expect(calls[0].pose.yaw).toBeCloseTo(Math.PI / 2, 5);
     expect(calls[0].pose.stride).toBe(0);
 
-    // Advance 42 native dots (= 0.5 stride cycle) over 1000 ms at ~60fps
+    // Advance half a stride over 1000 ms at ~60fps
     const steps = 60;
     const dt = 1000 / steps;
     const deltaPerStep = (ACTOR_STRIDE_DOTS / 2) / steps;
