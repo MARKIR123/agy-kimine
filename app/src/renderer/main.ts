@@ -18,7 +18,8 @@ import {
   computeActorStagePad,
 } from './actor/controller.js';
 import { bindHandRecovery, handCursor } from './actor/hands.js';
-import { YAWN_MS } from './actor/yawn.js';
+import { getActorMoveSpec } from './actor/moves-ext.js';
+import { TaskCheer } from './stage/task-cheer.js';
 import { Actor3dRuntime } from './actor/runtime.js';
 import { isDrag } from '../main/window-geometry.js';
 import { Sfx } from './audio/sfx.js';
@@ -191,13 +192,15 @@ async function boot(): Promise<void> {
     now: bootNow, atlas: bigAtlas,
     // The stretch is offered before the model loads; the yawn also has atlas frames.
     getAnimDurationMs: anim => anim==='idle_act_stretch' ? STRETCH_MS :
-      anim==='idle_act_yawn' && actor3d.isReady ? YAWN_MS : null,
+      actor3d.isReady && ['idle_act_yawn','idle_act_sit','cheer','cheer@big'].includes(anim)
+        ? getActorMoveSpec(anim)?.durationMs ?? null : null,
     bubbleOpen: () => speechBubble.isVisible || inputBubble.isOpen,
   });
   const gaze = hasGazeAnims(bigAtlas) ? new GazeController(bigAtlas) : null;
   let gazeCursor: CursorPosition | null = null;
   const voice = new BubbleSpeech();
   const phone = new PhoneSequence();
+  const taskCheer = new TaskCheer();
   let phoneTime: PhoneTime | undefined;
   const rest=new SleepWiring(bigCat,window.pet??{},savedTemper,bootNow,Date.now());
   const mood = rest.mood;
@@ -209,10 +212,10 @@ async function boot(): Promise<void> {
     if(!rest.quiet)speechBubble.hide();
   };
 
-  const reportBigCat = (kind: ReportKind, now: number): void => {
+  const reportBigCat = (kind: ReportKind, now: number, big=false): void => {
     roam.interruptRetreat();
     if(rest.quiet)rest.sleep.notice(now);
-    else bigCat.report(kind, now);
+    else bigCat.report(kind, now, big && actor3d.isReady);
     mood.apply({ kind: 'agent_event' }, now);
     bigCat.setMood(mood.mood, now);
     rememberEvent(REPORT_EVENTS[kind]);
@@ -1565,6 +1568,7 @@ async function boot(): Promise<void> {
       phone.reset();
       phoneTime = undefined;
       mainStatus = undefined;
+      taskCheer.change(undefined,now);
       speechBubble.hide();
       closeAllStatusCards();
       bigCat.setThinking(false, now);
@@ -1577,10 +1581,11 @@ async function boot(): Promise<void> {
     if (mainId && payload.aggregate !== mainStatus) {
       mainStatus = payload.aggregate;
       phone.change(mainStatus,now);
+      taskCheer.change(mainStatus,now);
       bigCat.setThinking(mainStatus === 'thinking' || mainStatus === 'working', now);
       if(rest.quiet)rest.sleep.notice(now);
       if (!phone.active && (mainStatus === 'waiting' || mainStatus === 'maybe-waiting')) reportBigCat('waiting', now);
-      if ((!phone.active && mainStatus === 'done') || mainStatus === 'error') reportBigCat(mainStatus, now);
+      if (mainStatus === 'error') reportBigCat(mainStatus, now);
     }
     if (!miniBusy && !rest.quiet && !dndActive && !speechIsObstructed()) {
       const report = payload.shown.find(view =>
@@ -2305,6 +2310,9 @@ async function boot(): Promise<void> {
       rubSession.isActive || pet.phase!=='idle' || quitPlea.isVisible ||
       (!!miniLook && now<miniLook.until),reduced);
 
+    const completion=taskCheer.take(phone.active);
+    if (completion) reportBigCat('done',now,completion==='big');
+
     // Advance roaming state before big cat updates its animation
     roam.update(now, {
       wantsRoam: !rest.quiet && bigCat.wantsRoam,
@@ -2324,7 +2332,7 @@ async function boot(): Promise<void> {
       overCat: gazeCursor !== null && isOverBigCat(gazeCursor.x, gazeCursor.y),
     }) ?? null;
     bigCat.setGaze(gazeAnim);
-    const blockIdle = speechBubble.isVisible || inputBubble.isOpen || quitPlea.isVisible || !!rubPress;
+    const blockIdle = !!phoneTime || speechBubble.isVisible || inputBubble.isOpen || quitPlea.isVisible || !!rubPress;
     const rawBigAnim = devPreviewAnim ?? (roam.restSide && pet.phase==='idle' ? 'sulk' : bigCat.update(now,blockIdle));
     const dragPhase = bigCat.dragPhase;
     if (devPreviewAnim === null) {
@@ -2347,7 +2355,7 @@ async function boot(): Promise<void> {
       bigCat.setMood(mood.mood, now);
     }
     wasLooking = looking;
-    const sel = selectBigPlayback(bigAtlas, rawBigAnim);
+    const sel = selectBigPlayback(bigAtlas, rawBigAnim==='cheer@big' ? 'cheer' : rawBigAnim);
     const restart = lastPerformanceSequence !== bigCat.performanceSequence;
     lastPerformanceSequence = bigCat.performanceSequence;
     if (restart) pendingActor3dRestart = true;
@@ -2378,7 +2386,7 @@ async function boot(): Promise<void> {
     lastWalkSample = walkSample;
     syncPurr();
     canvas.dataset.sleepPhase = rest.sleep.phase;
-    canvas.dataset.bigAnim = phoneTime ? 'phone' : rawBigAnim==='idle_act_stretch' && actor3d.isReady ? rawBigAnim : sel.anim;
+    canvas.dataset.bigAnim = phoneTime ? 'phone' : (rawBigAnim==='idle_act_stretch' || rawBigAnim==='cheer@big') && actor3d.isReady ? rawBigAnim : sel.anim;
     // Keep the atlas player primed with its own fallback if the 3D draw fails.
     lastBigAnimName = phoneTime ? 'phone'
       : phone.replying && rawBigAnim==='think' ? 'idle'

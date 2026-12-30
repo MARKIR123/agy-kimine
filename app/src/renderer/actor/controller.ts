@@ -102,6 +102,7 @@ export interface QuantizedActorFrame {
   extraTurns: ActorTurn[];
   scales?: ActorScale[];
   ankles?: [number,number];
+  seated?: ActorPose['seated'];
   phone?: ActorPose['phone'];
   yawn?: ActorPose['yawn'];
   cry?: ActorMoveOutput['cry'];
@@ -519,6 +520,7 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
     mood: q.mood,
   };
   if (q.scales?.length) pose.scales = q.scales;
+  if (q.seated) pose.seated = q.seated;
   if (q.ankles) pose.ankles = q.ankles;
   if (q.yawn!==undefined) pose.yawn = q.yawn;
   if (q.phone) pose.phone = q.phone;
@@ -597,7 +599,7 @@ export class Actor3dController {
   private displayed?: {pose:ActorPose;cry?:ActorMoveOutput['cry']};
   private cryBlend?: {start:number;pose:ActorPose;cry?:ActorMoveOutput['cry'];enter:boolean};
   get pickupPose() {
-    return this.displayed?.pose.raisedSleeves ? this.displayed.pose : this.thinking ?? this.walkingPose;
+    return this.displayed?.pose.raisedSleeves || this.displayed?.pose.seated ? this.displayed.pose : this.thinking ?? this.walkingPose;
   }
   private moveStartedAt = 0;
   private moveSeed = 0.25;
@@ -865,6 +867,7 @@ export class Actor3dController {
         targetFps: spec.fps,
       });
 
+      quantized.seated=output.seated;
       if (output.yawn!==undefined) {
         quantized.yawn=output.yawn;
         quantized.key+='|yawn'+output.yawn;
@@ -1064,9 +1067,10 @@ export class Actor3dController {
       q.key+='|cryBlend'+cryAge;
     }
     if (input.reducedMotion || (this.departing && this.departing.toPhone!==toPhone) ||
-        (q.downGaze!==undefined && !toPhone && !this.departing?.from.phone && this.departing?.from.yawn===undefined && !this.departing?.from.raisedSleeves)) this.departing=undefined;
+        (q.downGaze!==undefined && !toPhone && !this.departing?.from.phone && this.departing?.from.yawn===undefined && !this.departing?.from.raisedSleeves && !this.departing?.from.seated)) this.departing=undefined;
     if (!input.reducedMotion && !this.departing && !this.cryBlend && !toCry) {
-      if (this.displayed?.pose.raisedSleeves && this.activeMoveAnim!=='idle_act_stretch') {
+      if ((this.displayed?.pose.raisedSleeves && !this.raisedMove()) ||
+          (this.displayed?.pose.seated && this.activeMoveAnim!=='idle_act_sit')) {
         this.departing={start:input.now,from:this.displayed.pose,toPhone};
       } else if (this.thinking && (this.thinking.yawn!==undefined ? !toYawn : q.downGaze===undefined || !!this.thinking.phone!==toPhone)) {
         this.departing={start:input.now,from:this.thinking,toPhone};
@@ -1097,7 +1101,7 @@ export class Actor3dController {
     }
     if (this.shouldRedraw(input.now, q)) {
       const pose = buildActorPose(q);
-      if (this.activeMoveAnim==='idle_act_stretch' && pose.fists?.some(v=>v>0)) pose.raisedSleeves=true;
+      if (this.raisedMove() && pose.fists?.some(v=>v>0)) pose.raisedSleeves=true;
       if (this.cryBlend) {
         const from=this.cryBlend.pose;
         blendFromPose(from,pose,cryAge/240*handoffDuration(from));
@@ -1125,6 +1129,10 @@ export class Actor3dController {
       return { image, redrawn: true, quantized: q };
     }
     return { image: this.cachedImage!, redrawn: false, quantized: q };
+  }
+
+  private raisedMove() {
+    return this.activeMoveAnim==='idle_act_stretch' || this.activeMoveAnim==='cheer' || this.activeMoveAnim==='cheer@big';
   }
 
   private nextBlinkDelayMs(): number {

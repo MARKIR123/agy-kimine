@@ -48,8 +48,8 @@ describe('actor skinning', () => {
   it('times jump compression, takeoff, landing, ear perk and fur overshoot', () => {
     const sample = (anim: string, t: number, c = 0, air = 0) => moveAccents(anim,t,.01,c,air);
     expect(sample('wave_oh',89,.65).scales[0][1][2]).toBeCloseTo(.9);
-    expect(sample('cheer',210,0,.1).scales[0][1][2]).toBe(1.08);
-    expect(sample('cheer',490,.7).scales[0][1][2]).toBeCloseTo(.9);
+    expect(sample('cheer',210,0,.1).scales).toEqual([]);
+    expect(sample('cheer@big',490,.7).scales).toEqual([]);
     expect(sample('shocked',100).scales[0]).toEqual(['earL',[1,1,1.2],1]);
     expect(sample('shocked',500).scales).toEqual([]);
     expect(sample('float_0',500).scales.find(([name]) => name === 'hips')?.[1][2]).toBe(1.1);

@@ -270,7 +270,7 @@ const pose=s=>{for(let i=0;i<NB;i++){rot[i]=I3();mv[i]=[0,0,0]}
  const w=s.ankles?0:s.walk||0,r=s.run||0;if(s.tpose)return finish(s);
  if(w){stand(61-9*r+OPEN*.6*r,61-9*r+OPEN*.6*r);const a=sn(s.stride),c=cs(s.stride),am=19+15*r;turn('hips',X,0,(1.4+1.6*r)*Math.abs(c)*PX);turn('chest',Y,3+9*r);turn('head',Y,-7*r);for(const[q,k]of[['L',1],['R',-1]]){turn('thigh'+q,Y,-am*a*k);turn('shin'+q,Y,Math.max(0,(32+34*r)*c*k)+8*r);turn('arm'+q,Y,(20+18*r)*a*k);turn('fore'+q,Y,-10-34*r)}
   tail(s.stride,.8);hair(s.stride,.9,6+3*Math.abs(a)+7*r);turn('skirtF',Y,-5*Math.abs(a)-4*r);turn('skirtB',Y,5*Math.abs(a)+7*r);turn('skirtL',X,2*a);turn('skirtR',X,2*a);turn('bow',Y,5*Math.abs(c)+6*r);turn('earL',Y,-8*r);turn('earR',Y,-8*r)}
- else{stand();const t=s.t;if(s.wave!=null){clear('armL');clear('foreL');turn('foreL',X,46+16*sn(s.wave*2));turn('armL',X,14);turn('armL',Z,-22);turn('ahoge',X,5*sn(s.wave*2));turn('earL',X,-4*sn(s.wave*2));turn('earR',X,4*sn(s.wave*2))}if((!s.walk&&!s.ankles)||s.chinRest||s.raisedSleeves){tail(t,s.wave!=null?1.5:1);hair(t,s.wave!=null?1.2:1)}}
+ else{stand();const t=s.t;if(s.wave!=null){clear('armL');clear('foreL');turn('foreL',X,46+16*sn(s.wave*2));turn('armL',X,14);turn('armL',Z,-22);turn('ahoge',X,5*sn(s.wave*2));turn('earL',X,-4*sn(s.wave*2));turn('earR',X,4*sn(s.wave*2))}if((!s.walk&&!s.ankles)||s.chinRest||s.raisedSleeves||s.seated){tail(t,s.wave!=null?1.5:1);hair(t,s.wave!=null?1.2:1)}}
  if(s.write!=null&&'book'in id&&!w){ // the sketchbook comes up, opens, a few lines are written, and it goes back. 0..1 is the whole of it
   const t=s.write,e=(a,b)=>{const x=Math.max(0,Math.min(1,(t-a)/(b-a)));return x*x*(3-2*x)},up=e(0,.10)*(1-e(.90,1)),op=e(.10,.17)*(1-e(.83,.90)),pen=t>.20&&t<.80&&!(t>.46&&t<.56)?sn(t*46):0,q=WR;
   for(const[b,k,d]of q.arm){turn(b,k,d*up)}turn('foreR',Z,pen*3*op);turn('foreR',X,pen*2*op);turn('head',Y,(t>.46&&t<.56?2:11)*up);
@@ -422,7 +422,7 @@ const render=(s,view,frameOnly=false)=>{pose(s);
  yawn=s.yawn;
  thinking=s.chinRest && s.downGaze>=.5 && !s.mood && FC.layers?.open;
  speech=s.speech??(s.phone?.smile?{mouth:0,fade:0}:undefined);
- if ((s.hanging || s.chinRest) && FC.surface) {
+ if ((s.hanging || s.chinRest || s.seated) && FC.surface) {
    const r = M[id.head].r, angle = Math.atan2(-r[5], r[8]);
    faceRoll = { c: Math.cos(angle), s: Math.sin(angle), origin: worldAt('head', L.heads[id.head]) };
  }

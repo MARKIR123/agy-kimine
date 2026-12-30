@@ -131,7 +131,7 @@ export class Actor3dRuntime {
     const a = pick(this.data,wide ? this.wide : this.frame,{
       x:point.x-alignment.offsetX-dx, y:point.y-alignment.offsetY-dy,
     });
-    return a && { ...a, x:a.x+dx, y:a.y+dy, origin:{x:dx+(this.sleeping?48:0),y:dy+(this.sleeping?40:0)} };
+    return a && { ...a, x:a.x+dx, y:a.y+dy, origin:{x:dx+(wide && !this.player?48:0),y:dy+(wide && !this.player?40:0)} };
   }
 
   beginGrab(a: Anchor, now: number, cursor: Point) {
@@ -218,7 +218,9 @@ export class Actor3dRuntime {
     const crying=params.anim==='cry' && !sleep;
     const player=crying ? undefined : this.player;
     const touch = this.headPress.update(params.now,this.player || crying ? undefined : params.rubPoint,params.reducedMotion);
-    const target = (sleep || player) && this.wide ? this.wide : this.frame;
+    // The jump needs two extra rows above the native frame at its apex.
+    const jumping=params.anim==='cheer@big' && !params.reducedMotion && !!this.wide;
+    const target = (sleep || player || jumping) && this.wide ? this.wide : this.frame;
     const w = target.W || ACTOR_NATIVE_W;
     const h = target.H || ACTOR_NATIVE_H;
     // Sleeping and lifting use a wider, separately posed rig. Keep the
@@ -230,6 +232,7 @@ export class Actor3dRuntime {
       this.controller.reset();
     }
     if (this.cryFade && (params.reducedMotion || params.now-this.cryFade.start>=180)) this.cryFade=undefined;
+    if (this.offscreenCanvas?.width!==w) this.controller.invalidateCache();
     this.ensureCanvases(w, h);
     if (!this.offscreenCanvas || !this.offscreenCtx) {
       this.fail('Failed to acquire 2D canvas for 3D actor blit', null);
@@ -255,8 +258,8 @@ export class Actor3dRuntime {
           params.reducedMotion,light,undefined,undefined,speech);
         rendered = this.hanging;
       } else {
-        rendered = this.controller.render(this.frame, {
-          ...params, touch:crying ? undefined : touch, speech, moods: this.frame.moods, px: this.actorPx,
+        rendered = this.controller.render(target, {
+          ...params, touch:crying ? undefined : touch, speech, moods: target.moods, px: this.actorPx,
         });
       }
     } catch (err: unknown) {
@@ -270,7 +273,9 @@ export class Actor3dRuntime {
 
     const { ctx, x, y, scale, alignment, bodyDeform, reducedMotion } = params;
     const ox=x+alignment.offsetX*scale, oy=y+alignment.offsetY*scale;
-    const source = this.sleeping ?? (player ? this.hanging : undefined);
+    const source = this.sleeping ?? (player ? this.hanging : jumping ? {
+      image:rendered.image,dx:(ACTOR_NATIVE_W-w)/2,dy:(ACTOR_NATIVE_H-h)/2,
+    } : undefined);
     const wide = this.placed = source && placeImage(source,ox,oy,scale);
     const dstX = ox+(wide?.dx??0)*scale;
     const dstY = oy+(wide?.dy??0)*scale;

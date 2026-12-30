@@ -1,5 +1,6 @@
+import { bigCheer, smallCheer, sideSit, fittedMove } from './cheer-sit.js';
 import { FPS, type ActorRate } from './cadence.js';
-import type { ActorScale, ActorTurn } from './types.js';
+import type { ActorPose, ActorScale, ActorTurn } from './types.js';
 import { phonePose, PHONE_END, PHONE_HOLD, type PhoneTime, type PhonePose } from './phone.js';
 import type { YawnFace } from './yawn-face.js';
 import { yawnPose, YAWN_MS } from './yawn.js';
@@ -9,17 +10,6 @@ import { cryPose, type CryFrame } from './cry.js';
 
 /** Default pixel scale in meters from actor.json (used when runtime px is unavailable in tests). */
 export const DEFAULT_ACTOR_PX = 0.010308477237048664;
-
-/**
- * Seat underside height above standing soles from kit/moves.js comment (0.47 m ≈ 46 dots).
- * In a chair scene with dangling legs the seat top sits 46 dots above soles; on the desktop
- * floor/taskbar inside the 128×144 canvas, unshifted `ActorMoves.sit(1, 0)` reaches row 130
- * (vs standing baseline row 141), so lowering hips by 11 dots seats her cleanly on the ground
- * line with zero bottom clipping and matches the old 2D idle_act_sit drop (oy=11, h=119).
- */
-export const SIT_THIGH_HEIGHT_M = 0.47;
-export const SIT_FLOOR_DROP_DOTS = 11;
-export const SIT_VIEW_YAW_DEG = 37.5; // snapped 7.5° step inside 30–45°
 
 export type ActorMoodName =
   | 'open'
@@ -39,7 +29,8 @@ export type ActorMoodName =
   | 'annoyed'
   | 'smile'
   | 'shy'
-  | 'smug';
+  | 'smug'
+  | 'cheer-b' | 'cheer-a' | 'sit-touch' | 'sit-settled';
 
 export const DEFAULT_ACTOR_MOODS: readonly ActorMoodName[] = [
   'open',
@@ -60,6 +51,7 @@ export const DEFAULT_ACTOR_MOODS: readonly ActorMoodName[] = [
   'smile',
   'shy',
   'smug',
+  'cheer-b', 'cheer-a', 'sit-touch', 'sit-settled',
 ];
 
 export const STEP2_MOVE_NAMES = [
@@ -70,6 +62,7 @@ export const STEP2_MOVE_NAMES = [
   'idle_act_think',
   'idle_act_sit',
   'cheer',
+  'cheer@big',
   'float_0',
   'fall_0',
   'land_0',
@@ -173,6 +166,7 @@ export interface ActorMoveContext {
 }
 
 export interface ActorMoveOutput {
+  seated?: ActorPose['seated'];
   yawn?: YawnFace;
   /** Root lift in dots for the springs when the soles still touch the floor. */
   rise?: number;
@@ -273,17 +267,6 @@ export function resolveMoodIndex(
   return idx >= 0 ? idx : 0;
 }
 
-/** Convert `moves.js` seat underside height (0.47 m) into native dots. */
-export function sitThighHeightDots(px = DEFAULT_ACTOR_PX): number {
-  if (!Number.isFinite(px) || px <= 0) return Math.round(SIT_THIGH_HEIGHT_M / DEFAULT_ACTOR_PX);
-  return Math.round(SIT_THIGH_HEIGHT_M / px);
-}
-
-/** Compute whole-dot hips drop for `idle_act_sit` at strength k ∈ [0, 1]. */
-export function computeSitDropDots(k: number): number {
-  return Math.round(clamp01(k) * SIT_FLOOR_DROP_DOTS);
-}
-
 function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0;
   return Math.min(1, Math.max(0, v));
@@ -332,34 +315,6 @@ function crouchFloorCompDots(crouch: number): number {
   const c = clamp01(crouch);
   if (c <= 0.03) return 0;
   return Math.min(8, Math.ceil(9 * c));
-}
-
-/** Pure TS mirror of `kit/moves.js` `ActorMoves.sit` when window.ActorMoves is absent in tests. */
-function evalSitTurns(k: number, idleClock: number): ActorTurn[] {
-  if (typeof window !== 'undefined' && window.ActorMoves?.sit) {
-    return window.ActorMoves.sit(k, idleClock);
-  }
-  const g = 4 * Math.sin(idleClock * 2 * Math.PI);
-  const out: ActorTurn[] = [];
-  for (const [q, s] of [
-    ['L', 1],
-    ['R', -1],
-  ] as const) {
-    out.push(
-      [`thigh${q}`, 1, -80 * k],
-      [`thigh${q}`, 0, 3 * s * k],
-      [`shin${q}`, 1, (70 + g * s) * k],
-      [`arm${q}`, 1, -20 * k],
-      [`fore${q}`, 1, -24 * k],
-    );
-  }
-  out.push(
-    ['skirtF', 1, -56 * k],
-    ['skirtL', 0, 8 * k],
-    ['skirtR', 0, -8 * k],
-    ['skirtB', 1, -6 * k],
-  );
-  return out;
 }
 
 /** Evaluate a grounded hop with pre-crouch, parabola air phase, and landing crouch (MOVES.md). */
@@ -623,51 +578,8 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     },
   },
 
-  /** Done report: laugh face + both arms raised high + rhythmic small celebratory hops. */
-  cheer: {
-    name: 'cheer',
-    durationMs: 2500,
-    loop: true,
-    fps: FPS.active,
-    fadeInMs: 140,
-    fadeOutMs: 0,
-    evaluate(k, ctx) {
-      const px = ctx.px ?? DEFAULT_ACTOR_PX;
-      const armK = staged(ctx.elapsedMs, 40, 140, ctx.reducedMotion) * k;
-      const hopPeriodMs = 820;
-      const hop = ctx.reducedMotion
-        ? { crouch: 0, air: 0, heightDots: 0 }
-        : evalHop(ctx.elapsedMs % hopPeriodMs, 90, 400, 220, 6);
-      const armWave = ctx.reducedMotion ? 0 : 8 * Math.sin((ctx.elapsedMs / 240) * Math.PI * 2);
-      const turns: ActorTurn[] = [
-        ['earL', 1, -10 * k, 0, 0],
-        ['earR', 1, -10 * k, 0, 0],
-        ['ahoge', 0, ctx.reducedMotion ? 0 : 7 * Math.sin((ctx.elapsedMs / 200) * Math.PI * 2), 0, 0],
-        ['armL', 0, (108 + armWave) * armK, 0, 0],
-        ['armR', 0, -(108 - armWave) * armK, 0, 0],
-        ['foreL', 0, 14 * armK, 0, 0],
-        ['foreR', 0, -14 * armK, 0, 0],
-        ['chest', 1, -4 * k, 0, 0],
-      ];
-      const crouchAmt = hop.crouch * 0.7;
-      const hipsLiftDots = hop.heightDots + crouchFloorCompDots(crouchAmt);
-      if (hipsLiftDots > 0) {
-        turns.push(['hips', 0, 0, dotsToMeters(hipsLiftDots, px), 0]);
-      }
-      return {
-        moodName: 'laugh',
-        eye: 0,
-        yawDeg: 0,
-        lookDeg: 0,
-        wave: null,
-        air: hop.air * 0.35,
-        crouch: crouchAmt,
-        turns,
-        shadowHeightDots: hop.heightDots,
-        allowBlink: false,
-      };
-    },
-  },
+  cheer: fittedMove('cheer', smallCheer, DEFAULT_ACTOR_PX),
+  'cheer@big': fittedMove('cheer@big', bigCheer, DEFAULT_ACTOR_PX),
 
   /** Picked up / held in the air: arms raised up, legs dangling with gentle kick, shock face. */
   float_0: {
@@ -972,77 +884,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     },
   },
 
-  /**
-   * Idle sit: ActorMoves.sit + lower onto ground line + 37.5° turn so sitting silhouette reads clearly,
-   * with brief hop-in (0..440ms) and stand-up recovery (2600..3000ms).
-   */
-  idle_act_sit: {
-    name: 'idle_act_sit',
-    durationMs: 3000,
-    loop: false,
-    fps: FPS.active,
-    fadeInMs: 440,
-    fadeOutMs: 400,
-    evaluate(k, ctx) {
-      const px = ctx.px ?? DEFAULT_ACTOR_PX;
-      if (ctx.reducedMotion) {
-        const dropDots = computeSitDropDots(1);
-        return {
-          moodName: 'calm',
-          yawDeg: SIT_VIEW_YAW_DEG,
-          lookDeg: -15,
-          wave: null,
-          air: 0,
-          crouch: 0,
-          turns: [
-            ...evalSitTurns(1, 0),
-            ['hips', 0, 0, dotsToMeters(-dropDots, px), 0],
-          ],
-          shadowHeightDots: 0,
-          allowBlink: false,
-        };
-      }
-
-      const t = ctx.elapsedMs;
-      // Entry hop (0..220ms rise +3 dots, 220..440ms settle onto ground), stand-up (2600..3000ms)
-      const sitIn = smoothstep(100, 440, t);
-      const sitOut = smoothstep(2600, 2960, t);
-      const sitK = clamp01(sitIn - sitOut);
-
-      const entryHopDots =
-        t < 260 ? Math.round(3 * Math.sin((t / 260) * Math.PI)) : 0;
-      const exitCrouch =
-        t >= 2560 && t < 2760 ? 0.35 * Math.sin(((t - 2560) / 200) * Math.PI) : 0;
-
-      const dropDots = computeSitDropDots(sitK);
-      const netHipsDots = entryHopDots - dropDots;
-
-      // Turn to 37.5° while sitting, look slightly back toward viewer (-15°)
-      const yawDeg = SIT_VIEW_YAW_DEG * clamp01(smoothstep(0, 380, t) - smoothstep(2620, 3000, t));
-      const lookDeg = -15 * sitK;
-
-      const sitTurns = sitK > 0.01 ? evalSitTurns(sitK, ctx.idleClock) : [];
-      const turns: ActorTurn[] = [...sitTurns];
-      if (netHipsDots !== 0) {
-        turns.push(['hips', 0, 0, dotsToMeters(netHipsDots, px), 0]);
-      }
-      if (sitK > 0.2) {
-        turns.push(['head', 0, -3 * sitK, 0, 0]);
-      }
-
-      return {
-        moodName: k > 0.5 ? 'calm' : 'open',
-        yawDeg,
-        lookDeg,
-        wave: null,
-        air: 0,
-        crouch: exitCrouch,
-        turns,
-        shadowHeightDots: entryHopDots,
-        allowBlink: true,
-      };
-    },
-  },
+  idle_act_sit: fittedMove('idle_act_sit', sideSit, DEFAULT_ACTOR_PX),
 
   /** Listening (chat bubble / context menu open): open-eyed smile face + attentive tilt + slight forward lean. */
   listen: {

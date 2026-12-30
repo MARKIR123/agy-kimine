@@ -71,7 +71,7 @@ const $=id=>document.getElementById(id);
 const GROUPS=[
  ['平时',[['idle','站立呼吸'],['idle_ear_twitch','抖耳'],['idle_tail_flick','甩尾'],['walk_r','往右走'],['walk_l','往左走'],['listen','倾听'],['think','思考'],['phone','拿手机'],['idle_act_think','短思考'],['idle_act_stretch','伸懒腰'],['idle_act_look_up','抬头'],['idle_act_look_back','回头'],['idle_act_yawn','打哈欠'],['yawn-b','忍住哈欠揉眼睛'],['idle_act_scratch','挠痒'],['idle_act_sit','坐下'],['doze','打瞌睡']]],
  ['撸猫',[['pet_enjoy','享受'],['pet_enjoy@smug','得意'],['rub_head_l_0','揉头左'],['rub_head_r_0','揉头右'],['rub_chin_0','揉下巴'],['rub_face_l_0','揉左脸'],['rub_face_r_0','揉右脸'],['rub_ear_twitch_0','揉耳朵'],['rub_ear_shy_0','耳朵害羞'],['rub_belly_shy_0','肚子：害羞'],['rub_belly_guard_0','肚子：防备'],['rub_belly_angry_0','肚子：生气'],['pet_annoyed','不耐烦']]],
- ['情绪',[['wave_oh','招手'],['cheer','欢呼'],['sulk','生闷气'],['shocked','吃惊'],['cry','哭'],['dizzy','头晕'],['hiss','哈气'],['face_scheme','使坏'],['face_moved','感动']]],
+ ['情绪',[['wave_oh','招手'],['cheer','欢呼'],['cheer@big','大欢呼'],['sulk','生闷气'],['shocked','吃惊'],['cry','哭'],['dizzy','头晕'],['hiss','哈气'],['face_scheme','使坏'],['face_moved','感动']]],
  ['拖拽',[['dragged','被拎起'],['float_0','浮空'],['fall_0','下落'],['land_0','落地']]],
 ];
 const NAME=Object.fromEntries(GROUPS.flatMap(g=>g[1]));
@@ -431,11 +431,13 @@ function advance(dt){
     stamps=hands?.layout(shown.contacts)??[];
     paint(0);return;
   }
-  if(cell.width!==her.W){cell.width=her.W;cell.height=her.H;ctl.invalidateCache()}
+  const rig=anim==='cheer@big'&&!reduced.matches&&wide?wide:her;
+  if(cell.width!==rig.W){cell.width=rig.W;cell.height=rig.H;ctl.invalidateCache()}
   const manual=S.bristle==null?{}:{bristle:S.bristle,tailBristle:S.bristle};
-  const proxy={draw:(p,l)=>her.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180,
+  const proxy={draw:(p,l)=>rig.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180,
     loopKey:S.bristle==null&&!S.yaw&&!$('colliders').checked?p.loopKey:undefined},l)};
   const out=ctl.render(proxy,{now:S.clock,anim,yawnVariant:S.anim==='yawn-b'?'b':'a',touch,speech,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,...(livePet?S.sample:{}),moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px,S.py],bodyShear:0});
+  shown=rig===wide?{image:out.image,dx:(her.W-rig.W)/2,dy:(her.H-rig.H)/2,bounds:{x:0,w:her.W}}:null;
   drewActor=out.redrawn;
   if(S.bristle==null && drewActor)$('bristle').value=out.quantized.bristle??0;
   actorImage=out.image;

@@ -31,21 +31,15 @@ import {
 import {
   ACTOR_MOVE_NAMES,
   computeMoveStrength,
-  computeSitDropDots,
   DEFAULT_ACTOR_MOODS,
   DEFAULT_ACTOR_PX,
   evaluateActorMove,
-  evaluateStep2Move,
   getActorMoveSpec,
   getStep2MoveSpec,
   isActorMove,
   isStep2Move,
   isStep3Move,
   resolveMoodIndex,
-  SIT_FLOOR_DROP_DOTS,
-  SIT_THIGH_HEIGHT_M,
-  SIT_VIEW_YAW_DEG,
-  sitThighHeightDots,
   STEP2_MOVE_NAMES,
   STEP3_MOVE_NAMES,
 } from '../src/renderer/actor/moves-ext.js';
@@ -805,10 +799,10 @@ describe('actor3d Step 2 moves (moves-ext)', () => {
     expect(computeMoveStrength(lookUp, lookUp.durationMs, true)).toBe(1);
 
     // Looping moves fade in and stay at 1
-    const cheer = getStep2MoveSpec('cheer')!;
-    expect(computeMoveStrength(cheer, 0, false)).toBe(0);
-    expect(computeMoveStrength(cheer, cheer.fadeInMs, false)).toBe(1);
-    expect(computeMoveStrength(cheer, cheer.durationMs * 3, false)).toBe(1);
+    const wave = getStep2MoveSpec('wave_oh')!;
+    expect(computeMoveStrength(wave, 0, false)).toBe(0);
+    expect(computeMoveStrength(wave, wave.fadeInMs, false)).toBe(1);
+    expect(computeMoveStrength(wave, wave.durationMs * 3, false)).toBe(1);
   });
 
   it('matches canonical durations from BigCatBrain and big.json', () => {
@@ -818,8 +812,9 @@ describe('actor3d Step 2 moves (moves-ext)', () => {
       idle_act_look_back: { durationMs: 2330, loop: false },
       idle_act_look_up: { durationMs: 1596, loop: false },
       idle_act_think: { durationMs: 1400, loop: false },
-      idle_act_sit: { durationMs: 3000, loop: false },
-      cheer: { durationMs: 2500, loop: true },
+      idle_act_sit: { durationMs: 160*1000/24, loop: false },
+      cheer: { durationMs: 52*1000/24, loop: false },
+      'cheer@big': { durationMs: 64*1000/24, loop: false },
       float_0: { durationMs: 1200, loop: true },
       fall_0: { durationMs: 530, loop: false },
       land_0: { durationMs: 870, loop: false },
@@ -834,30 +829,6 @@ describe('actor3d Step 2 moves (moves-ext)', () => {
       expect(spec?.durationMs, `${name} durationMs`).toBe(exp.durationMs);
       expect(spec?.loop, `${name} loop`).toBe(exp.loop);
     }
-  });
-
-  it('computes sit drop height accurately and lowers hips on ground line with 30-45° yaw', () => {
-    // 0.47 m / 0.010308... = 45.59 -> 46 dots seat underside
-    expect(sitThighHeightDots(DEFAULT_ACTOR_PX)).toBe(Math.round(SIT_THIGH_HEIGHT_M / DEFAULT_ACTOR_PX));
-    expect(sitThighHeightDots(DEFAULT_ACTOR_PX)).toBe(46);
-
-    // Floor-seated hips drop inside 128x144 canvas: 0 at k=0, 11 dots at k=1
-    expect(computeSitDropDots(0)).toBe(0);
-    expect(computeSitDropDots(1)).toBe(SIT_FLOOR_DROP_DOTS);
-    expect(SIT_FLOOR_DROP_DOTS).toBe(11);
-
-    const midSit = evaluateStep2Move('idle_act_sit', {
-      elapsedMs: 1500,
-      idleClock: 0,
-      reducedMotion: false,
-      px: DEFAULT_ACTOR_PX,
-    });
-    expect(midSit.output.yawDeg).toBe(SIT_VIEW_YAW_DEG);
-    expect(midSit.output.yawDeg).toBeGreaterThanOrEqual(30);
-    expect(midSit.output.yawDeg).toBeLessThanOrEqual(45);
-    const hipsTurn = midSit.output.turns.find((t) => t[0] === 'hips');
-    expect(hipsTurn).toBeDefined();
-    expect(Math.round((hipsTurn![3] ?? 0) / DEFAULT_ACTOR_PX)).toBe(-SIT_FLOOR_DROP_DOTS);
   });
 
   it('keeps Step 2 moves static with 1 cached draw call under reducedMotion', () => {

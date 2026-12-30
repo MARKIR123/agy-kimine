@@ -20,6 +20,8 @@ import {
 } from './rub-anims.js';
 
 export type ReportKind = 'done' | 'error' | 'waiting';
+type QueuedReport = ReportKind | 'big-done';
+const needsQuiet = (anim:string | null | undefined) => anim==='idle_act_yawn' || anim==='idle_act_sit';
 export type IdleVariant = 'none' | 'blink' | 'tail_flick' | 'ear_twitch';
 export type PuppetIdleVariantAnim = 'idle_blink' | 'idle_tail_flick' | 'idle_ear_twitch';
 export type IdleActionAnim = `idle_act_${string}`;
@@ -159,7 +161,7 @@ export interface BigCatOptions {
 
 
 interface ActiveReport {
-  kind: ReportKind;
+  kind: QueuedReport;
   startedAt: number;
 }
 
@@ -212,7 +214,7 @@ export class BigCatBrain {
   private activeHissAnim: BigCatAnimId = 'hiss';
   private lastHissVariant: string | null = null;
 
-  private readonly reportQueue: ReportKind[] = [];
+  private readonly reportQueue: QueuedReport[] = [];
   private activeReport: ActiveReport | null = null;
 
   private listening = false;
@@ -441,7 +443,7 @@ export class BigCatBrain {
     this.activePerformance = null;
   }
 
-  private startNextPerformance(now: number): void {
+  private startNextPerformance(now: number, blockIdle=false): void {
     if (
       this.activePerformance || this.performanceQueue[0]?.waitForSpeech ||
       this.isPerformanceBlocked()
@@ -453,7 +455,7 @@ export class BigCatBrain {
       return;
     }
     this.markWakeEvent(now);
-    if (next.anim==='idle_act_yawn' && (this.thinking || this.bubbleOpen?.())) return;
+    if (needsQuiet(next.anim) && (blockIdle || this.thinking || this.bubbleOpen?.())) return;
     this.activePerformance = { anim: next.anim, until: now + next.ms };
     this._performanceSequence++;
   }
@@ -466,7 +468,8 @@ export class BigCatBrain {
     if (!this.atlas || this.isInteractingOrBusy() || this.dozing) {
       return null;
     }
-    const available = candidates.filter((anim) => hasAnyAnim(this.atlas!, anim));
+    const available = candidates.filter(anim => hasAnyAnim(this.atlas!, anim) &&
+      !(needsQuiet(anim) && this.bubbleOpen?.()));
     if (available.length === 0) {
       return null;
     }
@@ -515,7 +518,7 @@ export class BigCatBrain {
     this.petting.end(now);
   }
 
-  report(kind: ReportKind, now: number): void {
+  report(kind: ReportKind, now: number, big=false): void {
     this.lastNow = Math.max(this.lastNow, now);
     this.petting.cancel(now);
     this.sulkUntil = 0;
@@ -532,7 +535,7 @@ export class BigCatBrain {
       }
       this.reportQueue.splice(insertAt, 0, kind);
     } else {
-      this.reportQueue.push(kind);
+      this.reportQueue.push(big && kind==='done' ? 'big-done' : kind);
     }
   }
 
@@ -676,12 +679,14 @@ export class BigCatBrain {
       return this.activeReportAnim(this.activeReport, now);
     }
 
-    if (this.activePerformance?.anim==='idle_act_yawn' && this.bubbleOpen?.()) this.activePerformance=null;
+    if (needsQuiet(this.activePerformance?.anim) && (this.thinking || this.bubbleOpen?.() || blockIdle)) {
+      this.activePerformance=null;
+    }
     if (this.activePerformance && now >= this.activePerformance.until) {
       this.activePerformance = null;
     }
     if (!this.isPerformanceBlocked()) {
-      this.startNextPerformance(now);
+      this.startNextPerformance(now,blockIdle);
       if (this.activePerformance) return this.activePerformance.anim;
     }
 
@@ -731,17 +736,13 @@ export class BigCatBrain {
       return this.gazeAnim;
     }
 
-    if (blockIdle) {
+    if (blockIdle || this.bubbleOpen?.()) {
       this.markWakeEvent(now);
       return 'idle';
     }
     this.expireIdleAction(now, idleElapsed);
     this.expireIdleVariant(now, idleElapsed);
     this.maybeStartIdleAction(now, idleElapsed);
-    if (this._idleAction==='idle_act_yawn' && this.bubbleOpen?.()) {
-      this.clearIdleAction();
-      this.nextIdleActionCheckAt=now+this.idleActionCheckIntervalMs;
-    }
     this.maybeStartIdleVariant(now, idleElapsed);
 
     if (this._idleAction !== null) {
@@ -809,21 +810,25 @@ export class BigCatBrain {
     }
   }
 
-  private reportDuration(kind: ReportKind): number {
+  private reportDuration(kind: QueuedReport): number {
     switch (kind) {
       case 'waiting':
         return this.waveOhMs;
+      case 'big-done':
+        return this.performanceDuration('cheer@big',this.cheerMs);
       case 'done':
-        return this.cheerMs;
+        return this.performanceDuration('cheer',this.cheerMs);
       case 'error':
         return this.errorShockedMs + this.errorCryMs;
     }
   }
 
-  private activeReportAnim(report: ActiveReport, now: number): BigCatAnimName {
+  private activeReportAnim(report: ActiveReport, now: number): BigCatAnimId {
     switch (report.kind) {
       case 'waiting':
         return 'wave_oh';
+      case 'big-done':
+        return 'cheer@big';
       case 'done':
         return 'cheer';
       case 'error': {

@@ -147,6 +147,7 @@ export class Collision {
   private coverMouth=false;
   private binds:Shape[];
   private ground:number;
+  private seated=false;
   private allowedFloor=new Map<string,number>();
   constructor(data:ActorData,shapes:Shape[]) {
     this.px=data.px;
@@ -197,6 +198,7 @@ export class Collision {
       const scale=nest.height/bed.h;
       this.body={floor:nest.z-cushionRow*scale,rim:{y:nest.x,z:nest.z-rimRow*scale,scale}};
     }
+    this.seated=!!pose.seated;
     this.coverMouth=pose.yawn!==undefined;
     this.fists=Math.max(...(pose.fists??[0,0]));
     this.yaw=pose.yaw??0;
@@ -307,7 +309,13 @@ export class Collision {
       if(!a.group)continue;
       if(this.body){
         const nest=this.body.rim;
-        apply(a,nest?'nest':'floor',support(a,this.body),nest?0:this.allowedFloor.get(a.name)??0,
+        // The round hand capsule extends past the planted fingertips.
+        // Use the same support point as the side-sit IK for this contact.
+        const finger=this.seated && !nest && a.name==='handR'
+          ? transform(this.matrices[a.joint],[7.688,-49.573,33.725],this.px) : undefined;
+        const contact:Contact|null=finger
+          ? {p:finger,n:[0,0,1],depth:this.body.floor-finger[2]} : support(a,this.body);
+        apply(a,nest?'nest':'floor',contact,nest?0:this.allowedFloor.get(a.name)??0,
           nest?bed.collision.softness*.65:.55);
       }
       if(this.head && (a.group===4 || (a.group===2 && this.fists>.15))) {

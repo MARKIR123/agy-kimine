@@ -1,8 +1,9 @@
-import { angles, identity, rotations, slerp } from './rotation.js';
+import { unfoldSit } from './cheer-sit.js';
+import { angles, identity, product, rotations, slerp } from './rotation.js';
 import type { ActorPose, ActorTurn } from './types.js';
 
 export const HANDOFF_MS = 420;
-export const handoffDuration = (from: ActorPose) => from.chinRest ? HANDOFF_MS : 240;
+export const handoffDuration = (from: ActorPose) => from.chinRest || from.seated ? HANDOFF_MS : 240;
 
 // Use the displayed pose, including a partially folded elbow. Interpolate
 // rotations on the sphere: adjacent Euler representations can differ by 360°.
@@ -13,14 +14,23 @@ export function blendFromPose(from: ActorPose, target: ActorPose, ms: number) {
   const k = t*t*(3-2*t);
   const mix = (a=0,b=0)=>a+(b-a)*k;
   const start = rotations(from.turns), end = rotations(target.turns);
+  const seat=from.seated && k>0 ? unfoldSit(from.seated.frame,k) : undefined;
+  const legs=seat && rotations(seat.turns);
   const turns: ActorTurn[] = [];
   for (const bone of new Set([...start.keys(),...end.keys()])) {
-    const r = slerp(start.get(bone)??identity,end.get(bone)??identity,k);
+    const dest=end.get(bone)??identity;
+    const r = legs && /^(hips|thigh[LR]|shin[LR])$/.test(bone)
+      ? product(slerp(identity,dest,k),legs.get(bone)!)
+      : slerp(start.get(bone)??identity,dest,k);
     angles(r).forEach((angle,i)=>turns.push([bone,i as 0|1|2,angle]));
   }
   const scales: NonNullable<ActorPose['scales']> = [];
   for (const [pose,w] of [[from,1-k],[target,k]] as const) {
     for (const [bone,, ,up,fwd] of pose.turns??[]) {
+      if (seat && pose===from && bone==='root' && up) {
+        turns.push([bone,0,0,seat.z*from.seated!.px]);
+        continue;
+      }
       if (up||fwd) turns.push([bone,0,0,(up??0)*w,(fwd??0)*w]);
     }
     for (const [bone,factors,weight=1] of pose.scales??[]) scales.push([bone,factors,w*weight]);
@@ -30,7 +40,12 @@ export function blendFromPose(from: ActorPose, target: ActorPose, ms: number) {
   target.yaw=mix(from.yaw,target.yaw);
   target.look=mix(from.look,target.look);
   target.t=mix(from.t,target.t);
-  if (from.yawn===undefined || target.ankles) target.ankles=[mix(from.ankles?.[0],target.ankles?.[0]),mix(from.ankles?.[1],target.ankles?.[1])];
+  if (from.seated) target.seated=seat ? {...from.seated,frame:seat.at} : from.seated;
+  if (seat) {
+    target.ankles=[seat.ankleL+k*(target.ankles?.[0]??0),seat.ankleR+k*(target.ankles?.[1]??0)];
+  } else if (from.yawn===undefined || target.ankles) {
+    target.ankles=[mix(from.ankles?.[0],target.ankles?.[0]),mix(from.ankles?.[1],target.ankles?.[1])];
+  }
   if (from.phone && !target.phone && ms<150) {
     target.phone={...from.phone,fade:(from.phone.fade??1)*(1-ms/150)};
   }
