@@ -154,8 +154,12 @@ export class NestLayer {
       ? JSON.stringify([sleep.pose,enabled,light,Math.round(f.breath*5)]) + (speech?.key ?? '') : undefined;
     if (breathKey && breathKey===this.breathKey && this.last) return this.last;
     this.breathKey=breathKey;
+    // The sleep clips include old ear pitch keys. Keep the authored curl
+    // and ear spread, and leave pitch to the same solver as a live pickup.
+    const posed=(f.pose.turns??[]).filter(([name,axis])=>
+      !enabled || axis!==1 || !/^(ear|lock)[LR]$/.test(name));
     const base = {...f.pose, mood:Math.max(0,frame.moods.indexOf(f.mood)),noPhysics:!enabled,
-      turns:[...(f.pose.turns??[]),...extra]};
+      turns:[...posed,...extra]};
     let result: SleepImage;
     if (player) {
       this.pending=undefined;

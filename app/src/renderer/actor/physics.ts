@@ -39,7 +39,7 @@ export interface Motion {
   bristle?: number; tailBristle?: number;
   yaw: number;             // continuous heading in degrees
   x: number; up: number;   // displacement since previous sample, native dots
-  roll?: number; pitch?: number;
+  roll?: number; pitch?: number; look?: number;
   bodyRoll?: number; bodyPitch?: number;
   sleeping?: boolean;
   continuous?: boolean;
@@ -112,6 +112,8 @@ export class BoneSprings {
       lift: this.joint('tail'+(i+1), 1, tuning, -3, 7) };
   });
 
+  private lastPitch?:number;
+  private nod=0;
   private sway=0;
   private bounce=0;
   private vx = 0;
@@ -124,7 +126,8 @@ export class BoneSprings {
 
   reset() {
     for (const j of this.joints) j.value = j.velocity = 0;
-    this.sway=this.bounce=0;
+    this.lastPitch=undefined;
+    this.nod=this.sway=this.bounce=0;
     this.vx = this.vz = this.remainder = 0;
     this.lastYaw = undefined;
     this.pendingTurn = this.pendingX = this.pendingUp = 0;
@@ -132,8 +135,12 @@ export class BoneSprings {
 
   step(seconds: number, m: Motion): ActorTurn[] {
     if (seconds > cfg.maxGap) this.reset();
-    const turn = (m.yaw - (this.lastYaw ?? m.yaw)) % 360;
-    this.lastYaw = m.yaw;
+    const heading=m.yaw+(m.look??0);
+    const turn=(heading-(this.lastYaw??heading))%360;
+    this.lastYaw=heading;
+    const pitch=m.pitch??0;
+    const nod=(pitch-(this.lastPitch??pitch)) / Math.max(dt,seconds);
+    this.lastPitch=pitch;
     if (seconds > 0 && seconds <= cfg.maxGap) {
       // Share each sample between overlapping fixed steps. Never drop a
       // pointer delta on a display that updates faster than the physics.
@@ -148,6 +155,7 @@ export class BoneSprings {
         left -= slice;
         this.remainder += slice;
         if (this.remainder + 1e-10 >= dt) {
+          this.nod+=.2*(clamp(nod,240)-this.nod);
           this.integrate(m, this.pendingTurn / dt, clamp(this.pendingX / dt, cfg.maxSpeed),
             clamp(this.pendingUp / dt, cfg.maxSpeed));
           this.remainder = this.pendingTurn = this.pendingX = this.pendingUp = 0;
@@ -208,13 +216,20 @@ export class BoneSprings {
       const bend=advance(h.back,air*.55+pitch*(1-walk)+lift*.55+6.3*walk+3.45*bounce,hair);
       advance(h.end,bend*(1+.22*walk)+5.1*walk+1.6*bounce,hair);
     }
+    // A change of gaze, a nod or a landing carries the tips past rest.
+    // Use velocities for transients so a held pose can fully settle.
+    const impact=clamp(.036*this.nod+.29*lift+.045*this.vz,8);
+    const reaction=(1-walk)*(m.sleeping?.55:1);
     for (const s of this.sides) {
       const push = !m.brush ? 0 : s.sign>0 ? m.brush.left : m.brush.right;
       const sign=s.sign;
       advance(s.lock,side*.32+gravity+push+sign*(2.8*walk+(sign>0?3.3:2.35)*sway+bounce),hair);
       advance(s.ear,-side*.16+sign*(lift*.25+1.2*walk+3.3*sway+1.15*bounce)+(m.sleeping?push:0));
-      advance(s.earPitch,-2*walk+5.65*bounce);
-      advance(s.lockPitch,5.4*walk+4.45*bounce+sign*1.45*sway);
+      const turn=sign*clamp(.012*yawRate+.12*(m.roll??0)+.24*side,5);
+      const tug=Math.abs(push);
+      advance(s.earPitch,-2*walk+5.65*bounce+reaction*(-impact+turn+.4*tug-.12*back));
+      advance(s.lockPitch,5.4*walk+4.45*bounce+sign*1.45*sway+
+        reaction*(.73*impact-.72*turn+.16*(m.pitch??0)+.35*tug+.36*back));
       advance(s.skirt,sign*(flare+5.2*walk-2.7*bounce)+side*.24+down*12+(sign>0?3.4:.8)*sway);
       advance(s.skirtPitch,sign>0?.5*walk+7.4*sway:-2*walk+3.45*sway+2.2*bounce);
     }

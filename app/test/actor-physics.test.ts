@@ -82,6 +82,21 @@ describe('secondary motion', () => {
       expect(span).toBeLessThan(reference*1.25);
     }
   });
+  it('responds off the walk, keeps locks out of the face and returns to rest',()=>{
+    for(const cue of [{pitch:22},{look:35},{up:6},{side:12},{brush:{left:9,right:-9,tuft:3}}]){
+      const p=new BoneSprings(),peaks=[0,0];
+      for(let i=0;i<=180;i++){
+        const sample=p.step(1/60,{...rest,continuous:true,...(i>0&&i<7?cue:{})});
+        for(const [j,name] of ['earL','lockL'].entries()){
+          const d=sample.find(t=>t[0]===name && t[1]===1)?.[2]??0;
+          peaks[j]=Math.max(peaks[j],Math.abs(d));
+          if(j)expect(d).toBeGreaterThanOrEqual(-2);
+          if(i===180)expect(d).toBe(0);
+        }
+      }
+      expect(Math.min(...peaks)).toBeGreaterThan(.05);
+    }
+  });
   it('propagates turns down the chain, then settles to zero', () => {
     const p = new BoneSprings();
     p.step(0,rest);

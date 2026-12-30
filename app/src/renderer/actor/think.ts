@@ -3,7 +3,7 @@ import { leg } from './gait.js';
 import { readClip, sampleClip } from './clip.js';
 import raw from './clips/think.json';
 
-const clip = readClip(raw);
+const clip = readClip({...raw,secondary:[]});
 const [,hold,release,rest] = clip.events.map(([i])=>i*1000/clip.fps);
 export const THINK_EXIT = rest-release;
 

@@ -3,7 +3,7 @@ import { rotations, angles, slerp } from './rotation.js';
 import { readClip, sampleClip } from './clip.js';
 import raw from './clips/phone.json';
 
-const clip=readClip(raw);
+const clip=readClip({...raw,secondary:[]});
 const event=(key:string)=>clip.events.find(([,name])=>name===key)![0]*1000/clip.fps;
 export const PHONE_HOLD=event('hold');
 export const PHONE_RELEASE=event('release');

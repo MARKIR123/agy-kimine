@@ -967,11 +967,12 @@ export class Actor3dController {
     const height = walkHeight + (move?.shadowHeightDots ?? 0) - (move?.crouch ?? 0) * 6;
     const walk = (input.anim === 'walk_l' ? -1 : 1) * Math.abs(input.walkDeltaNative ?? 0);
     let roll = q.tiltDeg + Math.atan(input.bodyShear ?? 0) * 180 / Math.PI;
-    let pitch = q.pitchDeg;
+    let pitch = q.pitchDeg, look=q.lookDeg;
     for (const [name, axis, degrees] of q.extraTurns) {
       if (name !== 'head' && name !== 'chest' && name !== 'hips') continue;
       if (axis === 0) roll += degrees;
       if (axis === 1) pitch += degrees;
+      if (axis === 2) look += degrees;
     }
     const springTurns = this.springs.step(dt, {
       ...fur, brush, continuous:q.targetFps===FPS.active,
@@ -981,7 +982,7 @@ export class Actor3dController {
       x: pos && prev ? pos[0] - prev[0] : q.walk ? walk : 0,
       up: (pos && prev ? prev[1] - pos[1] : 0) + height - this.lastHeight,
       yaw: this.yawDeg,
-      roll, pitch,
+      roll, pitch, look:look*(1-smooth(this.walkBlend)),
       side: move?.side, back: move?.back, flare: move?.flare,
     });
     this.lastPosition = pos;
