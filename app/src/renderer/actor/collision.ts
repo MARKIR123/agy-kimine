@@ -174,7 +174,11 @@ export class Collision {
 
   static fit(data:ActorData,raw:ArrayBuffer) { return new Collision(data,fitVolumes(data,raw)); }
 
+  get support(){ return this.body; }
+  onReset?:()=>void;
+
   reset() {
+    this.onReset?.();
     this.time=-Infinity;
     this.previous=[];
     this.priorInput=[];

@@ -146,7 +146,7 @@ export class PetMotion {
         + (i>4 ? 17*twitch*wave(tick*3) : 0))]);
     }
     const guard = guardArms(Math.round(unit(a.guard*weight)*100)/100,px);
-    turns.push(...guard.turns);
+    turns.push(...guard);
     // Caught enjoying it: a blushing glance, never a blank stare after bliss.
     const caught:ActorMoodName = c>=PET.relax/PET.melt && !p?.settlingFromWarning ? 'shy' : 'open';
     const face:ActorMoodName = release>.9 ? 'open' : huff>.18 ? 'smug' : release>.47 || p?.peeking ? caught
@@ -160,7 +160,7 @@ export class PetMotion {
       tiltDeg:(a.tilt-8*toss)*(1-exit)+base.tiltDeg*exit,
       brush:{left:a.left*weight,right:a.right*weight,tuft:a.tuft*weight},
       face:this.expression(touching ? face : 'open',now,reduced),
-      turns, scales:guard.scales,
+      turns,
       moving:!reduced && (!touching || p.phase!=='touch' || p.moving || p.age<900 || warn>0),
     };
   }

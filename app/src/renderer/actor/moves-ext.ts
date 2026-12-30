@@ -1477,7 +1477,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
         ['earL', 1, -8 * headK, 0, 0],
         ['earR', 1, -8 * headK, 0, 0],
         ['chest', 1, 5 * k, 0, 0],
-        ...fold.turns,
+        ...fold,
         // Slight shy tail tuck
         ['tail1', 2, (12 + fidget) * k, 0, 0],
         ['tail2', 2, (14 + fidget) * k, 0, 0],
@@ -1490,7 +1490,6 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
         air: 0,
         crouch: 0,
         turns,
-        scales: fold.scales,
         shadowHeightDots: 0,
         allowBlink: true,
       };
@@ -2248,8 +2247,8 @@ function bellyFold(k: number, ctx: ActorMoveContext, shy: boolean) {
 }
 
 // Sweep the cuffs around the torso, including on a partial reversal.
-export function guardArms(fold:number, px:number, shy=false) {
-  if (!fold) return { turns:[], scales:[] };
+export function guardArms(fold:number, px:number, shy=false):ActorTurn[] {
+  if (!fold) return [];
   const sweep = 4 * fold * (1 - fold);
   const up = ((shy ? fold : 0) - 3 * sweep) * px;
   const turns: ActorTurn[] = [['foreL', 1, (shy ? -60 : -65) * fold]];
@@ -2268,8 +2267,7 @@ export function guardArms(fold:number, px:number, shy=false) {
       [fore, 2, -side * (bend + 38 * sweep) * fold],
     );
   }
-  const scales: ActorScale[] = [['foreL', [1, 1.1, 1], fold]];
-  return { turns, scales };
+  return turns;
 }
 
 function evalBellyGuardPose(
@@ -2289,7 +2287,7 @@ function evalBellyGuardPose(
     ['earL', 1, (angry ? -8 : -6) * headK, 0, 0],
     ['earR', 1, (angry ? -8 : -6) * headK, 0, 0],
     ['chest', 1, (angry ? -8 : -6) * k, 0, 0],
-    ...fold.turns,
+    ...fold,
     ...evalFastTailWhipTurns(k, ctx, angry ? 300 : 520, angry ? 15 : 8),
   ];
   return {
@@ -2301,7 +2299,6 @@ function evalBellyGuardPose(
     air: 0,
     crouch: 0,
     turns,
-    scales: fold.scales,
     shadowHeightDots: 0,
     allowBlink: false,
   };

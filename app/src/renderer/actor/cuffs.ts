@@ -39,7 +39,68 @@ export function cuffRig(data:ActorData,raw:ArrayBuffer) {
   return {verts,joints};
 }
 
+const clamp=(v:number,low:number,high:number)=>Math.max(low,Math.min(high,v));
+const gravity=(r:number[],index:number)=>
+  clamp((index?-1:1)*r[7]/(Math.hypot(r[1],r[4],r[7])||1),-1,1);
+
+export interface Drape {
+  coverage:number;
+  rise:number;
+  travel:number;
+}
+
+// Exact damped response to a linearly moving target. Integrating the ramp
+// rather than a sequence of held samples keeps the delay independent of FPS.
+class Hem {
+  value=0;
+  speed=0;
+  goal=0;
+
+  step(height:number,dt:number):Drape {
+    // Below the lowest relaxed fold the hanging mesh owns the silhouette.
+    const goal=Math.max(-.60,height);
+    if(dt<0 || dt>.3){
+      this.value=goal;
+      this.speed=0;
+    }else if(dt>0){
+      const decay=14,frequency=21;
+      const slope=(goal-this.goal)/dt;
+      const delay=2*decay*slope/(decay*decay+frequency*frequency);
+      const a=this.value-this.goal+delay,b=(this.speed-slope+decay*a)/frequency;
+      const c=Math.cos(frequency*dt),s=Math.sin(frequency*dt),k=Math.exp(-decay*dt);
+      const offset=k*(a*c+b*s);
+      this.value=goal-delay+offset;
+      this.speed=slope-decay*offset+k*frequency*(b*c-a*s);
+      if(Math.abs(this.value-goal)<.002 && Math.abs(this.speed)<.04){
+        this.value=goal;
+        this.speed=0;
+      }
+    }
+    this.goal=goal;
+    const t=clamp((goal+.60)/.46,0,1);
+    return {coverage:t*t*(3-2*t),rise:clamp(this.value,0,1),
+      travel:clamp(3.8*(goal-this.value),-1.6,1.6)};
+  }
+}
+
 export class CuffSprings {
+  private lastFold?:number;
+  private hems=[new Hem(),new Hem()];
+  get moving(){
+    return this.lastFold!==undefined && this.hems.some(h=>h.speed!==0 || h.value!==h.goal);
+  }
+
+  reset(){
+    this.at=this.lastFold=undefined;
+    for(const s of this.state)s.angle=s.speed=s.height=0;
+  }
+
+  drape(arms:Joint[],now?:number,disabled=false){
+    const dt=disabled || now===undefined || this.lastFold===undefined ? Infinity : (now-this.lastFold)/1000;
+    this.lastFold=disabled?undefined:now;
+    return this.hems.map((h,i)=>h.step(gravity(arms[i].r,i),dt));
+  }
+
   private at?:number;
   private state=Array.from({length:2},()=>({angle:0,speed:0,height:0}));
   step(arms:Joint[],now?:number,disabled=false) {
@@ -48,7 +109,7 @@ export class CuffSprings {
     return this.state.map((s,k)=>{
       const r=arms[k]?.r,sign=k?-1:1;
       if(!r)return 0;
-      const height=sign*r[7]/(Math.hypot(r[1],r[4],r[7])||1);
+      const height=gravity(r,k);
       const down=-sign*r[8]/(Math.hypot(r[2],r[5],r[8])||1);
       if(disabled || dt<0 || dt>.3 || now===undefined) {
         s.angle=s.speed=0;

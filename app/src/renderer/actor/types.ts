@@ -94,6 +94,9 @@ export interface ActorData {
 }
 
 export interface LiveModelInstance {
+  readonly clothMoving?:boolean;
+  readonly sleevesRaised?:boolean;
+  resetCuffs?():void;
   collision?: { reset():void };
   CW: number;
   bone?: Float32Array;

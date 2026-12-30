@@ -127,7 +127,7 @@ export class NestLayer {
     if (frozen && frozen===this.frozen && this.last) return this.last;
     this.frozen=frozen;
     const roll = rollMotion(sleep.rolledFrom,sleep.pose);
-    const quiet = sleep.sleeping && !sleep.roused && !player && !this.grip && !this.landing &&
+    const quiet = !frame.LM.clothMoving && sleep.sleeping && !sleep.roused && !player && !this.grip && !this.landing &&
       now-sleep.since>450 && now-sleep.rolledAt>(roll ? durationMs(roll)+400 : 4000) &&
       (!sleep.last || now-sleep.last.at>Math.max(4200,motionLength('swat',0)+400));
     const rate = this.cadenceRate = quiet && !speech ? FPS.quiet : FPS.active;

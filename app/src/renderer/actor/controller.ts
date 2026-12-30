@@ -540,6 +540,16 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
   if (q.back !== 0) pose.back = q.back;
   if (q.flare !== 0) pose.flare = q.flare;
   const turns: ActorTurn[] = [];
+  // Keep the arm rotations in the displayed pose so an interruption or
+  // pickup can interpolate them too. First undo the resting left arm.
+  if (q.wave !== null) {
+    turns.push(['armL',1,7],['armL',0,63+14],['armL',2,-22],
+      ['foreL',0,7+46+16*Math.sin(q.wave*4*Math.PI)]);
+  }
+  if (q.air) {
+    const lift=38*Math.min(1,Math.abs(q.air)*2+.35);
+    turns.push(['armL',0,lift],['armR',0,-lift]);
+  }
   if (q.tiltDeg !== 0) {
     turns.push(['head', 0, applyYawSignToTilt(q.tiltDeg, q.yawDeg,true), 0, 0]);
   }
@@ -594,10 +604,10 @@ export class Actor3dController {
   private departing?: { start:number; from:ActorPose; toPhone:boolean };
   private thinking?: ActorPose;
   private walkingPose?: ActorPose;
-  private displayed?: {pose:ActorPose;cry?:ActorMoveOutput['cry']};
+  private displayed?: {pose:ActorPose;cry?:ActorMoveOutput['cry'];raised:boolean;anim:string|null};
   private cryBlend?: {start:number;pose:ActorPose;cry?:ActorMoveOutput['cry'];enter:boolean};
   get pickupPose() {
-    return this.displayed?.pose.raisedSleeves ? this.displayed.pose : this.thinking ?? this.walkingPose;
+    return this.displayed?.raised ? this.displayed.pose : this.thinking ?? this.walkingPose;
   }
   private moveStartedAt = 0;
   private moveSeed = 0.25;
@@ -788,10 +798,6 @@ export class Actor3dController {
         extraTurns:motion.turns, px, eye:0, mood:resolveMoodIndex(moods,motion.face),
         side:0,back:0,flare:0,light,targetFps:motion.moving ? FPS.active : FPS.quiet,
       });
-      if (motion.scales.length) {
-        q.scales = motion.scales;
-        q.key += '|guard'+motion.scales[0][2];
-      }
       this.applyDynamics(q,{...input,anim},elapsed/1000,undefined,motion.brush);
       // Keep gesture and blink samples on the same clock.
       q.urgentKey = 'pet';
@@ -825,7 +831,6 @@ export class Actor3dController {
 
       if (motion && pet?.phase==='hiss') {
         output.turns = [...motion.turns,...output.turns];
-        if (motion.scales.length) output.scales = [...motion.scales,...(output.scales ?? [])];
         output.lookDeg += motion.lookDeg;
         output.yawDeg += motion.yawDeg;
       }
@@ -1044,10 +1049,15 @@ export class Actor3dController {
    * Returns `{ image, redrawn, quantized }`.
    */
   render(
-    frame: Pick<ActorFrameInstance, 'draw'>,
+    frame: Pick<ActorFrameInstance, 'draw'> & Partial<Pick<ActorFrameInstance,'LM'>>,
     input: Actor3dFrameInput,
   ): { image: ImageData; redrawn: boolean; quantized: QuantizedActorFrame } {
+    if(!this.displayed)frame.LM?.resetCuffs?.();
     const q = this.step(input);
+    if(frame.LM?.clothMoving){
+      q.key+='|cloth'+input.now;
+      q.targetFps=FPS.active;
+    }
     // Keep the actual last pose for the chin-to-pocket handoff and interruptions.
     const toPhone=!!q.phone;
     const toYawn=q.yawn!==undefined;
@@ -1063,10 +1073,10 @@ export class Actor3dController {
       q.targetFps=FPS.active;
       q.key+='|cryBlend'+cryAge;
     }
-    if (input.reducedMotion || (this.departing && this.departing.toPhone!==toPhone) ||
-        (q.downGaze!==undefined && !toPhone && !this.departing?.from.phone && this.departing?.from.yawn===undefined && !this.departing?.from.raisedSleeves)) this.departing=undefined;
+    const changed=this.displayed && (this.displayed.anim!==this.activeMoveAnim || input.restart);
+    if (input.reducedMotion || changed || (this.departing && this.departing.toPhone!==toPhone)) this.departing=undefined;
     if (!input.reducedMotion && !this.departing && !this.cryBlend && !toCry) {
-      if (this.displayed?.pose.raisedSleeves && this.activeMoveAnim!=='idle_act_stretch') {
+      if (changed && this.displayed && (this.displayed.raised || q.wave!==null) && !this.thinkRelease) {
         this.departing={start:input.now,from:this.displayed.pose,toPhone};
       } else if (this.thinking && (this.thinking.yawn!==undefined ? !toYawn : q.downGaze===undefined || !!this.thinking.phone!==toPhone)) {
         this.departing={start:input.now,from:this.thinking,toPhone};
@@ -1114,7 +1124,8 @@ export class Actor3dController {
       if (input.touch) touchPose(pose,input.touch,input.px??DEFAULT_ACTOR_PX);
       if (speech) applySpeech(pose,speech);
       const image = frame.draw(pose, q.light);
-      this.displayed={pose,cry:q.cry};
+      const raised=!!(frame.LM?.sleevesRaised || pose.raisedSleeves || pose.wave!=null);
+      this.displayed={pose,cry:q.cry,raised,anim:this.activeMoveAnim};
       if (q.cry && cryAge>=180) paintCry(image,q.cry,cryAge>=225);
       if (this.cryBlend?.cry && !toCry && cryAge<55) paintCry(image,this.cryBlend.cry,cryAge<25);
       this.cachedImage = image;

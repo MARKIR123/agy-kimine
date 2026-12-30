@@ -104,14 +104,11 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
       lower = 54*fold;
       bend = 98*intro + 38*fold;
     } else if (kind === 'ahoge' || (ear && side === s)) {
-      // Chibi proportions: extend the reaching sleeve above the cheek.
-      scales.push(['arm'+suffix,[1,ear ? 1.35 : 1.53,1],intro]);
       lift = (107 + 13*energy*beat)*intro;
       elbow = (28+12*energy*flick)*intro + 45*flinch;
       forward = 20*intro + 43*flinch;
       bend = 28*flinch;
     } else if (hand && side === s) {
-      scales.push(['arm'+suffix,[1,1.78,1],intro]);
       lift = 134*intro;
       elbow = 10*intro;
     } else if (waist) {
@@ -120,7 +117,6 @@ export function performancePose(kind: GrabKind, seconds: number, pause: number, 
       forward = 12*raised;
       elbow = raised*(31-2*startle+5*brace-61*settled)
         + settled*(2*wave(.54*seconds+.12*s)+3*glance);
-      if (startle) scales.push(['arm'+suffix,[1,1.13,1],raised*startle]);
       turns.push(['arm'+suffix,0,0,.023*shoulder]);
     } else if (kind === 'tail') {
       const protest = s*wave(2.3*t)*energy*(.2+.8*pulse(t,0,2.4));
@@ -274,7 +270,7 @@ export class GrabPlayer {
     const voice = speechFor(speech,pose,frame.moods);
     if (voice) applySpeech(pose,voice);
     const key = JSON.stringify([pose,light,fall]);
-    if (!sliding && this.cached && key===this.key) return { ...this.cached, redrawn:false };
+    if (!sliding && !frame.LM.clothMoving && this.cached && key===this.key) return { ...this.cached, redrawn:false };
     pose.collision = { now, floating:true };
     pose.noPhysics = reduced || sleeping?.noPhysics;
     const image = frame.draw(pose,light);

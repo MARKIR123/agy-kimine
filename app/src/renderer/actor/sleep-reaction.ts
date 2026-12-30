@@ -73,14 +73,13 @@ function paw(base:Sample,t:number,push:boolean,side:boolean,px:number):[number,n
     const arm=name==='armR';
     const local=pose.get(name)!;
     original=product(original,local);
-    const yaw=arm ? (side ? 68 : 70) : 16;
+    // Swing the shoulder farther out to reach the same point at bind length.
+    const yaw=arm ? (side ? 56 : 60) : 4;
     const pitch=arm ? (side ? -5 : 32) : (side ? -15 : -26)+38*tap;
     const target=product(axisAngle(2,yaw),axisAngle(0,pitch));
     const aimed=slerp(original,target,reach);
     append(base.turns,name,product(inverse(parent),product(aimed,inverse(local))));
     parent=aimed;
-    const scale=base.scales.find(([b])=>b===name);
-    if(scale)scale[1][1]+=(arm ? .24 : .11)*k;
   }
   return [0,ramp(t,.14,.27)-ramp(t,1.18,1.36)];
 }

@@ -29,10 +29,18 @@ export function blendFromPose(from: ActorPose, target: ActorPose, ms: number) {
   target.scales=scales;
   target.yaw=mix(from.yaw,target.yaw);
   target.look=mix(from.look,target.look);
+  if(from.crouch || target.crouch)target.crouch=mix(from.crouch,target.crouch);
+  if(from.air || target.air)target.air=mix(from.air,target.air);
   target.t=mix(from.t,target.t);
   if (from.yawn===undefined || target.ankles) target.ankles=[mix(from.ankles?.[0],target.ankles?.[0]),mix(from.ankles?.[1],target.ankles?.[1])];
   if (from.phone && !target.phone && ms<150) {
     target.phone={...from.phone,fade:(from.phone.fade??1)*(1-ms/150)};
+  }
+  if (target.phone) {
+    const fade=target.phone.fade??1;
+    const reach=target.phone.reach?.map((v,i)=>v.map((b,j)=>
+      1+(mix(from.phone?.reach?.[i][j]??1,b)-1)*fade) as [number,number,number]);
+    target.phone={...target.phone,reach};
   }
   if (from.fists || target.fists) {
     target.fists=[mix(from.fists?.[0],target.fists?.[0]),mix(from.fists?.[1],target.fists?.[1])];
