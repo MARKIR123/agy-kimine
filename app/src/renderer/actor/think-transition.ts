@@ -31,8 +31,11 @@ export function leaveThinking(from: ActorPose, target: ActorPose, ms: number) {
   target.fists=[mix(from.fists?.[0],target.fists?.[0]),mix(from.fists?.[1],target.fists?.[1])];
   target.ankles=[mix(from.ankles?.[0],target.ankles?.[0]),mix(from.ankles?.[1],target.ankles?.[1])];
   target.chinRest=true;
-  target.downGaze=mix(from.downGaze);
-  target.sideGaze=mix(from.sideGaze);
+  if (from.phone && !target.phone && ms<150) {
+    target.phone={...from.phone,fade:(from.phone.fade??1)*(1-ms/150)};
+  }
+  target.downGaze=mix(from.downGaze,target.downGaze);
+  target.sideGaze=mix(from.sideGaze,target.sideGaze);
   if (ms<65) {
     target.eye=from.eye;
     target.mood=from.mood;

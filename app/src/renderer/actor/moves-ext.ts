@@ -1,5 +1,6 @@
 import { FPS, type ActorRate } from './cadence.js';
 import type { ActorScale, ActorTurn } from './types.js';
+import { phonePose, PHONE_END, PHONE_HOLD, type PhoneTime, type PhonePose } from './phone.js';
 import { thinkPose } from './think.js';
 
 /** Default pixel scale in meters from actor.json (used when runtime px is unavailable in tests). */
@@ -112,6 +113,7 @@ export const STEP3_MOVE_NAMES = [
 ] as const;
 
 export const ACTOR_MOVE_NAMES = [
+  'phone',
   ...STEP2_MOVE_NAMES,
   ...STEP3_MOVE_NAMES,
 ] as const;
@@ -134,6 +136,7 @@ export const TSUNDERE_SHY_PEEK_AVERT_MS = 400;
 export const TSUNDERE_SHY_PEEK_PERIOD_MS = 4800;
 
 export interface ActorMoveContext {
+  phoneTime?: PhoneTime;
   thinkReleaseMs?: number;
   /** Elapsed milliseconds since this move started. */
   elapsedMs: number;
@@ -164,6 +167,7 @@ export interface ActorMoveContext {
 }
 
 export interface ActorMoveOutput {
+  phone?: PhonePose;
   downGaze?: number;
   sideGaze?: number;
   fists?: [number, number];
@@ -1056,6 +1060,15 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
         shadowHeightDots: 0,
         allowBlink: true,
       };
+    },
+  },
+
+  phone: {
+    name: 'phone', durationMs: PHONE_END, loop: false, fps: FPS.active, fadeInMs: 0, fadeOutMs: 0,
+    evaluate(_,ctx) {
+      const time=ctx.phoneTime ?? {ms:ctx.elapsedMs,lookUp:0};
+      return phonePose(ctx.reducedMotion ? {ms:PHONE_HOLD,lookUp:time.lookUp} : time,
+        ctx.px ?? DEFAULT_ACTOR_PX);
     },
   },
 

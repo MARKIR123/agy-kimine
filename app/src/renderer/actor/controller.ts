@@ -88,6 +88,7 @@ export interface QuantizedActorFrame {
   extraTurns: ActorTurn[];
   scales?: ActorScale[];
   ankles?: [number,number];
+  phone?: ActorPose['phone'];
   fists?: [number,number];
   downGaze?: number;
   sideGaze?: number;
@@ -108,6 +109,7 @@ export interface QuantizedActorFrame {
 }
 
 export interface Actor3dFrameInput {
+  phoneTime?: import('./phone.js').PhoneTime;
   speech?: SpeechFrame;
   sleep?: Sleep;
   pet?: Petting;
@@ -503,6 +505,7 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
   };
   if (q.scales?.length) pose.scales = q.scales;
   if (q.ankles) pose.ankles = q.ankles;
+  if (q.phone) pose.phone = q.phone;
   if (q.fists) {
     pose.fists = q.fists;
     pose.chinRest = q.downGaze !== undefined;
@@ -571,7 +574,7 @@ export class Actor3dController {
 
   private activeMoveAnim: string | null = null;
   private thinkRelease?: { start: number; age: number };
-  private departing?: { start:number; from:ActorPose };
+  private departing?: { start:number; from:ActorPose; toPhone:boolean };
   private thinking?: ActorPose;
   get thinkingPose() { return this.thinking; }
   private moveStartedAt = 0;
@@ -785,6 +788,7 @@ export class Actor3dController {
           ? input.cursor.x - input.bigNativeSize.w * 0.5
           : undefined;
       const { spec, output } = evaluateActorMove(move, {
+        phoneTime: input.phoneTime,
         thinkReleaseMs: this.thinkRelease && now - this.thinkRelease.start,
         elapsedMs,
         idleClock: this.idleClock,
@@ -838,6 +842,10 @@ export class Actor3dController {
         targetFps: spec.fps,
       });
 
+      if (output.phone) {
+        quantized.phone=output.phone;
+        quantized.key+='|phone'+JSON.stringify(output.phone);
+      }
       if (output.fists || output.ankles) {
         quantized.fists = output.fists;
         quantized.downGaze = output.downGaze;
@@ -1001,8 +1009,14 @@ export class Actor3dController {
     input: Actor3dFrameInput,
   ): { image: ImageData; redrawn: boolean; quantized: QuantizedActorFrame } {
     const q = this.step(input);
-    if (input.reducedMotion || q.downGaze!==undefined) this.departing=undefined;
-    else if (this.thinking && !this.departing) this.departing={start:input.now,from:this.thinking};
+    // Keep the actual last pose for the chin-to-pocket handoff and interruptions.
+    const toPhone=!!q.phone;
+    if (input.reducedMotion || (this.departing && this.departing.toPhone!==toPhone) ||
+        (q.downGaze!==undefined && !toPhone && !this.departing?.from.phone)) this.departing=undefined;
+    if (!input.reducedMotion && this.thinking && !this.departing &&
+        (q.downGaze===undefined || !!this.thinking.phone!==toPhone)) {
+      this.departing={start:input.now,from:this.thinking,toPhone};
+    }
     if (this.departing) {
       const age=input.now-this.departing.start;
       if (age>=HANDOFF_MS) {
