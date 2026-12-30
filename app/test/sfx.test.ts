@@ -180,7 +180,7 @@ class FakeAudioContext implements SfxAudioContext {
 }
 
 describe('Sfx', () => {
-  it('blip pitch varies within ±8%', () => {
+  it('blip uses warm filtered triangle and varies pitch within ±8%', () => {
     const ctx = new FakeAudioContext('running');
     let now = 0;
     const samples = [0, 0.25, 0.5, 0.75, 1];
@@ -196,17 +196,38 @@ describe('Sfx', () => {
       now += 100;
       sfx.blip();
       const osc = ctx.oscillators[ctx.oscillators.length - 1];
-      expect(osc.type).toBe('square');
-      const f = osc.frequency.events[0]?.value ?? osc.frequency.value;
-      freqs.push(f);
-      expect(f).toBeGreaterThanOrEqual(620 * 0.92 - 1e-6);
-      expect(f).toBeLessThanOrEqual(620 * 1.08 + 1e-6);
+      const filter = ctx.filters[ctx.filters.length - 1];
+      expect(osc.type).toBe('triangle');
+      expect(filter.type).toBe('lowpass');
+      const startFreq = osc.frequency.events[0]?.value ?? osc.frequency.value;
+      const baseEstimate = startFreq / 0.92;
+      freqs.push(baseEstimate);
+      expect(baseEstimate).toBeGreaterThanOrEqual(620 * 0.92 - 1e-6);
+      expect(baseEstimate).toBeLessThanOrEqual(620 * 1.08 + 1e-6);
     }
 
     // Verify actual pitch variation across samples
     expect(Math.min(...freqs)).toBeCloseTo(620 * 0.92, 3);
     expect(Math.max(...freqs)).toBeCloseTo(620 * 1.08, 3);
-    expect(new Set(freqs).size).toBe(samples.length);
+    expect(new Set(freqs.map((f) => Math.round(f * 100))).size).toBe(samples.length);
+  });
+
+  it('step uses alternating plush paw taps with soft bandpass noise and sine thump', () => {
+    const ctx = new FakeAudioContext('running');
+    const sfx = new Sfx({
+      createContext: () => ctx,
+      random: () => 0.5,
+    });
+
+    expect(sfx.step()).toBe(true);
+    expect(sfx.step()).toBe(true);
+    expect(ctx.sources).toHaveLength(2);
+    expect(ctx.oscillators).toHaveLength(2);
+    expect(ctx.filters[0].type).toBe('bandpass');
+    expect(ctx.oscillators[0].type).toBe('sine');
+    const f0 = ctx.oscillators[0].frequency.events[0]?.value ?? 0;
+    const f1 = ctx.oscillators[1].frequency.events[0]?.value ?? 0;
+    expect(f0).not.toBeCloseTo(f1, 1);
   });
 
   it('blips are throttled to one per 45ms', () => {
@@ -318,11 +339,12 @@ describe('Sfx', () => {
     expect(midPeak).toBeGreaterThan(weakPeak);
     expect(strongPeak).toBeGreaterThan(midPeak);
 
-    // Sine sweeps from 180 Hz down to 60 Hz
-    const lastOsc = ctx.oscillators[ctx.oscillators.length - 1];
-    expect(lastOsc.type).toBe('sine');
-    expect(lastOsc.frequency.events[0]).toMatchObject({ op: 'set', value: 180 });
-    expect(lastOsc.frequency.events.some((e) => e.value === 60)).toBe(true);
+    // Body oscillator is filtered sine sweeping downward
+    const bodyOsc = ctx.oscillators.find((o) => o.type === 'sine');
+    expect(bodyOsc).toBeDefined();
+    const startHz = bodyOsc!.frequency.events[0]?.value ?? 0;
+    const endHz = bodyOsc!.frequency.events[bodyOsc!.frequency.events.length - 1]?.value ?? 0;
+    expect(startHz).toBeGreaterThan(endHz);
   });
 
   it('muted plays nothing', () => {
@@ -398,7 +420,7 @@ describe('Sfx', () => {
     expect(ctx.oscillators).toHaveLength(1);
   });
 
-  it('dizzy sound plays two descending notes', () => {
+  it('dizzy sound plays two soft filtered descending notes with gentle vibrato', () => {
     const ctx = new FakeAudioContext('running');
     ctx.currentTime = 2.0;
     const sfx = new Sfx({
@@ -407,11 +429,14 @@ describe('Sfx', () => {
     });
 
     expect(sfx.dizzy()).toBe(true);
-    expect(ctx.oscillators).toHaveLength(2);
+    // 1 vibrato LFO + 2 descending triangle note oscillators
+    expect(ctx.oscillators).toHaveLength(3);
+    expect(ctx.filters[0].type).toBe('lowpass');
 
-    const [first, second] = ctx.oscillators;
-    expect(first.type).toBe('square');
-    expect(second.type).toBe('square');
+    const [vib, first, second] = ctx.oscillators;
+    expect(vib.type).toBe('sine');
+    expect(first.type).toBe('triangle');
+    expect(second.type).toBe('triangle');
 
     const freq1 = first.frequency.events[0]?.value ?? first.frequency.value;
     const freq2 = second.frequency.events[0]?.value ?? second.frequency.value;
@@ -427,11 +452,11 @@ describe('Sfx', () => {
     // Silenced when muted or in DND
     sfx.setMuted(true);
     expect(sfx.dizzy()).toBe(false);
-    expect(ctx.oscillators).toHaveLength(2);
+    expect(ctx.oscillators).toHaveLength(3);
     sfx.setMuted(false);
     sfx.setDnd(true);
     expect(sfx.dizzy()).toBe(false);
-    expect(ctx.oscillators).toHaveLength(2);
+    expect(ctx.oscillators).toHaveLength(3);
   });
 });
 

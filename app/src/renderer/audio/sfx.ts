@@ -78,17 +78,16 @@ export interface BlipOptions {
 const DEFAULT_VOLUME = 0.5;
 const BLIP_BASE_FREQ_HZ = 620;
 const BLIP_PITCH_SPREAD = 0.08;
-const BLIP_DURATION_MS = 40;
-const BLIP_ATTACK_SEC = 0.005;
-const BLIP_DECAY_SEC = 0.020;
+const BLIP_DURATION_MS = 48;
+const BLIP_ATTACK_SEC = 0.004;
 const BLIP_THROTTLE_MS = 45;
-const BLIP_PEAK_GAIN = 0.16;
+const BLIP_PEAK_GAIN = 0.14;
+const BLIP_FILTER_HZ = 2100;
+const BLIP_FILTER_Q = 0.85;
 
-const STEP_DURATION_SEC = 0.040;
-const STEP_TONE_FREQ_HZ = 120;
-const STEP_NOISE_CUTOFF_HZ = 500;
-const STEP_TONE_GAIN = 0.09;
-const STEP_NOISE_GAIN = 0.07;
+const STEP_DURATION_SEC = 0.046;
+const STEP_TONE_GAIN = 0.075;
+const STEP_NOISE_GAIN = 0.095;
 
 const PURR_CARRIER_HZ = 55;
 const PURR_AM_HZ = 25;
@@ -98,21 +97,51 @@ const PURR_NOISE_GAIN = 0.08;
 const PURR_PEAK_GAIN = 0.22;
 const PURR_FADE_SEC = 0.2;
 
-const THUD_START_HZ = 180;
-const THUD_END_HZ = 60;
-const THUD_GLIDE_SEC = 0.12;
-const THUD_TONE_GAIN = 0.32;
-const THUD_NOISE_SEC = 0.045;
-const THUD_NOISE_CUTOFF_HZ = 800;
-const THUD_NOISE_GAIN = 0.14;
+const THUD_BASE_START_HZ = 128;
+const THUD_START_SCALE_HZ = 36;
+const THUD_BASE_END_HZ = 48;
+const THUD_END_SCALE_HZ = 8;
+const THUD_TONE_GAIN = 0.26;
+const THUD_KNOCK_GAIN = 0.055;
+const THUD_NOISE_GAIN = 0.115;
 
-const DIZZY_NOTE_FREQS_HZ = [520, 370] as const;
-const DIZZY_NOTE_DURATION_SEC = 0.075;
-const DIZZY_NOTE_GAP_SEC = 0.015;
-const DIZZY_ATTACK_SEC = 0.005;
-const DIZZY_PEAK_GAIN = 0.16;
+const DIZZY_NOTES = [
+  { startHz: 510, endHz: 435, startOffset: 0, duration: 0.118, gain: 0.145 },
+  { startHz: 392, endHz: 298, startOffset: 0.132, duration: 0.135, gain: 0.125 },
+] as const;
+const DIZZY_ATTACK_SEC = 0.008;
+const DIZZY_VIBRATO_HZ = 10.5;
+const DIZZY_VIBRATO_DEPTH_HZ = 13;
+const DIZZY_FILTER_HZ = 1450;
+const DIZZY_FILTER_Q = 1.05;
 
 const MIN_GAIN = 0.0001;
+
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function normalizeBufferRms(data: Float32Array, targetRms: number, maxPeak = 0.92): void {
+  let sumSq = 0;
+  let peak = 0;
+  for (let i = 0; i < data.length; i++) {
+    const v = data[i];
+    sumSq += v * v;
+    const a = Math.abs(v);
+    if (a > peak) peak = a;
+  }
+  if (sumSq <= 1e-12 || peak <= 1e-9) return;
+  const scale = Math.min(targetRms / Math.sqrt(sumSq / data.length), maxPeak / peak);
+  for (let i = 0; i < data.length; i++) {
+    data[i] *= scale;
+  }
+}
 
 interface ActivePurr {
   level: number;
@@ -150,6 +179,7 @@ export class Sfx {
   private ctx: SfxAudioContext | null = null;
   private masterGain: SfxGainNode | null = null;
   private noiseBuffer: SfxAudioBuffer | null = null;
+  private softNoiseBuffer: SfxAudioBuffer | null = null;
   private activePurr: ActivePurr | null = null;
 
   private volume: number;
@@ -157,6 +187,7 @@ export class Sfx {
   private dnd = false;
   private hasGesture = false;
   private lastBlipAt = -Infinity;
+  private stepParity: 0 | 1 = 0;
 
   constructor(opts: SfxOptions = {}) {
     this.createContext = opts.createContext ?? defaultCreateContext;
@@ -225,30 +256,42 @@ export class Sfx {
     this.lastBlipAt = nowMs;
 
     const baseFreq = opts?.baseFreq ?? BLIP_BASE_FREQ_HZ;
-    const durationSec = Math.max(0.035, Math.min(0.045, (opts?.durationMs ?? BLIP_DURATION_MS) / 1000));
+    const durationSec = Math.max(
+      0.032,
+      Math.min(0.08, (opts?.durationMs ?? BLIP_DURATION_MS) / 1000),
+    );
     const jitter = 1 + (this.random() * 2 - 1) * BLIP_PITCH_SPREAD;
     const freq = baseFreq * jitter;
     const t0 = ctx.currentTime;
 
+    // Warm filtered triangle with a gentle upward bubble pop
     const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
     const env = ctx.createGain();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(freq, t0);
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq * 0.92, t0);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.07, t0 + durationSec * 0.52);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.01, t0 + durationSec);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(BLIP_FILTER_HZ, t0);
+    filter.Q.setValueAtTime(BLIP_FILTER_Q, t0);
 
     env.gain.setValueAtTime(MIN_GAIN, t0);
     env.gain.linearRampToValueAtTime(BLIP_PEAK_GAIN, t0 + BLIP_ATTACK_SEC);
-    const decayStart = Math.max(t0 + BLIP_ATTACK_SEC, t0 + durationSec - BLIP_DECAY_SEC);
-    env.gain.setValueAtTime(BLIP_PEAK_GAIN, decayStart);
-    env.gain.linearRampToValueAtTime(MIN_GAIN, t0 + durationSec);
+    env.gain.exponentialRampToValueAtTime(MIN_GAIN, t0 + durationSec);
 
-    osc.connect(env);
+    osc.connect(filter);
+    filter.connect(env);
     env.connect(master);
     osc.onended = () => {
       osc.disconnect();
+      filter.disconnect();
       env.disconnect();
     };
     osc.start(t0);
-    osc.stop(t0 + durationSec + 0.005);
+    osc.stop(t0 + durationSec + 0.008);
     return true;
   }
 
@@ -259,17 +302,26 @@ export class Sfx {
     const { ctx, master } = ready;
 
     const t0 = ctx.currentTime;
+    const right = this.stepParity === 1;
+    this.stepParity = right ? 0 : 1;
+    const pitchVar = 1 + (this.random() * 2 - 1) * 0.065;
+    const levelVar = 0.9 + this.random() * 0.18;
 
-    // 1. Short lowpass-filtered noise tap
+    const noiseCutoff = (right ? 425 : 365) * pitchVar;
+    const toneStartHz = (right ? 172 : 154) * pitchVar;
+    const toneEndHz = (right ? 86 : 76) * pitchVar;
+
+    // 1. Plush indoor paw-pad tap (soft bandpass pink noise)
     const noise = ctx.createBufferSource();
-    noise.buffer = this.getNoiseBuffer(ctx);
+    noise.buffer = this.getSoftNoiseBuffer(ctx);
     const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(STEP_NOISE_CUTOFF_HZ, t0);
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(noiseCutoff, t0);
+    filter.Q.setValueAtTime(0.85, t0);
     const noiseGain = ctx.createGain();
     noiseGain.gain.setValueAtTime(MIN_GAIN, t0);
-    noiseGain.gain.linearRampToValueAtTime(STEP_NOISE_GAIN, t0 + 0.003);
-    noiseGain.gain.linearRampToValueAtTime(MIN_GAIN, t0 + STEP_DURATION_SEC);
+    noiseGain.gain.linearRampToValueAtTime(STEP_NOISE_GAIN * levelVar, t0 + 0.004);
+    noiseGain.gain.exponentialRampToValueAtTime(MIN_GAIN, t0 + STEP_DURATION_SEC);
 
     noise.connect(filter);
     filter.connect(noiseGain);
@@ -280,16 +332,17 @@ export class Sfx {
       noiseGain.disconnect();
     };
     noise.start(t0);
-    noise.stop(t0 + STEP_DURATION_SEC + 0.005);
+    noise.stop(t0 + STEP_DURATION_SEC + 0.008);
 
-    // 2. Soft 120 Hz triangle thump
+    // 2. Soft low sine cushion thump
     const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(STEP_TONE_FREQ_HZ, t0);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(toneStartHz, t0);
+    osc.frequency.exponentialRampToValueAtTime(toneEndHz, t0 + STEP_DURATION_SEC * 0.8);
     const toneGain = ctx.createGain();
     toneGain.gain.setValueAtTime(MIN_GAIN, t0);
-    toneGain.gain.linearRampToValueAtTime(STEP_TONE_GAIN, t0 + 0.003);
-    toneGain.gain.linearRampToValueAtTime(MIN_GAIN, t0 + STEP_DURATION_SEC);
+    toneGain.gain.linearRampToValueAtTime(STEP_TONE_GAIN * levelVar, t0 + 0.003);
+    toneGain.gain.exponentialRampToValueAtTime(MIN_GAIN, t0 + STEP_DURATION_SEC);
 
     osc.connect(toneGain);
     toneGain.connect(master);
@@ -298,7 +351,7 @@ export class Sfx {
       toneGain.disconnect();
     };
     osc.start(t0);
-    osc.stop(t0 + STEP_DURATION_SEC + 0.005);
+    osc.stop(t0 + STEP_DURATION_SEC + 0.008);
     return true;
   }
 
@@ -411,49 +464,87 @@ export class Sfx {
     const { ctx, master } = ready;
 
     const t0 = ctx.currentTime;
+    const startHz = THUD_BASE_START_HZ + THUD_START_SCALE_HZ * s;
+    const endHz = THUD_BASE_END_HZ + THUD_END_SCALE_HZ * s;
+    const glideSec = 0.11 + 0.045 * s;
+    const tailSec = glideSec + 0.035;
 
-    // Sine glide 180 Hz -> 60 Hz (~120 ms)
+    // 1. Warm cushioned body thump
     const osc = ctx.createOscillator();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(THUD_START_HZ, t0);
-    osc.frequency.exponentialRampToValueAtTime(THUD_END_HZ, t0 + THUD_GLIDE_SEC);
+    osc.frequency.setValueAtTime(startHz, t0);
+    osc.frequency.exponentialRampToValueAtTime(endHz, t0 + glideSec);
+
+    const bodyFilter = ctx.createBiquadFilter();
+    bodyFilter.type = 'lowpass';
+    bodyFilter.frequency.setValueAtTime(260 + 210 * s, t0);
+    bodyFilter.Q.setValueAtTime(0.75, t0);
 
     const toneGain = ctx.createGain();
+    const peakTone = THUD_TONE_GAIN * Math.pow(s, 0.92);
     toneGain.gain.setValueAtTime(MIN_GAIN, t0);
-    toneGain.gain.linearRampToValueAtTime(THUD_TONE_GAIN * s, t0 + 0.005);
-    toneGain.gain.linearRampToValueAtTime(MIN_GAIN, t0 + THUD_GLIDE_SEC + 0.01);
+    toneGain.gain.linearRampToValueAtTime(peakTone, t0 + 0.005);
+    toneGain.gain.exponentialRampToValueAtTime(MIN_GAIN, t0 + tailSec);
 
-    osc.connect(toneGain);
+    osc.connect(bodyFilter);
+    bodyFilter.connect(toneGain);
     toneGain.connect(master);
     osc.onended = () => {
       osc.disconnect();
+      bodyFilter.disconnect();
       toneGain.disconnect();
     };
     osc.start(t0);
-    osc.stop(t0 + THUD_GLIDE_SEC + 0.015);
+    osc.stop(t0 + tailSec + 0.01);
 
-    // Impact noise burst
+    // 2. Soft wood-desk resonance transient
+    const knock = ctx.createOscillator();
+    knock.type = 'triangle';
+    knock.frequency.setValueAtTime(192 + 34 * s, t0);
+    knock.frequency.exponentialRampToValueAtTime(118, t0 + 0.032);
+    const knockFilter = ctx.createBiquadFilter();
+    knockFilter.type = 'lowpass';
+    knockFilter.frequency.setValueAtTime(420 + 240 * s, t0);
+    knockFilter.Q.setValueAtTime(0.9, t0);
+    const knockGain = ctx.createGain();
+    knockGain.gain.setValueAtTime(MIN_GAIN, t0);
+    knockGain.gain.linearRampToValueAtTime(THUD_KNOCK_GAIN * s, t0 + 0.003);
+    knockGain.gain.exponentialRampToValueAtTime(MIN_GAIN, t0 + 0.038);
+
+    knock.connect(knockFilter);
+    knockFilter.connect(knockGain);
+    knockGain.connect(master);
+    knock.onended = () => {
+      knock.disconnect();
+      knockFilter.disconnect();
+      knockGain.disconnect();
+    };
+    knock.start(t0);
+    knock.stop(t0 + 0.045);
+
+    // 3. Soft lowpass-filtered pink contact puff
+    const noiseDur = 0.044 + 0.026 * s;
     const noise = ctx.createBufferSource();
-    noise.buffer = this.getNoiseBuffer(ctx);
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(THUD_NOISE_CUTOFF_HZ, t0);
-
+    noise.buffer = this.getSoftNoiseBuffer(ctx);
+    const noiseFilter = ctx.createBiquadFilter();
+    noiseFilter.type = 'lowpass';
+    noiseFilter.frequency.setValueAtTime(380 + 380 * s, t0);
+    noiseFilter.Q.setValueAtTime(0.7, t0);
     const noiseGain = ctx.createGain();
     noiseGain.gain.setValueAtTime(MIN_GAIN, t0);
-    noiseGain.gain.linearRampToValueAtTime(THUD_NOISE_GAIN * s, t0 + 0.003);
-    noiseGain.gain.linearRampToValueAtTime(MIN_GAIN, t0 + THUD_NOISE_SEC);
+    noiseGain.gain.linearRampToValueAtTime(THUD_NOISE_GAIN * Math.pow(s, 1.08), t0 + 0.004);
+    noiseGain.gain.exponentialRampToValueAtTime(MIN_GAIN, t0 + noiseDur);
 
-    noise.connect(filter);
-    filter.connect(noiseGain);
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
     noiseGain.connect(master);
     noise.onended = () => {
       noise.disconnect();
-      filter.disconnect();
+      noiseFilter.disconnect();
       noiseGain.disconnect();
     };
     noise.start(t0);
-    noise.stop(t0 + THUD_NOISE_SEC + 0.005);
+    noise.stop(t0 + noiseDur + 0.008);
     return true;
   }
 
@@ -464,29 +555,55 @@ export class Sfx {
     const { ctx, master } = ready;
 
     const t0 = ctx.currentTime;
-    const stepSec = DIZZY_NOTE_DURATION_SEC + DIZZY_NOTE_GAP_SEC;
-    for (let i = 0; i < DIZZY_NOTE_FREQS_HZ.length; i++) {
-      const startAt = t0 + i * stepSec;
-      const endAt = startAt + DIZZY_NOTE_DURATION_SEC;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(DIZZY_FILTER_HZ, t0);
+    filter.Q.setValueAtTime(DIZZY_FILTER_Q, t0);
+    filter.connect(master);
+
+    const vib = ctx.createOscillator();
+    vib.type = 'sine';
+    vib.frequency.setValueAtTime(DIZZY_VIBRATO_HZ, t0);
+    const vibDepth = ctx.createGain();
+    vibDepth.gain.setValueAtTime(DIZZY_VIBRATO_DEPTH_HZ, t0);
+    vib.connect(vibDepth);
+
+    const lastNote = DIZZY_NOTES[DIZZY_NOTES.length - 1];
+    const totalEnd = t0 + lastNote.startOffset + lastNote.duration + 0.02;
+
+    DIZZY_NOTES.forEach((note, idx) => {
+      const startAt = t0 + note.startOffset;
+      const endAt = startAt + note.duration;
 
       const osc = ctx.createOscillator();
       const env = ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(DIZZY_NOTE_FREQS_HZ[i], startAt);
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(note.startHz, startAt);
+      osc.frequency.exponentialRampToValueAtTime(note.endHz, endAt);
+      vibDepth.connect(osc.frequency);
 
       env.gain.setValueAtTime(MIN_GAIN, startAt);
-      env.gain.linearRampToValueAtTime(DIZZY_PEAK_GAIN, startAt + DIZZY_ATTACK_SEC);
-      env.gain.linearRampToValueAtTime(MIN_GAIN, endAt);
+      env.gain.linearRampToValueAtTime(note.gain, startAt + DIZZY_ATTACK_SEC);
+      env.gain.exponentialRampToValueAtTime(MIN_GAIN, endAt);
 
       osc.connect(env);
-      env.connect(master);
+      env.connect(filter);
       osc.onended = () => {
         osc.disconnect();
         env.disconnect();
+        if (idx === DIZZY_NOTES.length - 1) {
+          vib.disconnect();
+          vibDepth.disconnect();
+          filter.disconnect();
+        }
       };
       osc.start(startAt);
-      osc.stop(endAt + 0.005);
-    }
+      osc.stop(endAt + 0.01);
+    });
+
+    vib.start(t0);
+    vib.stop(totalEnd);
     return true;
   }
 
@@ -498,6 +615,7 @@ export class Sfx {
     this.ctx = null;
     this.masterGain = null;
     this.noiseBuffer = null;
+    this.softNoiseBuffer = null;
   }
 
   private isSilenced(): boolean {
@@ -549,6 +667,28 @@ export class Sfx {
       data[i] = this.random() * 2 - 1;
     }
     this.noiseBuffer = buffer;
+    return buffer;
+  }
+
+  private getSoftNoiseBuffer(ctx: SfxAudioContext): SfxAudioBuffer {
+    if (this.softNoiseBuffer) return this.softNoiseBuffer;
+    const sampleRate = Math.max(8000, ctx.sampleRate || 44100);
+    const length = Math.max(1, Math.floor(sampleRate * 1.0));
+    const buffer = ctx.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
+    const rng = mulberry32(0x1f2e3d4c);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < length; i++) {
+      const white = rng() * 2 - 1;
+      b0 = 0.99765 * b0 + white * 0.099046;
+      b1 = 0.963 * b1 + white * 0.2965164;
+      b2 = 0.57 * b2 + white * 1.0526913;
+      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.18;
+    }
+    normalizeBufferRms(data, 0.28, 0.92);
+    this.softNoiseBuffer = buffer;
     return buffer;
   }
 
