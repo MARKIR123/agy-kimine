@@ -1,5 +1,8 @@
 import rampsData from '../../../../art/puppet/ramps.json';
-import type { LightingMode } from '../../shared/types.js';
+type LightingMode = 'off' | 'time' | 'mouse';
+
+// The live stage always uses the unmodified daytime palette.
+export const DAYLIGHT: LightState = { mode: 'off', hour: 12 };
 
 export type DepthSourceId = 'distance' | 'a' | 'b' | 'c';
 

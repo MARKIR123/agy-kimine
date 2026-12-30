@@ -87,7 +87,6 @@ export interface WindowPosition {
 
 export type ScreenWatch = 'peek' | 'watch' | 'summon' | 'off';
 
-export type LightingMode = 'time' | 'mouse' | 'off';
 
 export interface ForegroundInfo {
   app: string;
@@ -147,7 +146,6 @@ export interface Settings {
   chatter: ChatterMode;
   reducedMotion: boolean;
   screenWatch: ScreenWatch;
-  lighting: LightingMode;
   soundVolume: number;
   soundMuted: boolean;
   screenBlacklist: string[];
@@ -162,7 +160,6 @@ export interface MenuState {
   scale: 1 | 2 | 3 | 4;
   chatter: ChatterMode;
   screenWatch: ScreenWatch;
-  lighting: LightingMode;
   soundVolume: number;
   soundMuted: boolean;
 }
@@ -188,7 +185,6 @@ export type MenuAction =
   | `setScale:${1 | 2 | 3 | 4}`
   | `setChatter:${ChatterMode}`
   | `setScreenWatch:${ScreenWatch}`
-  | `setLighting:${LightingMode}`
   | `setSoundMuted:${'true' | 'false'}`
   | `setSoundVolume:${number}`
   | 'quit'

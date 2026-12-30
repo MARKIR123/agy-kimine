@@ -36,7 +36,6 @@ describe('buildContextMenuModel', () => {
     scale: 2,
     chatter: 'high',
     screenWatch: 'peek',
-    lighting: 'time',
     soundVolume: 0.5,
     soundMuted: false,
     ...overrides,
@@ -87,32 +86,18 @@ describe('buildContextMenuModel', () => {
     }
   });
 
-  it('lighting submenu shows three modes with current checked', () => {
-    const modes = ['time', 'mouse', 'off'] as const;
-    for (const mode of modes) {
-      const model = buildContextMenuModel(
-        baseMenuState({ chatter: 'low', lighting: mode }),
-      );
-
-      const lightingItem = model.find((e) => e.id === 'lighting') as ContextMenuSubmenuItem;
-      expect(lightingItem).toBeDefined();
-      expect(lightingItem.kind).toBe('submenu');
-      expect(lightingItem.label).toBe('光照');
-      expect(lightingItem.children.map((c) => [c.label, c.action, c.checked])).toEqual([
-        ['按时间', 'setLighting:time', mode === 'time'],
-        ['跟随鼠标', 'setLighting:mouse', mode === 'mouse'],
-        ['关闭', 'setLighting:off', mode === 'off'],
-      ]);
+  it('keeps actor and lighting preferences out of both menus', () => {
+    const state = baseMenuState({});
+    for (const entries of [buildContextMenuModel(state), trayTemplate(state, vi.fn())]) {
+      expect(JSON.stringify(entries)).not.toMatch(/光照|3D 实时渲染/);
     }
   });
-
   it('sound submenu offers mute and five volume levels', () => {
     const model = buildContextMenuModel({
       visible: true,
       scale: 2,
       chatter: 'low',
       screenWatch: 'peek',
-      lighting: 'time',
       soundVolume: 0.75,
       soundMuted: false,
     });
@@ -135,7 +120,6 @@ describe('buildContextMenuModel', () => {
       scale: 2,
       chatter: 'low',
       screenWatch: 'peek',
-      lighting: 'time',
       soundVolume: 0.5,
       soundMuted: true,
     });
@@ -248,7 +232,6 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
     scale: 3,
     chatter: 'low',
     screenWatch: 'peek',
-    lighting: 'time',
     soundVolume: 0.5,
     soundMuted: false,
   });
@@ -316,7 +299,6 @@ describe('main menu-actions dispatcher', () => {
       chatter: 'low',
       reducedMotion: false,
       screenWatch: 'peek',
-      lighting: 'time',
       soundVolume: 0.5,
       soundMuted: false,
       screenBlacklist: [],
@@ -357,14 +339,7 @@ describe('main menu-actions dispatcher', () => {
     expect(dispatchMenuAction('setScreenWatch:off', h)).toBe(true);
     expect(h.updateSettings).toHaveBeenCalledWith({ screenWatch: 'off' });
 
-    expect(dispatchMenuAction('setLighting:mouse', h)).toBe(true);
-    expect(h.updateSettings).toHaveBeenCalledWith({ lighting: 'mouse' });
-
-    expect(dispatchMenuAction('setLighting:off', h)).toBe(true);
-    expect(h.updateSettings).toHaveBeenCalledWith({ lighting: 'off' });
-
-    expect(dispatchMenuAction('setLighting:time', h)).toBe(true);
-    expect(h.updateSettings).toHaveBeenCalledWith({ lighting: 'time' });
+    expect(dispatchMenuAction('setLighting:time', h)).toBe(false);
 
     expect(dispatchMenuAction('setSoundMuted:true', h)).toBe(true);
     expect(h.updateSettings).toHaveBeenCalledWith({ soundMuted: true });
@@ -489,7 +464,6 @@ describe('PixelContextMenu DOM interactions', () => {
         scale: 2,
         chatter: 'low',
         screenWatch: 'peek',
-        lighting: 'time',
         soundVolume: 0.5,
         soundMuted: false,
       },
@@ -503,7 +477,7 @@ describe('PixelContextMenu DOM interactions', () => {
 
     expect(menu.isOpen).toBe(true);
     expect(openChanges).toEqual([true]);
-    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(11);
+    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(10);
     expect(menu.menuEl.querySelectorAll('.px-menu-sep').length).toBe(1);
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
@@ -570,7 +544,6 @@ describe('PixelContextMenu DOM interactions', () => {
         scale: 2,
         chatter: 'low',
         screenWatch: 'peek',
-        lighting: 'time',
         soundVolume: 0.5,
         soundMuted: false,
       },
@@ -620,7 +593,6 @@ describe('PixelContextMenu DOM interactions', () => {
       scale: 2,
       chatter: 'low',
       screenWatch: 'peek',
-      lighting: 'time',
       soundVolume: 0.5,
       soundMuted: false,
     };

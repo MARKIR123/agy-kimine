@@ -1,6 +1,6 @@
 import {chatterOptions} from '../shared/chatter.js';
 import type {MenuItemConstructorOptions} from 'electron';
-import type {LightingMode,MenuState,MenuAction,ScreenWatch} from '../shared/types.js';
+import type {MenuState,MenuAction,ScreenWatch} from '../shared/types.js';
 
 export function trayTemplate(state:MenuState,handleMenuAction:(action:MenuAction|'toggleVisible')=>void){
     const scales: Array<1 | 2 | 3 | 4> = [1, 2, 3, 4];
@@ -8,11 +8,6 @@ export function trayTemplate(state:MenuState,handleMenuAction:(action:MenuAction
       { mode: 'peek', label: '偷瞄' },
       { mode: 'watch', label: '围观' },
       { mode: 'summon', label: '叫我才看' },
-      { mode: 'off', label: '关闭' },
-    ];
-    const lightingOptions: ReadonlyArray<{ mode: LightingMode; label: string }> = [
-      { mode: 'time', label: '按时间' },
-      { mode: 'mouse', label: '跟随鼠标' },
       { mode: 'off', label: '关闭' },
     ];
     const template: MenuItemConstructorOptions[] = [
@@ -67,17 +62,6 @@ export function trayTemplate(state:MenuState,handleMenuAction:(action:MenuAction
         label: '现在别看',
         enabled: state.screenWatch !== 'off',
         click: () => handleMenuAction('setScreenWatch:off'),
-      },
-      {
-        label: '光照',
-        submenu: lightingOptions.map(({ mode, label }) => ({
-          label,
-          type: 'radio',
-          checked: state.lighting === mode,
-          click: () => {
-            handleMenuAction(`setLighting:${mode}`);
-          },
-        })),
       },
       {
         label: '静音',

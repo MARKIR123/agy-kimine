@@ -30,7 +30,6 @@ import {
 import type {
   BigCatStageGeometry,
   DisplayWorkArea,
-  LightingMode,
   MenuAction,
   MenuState,
   PetWorkArea,
@@ -47,7 +46,6 @@ import { layoutMinis } from '../renderer/stage/layout.js';
 import {
   dispatchMenuAction,
   handleTrayQuit,
-  isLightingMode,
   isScreenWatch,
   isChatter,
   isValidSoundVolume,
@@ -97,7 +95,6 @@ interface StoredSettings {
   chatter?: Settings['chatter'];
   reducedMotion?: boolean;
   screenWatch?: ScreenWatch;
-  lighting?: LightingMode;
   soundVolume?: number;
   soundMuted?: boolean;
   screenBlacklist?: string[];
@@ -156,9 +153,6 @@ export function parseStoredSettings(raw: string): StoredSettings {
     }
     if (isScreenWatch(obj.screenWatch)) {
       out.screenWatch = obj.screenWatch;
-    }
-    if (isLightingMode(obj.lighting)) {
-      out.lighting = obj.lighting;
     }
     if (isValidSoundVolume(obj.soundVolume)) {
       out.soundVolume = obj.soundVolume;
@@ -464,7 +458,6 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     chatter: stored.chatter ?? 'low',
     reducedMotion: Boolean(stored.reducedMotion) || getSystemReducedMotion(),
     screenWatch: stored.screenWatch ?? DEFAULT_SCREEN_WATCH,
-    lighting: stored.lighting ?? 'time',
     soundVolume: stored.soundVolume ?? 0.5,
     soundMuted: stored.soundMuted ?? false,
     screenBlacklist: stored.screenBlacklist
@@ -924,9 +917,6 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       }
       stored.screenWatch = partial.screenWatch;
     }
-    if (partial.lighting !== undefined && isLightingMode(partial.lighting)) {
-      stored.lighting = partial.lighting;
-    }
     if (typeof partial.soundVolume === 'number' && Number.isFinite(partial.soundVolume)) {
       stored.soundVolume = Math.min(1, Math.max(0, partial.soundVolume));
     }
@@ -1012,7 +1002,6 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       scale: cfg.scale,
       chatter: cfg.chatter,
       screenWatch: cfg.screenWatch,
-      lighting: cfg.lighting,
       soundVolume: cfg.soundVolume,
       soundMuted: cfg.soundMuted,
     };

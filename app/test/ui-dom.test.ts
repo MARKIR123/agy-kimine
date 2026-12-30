@@ -252,7 +252,6 @@ describe('ChatHistoryPanel DOM & context menu entry', () => {
       scale: 2,
       chatter: 'low',
       screenWatch: 'peek',
-      lighting: 'time',
       soundVolume: 0.5,
       soundMuted: false,
     });

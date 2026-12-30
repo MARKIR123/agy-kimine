@@ -1,4 +1,4 @@
-import type { ChatterMode, LightingMode, MenuAction, ScreenWatch, Settings } from '../shared/types.js';
+import type { ChatterMode, MenuAction, ScreenWatch, Settings } from '../shared/types.js';
 
 export function isChatter(value:unknown):value is ChatterMode {
   return value==='off' || value==='low' || value==='high';
@@ -11,10 +11,6 @@ export function isScreenWatch(value: unknown): value is ScreenWatch {
     value === 'summon' ||
     value === 'off'
   );
-}
-
-export function isLightingMode(value: unknown): value is LightingMode {
-  return value === 'time' || value === 'mouse' || value === 'off';
 }
 
 export function isValidSoundVolume(value: unknown): value is number {
@@ -53,7 +49,6 @@ export type ParsedMenuAction =
   | { kind: 'setScale'; scale: 1 | 2 | 3 | 4 }
   | { kind: 'setChatter'; mode: ChatterMode }
   | { kind: 'setScreenWatch'; mode: ScreenWatch }
-  | { kind: 'setLighting'; mode: LightingMode }
   | { kind: 'setSoundMuted'; muted: boolean }
   | { kind: 'setSoundVolume'; volume: number }
   | { kind: 'quit' };
@@ -84,13 +79,6 @@ export function parseMenuAction(action: string): ParsedMenuAction | null {
     const mode = action.slice('setScreenWatch:'.length);
     if (isScreenWatch(mode)) {
       return { kind: 'setScreenWatch', mode };
-    }
-    return null;
-  }
-  if (action.startsWith('setLighting:')) {
-    const mode = action.slice('setLighting:'.length);
-    if (isLightingMode(mode)) {
-      return { kind: 'setLighting', mode };
     }
     return null;
   }
@@ -142,9 +130,6 @@ export function dispatchMenuAction(
       return true;
     case 'setScreenWatch':
       handlers.updateSettings({ screenWatch: parsed.mode });
-      return true;
-    case 'setLighting':
-      handlers.updateSettings({ lighting: parsed.mode });
       return true;
     case 'setSoundMuted':
       handlers.updateSettings({ soundMuted: parsed.muted });

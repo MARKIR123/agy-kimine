@@ -33,12 +33,7 @@ import {
   type WalkAnimSample,
 } from './audio/triggers.js';
 import {
-  applyLighting,
-  bigLightState,
-  COMPILED_RAMPS,
-  isLightingActive,
-  miniLightState,
-  type LightState,
+  COMPILED_RAMPS, DAYLIGHT, type LightState,
 } from './pixelfx/lighting.js';
 import { PixelPipeline } from './pixelfx/pipeline.js';
 import { drawShadow, shadowRect } from './pixelfx/shadow.js';
@@ -404,7 +399,6 @@ async function boot(): Promise<void> {
     chatter: 'low',
     reducedMotion: reducedMotionQuery.matches,
     screenWatch: 'peek',
-    lighting: 'time',
     soundVolume: 0.5,
     soundMuted: false,
     screenBlacklist: [],
@@ -1378,26 +1372,6 @@ async function boot(): Promise<void> {
   nativeBodyCanvas.height = bigBaseH + bigPadT + bigPadB;
   const nativeBodyCtx = nativeBodyCanvas.getContext('2d', { willReadFrequently: true });
 
-  let miniMinX = 0;
-  let miniMinY = 0;
-  let miniMaxX = miniAtlas.nativeSize.w;
-  let miniMaxY = miniAtlas.nativeSize.h;
-  for (const frame of Object.values(miniAtlas.frames)) {
-    const ox = frame.ox ?? 0;
-    const oy = frame.oy ?? 0;
-    miniMinX = Math.min(miniMinX, ox);
-    miniMinY = Math.min(miniMinY, oy);
-    miniMaxX = Math.max(miniMaxX, ox + frame.w);
-    miniMaxY = Math.max(miniMaxY, oy + frame.h);
-  }
-  const miniPadX = -miniMinX;
-  const miniPadY = -miniMinY;
-  const nativeMiniCanvas = document.createElement('canvas');
-  nativeMiniCanvas.width = miniMaxX - miniMinX;
-  nativeMiniCanvas.height = miniMaxY - miniMinY;
-  const nativeMiniCtx = nativeMiniCanvas.getContext('2d', { willReadFrequently: true });
-  const miniLightOut = new Uint8ClampedArray(nativeMiniCanvas.width * nativeMiniCanvas.height * 4);
-
   const actor3d = new Actor3dRuntime();
   actor3d.ensureLoaded();
   let entering = true;
@@ -1533,10 +1507,6 @@ async function boot(): Promise<void> {
   const drawStage = (heightAboveGround = 0): void => {
     if (document.hidden || (!actor3d.isReady && actor3d.state !== 'failed')) return;
     const scale = settings.scale;
-    const hour = new Date().getHours();
-    const bigLight = bigLightState(settings.lighting, hour, gazeCursor, bigLightPad);
-    const miniLight = miniLightState(settings.lighting, hour);
-    const miniLit = isLightingActive(miniLight) && nativeMiniCtx !== null;
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = false;
@@ -1563,7 +1533,7 @@ async function boot(): Promise<void> {
       ctx.rect(clip.workArea.x-clip.x+margin.x*scale,0,clip.workArea.width,lastStageH);
       ctx.clip();
     }
-    drawBigCat(bigDrawX, bigDrawY, scale, bigLight);
+    drawBigCat(bigDrawX, bigDrawY, scale, DAYLIGHT);
     if(clip)ctx.restore();
     if (entering && (bigRenderedWithActor3d || actor3d.state === 'failed')) {
       entering = false;
@@ -1571,30 +1541,11 @@ async function boot(): Promise<void> {
     }
 
     const miniDrawY = Math.round(stageOffsetY + (groundY - miniAtlas.baseline) * scale);
-    const miniW = nativeMiniCanvas.width;
-    const miniH = nativeMiniCanvas.height;
     for (let i = 0; i < minis.length; i++) {
       const entry = minis[i];
       const baseX = lastLayoutXs[i] ?? bigAtlas.nativeSize.w + STAGE_MINI_GAP;
       const miniDrawX = Math.round((stagePad.x + baseX + entry.frame.dx) * scale);
-      if (miniLit && nativeMiniCtx) {
-        nativeMiniCtx.clearRect(0, 0, miniW, miniH);
-        entry.player.draw(nativeMiniCtx, miniPadX, miniPadY, 1);
-        const imgData = nativeMiniCtx.getImageData(0, 0, miniW, miniH);
-        applyLighting(imgData.data, miniW, miniH, miniLightOut, miniLight, COMPILED_RAMPS);
-        imgData.data.set(miniLightOut);
-        nativeMiniCtx.putImageData(imgData, 0, 0);
-        ctx.drawImage(
-          nativeMiniCanvas,
-          0, 0, miniW, miniH,
-          miniDrawX - miniPadX * scale,
-          miniDrawY - miniPadY * scale,
-          miniW * scale,
-          miniH * scale,
-        );
-      } else {
-        entry.player.draw(ctx, miniDrawX, miniDrawY, scale);
-      }
+      entry.player.draw(ctx, miniDrawX, miniDrawY, scale);
     }
   };
 
@@ -2632,7 +2583,6 @@ async function boot(): Promise<void> {
       scale: settings.scale,
       chatter: settings.chatter,
       screenWatch: settings.screenWatch,
-      lighting: settings.lighting,
       soundVolume: settings.soundVolume,
       soundMuted: settings.soundMuted,
     };
