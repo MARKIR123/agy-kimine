@@ -77,7 +77,7 @@ export async function loadNest() {
   return new NestLayer(await (loaded ??= art()));
 }
 
-type Bed = { opacity?:number; x:number; y:number; width:number; height:number; hidden:number; folded:boolean; lift:number };
+type Bed = { press?:boolean; opacity?:number; x:number; y:number; width:number; height:number; hidden:number; folded:boolean; lift:number };
 type Grip = { offset:Point; start:Point; roll:number; follow:number };
 export interface SleepImage {
   redrawn?:boolean;
@@ -300,6 +300,20 @@ export class NestLayer {
       ctx.save();
       ctx.globalAlpha*=bed.opacity??1;
       for (const img of [this.sprites.back,this.sprites.front]) {
+        if (bed.press && img===this.sprites.front) {
+          // Compress only the cream under the palm, keeping the base fixed.
+          for (const [start,end,down] of [[0,101,0],[101,120,1],[120,w,0]]) {
+            const left=screenPixel(x+(bed.x+start)*scale), top=screenPixel(y+bed.y*scale);
+            const width=(end-start)*scale;
+            if (!down) ctx.drawImage(img,start,0,end-start,h,left,top,width,height*scale);
+            else {
+              const seam=manifest.collision.rimRow+5;
+              ctx.drawImage(img,start,0,end-start,seam,left,top+scale,width,seam*scale);
+              ctx.drawImage(img,start,seam,end-start,h-seam,left,top+(seam+1)*scale,width,(height-seam-1)*scale);
+            }
+          }
+          continue;
+        }
         ctx.drawImage(img,screenPixel(x+bed.x*scale),screenPixel(y+bed.y*scale),w*scale,height*scale);
       }
       ctx.restore();

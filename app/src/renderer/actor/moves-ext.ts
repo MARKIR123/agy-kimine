@@ -1,4 +1,5 @@
 import { bigCheer, smallCheer, sideSit, fittedMove } from './cheer-sit.js';
+import { tidyMove } from './tidy-nest.js';
 import { FPS, type ActorRate } from './cadence.js';
 import type { ActorPose, ActorScale, ActorTurn } from './types.js';
 import { phonePose, PHONE_END, PHONE_HOLD, type PhoneTime, type PhonePose } from './phone.js';
@@ -30,7 +31,7 @@ export type ActorMoodName =
   | 'smile'
   | 'shy'
   | 'smug'
-  | 'cheer-b' | 'cheer-a' | 'sit-touch' | 'sit-settled';
+  | 'tidy-focus' | 'cheer-b' | 'cheer-a' | 'sit-touch' | 'sit-settled';
 
 export const DEFAULT_ACTOR_MOODS: readonly ActorMoodName[] = [
   'open',
@@ -51,7 +52,7 @@ export const DEFAULT_ACTOR_MOODS: readonly ActorMoodName[] = [
   'smile',
   'shy',
   'smug',
-  'cheer-b', 'cheer-a', 'sit-touch', 'sit-settled',
+  'cheer-b', 'cheer-a', 'sit-touch', 'sit-settled', 'tidy-focus',
 ];
 
 export const STEP2_MOVE_NAMES = [
@@ -113,6 +114,7 @@ export const ACTOR_MOVE_NAMES = [
   'idle_ear_twitch','idle_tail_flick',
   'idle_act_stretch',
   'phone',
+  'tidy-nest',
   ...STEP2_MOVE_NAMES,
   ...STEP3_MOVE_NAMES,
 ] as const;
@@ -578,6 +580,7 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     },
   },
 
+  'tidy-nest': tidyMove(DEFAULT_ACTOR_PX),
   cheer: fittedMove('cheer', smallCheer, DEFAULT_ACTOR_PX),
   'cheer@big': fittedMove('cheer@big', bigCheer, DEFAULT_ACTOR_PX),
 

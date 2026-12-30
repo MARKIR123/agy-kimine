@@ -1,3 +1,4 @@
+export { tidyBed, TIDY_OFFSET } from '../../src/renderer/actor/tidy-nest.ts';
 export { FrameBudget, FPS } from '../../src/renderer/actor/cadence.ts';
 export { Speech } from '../../src/renderer/actor/speech.ts';
 export { WALK_SPEED, STRIDE, walkDistance } from '../../src/shared/walk.ts';

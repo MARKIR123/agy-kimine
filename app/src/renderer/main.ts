@@ -19,6 +19,7 @@ import {
 } from './actor/controller.js';
 import { bindHandRecovery, handCursor } from './actor/hands.js';
 import { getActorMoveSpec } from './actor/moves-ext.js';
+import { canTidy, TIDY_RIGHT, TidyRoutine } from './stage/tidy.js';
 import { TaskCheer } from './stage/task-cheer.js';
 import { Actor3dRuntime } from './actor/runtime.js';
 import { isDrag } from '../main/window-geometry.js';
@@ -115,6 +116,7 @@ const REPORT_EVENTS: Record<ReportKind, string> = {
 
 interface DragState {
   anchor?: Anchor | null;
+  basketOffset?: number;
   pointerId: number;
   button: number;
   hit: 'big' | string;
@@ -203,11 +205,14 @@ async function boot(): Promise<void> {
   const taskCheer = new TaskCheer();
   let phoneTime: PhoneTime | undefined;
   const rest=new SleepWiring(bigCat,window.pet??{},savedTemper,bootNow,Date.now());
+  const tidy=new TidyRoutine(window.pet??{});
+  let tidyBed:ReturnType<TidyRoutine['visual']>;
   const mood = rest.mood;
   bigCat.setMood(mood.mood, bootNow);
 
   const rememberEvent = (event:string) => window.pet?.recordInteraction(event);
   const noteUserInteraction = (now: number): void => {
+    tidy.interrupt(now);
     rest.touch(now);
     if(!rest.quiet)speechBubble.hide();
   };
@@ -1110,8 +1115,8 @@ async function boot(): Promise<void> {
     const dx=grab && inNest && nestPin && workArea ? (workArea.x-nestPin.x)/settings.scale : 0;
     const dy=grab && inNest && nestPin && workArea ? (workArea.y-nestPin.y)/settings.scale : 0;
     const reserve=(distance:number,base:number)=>Math.max(base,Math.ceil(distance/64)*64);
-    const x=grab?reserve(dx,144):inNest?Math.max(0,(entering?extent.left:112)-left):0;
-    const extra=grab?reserve(-dx,144):inNest?Math.max(0,basket-right):0;
+    const x=grab?reserve(dx,144):tidy.visible?Math.max(0,144-left):inNest?Math.max(0,(entering?extent.left:112)-left):0;
+    const extra=grab?reserve(-dx,144):inNest?Math.max(0,basket-right):tidy.visible?Math.max(0,TIDY_RIGHT-right):0;
     const y=grab?reserve(Math.abs(dy),128):inNest?40:0;
     if(margin.x===x && margin.right===extra && margin.y===y)return;
     margin={x,y,right:extra};
@@ -1137,6 +1142,7 @@ async function boot(): Promise<void> {
         y,
         scale,
         alignment: actorAlignment,
+        tidyBed,
         sleep:!pleading && devPreviewAnim===null?rest.visual(actor3d.canNest):undefined,
         interacting: isUserInteracting() || !!dragState || speechBubble.isVisible,
         pet: !pleading && devPreviewAnim===null && bigCat.petting.phase!=='idle' ? bigCat.petting : undefined,
@@ -1690,6 +1696,8 @@ async function boot(): Promise<void> {
     releaseCaptureSafe(state.pointerId);
 
     if (state.dragging) {
+      if(state.basketOffset!==undefined && allowThrow)
+        tidy.dropped(now,rest.quiet,state.basketOffset);
       bodyRun?.physics.reset();
       bodyRun = null;
       bodyDeform = { ...ZERO_DEFORM };
@@ -1882,6 +1890,7 @@ async function boot(): Promise<void> {
     }
   });
 
+  window.addEventListener('pointerdown',()=>tidy.interrupt(performance.now()),true);
   canvas.addEventListener('pointerdown', (e: PointerEvent) => {
     const hit = hitTest(e.clientX, e.clientY);
     if (hit) roam.stopStroll();
@@ -1909,6 +1918,8 @@ async function boot(): Promise<void> {
         pointerId: e.pointerId,
         button: e.button,
         hit,
+        basketOffset:hit==='big' && bigRenderedWithActor3d && actor3d.onBasket(toBigNative(e.clientX,e.clientY),actorAlignment)
+          ? tidyBed?.x??0 : undefined,
         anchor: hit === 'big' && bigRenderedWithActor3d
           ? actor3d.capture(toBigNative(e.clientX,e.clientY),actorAlignment) : null,
         pivot: dragPivot(hit, e.clientX, e.clientY),
@@ -2125,7 +2136,7 @@ async function boot(): Promise<void> {
 
   window.pet?.onCursor?.((cursor) => {
     if (!document.hidden) gazeCursor = cursor;
-    if(rest.sleep.inNest && !isUserInteracting() && !dragState && cursor){
+    if((rest.sleep.inNest || tidyBed) && !isUserInteracting() && !dragState && cursor){
       const x=(cursor.x+stagePad.x)*settings.scale;
       const y=(cursor.y+stagePad.top)*settings.scale+stageOffsetY;
       const ui=document.elementFromPoint(x,y)?.closest('.px-interactive');
@@ -2136,6 +2147,7 @@ async function boot(): Promise<void> {
     rest.pause('hidden',document.hidden,performance.now(),Date.now());
     if (document.hidden) {
       const now = performance.now();
+      tidy.interrupt(now);
       cancelActiveRub(now);
       resetBodyDeform(now,true);
       updateGrabStage();
@@ -2165,6 +2177,7 @@ async function boot(): Promise<void> {
     window.pet.onTurnComplete?.((id,valid)=>rest.completed(id,valid,performance.now(),Date.now()));
     window.pet.onRestPause?.((reason,on)=>rest.pause(reason,on,performance.now(),Date.now()));
     window.pet.onMainBubble(message=>rest.bubble(message,performance.now(),({ kind: source, text: raw, retryId, choose }) => {
+      tidy.interrupt(performance.now());
       // The initial choose-main prompt also arrives as a "say".
       const kind = choose || retryId ? 'notice' : source;
       const text = plainText(raw);
@@ -2290,10 +2303,15 @@ async function boot(): Promise<void> {
       ...workArea.workArea,windowX:workArea.x,scale,
       center:workArea.x+(stagePad.x-margin.x+actorAlignment.offsetX+64)*scale,
     }:undefined;
+    const previousPhase=rest.sleep.phase;
     rest.step(now,wall,{room,shaken:actor3d.shaken,interacting:isUserInteracting(),
       blocked:isUserInteracting() || roam.isRoaming || (!rest.walking && !!walkState?.walking) ||
         devPreviewAnim!==null || mainStatus==='working' || mainStatus==='thinking'});
-    updateGrabStage();
+    const free=canTidy(mainStatus,phone.active,reduced,speechIsObstructed() || !!dragState || !!devPreviewAnim || !!roam.restSide ||
+      dndActive || miniBusy || roam.isRoaming || (!!walkState?.walking && !tidy.walking));
+    if(rest.sleep.phase==='packing' && previousPhase!=='packing'){
+      rest.sleep.leaveNest=tidy.prepare(now,room,previousPhase==='waking',!free);
+    }
     roam.updatePet(now,pet,dndActive || reduced);
     rest.petProgress(wall);
     if (!pet.rubbing && rubSession.isActive) cancelActiveRub(now);
@@ -2315,7 +2333,7 @@ async function boot(): Promise<void> {
 
     // Advance roaming state before big cat updates its animation
     roam.update(now, {
-      wantsRoam: !rest.quiet && bigCat.wantsRoam,
+      wantsRoam: !rest.quiet && !tidy.active && bigCat.wantsRoam,
       dnd: dndActive || reduced || rest.quiet || mainStatus === 'working' ||
         mainStatus === 'thinking' || mainStatus === 'waiting' || mainStatus === 'maybe-waiting',
       busy: userBusy,
@@ -2331,9 +2349,16 @@ async function boot(): Promise<void> {
       busyWithOtherAnim: document.hidden || devPreviewAnim !== null || bigCat.busyWithOtherAnim,
       overCat: gazeCursor !== null && isOverBigCat(gazeCursor.x, gazeCursor.y),
     }) ?? null;
-    bigCat.setGaze(gazeAnim);
-    const blockIdle = !!phoneTime || speechBubble.isVisible || inputBubble.isOpen || quitPlea.isVisible || !!rubPress;
-    const rawBigAnim = devPreviewAnim ?? (roam.restSide && pet.phase==='idle' ? 'sulk' : bigCat.update(now,blockIdle));
+    bigCat.setGaze(tidy.active ? null : gazeAnim);
+    const blockIdle = tidy.active || !!phoneTime || speechBubble.isVisible || inputBubble.isOpen || quitPlea.isVisible || !!rubPress;
+    const requested = devPreviewAnim ?? (roam.restSide && pet.phase==='idle' ? 'sulk' : bigCat.update(now,blockIdle));
+    const exiting=rest.sleep.phase==='packing' && rest.sleep.leaveNest;
+    const idle=free && !phoneTime && requested==='idle';
+    if(tidy.pendingDrop && !rest.quiet && idle)tidy.prepare(now,room,false,false);
+    tidy.step(now,room,!rest.quiet,idle || (free && exiting));
+    tidyBed=room && !rest.quiet ? tidy.visual(now,room.center) : undefined;
+    updateGrabStage();
+    const rawBigAnim = tidy.walkAnim ?? requested;
     const dragPhase = bigCat.dragPhase;
     if (devPreviewAnim === null) {
       if (dragPhase === 'dizzy' && !wasDizzy) {
@@ -2386,9 +2411,9 @@ async function boot(): Promise<void> {
     lastWalkSample = walkSample;
     syncPurr();
     canvas.dataset.sleepPhase = rest.sleep.phase;
-    canvas.dataset.bigAnim = phoneTime ? 'phone' : (rawBigAnim==='idle_act_stretch' || rawBigAnim==='cheer@big') && actor3d.isReady ? rawBigAnim : sel.anim;
+    canvas.dataset.bigAnim = tidy.playing ? 'tidy-nest' : phoneTime ? 'phone' : (rawBigAnim==='idle_act_stretch' || rawBigAnim==='cheer@big') && actor3d.isReady ? rawBigAnim : sel.anim;
     // Keep the atlas player primed with its own fallback if the 3D draw fails.
-    lastBigAnimName = phoneTime ? 'phone'
+    lastBigAnimName = tidy.playing ? 'tidy-nest' : phoneTime ? 'phone'
       : phone.replying && rawBigAnim==='think' ? 'idle'
       : devPreviewAnim === null ? bigCat.preferredRubPose ?? rawBigAnim : rawBigAnim;
     lastRenderNow = now;

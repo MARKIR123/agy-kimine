@@ -69,6 +69,7 @@ export function blendFromPose(from: ActorPose, target: ActorPose, ms: number) {
     target.yawn=from.yawn;
     if (!target.phone?.reveal) delete target.phone;
   }
+  if (from.tidying && k<.7) target.tidying=true;
   if (ms<65) {
     target.eye=from.eye;
     target.mood=from.mood;

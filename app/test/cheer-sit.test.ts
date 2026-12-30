@@ -4,52 +4,20 @@ import { smallCheer, bigCheer, sideSit } from '../src/renderer/actor/cheer-sit.j
 import { durationMs, sampleClip } from '../src/renderer/actor/clip.js';
 import { Actor3dController, type Actor3dFrameInput } from '../src/renderer/actor/controller.js';
 import { ACTOR_MOVE_NAMES, evaluateActorMove, getActorMoveSpec, type ActorMoveName } from '../src/renderer/actor/moves-ext.js';
-import { composeBone, scaleLayers } from '../src/renderer/actor/rig.js';
 import { blendFromPose } from '../src/renderer/actor/think-transition.js';
 import { phonePose } from '../src/renderer/actor/phone.js';
 import { Speech, speechLayer } from '../src/renderer/actor/speech.js';
-import { identity, rotations, type Quat } from '../src/renderer/actor/rotation.js';
 import type { ActorPose } from '../src/renderer/actor/types.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 import { TaskCheer } from '../src/renderer/stage/task-cheer.js';
 import { Petting } from '../src/renderer/stage/petting.js';
 
+import { distance, head, skeleton } from './actor-skeleton.js';
+
 const sit='idle_act_sit';
 const clips={cheer:smallCheer,'cheer@big':bigCheer,idle_act_sit:sideSit};
 const pose=(name:ActorMoveName,frame:number,reducedMotion=false,seed=.25)=>
   evaluateActorMove(name,{elapsedMs:frame*1000/24,idleClock:0,reducedMotion,seed}).output;
-const head=(name:string)=>actor.heads[actor.names.indexOf(name)].map(x=>x/actor.px);
-const distance=(a:number[],b:number[])=>Math.hypot(...a.map((v,i)=>v-b[i]));
-function matrix([x,y,z,w]:Quat) {
-  return [1-2*(y*y+z*z),2*(x*y-w*z),2*(x*z+w*y),
-    2*(x*y+w*z),1-2*(x*x+z*z),2*(y*z-w*x),
-    2*(x*z-w*y),2*(y*z+w*x),1-2*(x*x+y*y)];
-}
-
-// Same hanging-arm bind, local translations and inherited scale as live.js.
-function skeleton(p:ActorPose) {
-  const angles=rotations([['armL',0,-63],['armR',0,63],['armL',1,-7],['armR',1,-7],
-    ['foreL',0,-7],['foreR',0,7],...p.turns??[]]);
-  const scales=scaleLayers(p.scales);
-  const joints=new Map<string,ReturnType<typeof composeBone>>();
-  function joint(name:string):ReturnType<typeof composeBone> {
-    if (!joints.has(name)) {
-      const parent=actor.parents[actor.names.indexOf(name)];
-      const move=[0,0,0];
-      for(const [bone,,,up=0,x=0] of p.turns??[]) if(bone===name){
-        move[0]+=x/actor.px;
-        move[2]+=up/actor.px;
-      }
-      joints.set(name,composeBone(parent<0?null:joint(actor.names[parent]),head(name),
-        matrix(angles.get(name)??identity),move,scales.get(name)));
-    }
-    return joints.get(name)!;
-  }
-  return (name:string,v=head(name))=>{
-    const {r,t}=joint(name);
-    return [0,1,2].map(i=>t[i]+r[i*3]*v[0]+r[i*3+1]*v[1]+r[i*3+2]*v[2]);
-  };
-}
 
 describe('fitted cheers and side sit',()=>{
   it('joins both ends at neutral, with no baked secondary motion or bone scaling',()=>{

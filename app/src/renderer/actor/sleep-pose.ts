@@ -92,6 +92,14 @@ function choreography(s: Sleep, now: number, reduced: boolean, freeHand: 'L'|'R'
     a.wrap = -a.tuck;
     a.nod = 5 + 8*reach - 5*step(t,2.45,3.4);
     a.mood = t < 2.74 ? 'sleepy' : 'shut';
+  } else if (phase === 'packing' && s.leaveNest) {
+    // Step over the front rim instead of folding it away. The real walk
+    // starts from this same centre and carries her to the right of the bed.
+    a.seat=1-step(t,0,.78);
+    a.outside=t>=.91;
+    a.step=hold(t,.42,.76,.94,1.23);
+    a.dy=-14*hold(t,.58,.84,1.09,1.48);
+    a.mood=t<1.6?'calm':'open';
   } else if (phase === 'packing') {
     a.outside = t >= .91;
     a.seat = 1-step(t,0,.78);

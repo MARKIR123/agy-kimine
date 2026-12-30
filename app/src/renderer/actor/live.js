@@ -92,6 +92,7 @@ const geometry=prefix=>prog(prefix+SKIN+`uniform vec2 uH;out vec2 vT;out vec4 vN
  gl_Position=vec4(x/${PX}/${CW/2}.,((${TOP}-p.z)/${PX}+11.)/${CH/2}.-1.,-d*.6,1);}`,
  prefix+`${sleeveSample}
 uniform vec2 uDrape,uCurl;
+uniform float uTidy;
 precision highp sampler2DArray;uniform sampler2DArray uT;
 #ifdef CHIN_REST
 uniform vec2 uFold;
@@ -117,6 +118,9 @@ void main(){int part=vK&31;int c=int(texture(uT,vec3(vT,float(vK>>5))).r*255.+.5
  if(fold>.35 && part==${G.leg} && sleeve<0. && c==${ci(N_.skin_shade)} &&
     (vN.x*s>.36 || (vR.z> -14.*${PX} && vN.y*s<.45))) c=${L.shi[ci(N_.skin_shade)]};
 #endif
+ // A low forward reach exposes the skin inset behind the sleeve lining.
+ if(uTidy>.5 && part==${G.top} && abs(vR.y)>13.*${PX} && ${isin('c',FACE)})
+   c=dot(vN.xyz,vec3(-.35,.72,.6))*s>0.? ${ci(N_.skin_shade)}: ${L.shi[ci(N_.skin_shade)]};
  // Exchange the skin, trim and sleeve together in the same depth buffer.
  float coverage=vR.y>0.?uDrape.x:uDrape.y;
  // As the arm folds, the original gold piping on the upper sleeve
@@ -378,6 +382,25 @@ function faceMask(src) {
 const terp=(x,a,b)=>{if(x<=a[0])return b[0];for(let i=1;i<a.length;i++)if(x<=a[i])return b[i-1]+(b[i]-b[i-1])*(x-a[i-1])/(a[i]-a[i-1]);return b.at(-1)},even=x=>{const f=Math.floor(x),d=x-f;return d>.5||d===.5&&f%2?f+1:f};
 const MOODS=['open','shut','happy',...(FC.moods||[])],[R0,C0]=L.eye0,INK=ci(N_.ink),SM=FC.smile;
 /* with face.surface the face is not a flat sticker: every drawn column sits on the real curve of the face, so it moves exactly as the skin does, narrows as it turns away, and hair in front of it covers it */
+// The seated gaze with softer brows and a four-dot smile at this yaw.
+const tidyFace=()=>{
+ const base=FC.layers?.['sit-settled'];
+ if(!base)return;
+ const g=base.g.map(row=>row.slice());
+ for(const i of [4,5])g[i].fill(-1);
+ for(let i=0;i<34;i++){
+   if(i>=2&&i<=11||i>=22&&i<=31)g[6][i]=INK;
+   if(i>=4&&i<=10||i>=23&&i<=29)g[5][i]=INK;
+ }
+ const lip=10-base.y;
+ g[lip].fill(-1);g[lip+1].fill(-1);
+ g[lip][15]=g[lip][19]=ci('d06679');
+ g[lip+1].fill(ci('d06679'),16,19);
+ for(const i of [4,5,6,26,27,28])g[12][i]=ci('ffccd6');
+ MOODS.push('tidy-focus');
+ return {...base,g,m:[42,46]};
+};
+const focused=tidyFace();
 const lowered=new Map();
 function gazeLayer(glance,blink){
   const key=blink?2:Number(glance);
@@ -388,7 +411,7 @@ const yawning=FC.layers?.yawn && yawnLayers(FC.layers,C0);
 const squeezed=stretchFace(C0,HX);
 let sideGaze=false,speech,thinking,yawn,stretch;
 const onFace=(mode,deg)=>{
- const base=stretch && mode===1 ? squeezed : thinking ? gazeLayer(sideGaze,mode===1) :
+ const base=MOODS[mode]==='tidy-focus'?focused:stretch && mode===1 ? squeezed : thinking ? gazeLayer(sideGaze,mode===1) :
    (mode===0 || MOODS[mode]==='yawn') && yawning?.[yawn] || FC.layers&&FC.layers[MOODS[mode]];
  const LY=base&&speech?speechLayer(FC.layers,base,base.g,C0,speech):base;
  const t=deg*RAD,E=LY?LY.g:L.eyes[MOODS[mode]]||L.eyes.open,F=FC.surface,cs=Math.cos(t),sn=Math.sin(t),HA=[...F.skip.map(ci),...FACE];
@@ -402,7 +425,7 @@ const onFace=(mode,deg)=>{
   const n=E[0].length,r=Math.max(0,Math.min(E.length,FC.rows-LY.y)),on=c=>c>=0,m=LY.m;lay(C0,C0+n-1,0,r,F.eye,on);lay(C0,C0+n-1,r,E.length,F.mouth,(c,q)=>c>=0&&!(m&&q>=m[0]&&q<=m[1]));if(m)lay(m[0],m[1],r,E.length,F.mouth,on,m);gl.bindTexture(gl.TEXTURE_2D,eyeT);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,CW,CH,gl.RG,gl.UNSIGNED_BYTE,faceMask(eyeB));return}
  if(F.window)for(const w of F.window)if(Math.abs(((deg+180)%360+360)%360-180)>=w[4])lay(w[0],w[1],w[2],w[3],F.eye,()=>true,null,FACE[0]);/* cheek beside the eye that a side lock may not cover in profile */for(const[a,b]of F.eyes)lay(a,b,0,FC.rows,F.eye,eye);for(const[a,b]of F.blush)lay(a,b,FC.rows-2,SM.blush_rows+2,F.mouth,c=>c===bl);const M_=SM.mouth.map(ci);const mq=[];for(let q=SM.mouth_cols[0];q<=SM.mouth_cols[1];q++)for(let i=SM.rows[0]+1;i<SM.rows[1];i++)if(M_.includes(E[i]?.[q-C0])){mq.push(q);break}lay(SM.mouth_cols[0],SM.mouth_cols[1],SM.rows[0]+1,SM.rows[1],F.mouth,c=>M_.includes(c),mq.length?[mq[0],mq[mq.length-1]]:null);
  gl.bindTexture(gl.TEXTURE_2D,eyeT);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,CW,CH,gl.RG,gl.UNSIGNED_BYTE,faceMask(eyeB))};
-const blush=(mode,deg)=>{bluB.fill(0);if(!(BLU.but||[]).includes(MOODS[mode])){const t=deg*RAD,cs=Math.cos(t),sn=Math.sin(t),F=FC.surface,X=F.mouth,g=q=>X[Math.max(0,Math.min(X.length-1,q-C0))],y0=Math.round((TOP-at('head',[X[X.length>>1]*PX,0,F.z])[2])/PX-.02)+11+BLU.y;
+const blush=(mode,deg)=>{bluB.fill(0);if(MOODS[mode]!=='tidy-focus' && !(BLU.but||[]).includes(MOODS[mode])){const t=deg*RAD,cs=Math.cos(t),sn=Math.sin(t),F=FC.surface,X=F.mouth,g=q=>X[Math.max(0,Math.min(X.length-1,q-C0))],y0=Math.round((TOP-at('head',[X[X.length>>1]*PX,0,F.z])[2])/PX-.02)+11+BLU.y;
  for(const[c0,G_]of BLU.marks){const n=G_[0].length,S=[],D=[],m=c0+(n-1)/2,s=(g(Math.round(m+2))-g(Math.round(m-2)))/4,l=Math.hypot(1,s),nx=1/l,ny=-s/l;for(let q=c0-1;q<=c0+n;q++){const p=at('head',[(g(q)+nx*BLU.gap)*PX,(q-F.middle+.5+ny*BLU.gap)*PX,F.z]);S.push((p[1]*cs-p[0]*sn)/PX+CW/2);D.push((p[0]*cs+p[1]*sn)/PX)}
   for(let j=0;j+1<S.length;j++)if(S[j+1]>S[j])for(let x=Math.ceil(S[j]-.5);x+.5<S[j+1];x++){if(x<0||x>=CW)continue;const f=(x+.5-S[j])/(S[j+1]-S[j]),q=j-1+(f<.5?0:1),d=D[j]+(D[j+1]-D[j])*f;if(q<0||q>=n)continue;G_.forEach((r,i)=>{const y=y0+i;if(r[q]&&y>=0&&y<CH){const k=(y*CW+x)*2;bluB[k]=r[q];bluB[k+1]=Math.max(1,Math.min(255,Math.round(d*2+128)))}})}}}
  gl.bindTexture(gl.TEXTURE_2D,bluT);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,CW,CH,gl.RG,gl.UNSIGNED_BYTE,faceMask(bluB))};
@@ -466,7 +489,7 @@ const render=(s,view,frameOnly=false)=>{pose(s);
    }
    return [cx,cy];
  }):[0,0,0,0];
- (s.chinRest?P.chin:P.geo).use({uDrape,uCurl,uB:bone,uBristle,uFists,uFold,uAnkles,uYawnHand:palm[3],uPhone:s.phone?1:s.yawn!==undefined?-1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
+ (s.chinRest?P.chin:P.geo).use({uTidy:s.tidying?1:0,uDrape,uCurl,uB:bone,uBristle,uFists,uFold,uAnkles,uYawnHand:palm[3],uPhone:s.phone?1:s.yawn!==undefined?-1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
  if(raised){
    gl.bindVertexArray(empty);
    drawSleeves(worldAt,h,folds,uCurl,eyeT,collision.support,stretch);

@@ -609,7 +609,7 @@ export class Actor3dController {
   private displayed?: {pose:ActorPose;cry?:ActorMoveOutput['cry'];raised:boolean;anim:string|null};
   private cryBlend?: {start:number;pose:ActorPose;cry?:ActorMoveOutput['cry'];enter:boolean};
   get pickupPose() {
-    return this.displayed?.raised || this.displayed?.pose.seated ? this.displayed.pose : this.thinking ?? this.walkingPose;
+    return this.displayed?.raised || this.displayed?.anim==='tidy-nest' || this.displayed?.pose.seated ? this.displayed.pose : this.thinking ?? this.walkingPose;
   }
   private moveStartedAt = 0;
   private moveSeed = 0.25;
@@ -1079,7 +1079,7 @@ export class Actor3dController {
     const changed=this.displayed && (this.displayed.anim!==this.activeMoveAnim || input.restart);
     if (input.reducedMotion || changed || (this.departing && this.departing.toPhone!==toPhone)) this.departing=undefined;
     if (!input.reducedMotion && !this.departing && !this.cryBlend && !toCry) {
-      if (changed && this.displayed && (this.displayed.raised || this.displayed.pose.seated || q.wave!==null) && !this.thinkRelease) {
+      if (changed && this.displayed && (this.displayed.raised || this.displayed.anim==='tidy-nest' || this.displayed.pose.seated || q.wave!==null) && !this.thinkRelease) {
         this.departing={start:input.now,from:this.displayed.pose,toPhone};
       } else if (this.thinking && (this.thinking.yawn!==undefined ? !toYawn : q.downGaze===undefined || !!this.thinking.phone!==toPhone)) {
         this.departing={start:input.now,from:this.thinking,toPhone};
@@ -1111,6 +1111,7 @@ export class Actor3dController {
     if (this.shouldRedraw(input.now, q)) {
       const pose = buildActorPose(q);
       if (this.raisedMove() && pose.fists?.some(v=>v>0)) pose.raisedSleeves=true;
+      if (this.activeMoveAnim==='tidy-nest') pose.tidying=true;
       if (this.activeMoveAnim==='idle_act_stretch' && pose.raisedSleeves) pose.stretch=true;
       if (this.cryBlend) {
         const from=this.cryBlend.pose;
