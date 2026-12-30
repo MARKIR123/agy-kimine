@@ -185,12 +185,31 @@ export class MiniCatActor {
   }
 }
 
+const lines = [
+  '哼，我也在这儿呢。',
+  '偏心。轻点拎它。',
+  '抱完它，轮到我了吧？',
+  '我排第二？行，记住了。',
+  '手酸了就放我旁边。',
+  '还挺会撒娇的嘛。',
+  '那只手还空着吧？',
+  '它怕高。换我来。',
+];
+
 export class MiniJealousy {
   private next = 0;
+  private last = -1;
 
-  react(now:number, random = Math.random):boolean {
-    if (now < this.next || random() >= .25) return false;
+  // An empty string is a deliberate silent look and consumes the cooldown.
+  react(now:number, random = Math.random):string | undefined {
+    if (now < this.next || random() >= .25) return;
     this.next = now + 90_000;
-    return true;
+    const roll = random();
+    if (roll >= .75) return '';
+    const choices = lines.length - Number(this.last >= 0);
+    let index = Math.floor(roll / .75 * choices);
+    if (this.last >= 0 && index >= this.last) index++;
+    this.last = index;
+    return lines[index];
   }
 }

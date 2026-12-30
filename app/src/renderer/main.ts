@@ -2119,8 +2119,10 @@ async function boot(): Promise<void> {
       if(rubbed)rememberEvent('用户摸了小猫');
       if(!look || rest.quiet || dndActive)return;
       const now=performance.now();
-      miniLook={cursor:toBigNative(look.x-window.screenX,look.y-window.screenY),until:now+1600};
-      if(lifted && !speechIsObstructed() && jealousy.react(now))speechBubble.show('哼，我也在这儿呢。');
+      const reaction=lifted && !speechIsObstructed() ? jealousy.react(now) : undefined;
+      const until=Math.max(now+(reaction==='' ? 2500 : 1600),miniLook?.until ?? 0);
+      miniLook={cursor:toBigNative(look.x-window.screenX,look.y-window.screenY),until};
+      if(reaction)speechBubble.show(reaction);
     });
     window.pet.onSettings(applySettings);
     window.pet.onSessions(applySessions);

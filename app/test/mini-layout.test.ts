@@ -41,10 +41,28 @@ it('crosses gaps between displays without overshooting the destination',()=>{
   expect(pos).toEqual(target);
 });
 
-it('only occasionally reacts vocally with a ninety-second cooldown',()=>{
+it('keeps the 25% chance and the same cooldown for silent looks and speech',()=>{
   const jealousy=new MiniJealousy();
-  expect(jealousy.react(0,()=>.9)).toBe(false);
-  expect(jealousy.react(500,()=>.1)).toBe(true);
-  expect(jealousy.react(90000,()=>.1)).toBe(false);
-  expect(jealousy.react(90500,()=>.1)).toBe(true);
+  expect(jealousy.react(0,()=>.25)).toBeUndefined();
+  expect(jealousy.react(500,()=>.1)).toBeTruthy();
+  expect(jealousy.react(90499,()=>.1)).toBeUndefined();
+  const rolls=[.249,.9];
+  expect(jealousy.react(90500,()=>rolls.shift()!)).toBe('');
+  expect(jealousy.react(180499,()=>.1)).toBeUndefined();
+  expect(jealousy.react(180500,()=>.1)).toBeTruthy();
+});
+
+it('picks eight short lines and excludes the last one even with the same roll',()=>{
+  const lines=new Set<string>();
+  for(let i=0;i<8;i++){
+    const jealousy=new MiniJealousy();
+    const rolls=[0,(i+.5)*.75/8];
+    const line=jealousy.react(0,()=>rolls.shift()!)!;
+    expect(Array.from(line).length).toBeLessThanOrEqual(14);
+    expect(line).not.toMatch(/喵|人家才不是/);
+    lines.add(line);
+    const second=[0,(i+.5)*.75/8];
+    expect(jealousy.react(90000,()=>second.shift()!)).not.toBe(line);
+  }
+  expect(lines.size).toBe(8);
 });
