@@ -101,6 +101,7 @@ def rot(x):
     return R.from_euler('xyz',x,degrees=True)
 # X is forward, Y is horizontal, Z up. Pin each wrist to the tracked palm
 # while preserving upper arm length. Foreshortening is assigned to the sleeve.
+meet=ease(19,26)*(1-ease(146,154))
 for s,j,sign,h in [('L',4,1,1),('R',6,-1,0)]:
     right=s=='R'
     u0=R.from_matrix(bind[j]); lo0=u0*R.from_matrix(bind[j+1])
@@ -110,17 +111,17 @@ for s,j,sign,h in [('L',4,1,1),('R',6,-1,0)]:
     rest=base+lo0.apply(cuff+axis*3.4)
     if right:
         palm=keys((0,*rest),(6,17,-17,7),(10,20,-15.8,7.4),(16,24,-23,18),
-          (19,25,-23,18.8),(22,25,-14,20),(26,25,-6.95,22),(146,25,-6.95,22),
+          (19,25,-23,18.8),(22,25,-14,20),(26,25,-7.4,22),(146,25,-7.4,22),
           (154,25,-22,18.5),(157,24,-19,16),(164,19,-15.5,8),
           (168,18,-15.5,8),(173,14,-24,2),(180,*rest))
-        palm[:,1]-=point*6.2-tap*1.6
-        palm[:,2]+=point*(-.35+(slide-.5)*5.1)
+        palm[:,1]-=point*4.45-tap*1.85
+        palm[:,2]+=point*(.4+(slide-.5)*4.8)
         palm[:,0]-=point*2.8+tap*1.25
         grip=ease(1,9)*(1-ease(165,174))
         active=ease(0,8)*(1-ease(168,180))
     else:
         palm=keys((0,*rest),(17,*rest),(20,18,18,8),(23,22,11,16),
-          (26,25,6.95,22),(146,25,6.95,22),(154,23,11,11),(164,22,11,10),
+          (26,25,7.4,22),(146,25,7.4,22),(154,23,11,11),(164,22,11,10),
           (168,20,13,9),(173,14,24,2),(180,*rest))
         grip=ease(17,24)*(1-ease(165,174))
         active=ease(17,25)*(1-ease(168,180))
@@ -130,7 +131,10 @@ for s,j,sign,h in [('L',4,1,1),('R',6,-1,0)]:
     # The brooch extends past the chest. Bring the wrist and screen out
     # together so the hidden fingertip clears the bow.
     palm[:,0]+=active*5.4
-    palm[:,2]+=3.9*ease(20,26)*(1-ease(146,154))-.45*tap
+    if right:
+        # Keep the outside of the fist in front of the raised skirt trim.
+        palm[:,0]+=active*4*(1-ease(9,16)+ease(157,164))
+    palm[:,2]+=2.65*meet-.45*tap
     # Keep the hand path smooth through the fast release at the hem.
     palm[:]=gaussian_filter1d(palm,.75,axis=0)
     palm[0]=palm[-1]=rest
@@ -142,8 +146,11 @@ for s,j,sign,h in [('L',4,1,1),('R',6,-1,0)]:
         if not w and np.allclose(rest,palm[t]):continue
         chest=rot(frames[t,2])
         p=heads[2]+chest.inv().apply(palm[t]-heads[2])
-        y=sign*min(26.,max(19.,abs(p[1])+8.5))
-        e=np.array([p[0]-4.1,y, min(19.,max(15.,p[2]-3))])
+        y=sign*min(26.,max(19.,abs(p[1])+10.75))
+        # Raise the elbows as the hands meet. The rim faces the case
+        # and remains just below the wrist along the full swipe.
+        elbow_z=max(15.,p[2]-2.4-.65*meet[t])
+        e=np.array([p[0]-5.,y,elbow_z])
         e=e*w+base*(1-w)
         d=e-heads[j]
         unit=d/np.linalg.norm(d)

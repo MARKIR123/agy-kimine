@@ -87,6 +87,7 @@ const geometry=prefix=>prog(prefix+SKIN+`uniform vec2 uH;out vec2 vT;out vec4 vN
  prefix+`precision highp sampler2DArray;uniform sampler2DArray uT;
 #ifdef CHIN_REST
 uniform vec2 uFold;
+uniform float uPhone;
 #endif
 in vec2 vT;in vec4 vN;in vec3 vR;flat in int vK;float hs(float x){return fract(sin(x*127.1+3.7)*43758.5453);}
 layout(location=0)out vec4 oA;layout(location=1)out vec4 oN;const float LIM[20]=${arr(L.lim)};const int SH[${HX.length}]=${arr(L.shi,'int')};
@@ -95,7 +96,9 @@ void main(){int part=vK&31;int c=int(texture(uT,vec3(vT,float(vK>>5))).r*255.+.5
  // The top mesh includes a skin-coloured inset behind the trim. A folded
  // sleeve exposes this strip on both arms. Continue the lining across it.
  float fold=vR.y>0.?uFold.x:uFold.y;
- if(fold>.05 && part==${G.top} && abs(vR.y)>22.*${PX} && ${isin('c',FACE)})
+ // The phone pass draws the closed palm and its fingers at the posed cuff.
+ if(uPhone>.5 && part==${G.hand} && fold>.5)discard;
+ if((fold>.05 || uPhone>.5) && part==${G.top} && abs(vR.y)>22.*${PX} && ${isin('c',FACE)})
    c=dot(vN.xyz,vec3(-.35,.72,.6))*s>0.? ${ci(N_.skin_shade)}: ${L.shi[ci(N_.skin_shade)]};
  // The folds expose the dark piping baked into the inside of the shirt.
  // The left shoulder remains white as the arm crosses the body.
@@ -126,10 +129,10 @@ void main(){ivec2 P=ivec2(gl_FragCoord.xy)*${SS};float pc[20];float cc[${HX.leng
  if(n<8){oA=vec4(0);oN=vec4(0,0,0,-9);return;}int p=1;float b=0.;for(int i=1;i<20;i++)if(pc[i]*PW[i]>b){b=pc[i]*PW[i];p=i;}vec4 m=vec4(0);float k=0.,g_=0.;for(int i=0;i<16;i++)if(s[i].x>0&&s[i].y==p){cc[s[i].x-1]+=1.;m+=texelFetch(uN,P+ivec2(i&3,i>>2),0);g_=max(g_,0.)+texelFetch(uA,P+ivec2(i&3,i>>2),0).b;k+=1.;}
  int c=0;b=0.;for(int i=0;i<${HX.length};i++)if(cc[i]*CW[i]>b){b=cc[i]*CW[i];c=i;}oA=vec4(float(c+1)/255.,float(p)/255.,g_/k,1);oN=m/k;}`),
 // pinholes close, loose dots go, a spot of one or two dots takes the colour around it
-tidy:prog(null,H+`uniform sampler2D uA,uN;uniform int uFirst;layout(location=0)out vec4 oA;layout(location=1)out vec4 oN;ivec2 g(ivec2 p){if(p.x<0||p.y<0||p.x>=${CW}||p.y>=${CH})return ivec2(0);return ivec2(texelFetch(uA,p,0).rg*255.+.5);}
+tidy:prog(null,H+`uniform sampler2D uA,uN;uniform int uFirst;uniform float uPhone;layout(location=0)out vec4 oA;layout(location=1)out vec4 oN;ivec2 g(ivec2 p){if(p.x<0||p.y<0||p.x>=${CW}||p.y>=${CH})return ivec2(0);return ivec2(texelFetch(uA,p,0).rg*255.+.5);}
 const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void main(){ivec2 P=ivec2(gl_FragCoord.xy),a=g(P),q=P;
  if(uFirst==1){int n=0,e=0;for(int i=0;i<4;i++)if(g(P+D4[i]).x>0){n++;q=P+D4[i];}for(int y=-1;y<2;y++)for(int x=-1;x<2;x++)if((x|y)!=0&&g(P+ivec2(x,y)).x>0)e++;if(a.x==0&&n<3)q=P;else if(a.x>0){q=P;if(e<2){oA=vec4(0);oN=vec4(0,0,0,-9);return;}}a=g(q);}
- else if(a.x>0&&!${isin('a.x',N_.keep.map(h=>ci(h)+1))}&&!${isin('a.y',[G.face,G.pin,G.gem,G.star,G.cuff,19])}){int n=0;ivec2 o=P;for(int i=0;i<4;i++)if(g(P+D4[i])==a){n++;o=P+D4[i];}int m=0;if(n==1)for(int i=0;i<4;i++)if(o+D4[i]!=P&&g(o+D4[i])==a)m++;
+ else if(a.x>0&&!(uPhone>.5&&a.y==${G.hand})&&!${isin('a.x',N_.keep.map(h=>ci(h)+1))}&&!${isin('a.y',[G.face,G.pin,G.gem,G.star,G.cuff,19])}){int n=0;ivec2 o=P;for(int i=0;i<4;i++)if(g(P+D4[i])==a){n++;o=P+D4[i];}int m=0;if(n==1)for(int i=0;i<4;i++)if(o+D4[i]!=P&&g(o+D4[i])==a)m++;
   if(n==0||n==1&&m==0){int best=0,bc=a.x;for(int i=0;i<9;i++){ivec2 v=g(P+ivec2(i%3-1,i/3-1));if(i==4||v.y!=a.y||v.x==a.x)continue;int c=0;for(int j=0;j<9;j++)if(j!=4&&g(P+ivec2(j%3-1,j/3-1))==v)c++;if(c>best){best=c;bc=v.x;}}a.x=bc;}}
  oA=vec4(vec2(a)/255.,texelFetch(uA,q,0).b,1);oN=texelFetch(uN,q,0);}`),
 ink:prog(null,H+`uniform sampler2D uA,uN,uE${L.stamps?',uK':''}${BLU?',uB':''};${BLU?`const int TI[${HX.length*2}]=${arr(TINT.flat(),'int')};`:''}${N_.edge_by?`const int EBY[${HX.length}]=${arr(HX.map(h=>h in N_.edge_by?ci(N_.edge_by[h]):-1),'int')};`:''}uniform float uOver,uTol,uRound;uniform vec2 uFold;uniform vec4 uCenters;layout(location=0)out vec4 oC;layout(location=1)out vec4 oN;layout(location=2)out vec4 oM;const int SH[${HX.length}]=${arr(L.shi,'int')};
@@ -141,6 +144,7 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
  bool e=false,eh=false,out_=false;for(int i=0;i<4;i++){ivec2 q=P+D4[i],b=g(q);if(b.x==0){out_=true;continue;}float z=dp(q);bool hh=hr(b.y)&&hair;if(z-d>(b.y==p?.040:hh?.028:.016)){if(hh)eh=true;else e=true;}
   if(p==${G.skirt}){if((b.y==${G.cuff}||b.y==${G.hand})&&i!=2&&z>d-.01)e=true;if(b.y==${G.top}&&i!=3&&z>d+.004)e=true;}}
  if(!face&&!(eye&&${FC.surface&&FC.surface.window?'true':'uOver>.5'})){if(eh)c=${isin('c',N_.hair_light_on.map(ci))}?${ci(N_.hair_light)}:${ci(N_.hair)};if(e&&!st)c=${N_.edge_by?'EBY[c]>=0?EBY[c]:':''}c==${ci(N_.cloth)}?${ci(N_.ink)}:${N_.cloth_light?`(${isin('c',N_.cloth_light_on.map(ci))}&&${isin('p',[G.top,G.skirt,G.cuff,G.hand])})?${ci(N_.cloth_light)}:`:''}${Object.entries(N_.edge||{}).map(([k,h])=>`p==${G[k]}?${ci(h)}:`).join('')}${ci(N_.cloth)};}${BLU?`{vec2 F=texelFetch(uB,P,0).rg*255.;if(F.r>.5&&!e&&F.g>d/${PX}*2.+${(127-2*(BLU.over||0)).toFixed(1)})c=TI[c+(F.r>1.5?${HX.length}:0)];}`:''}if(out_)c=${ci(N_.ink)};
+ if(uRound<0. && p==19)c=a.x-1;
  if(uRound<0. && p!=${G.hand} && p!=19)for(int i=0;i<4;i++){
    ivec2 q=P+D4[i];
    if(g(q).y==${G.hand} && dp(q)>d-.008)c=${ci(N_.ink)};
@@ -149,7 +153,8 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
    vec2 l=gl_FragCoord.xy-uCenters.xy,r=gl_FragCoord.xy-uCenters.zw;
    bool left=dot(l,l)<dot(r,r);
    float curl=left?uFold.x:uFold.y;
-   if(curl>.35){
+   if(uRound<0. && curl>.5)c=a.x-1;
+   else if(curl>.35){
      vec3 normal=texelFetch(uN,P,0).xyz;
      float light=dot(normal,vec3(-.4,.7,.5))*sign(normal.z);
      c=light>.24?${FACE[0]}:light>-.18?${FACE[1]}:${FACE[3]};
@@ -370,10 +375,11 @@ const render=(s,view,frameOnly=false)=>{pose(s);
    return [CW/2+((y+.95*roll)*Math.cos(h)-(x+.7*roll)*Math.sin(h))/PX,(TOP-z-.9*roll)/PX+11];
  }):[0,0,0,0];
  (s.chinRest?P.chin:P.geo).use({uB:bone,uBristle,uFists,uFold,uAnkles,uPhone:s.phone?1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
- grip=s.phone?.reveal>0 && palms.length===2 ? phoneGrip(palms,s.phone) : undefined;
- if(grip){gl.bindVertexArray(empty);drawPhone(grip,[Math.cos(h),Math.sin(h)])}
+ const hands=s.phone && palms.length===2 ? phoneGrip(palms,s.phone) : undefined;
+ grip=hands?.reveal>0 ? hands : undefined;
+ if(hands){gl.bindVertexArray(empty);drawPhone(hands,[Math.cos(h),Math.sin(h)],uFold)}
  gl.disable(gl.DEPTH_TEST);
- full(P.vote,B.a,{},{uA:B.g.t[0],uN:B.g.t[1]});full(P.tidy,B.b,{uFirst:1},{uA:B.a.t[0],uN:B.a.t[1]});full(P.tidy,B.a,{uFirst:0},{uA:B.b.t[0],uN:B.b.t[1]});full(P.tidy,B.b,{uFirst:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.ink,B.o,{uFold,uCenters,uRound:s.phone?-1:Math.max(...uFists),uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
+ full(P.vote,B.a,{},{uA:B.g.t[0],uN:B.g.t[1]});full(P.tidy,B.b,{uFirst:1,uPhone:s.phone?1:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.tidy,B.a,{uFirst:0,uPhone:s.phone?1:0},{uA:B.b.t[0],uN:B.b.t[1]});full(P.tidy,B.b,{uFirst:0,uPhone:s.phone?1:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.ink,B.o,{uFold,uCenters,uRound:s.phone?-1:Math.max(...uFists),uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
  // ActorFrame reads this frame's colour and picking mask directly. The
  // delayed hit buffer and 16 room-light silhouettes are for scene users.
  if(frameOnly){gl.bindVertexArray(null);return}
