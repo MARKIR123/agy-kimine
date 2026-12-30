@@ -271,38 +271,54 @@ keys = {
 }
 keys[45] = keys[44]
 keys[59] = keys[58]
-for f in (60, 61):
-    k = (f - 59) / 3
+# Start rolling as the second pat releases, then ease into the smoothing pose.
+for f, k in [(60, 0.46), (61, 0.86)]:
     keys[f] = [(np.array(a) * (1 - k) + np.array(b) * k).tolist() for a, b in zip(keys[58], keys[62])]
 keys = dict(sorted(keys.items()))
 frames = np.arange(7, 115)
 
 
+# Hold the preparation one extra frame, then play the final three
+# source intervals in two, preserving both contact timestamps.
+time = frames.astype(float)
+for lift, strike in [(39, 44), (52, 58)]:
+    time[lift - 7 : strike - 7] = [*np.linspace(lift, strike - 3, strike - lift - 1), strike - 1.5]
+
+
 def curve(k):
     x, y = zip(*sorted(k.items()))
-    return PchipInterpolator(x, y)(np.clip(frames, x[0], x[-1]))
+    return PchipInterpolator(x, y)(np.clip(time, x[0], x[-1]))
 
 
-# Keep both arcs in front of the skirt as the wrist passes the waist.
-# Interpolating only the arm angles would send the fist five dots too low.
-for start, middle, end, palm in [
-    (24, 28, 33, [31, -15, 10, 29, 0, 17, 24]),
-    (69, 73, 78, [32, -5, 9, 31, 10, 14, 30]),
-]:
-    controls = {f: (keys[f][5] + [0])[:7] for f in keys if f >= 16 and f <= 92}
-    controls[middle] = palm
-    wrist = curve(dict(sorted(controls.items())))
-    torso = [curve({f: v[j] for f, v in keys.items()}) for j in range(5)]
-    for f in range(start + 1, end):
-        if f not in keys:
-            keys[f] = [v[f - 7].tolist() for v in torso] + [wrist[f - 7].tolist(), None]
-        else:
-            keys[f][5] = wrist[f - 7].tolist()
+# Keep the reach in front of the skirt as the wrist passes the waist.
+controls = {f: (keys[f][5] + [0])[:7] for f in keys if 16 <= f <= 92}
+controls[28] = [31, -15, 10, 29, 0, 17, 24]
+wrist = curve(controls)
+torso = [curve({f: v[j] for f, v in keys.items()}) for j in range(5)]
+for f in range(25, 33):
+    keys[f] = [v[f - 7].tolist() for v in torso] + [wrist[f - 7].tolist(), None]
 keys = dict(sorted(keys.items()))
 knots = {}
 for f, (drop, back, hip, chest, head, left, right) in keys.items():
     knots[f] = solve(f, drop, hip, chest, head, [left, right], back)[0]
 bones = "root hips chest head armL foreL armR foreR thighL shinL thighR shinR".split()
+# Start the turn at the base and let each segment peak a frame later.
+# Integrate a triangular speed profile inside each approved interval so
+# that every joint arrives exactly on its key, at rest.
+def tail_curve(times, values, segment):
+    result = np.zeros((len(frames), 3))
+    for start, end, a, b in zip(times, times[1:], values, values[1:]):
+        u = np.arange(end - start) / (end - start)
+        peak = ((end - start) // 2 + 0.5 + segment - 4) / (end - start)
+        t = np.where(u < peak, u * u / peak, 1 - (1 - u) ** 2 / (1 - peak))
+        result[start - 7 : end - 7] = a + (b - a) * t[:, None]
+    result[-1] = values[-1]
+    if segment == 7:
+        # Five frames of residual tip motion after the standing smile.
+        result[86:91, 0] += [-1.5, -3, -1.75, -0.25, 0.5]
+    return result
+
+
 samples = {}
 for name in dict.fromkeys(n for k in knots.values() for n in k):
     times = [f for f in keys if name not in ("armR", "foreR") or f in (7, 92, 98, 114) or keys[f][6]]
@@ -312,8 +328,52 @@ for name in dict.fromkeys(n for k in knots.values() for n in k):
         times = [7, 16, 33, 44, 62, 69, 78, 92, 114]
     # Unwrap the elbow and tail before deriving slopes.
     values = np.unwrap([knots[f].get(name, [0] * 3) for f in times], period=360, axis=0)
-    samples[name] = curve(dict(zip(times, values)))
+    if name.startswith("tail"):
+        samples[name] = tail_curve(times, values, int(name[-1]))
+    else:
+        samples[name] = curve(dict(zip(times, values)))
+# Keep the approved positions and the torso timing. Steer the elbow in
+# world space through the return arc instead of crossing the shoulder-
+# palm axis with a linearly interpolated pole. The last column unwinds
+# the wrist independently of the elbow.
+release = {
+    67: [21.38, -32.60, 1.19, 19.70, -17.00, 9.70, 30.3],
+    68: [23.71, -29.41, 2.10, 21.70, -13.30, 9.40, 27.8],
+    69: [26.20, -24.91, 3.15, 23.80, -8.70, 10.20, 24.3],
+    70: [28.41, -19.39, 3.97, 25.60, -3.80, 12.10, 20.7],
+    71: [30.00, -12.91, 4.46, 26.80, 1.10, 15.00, 18.9],
+    72: [30.65, -6.02, 4.59, 27.20, 5.20, 18.00, 19.8],
+    73: [30.29, 0.93, 4.26, 26.90, 8.20, 20.10, 23.0],
+    74: [28.97, 7.72, 3.64, 26.20, 10.40, 21.00, 27.1],
+    75: [26.82, 14.14, 3.04, 25.20, 12.10, 20.70, 30.8],
+    76: [24.17, 19.57, 2.91, 23.90, 13.20, 19.50, 33.5],
+    77: [21.67, 23.40, 3.35, 22.30, 13.60, 18.20, 35.0],
+}
 drop, back = curve({f: v[:2] for f, v in keys.items()}).T
+for f, target in release.items():
+    i = f - 7
+    hip = samples["hips"][i]
+    chest = (rot(*hip) * rot(*samples["chest"][i])).as_euler("xyz", degrees=True)
+    pose, _ = solve(f, drop[i], hip, chest, [0] * 3, [target, None], back[i])
+    for bone in ("armL", "foreL"):
+        samples[bone][i] = pose[bone]
+
+# During smoothing roll around the forearm without moving the point of
+# contact. On the return, let both links follow through past frame 78.
+track = samples["foreL"]
+axis = rot(-7).apply([7.45, 44, 31] - P["foreL"])
+for f, angle in [(63, 5.7), (64, 7.7), (65, 5)]:
+    track[f - 7] = (rot(*track[f - 7]) * R.from_rotvec(np.deg2rad(angle) * axis / norm(axis))).as_euler(
+        "xyz", degrees=True
+    )
+
+for bone in ("armL", "foreL"):
+    track = samples[bone]
+    i = 78 - 7
+    step = (rot(*track[i - 1]).inv() * rot(*track[i])).as_rotvec()
+    for j, w in enumerate([0.65, 1.13, 1.32, 1.20, 0.94, 0.61, 0.31, 0.10], 1):
+        track[i + j] = (rot(*track[i + j]) * R.from_rotvec(step * w)).as_euler("xyz", degrees=True)
+
 rows = []
 ankles = []
 for i, f in enumerate(frames):
@@ -361,7 +421,7 @@ clip = dict(
         ankleL=numbers(left),
         ankleR=numbers(right),
     ),
-    moods=[[0, "open"], [6, "tidy-focus"], [80, "cheer-b"], [92, "open"]],
+    moods=[[0, "open"], [6, "tidy-focus"], [80, "cheer-b"], [98, "open"]],
     events=[[37, "pat"], [51, "pat"], [55, "smooth"], [71, "rise"], [85, "smile"]],
 )
 (out / "clips/tidy-nest.json").write_text(json.dumps(clip, separators=(",", ":")) + "\n")

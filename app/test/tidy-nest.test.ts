@@ -4,6 +4,7 @@ import {evaluateActorMove} from '../src/renderer/actor/moves-ext.js';
 import {tidyClip,tidyBed,TIDY_MS} from '../src/renderer/actor/tidy-nest.js';
 import type {ActorPose} from '../src/renderer/actor/types.js';
 import {TidyRoutine,canTidy,TIDY_COOLDOWN} from '../src/renderer/stage/tidy.js';
+import {inverse,product,xyz} from '../src/renderer/actor/rotation.js';
 import {distance,skeleton} from './actor-skeleton.js';
 
 const pose=(f:number,reducedMotion=false)=>evaluateActorMove('tidy-nest',{
@@ -22,6 +23,42 @@ describe('tidy-nest',()=>{
       const palm=at('foreL',[7.45,44,31]);
       expect(Math.hypot(palm[1]-x,palm[2]-z)).toBeLessThan(.12);
       if(f>=33 && f<=62)expect(at('head')[1]).toBeLessThan(-16);
+    }
+  });
+
+  it('limits forearm speed and eases out of smoothing and the return arc',()=>{
+    // Measure the shortest rotation between local quaternions on the 24 fps
+    // clip timeline, where f000 is frame 7 of the reference.
+    const offset=2+3*tidyClip.bones.indexOf('foreL');
+    const rotation=tidyClip.frames.map(row=>xyz(row,offset));
+    const speed=rotation.map((q,i)=>{
+      const [x,y,z,w]=product(inverse(rotation[Math.max(0,i-1)]),q);
+      return 360/Math.PI*Math.atan2(Math.hypot(x,y,z),Math.abs(w));
+    });
+    expect(Math.max(...speed)).toBeLessThanOrEqual(25);
+    for(const [start,end] of [[54,57],[70,74]]){
+      for(let i=start+1;i<=end;i++)expect(speed[i]).toBeLessThan(speed[i-1]);
+      expect(speed[end]).toBeLessThan(4);
+    }
+    const palm=(i:number)=>skeleton(pose(i+7))('foreL',[7.45,44,31]);
+    for(let i=60;i<=74;i++)expect(distance(palm(i),palm(i-1))).toBeLessThan(8);
+    for(const i of [37,51])expect(palm(i-2)[2]-palm(i)[2]).toBeGreaterThan(4);
+  });
+
+  it('holds the smile for 18 frames and settles the tail from base to tip',()=>{
+    expect(pose(7+79).moodName).toBe('tidy-focus');
+    for(let i=80;i<98;i++)expect(pose(7+i).moodName).toBe('cheer-b');
+    expect(pose(7+98).moodName).toBe('open');
+    let previous=0;
+    for(let i=1;i<=7;i++){
+      const axes=tidyClip.secondary.filter(([bone])=>bone==='tail'+i);
+      const steps=Array.from({length:14},(_,j)=>Math.hypot(...axes.map(([,,a])=>a[72+j]-a[71+j])));
+      const peak=steps.indexOf(Math.max(...steps));
+      if(i>1)expect([1,2]).toContain(peak-previous);
+      previous=peak;
+      const moving=axes.flatMap(([,,a])=>a.slice(86).map(Math.abs)).filter(v=>v>0);
+      if(i<7)expect(moving).toHaveLength(0);
+      else expect(moving).toHaveLength(5);
     }
   });
 
