@@ -346,6 +346,9 @@ export interface BigCatStageGeometry {
 }
 
 export interface PetApi {
+  sleepState?(quiet:boolean, asleep:boolean): void;
+  onTurnComplete?(cb:(id:string,valid:boolean)=>void):void;
+  onRestPause?(cb:(reason:string,on:boolean)=>void):void;
   loadTemper(): Promise<unknown>;
   saveTemper(value: TemperSave): void;
   onSessions(cb: (v: SessionsPayload) => void): void;
@@ -387,7 +390,7 @@ export interface PetApi {
   getSettings(): Promise<Settings>;
   setSettings(s: Partial<Settings>): void;
   onDevPreviewToggle?(cb: () => void): void;
-  walkTo?(x: number, speedPxPerSec: number): Promise<WalkResult>;
+  walkTo?(x: number, speedPxPerSec: number, nest?: boolean): Promise<WalkResult>;
   cancelWalk?(): void;
   getWalkState?(): Promise<WalkState>;
   onWalkState?(cb: (state: WalkState) => void): void;

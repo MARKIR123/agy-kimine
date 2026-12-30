@@ -106,7 +106,7 @@ export class PetMotion {
     const resist = p?.resisting && !p.annoyed ? 1 : 0;
     const dodge = Math.max(warn,p?.tail ?? 0,(p?.belly ?? 0)*.55,resist*.5)*hold;
     const lean = hold*(1-dodge)*(1-smooth(shake*3));
-    const peek = Math.tanh((this.x-64)/25)*glance;
+    const peek = p?.peeking ? -away : Math.tanh((this.x-64)/25)*glance;
     target.look = target.look*lean + away*(dodge*17+huff*16+shake*7)+peek*10;
     target.yaw = target.yaw*lean + away*(dodge*9+huff*7+shake*12);
     target.pitch = target.pitch*lean - 5*huff + dodge*3;
@@ -149,7 +149,7 @@ export class PetMotion {
     turns.push(...guard.turns);
     // Caught enjoying it: a blushing glance, never a blank stare after bliss.
     const caught:ActorMoodName = c>=PET.relax/PET.melt && !p?.settlingFromWarning ? 'shy' : 'open';
-    const face:ActorMoodName = release>.9 ? 'open' : huff>.18 ? 'smug' : release>.47 ? caught
+    const face:ActorMoodName = release>.9 ? 'open' : huff>.18 ? 'smug' : release>.47 || p?.peeking ? caught
       : shake || warn>.45 || dodge>.75 ? 'annoyed'
       : (p?.belly??0)>.35 ? 'shy' : warn || resist ? 'sulk'
       : c>=PET.smile/PET.melt ? 'happy' : c>=PET.relax/PET.melt ? 'calm' : 'open';

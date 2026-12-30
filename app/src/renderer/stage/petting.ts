@@ -53,6 +53,14 @@ export class Petting {
   ear = 0;
   speed = 1;
   private limit = PET.limit;
+  patienceFactor = 1;
+  resist = 1;
+  peek = .16;
+  private peekRoll = 1;
+  get peeking() {
+    return this.rubbing && !this.annoyed && this.zone.startsWith('head') &&
+      this.peekRoll < this.peek && this.activeMs>=2100 && (this.activeMs-2100)%4800<280;
+  }
   private spent = 0;
   private last = 0;
   private motionUntil = 0;
@@ -75,7 +83,7 @@ export class Petting {
   get rubbing() { return this.phase==='touch'; }
   get rejecting() { return this.phase==='shake' || this.phase==='hiss'; }
   get age() { return this.last-this.since; }
-  get resisting() { return this.rubbing && !this.opened && this.age<PET.resist; }
+  get resisting() { return this.rubbing && !this.opened && this.age<PET.resist*this.resist; }
   get release() { return this.phase==='release' ? unit(this.age/this.releaseMs) : 0; }
   get remainingMs() { return Math.max(0,this.limit-this.spent)/this.rate; }
   get warningInMs() {
@@ -96,7 +104,8 @@ export class Petting {
     const fresh = now-this.released>=PET.newSession;
     if (fresh) {
       const used = this.spent/this.limit;
-      this.limit = PET.limit+this.random()*PET.variation;
+      this.limit = (PET.limit+this.random()*PET.variation)*this.patienceFactor;
+      this.peekRoll = zone.startsWith('head') ? this.random() : 1;
       this.spent = used*this.limit;
       this.activeMs = this.comfort = 0;
       this.session = now;
