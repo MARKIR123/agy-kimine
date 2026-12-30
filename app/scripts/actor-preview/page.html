@@ -241,7 +241,7 @@ $('mesh-hands').onchange=()=>{
 // comparison poses opt in. Turning the viewer does not reorient a hand.
 function previewWrists(anim,p,frame){
   if(!$('mesh-hands').checked)return;
-  if(p.wave!=null && anim==='wave_oh')return [{shape:'open',twist:4,bend:-8},null];
+  if(p.wave!=null && anim==='wave_oh')return [{shape:'open',wave:true},null];
   if(!p.raisedSleeves || !(p.fists?.[0]>.5))return;
   const ramp=(a,b)=>Math.max(0,Math.min(1,(frame-a)/(b-a)));
   let twist,bend;

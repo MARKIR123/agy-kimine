@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { wristBasis } from '../src/renderer/actor/wrist-mesh.js';
+import { projectCreases, wristBasis } from '../src/renderer/actor/wrist-mesh.js';
 import shapes from '../src/renderer/actor/wrist-mesh.json';
 
 const identity = [1,0,0, 0,1,0, 0,0,1];
@@ -39,4 +39,39 @@ it.each(Object.entries(shapes))('loads %s with valid triangle indices, materials
   for (const point of mesh.points) {
     expect(Math.abs(Math.hypot(...point.slice(3))-127)).toBeLessThan(1);
   }
+});
+
+it('keeps the waving palm forward through forearm roll and tilt', () => {
+  for (const fore of [
+    [.927,.187,-.324, -.375,.464,-.803, 0,.866,.5],
+    [.928,.268,-.257, -.371,.663,-.649, -.003,.699,.715],
+  ]) {
+    const r = wristBasis(fore, 1, {wave:true});
+    expect(r[0]).toBeCloseTo(1,2);
+    expect(r[7]).toBeGreaterThan(.9);
+    expect(r[4]).toBeGreaterThan(0);
+    expect(r[4]).toBeLessThan(fore[4]);
+  }
+});
+
+it('projects three front folds, one on each side and none behind the fist', () => {
+  const counts = [3,1,0,1];
+  counts.forEach((count, i) => {
+    const view = [Math.cos(i*Math.PI/2),Math.sin(i*Math.PI/2)];
+    const lines = projectCreases(shapes.fist.creases, raised, [32,32,10], view, []);
+    expect(lines.length).toBe(6*count);
+  });
+});
+
+it('drops isolated or touching marks and keeps facing stable near the cutoff', () => {
+  const visible:boolean[] = [];
+  const count = (facing:number) => {
+    const line = (z:number,length:number) => ({
+      anchors:[[2,3,z],[2,3+length,z]],
+      normal:[facing,0,Math.sqrt(1-facing*facing)],
+    });
+    return projectCreases([line(0,1.4),line(1,1.4),line(4,.2)], raised,
+      [32,32.5,10], [1,0], visible).length/6;
+  };
+  expect([.32,.5,.32,.2,.32].map(count)).toEqual([0,1,1,0,0]);
 });

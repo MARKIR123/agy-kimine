@@ -11,6 +11,8 @@ export type ActorScale = [bone: string, factors: [number, number, number], weigh
 
 export interface WristPose {
   shape: 'fist' | 'open';
+  /** Counter-rotate against the forearm while waving. */
+  wave?: boolean;
   /** Degrees in mirrored wrist space. */
   twist?: number;
   bend?: number;
