@@ -10,6 +10,7 @@ export type ActorTurn = [
 export type ActorScale = [bone: string, factors: [number, number, number], weight?: number];
 
 export interface ActorPose {
+  speech?: import('./speech.js').SpeechFrame;
   /** Logical animation time and support in native dots, before canvas padding. */
   collision?: { now:number; floating?:boolean; floor?:number;
     nest?: { x:number; z:number; height:number } };

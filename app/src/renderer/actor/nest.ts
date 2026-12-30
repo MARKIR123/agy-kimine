@@ -1,4 +1,5 @@
 import { Cadence, FPS } from './cadence.js';
+import { applySpeech, speechFor, type SpeechFrame } from './speech.js';
 import { motionLength, rollMotion } from './library.js';
 import { durationMs } from './clip.js';
 import { screenPixel, visiblePixel } from './placement.js';
@@ -115,20 +116,21 @@ export class NestLayer {
 
   render(data: ActorData, frame: ActorFrameInstance, sleep: Sleep, now: number, reduced: boolean,
     light?: ActorLight, player?: GrabPlayer, point: Point = player?.origin ?? this.grip?.start ??
-      this.landing?.from.start ?? { x:0,y:0 }): SleepImage {
+      this.landing?.from.start ?? { x:0,y:0 }, speech?: SpeechFrame): SleepImage {
     const enabled = this.physicsEnabled && !reduced;
     if (this.current !== sleep || now<this.lastAt) {
       this.clear();
       frame.LM.collision?.reset();
     }
-    const frozen = reduced && !player && !this.grip ? JSON.stringify([sleep.phase,sleep.pose,light]) : undefined;
+    const frozen = reduced && !player && !this.grip
+      ? JSON.stringify([sleep.phase,sleep.pose,light]) + (speech?.key ?? '') : undefined;
     if (frozen && frozen===this.frozen && this.last) return this.last;
     this.frozen=frozen;
     const roll = rollMotion(sleep.rolledFrom,sleep.pose);
     const quiet = sleep.sleeping && !sleep.roused && !player && !this.grip && !this.landing &&
       now-sleep.since>450 && now-sleep.rolledAt>(roll ? durationMs(roll)+400 : 4000) &&
       (!sleep.last || now-sleep.last.at>Math.max(4200,motionLength('swat',0)+400));
-    const rate = this.cadenceRate = quiet ? FPS.quiet : FPS.active;
+    const rate = this.cadenceRate = quiet && !speech ? FPS.quiet : FPS.active;
     if (this.enabled===enabled && this.current === sleep && !player && !this.grip && this.last && now >= this.lastAt &&
         !this.cadence.due(now,rate)) return this.last;
     this.cadence.mark(now,rate);
@@ -149,7 +151,7 @@ export class NestLayer {
     // In a settled pose the only driver is breathing. Keep the physics clock
     // running, but reuse the entire masked frame between sub-pixel changes.
     const breathKey = quiet && !reduced && !this.showCollisions
-      ? JSON.stringify([sleep.pose,enabled,light,Math.round(f.breath*5)]) : undefined;
+      ? JSON.stringify([sleep.pose,enabled,light,Math.round(f.breath*5)]) + (speech?.key ?? '') : undefined;
     if (breathKey && breathKey===this.breathKey && this.last) return this.last;
     this.breathKey=breathKey;
     const base = {...f.pose, mood:Math.max(0,frame.moods.indexOf(f.mood)),noPhysics:!enabled,
@@ -157,7 +159,7 @@ export class NestLayer {
     let result: SleepImage;
     if (player) {
       this.pending=undefined;
-      const held=player.render(frame,now,point,reduced,light,undefined,base);
+      const held=player.render(frame,now,point,reduced,light,undefined,base,speech);
       result = {...held};
       this.landing = undefined;
       this.grip = { offset:{ x:result.dx+point.x, y:result.dy+point.y },
@@ -179,6 +181,8 @@ export class NestLayer {
       }
       const floor=data.top/data.px+11+dy+(frame.H-144)/2-141;
       pose.collision={now,floor};
+      const voice = speechFor(speech,pose,frame.moods);
+      if (voice) applySpeech(pose,voice);
       if(breathKey)pose.loopKey=breathKey;
       if(f.nest && !f.outside && !f.beforeContact) {
         const height=Math.round(h*f.nest.open-f.nest.squash);
@@ -186,7 +190,7 @@ export class NestLayer {
       }
       // Input-driven frames and the first frame after a reset stay synchronous.
       // Keep the bed, rim and wrist projection on the displayed pose as well.
-      if (frame.queue && frame.present && this.last && !motion && !light && !reduced && !quiet && !this.showCollisions) {
+      if (frame.queue && frame.present && this.last && !motion && !light && !reduced && !quiet && !speech && !this.showCollisions) {
         const previous=this.pending;
         const image=previous && frame.present();
         frame.queue(pose);

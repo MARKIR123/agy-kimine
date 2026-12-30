@@ -1,4 +1,5 @@
 import { thinkingEyes } from './think-eyes.js';
+import { speechLayer } from './speech.js';
 import { cuffRig, CuffSprings } from './cuffs.js';
 import { Collision } from './collision.js';
 import { bristleTarget } from './bristle.js';
@@ -276,8 +277,12 @@ function gazeLayer(src,down){
   if(!lowered.has(down))lowered.set(down,thinkingEyes(src,C0,down));
   return lowered.get(down);
 }
-let downGaze=0;
-const onFace=(mode,deg)=>{const t=deg*RAD,LY=FC.layers&&FC.layers[MOODS[mode]],E=LY?(downGaze&&MOODS[mode]==='annoyed'?gazeLayer(LY.g,downGaze):LY.g):L.eyes[MOODS[mode]]||L.eyes.open,F=FC.surface,cs=Math.cos(t),sn=Math.sin(t),HA=[...F.skip.map(ci),...FACE];
+let downGaze=0,speech;
+const onFace=(mode,deg)=>{
+ const base=FC.layers&&FC.layers[MOODS[mode]];
+ const grid=base&&downGaze&&MOODS[mode]==='annoyed'?gazeLayer(base.g,downGaze):base?.g;
+ const LY=base&&speech?speechLayer(FC.layers,base,grid,C0,speech):base;
+ const t=deg*RAD,E=LY?(speech?LY.g:grid):L.eyes[MOODS[mode]]||L.eyes.open,F=FC.surface,cs=Math.cos(t),sn=Math.sin(t),HA=[...F.skip.map(ci),...FACE];
  const lay=(c0,c1,r0,r1,X,use,ends,fill)=>{const S=[],D=[];for(let q=c0-1;q<=c1+1;q++){const p=at('head',[X[q-C0]*PX,(q-F.middle+.5)*PX,F.z]);S.push((p[1]*cs-p[0]*sn)/PX+CW/2);D.push((p[0]*cs+p[1]*sn)/PX)}
   const col=new Map;for(let j=0;j+1<S.length;j++)if(S[j+1]>S[j])for(let x=Math.ceil(S[j]-.5);x+.5<S[j+1];x++){if(x<0||x>=CW)continue;const f=(x+.5-S[j])/(S[j+1]-S[j]),d=D[j]+(D[j+1]-D[j])*f,o=col.get(x);if(!o||o[1]<d)col.set(x,[c0-1+j+(f<.5?0:1),d])}
   if(ends){const v=[...col].filter(([,[q]])=>q>=ends[0]&&q<=ends[1]).sort((a,b)=>a[0]-b[0]);if(v.length>2)v.forEach(([,o],i)=>o[0]=i===0?ends[0]:i===v.length-1?ends[1]:Math.max(ends[0]+1,Math.min(ends[1]-1,o[0])))}   // a turned smile keeps both its corners
@@ -314,6 +319,7 @@ const pbo=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.bufferDat
 const render=(s,view,frameOnly=false)=>{pose(s);
  faceRoll = null;
  downGaze=Math.round(s.downGaze||0);
+ speech=s.speech;
  if ((s.hanging || s.chinRest) && FC.surface) {
    const r = M[id.head].r, angle = Math.atan2(-r[5], r[8]);
    faceRoll = { c: Math.cos(angle), s: Math.sin(angle), origin: worldAt('head', L.heads[id.head]) };

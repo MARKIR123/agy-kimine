@@ -3,6 +3,7 @@ import { PetMotion } from './petting-pose.js';
 import type { Sleep } from '../stage/sleep.js';
 import { smooth, type Petting } from '../stage/petting.js';
 import { BristleResponse } from './bristle-response.js';
+import { applySpeech, speechFor, type SpeechFrame } from './speech.js';
 import { touchPose, type Touch } from './hands.js';
 import { moveAccents } from './accents.js';
 import { BoneSprings } from './physics.js';
@@ -105,6 +106,7 @@ export interface QuantizedActorFrame {
 }
 
 export interface Actor3dFrameInput {
+  speech?: SpeechFrame;
   sleep?: Sleep;
   pet?: Petting;
   restSide?: number;
@@ -991,6 +993,11 @@ export class Actor3dController {
     input: Actor3dFrameInput,
   ): { image: ImageData; redrawn: boolean; quantized: QuantizedActorFrame } {
     const q = this.step(input);
+    const speech = speechFor(input.speech,q,input.moods ?? DEFAULT_ACTOR_MOODS);
+    if (speech) {
+      q.key += speech.key;
+      q.urgentKey += speech.key;
+    }
     if (input.touch) {
       const key = JSON.stringify(input.touch);
       q.key += key;
@@ -1003,6 +1010,7 @@ export class Actor3dController {
       if (input.anim==='idle' && !input.touch && !input.pet && !input.restSide &&
           !input.reducedMotion && q.targetFps===FPS.quiet && !q.eye) pose.loopKey=q.key;
       if (input.touch) touchPose(pose,input.touch,input.px??DEFAULT_ACTOR_PX);
+      if (speech) applySpeech(pose,speech);
       const image = frame.draw(pose, q.light);
       this.cachedImage = image;
       this.lastPoseKey = q.key;

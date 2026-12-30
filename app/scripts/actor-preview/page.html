@@ -34,6 +34,9 @@ input[type=range]{width:100%;accent-color:var(--hot)}output{color:var(--dim);tex
 <main><canvas id="view" aria-label="氖猫预览画面"></canvas><div id="now">正在加载模型…</div><small id="pet-info" style="position:absolute;top:42px;left:16px;pointer-events:none;text-shadow:0 1px 3px #000a"></small><div id="hint"></div></main>
 <aside>
   <h2>版本</h2><div class="row" id="versions"></div>
+  <h2>台词</h2>
+  <div class="row"><button id="talk" aria-pressed="false">说话</button><button id="reply">半醒回话</button></div>
+  <div id="line" style="min-height:3em;margin-top:6px"></div>
   <h2>帧率</h2><div class="row"><button id="fps60" aria-pressed="true">60 fps</button><button id="fps16" aria-pressed="false">16 fps</button></div>
   <h2>鼠标</h2><div class="row" id="modes"></div>
   <label style="display:flex"><input id="colliders" type="checkbox">显示碰撞体（红色为穿入）</label>
@@ -165,6 +168,9 @@ async function choose(i){
   }
   if(S.anim==='dragged'||S.anim==='fall_0')S.anim='idle';
   S.ver=i;her=loaded[i];api=v.api;ctl=new api.Controller();stage=new api.PetStage();
+  voice=new api.Speech();
+  $('reply').disabled=!bedLayer;
+  setTalk(false);
   document.querySelectorAll('[data-anim]').forEach(b=>{b.disabled=!supports(b.dataset.anim);b.title=b.disabled?'这个版本还没有这个动作':''});
   play(supports(S.anim)?S.anim:'idle');sync();
 }
@@ -316,14 +322,44 @@ function rubbing(){
 }
 let route;
 let drewActor=false,lastComposite;
+const line='哼，我才没有在等你呢！只是刚好还醒着。';
+let voice,talking=false,voiceTime=0,nextChar=0,charIndex=0,speech;
+function setTalk(on){
+  talking=on;
+  $('talk').setAttribute('aria-pressed',on);
+  $('line').textContent=on?'':line;
+  nextChar=voiceTime;charIndex=0;
+  voice.setSpeaking(on,voiceTime);
+  if(on)S.pause=false;
+  sync();
+}
+$('talk').onclick=()=>setTalk(!talking);
+$('reply').onclick=()=>{
+  sleepJump('light');
+  nap.talking=true;nap.sleep.talk(nap.now,true);
+  setTalk(true);
+};
+function say(dt){
+  voiceTime+=dt;
+  while(talking && voiceTime>=nextChar){
+    const ch=line[charIndex++];
+    const kind='，！。'.includes(ch)?'pause':'哼才呢刚'.includes(ch)?'stress':'normal';
+    voice.beat(kind,nextChar);
+    $('line').textContent=line.slice(0,charIndex);
+    nextChar+=kind==='pause'?350:100;
+    if(charIndex===line.length){charIndex=0;nextChar+=650}
+  }
+  return voice.sample(voiceTime,reduced.matches);
+}
 function advance(dt){
+  speech=say(dt);
   drewActor=false;
   if(napMode){
     bedLayer.showCollisions=$('colliders').checked;
     nap.advance(dt);
     const previous=bedLayer.last;
     const o=nap.draw({x:S.px,y:S.py},reduced.matches,S.light&&S.mx!=null?
-      api.lightFor({mode:'mouse',mouse:{x:S.mx+off.x,y:S.my+off.y}},big,{x:0,top:0}):undefined);
+      api.lightFor({mode:'mouse',mouse:{x:S.mx+off.x,y:S.my+off.y}},big,{x:0,top:0}):undefined,speech);
     if(cell.width!==wide.W){cell.width=wide.W;cell.height=wide.H}
     const g=geo();nap.output=api.placeImage(o,g.x,g.y,g.z);
     actorImage=o.image;
@@ -382,7 +418,7 @@ function advance(dt){
   const cursor=S.mx===null?null:{x:S.mx+off.x,y:S.my+off.y};
   if(player){
     shown=player.render(wide,S.clock,{x:S.px,y:S.py},reduced.matches,S.light&&cursor
-      ?api.lightFor({mode:'mouse',mouse:cursor},big,{x:0,top:0}):undefined,S.bristle);
+      ?api.lightFor({mode:'mouse',mouse:cursor},big,{x:0,top:0}):undefined,S.bristle,undefined,speech);
     if(S.bristle==null)$('bristle').value=shown.pose.bristle??0;
     actorImage=shown.image;
     drewActor=shown.redrawn;
@@ -398,7 +434,7 @@ function advance(dt){
   const manual=S.bristle==null?{}:{bristle:S.bristle,tailBristle:S.bristle};
   const proxy={draw:(p,l)=>her.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180,
     loopKey:S.bristle==null&&!S.yaw&&!$('colliders').checked?p.loopKey:undefined},l)};
-  const out=ctl.render(proxy,{now:S.clock,anim,touch,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,...(livePet?S.sample:{}),moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px,S.py],bodyShear:0});
+  const out=ctl.render(proxy,{now:S.clock,anim,touch,speech,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,...(livePet?S.sample:{}),moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px,S.py],bodyShear:0});
   drewActor=out.redrawn;
   if(S.bristle==null && drewActor)$('bristle').value=out.quantized.bristle??0;
   actorImage=out.image;
@@ -461,7 +497,7 @@ for(const fps of [60,16]) $('fps'+fps).onclick=()=>{
 // tail phases and blink boundaries. Tilt easing and interaction use full rate.
 function playbackRate(){
   const limit=Math.min(rate,budget?.rate??rate);
-  if(S.down||S.mx!=null||S.speed!==1||(S.restart&&!napMode)||fxMode!=='auto'||$('colliders').checked)return limit;
+  if(talking||speech||S.down||S.mx!=null||S.speed!==1||(S.restart&&!napMode)||fxMode!=='auto'||$('colliders').checked)return limit;
   if(napMode)return Math.min(limit,bedLayer.cadenceRate??limit);
   if(S.anim==='idle'&&S.mode==='look'&&ctl?.currentQuantized?.targetFps===api.FPS.quiet)
     return Math.min(limit,15);

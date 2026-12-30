@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { sleepFrame, type SleepFrame } from '../src/renderer/actor/sleep-pose.js';
 import { cuesFor } from '../src/renderer/actor/manga-fx.js';
 import { NestLayer } from '../src/renderer/actor/nest.js';
+import { Speech } from '../src/renderer/actor/speech.js';
 import type { ActorData, ActorFrameInstance } from '../src/renderer/actor/types.js';
 import { Sleep, SLEEP } from '../src/renderer/stage/sleep.js';
 
@@ -61,6 +62,30 @@ describe('sleep animation', () => {
       if(kind==='side')expect(moved[3]).toBeGreaterThan(0);
       else expect(moved[4]).toBeLessThan(0);
       expect(shift(3500,name).slice(3)).toEqual([0,0]);
+    }
+  });
+
+  it.each([true,false])('keys the mouth separately while asleep (reduced=%s)',reduced=>{
+    const layer=new NestLayer({edge:[]} as unknown as ConstructorParameters<typeof NestLayer>[0]);
+    const s=new Sleep();
+    s.startAsleep(0,'side');
+    const model={...data,top:1,hex:['ink'],lines:{ink:'ink'},tones:[[[1,1,1,255]]]} as unknown as ActorData;
+    const keys:string[]=[];
+    const frame={W:1,H:1,moods:['shut'],LM:{},draw:(pose:{loopKey:string})=>{
+      keys.push(pose.loopKey);
+      return {width:1,height:1,data:new Uint8ClampedArray(4)};
+    }} as unknown as ActorFrameInstance;
+    const voice=new Speech(()=>.5);
+    voice.setSpeaking(true,0);
+    const draw=(at:number)=>layer.render(model,frame,s,at,reduced,undefined,undefined,undefined,voice.sample(at,reduced));
+    voice.beat('normal',900);
+    const open=draw(900);
+    expect(draw(920)).toBe(open);
+    voice.beat('pause',940);
+    expect(draw(940)).not.toBe(open);
+    if(!reduced){
+      expect(keys[0]).toContain('|say1');
+      expect(keys[1]).toContain('|say0');
     }
   });
 

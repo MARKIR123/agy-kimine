@@ -71,8 +71,8 @@ export class SleepStage {
     return s.sleeping ? (s.depth >= 1 ? 'deep' : 'light') : s.phase;
   }
 
-  draw(point, reduced, light) {
-    return this.output = this.layer.render(this.data,this.frame,this.sleep,this.now,reduced,light,this.player,point);
+  draw(point, reduced, light, speech) {
+    return this.output = this.layer.render(this.data,this.frame,this.sleep,this.now,reduced,light,this.player,point,speech);
   }
 
   down(x,y,point) {
