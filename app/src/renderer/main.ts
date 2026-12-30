@@ -58,6 +58,7 @@ import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad } from './stage/layout.js';
 import { PhoneSequence } from './stage/phone-sequence.js';
 import type { PhoneTime } from './actor/phone.js';
+import { STRETCH_MS } from './actor/stretch.js';
 import { BubbleSpeech } from './stage/bubble-speech.js';
 import { MiniJealousy } from './stage/minicat.js';
 import { SleepWiring, extent } from './stage/sleep-wiring.js';
@@ -188,7 +189,9 @@ async function boot(): Promise<void> {
   const bootNow = performance.now();
   const bigCat = new BigCatBrain({
     now: bootNow, atlas: bigAtlas,
-    getAnimDurationMs: anim => anim==='idle_act_yawn' && actor3d.isReady ? YAWN_MS : null,
+    // The stretch is offered before the model loads; the yawn also has atlas frames.
+    getAnimDurationMs: anim => anim==='idle_act_stretch' ? STRETCH_MS :
+      anim==='idle_act_yawn' && actor3d.isReady ? YAWN_MS : null,
     bubbleOpen: () => speechBubble.isVisible || inputBubble.isOpen,
   });
   const gaze = hasGazeAnims(bigAtlas) ? new GazeController(bigAtlas) : null;
@@ -1916,6 +1919,7 @@ async function boot(): Promise<void> {
 
     if (action === 'rub') {
       phone.interrupt(now);
+      bigCat.markWakeEvent(now);
       resetBodyDeform(now, true);
       const { x, y } = toBigNative(e.clientX, e.clientY);
       rest.touch(now);
@@ -2320,7 +2324,8 @@ async function boot(): Promise<void> {
       overCat: gazeCursor !== null && isOverBigCat(gazeCursor.x, gazeCursor.y),
     }) ?? null;
     bigCat.setGaze(gazeAnim);
-    const rawBigAnim = devPreviewAnim ?? (roam.restSide && pet.phase==='idle' ? 'sulk' : bigCat.update(now));
+    const blockIdle = speechBubble.isVisible || inputBubble.isOpen || quitPlea.isVisible || !!rubPress;
+    const rawBigAnim = devPreviewAnim ?? (roam.restSide && pet.phase==='idle' ? 'sulk' : bigCat.update(now,blockIdle));
     const dragPhase = bigCat.dragPhase;
     if (devPreviewAnim === null) {
       if (dragPhase === 'dizzy' && !wasDizzy) {
@@ -2373,7 +2378,7 @@ async function boot(): Promise<void> {
     lastWalkSample = walkSample;
     syncPurr();
     canvas.dataset.sleepPhase = rest.sleep.phase;
-    canvas.dataset.bigAnim = phoneTime ? 'phone' : sel.anim;
+    canvas.dataset.bigAnim = phoneTime ? 'phone' : rawBigAnim==='idle_act_stretch' && actor3d.isReady ? rawBigAnim : sel.anim;
     // Keep the atlas player primed with its own fallback if the 3D draw fails.
     lastBigAnimName = phoneTime ? 'phone'
       : phone.replying && rawBigAnim==='think' ? 'idle'

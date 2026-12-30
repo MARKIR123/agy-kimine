@@ -293,9 +293,14 @@ export class BigCatBrain {
     this.idleActionCooldownMs = Math.max(0, opts.idleActionCooldownMs ?? 20_000);
     this.nextStroll = this.scheduleStroll(initialNow);
     this.atlas = opts.atlas ?? null;
-    this.idleActionCandidates = collectIdleActions(this.atlas);
     this.animDurationLookup = opts.getAnimDurationMs ?? null;
     this.bubbleOpen = opts.bubbleOpen;
+    const actions = collectIdleActions(this.atlas);
+    // The 3D stretch has no corresponding frames in the legacy atlas.
+    if (this.animDurationLookup?.('idle_act_stretch') && !actions.includes('idle_act_stretch')) {
+      actions.push('idle_act_stretch');
+    }
+    this.idleActionCandidates = actions;
 
     this.lastPoseSwitchAt = initialNow;
     this.activeIdleVariantDurationMs = this.idleVariantDurationMs;
@@ -635,7 +640,7 @@ export class BigCatBrain {
     this.physicalFall = false;
   }
 
-  update(now: number): BigCatAnimId {
+  update(now: number, blockIdle = false): BigCatAnimId {
     this.selectedRubPose = null;
     this.lastNow = Math.max(this.lastNow, now);
     if (this.pendingActivityReset) {
@@ -726,6 +731,10 @@ export class BigCatBrain {
       return this.gazeAnim;
     }
 
+    if (blockIdle) {
+      this.markWakeEvent(now);
+      return 'idle';
+    }
     this.expireIdleAction(now, idleElapsed);
     this.expireIdleVariant(now, idleElapsed);
     this.maybeStartIdleAction(now, idleElapsed);
@@ -775,7 +784,7 @@ export class BigCatBrain {
     return DEFAULT_IDLE_ACTION_DURATION_MS;
   }
 
-  private markWakeEvent(now?: number): void {
+  markWakeEvent(now?: number): void {
     this.clearIdleState();
     if (now !== undefined) {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);

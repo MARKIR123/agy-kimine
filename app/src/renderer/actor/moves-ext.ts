@@ -4,6 +4,7 @@ import { phonePose, PHONE_END, PHONE_HOLD, type PhoneTime, type PhonePose } from
 import type { YawnFace } from './yawn-face.js';
 import { yawnPose, YAWN_MS } from './yawn.js';
 import { thinkPose } from './think.js';
+import { stretchPose, STRETCH_MS } from './stretch.js';
 import { cryPose, type CryFrame } from './cry.js';
 
 /** Default pixel scale in meters from actor.json (used when runtime px is unavailable in tests). */
@@ -117,6 +118,7 @@ export const STEP3_MOVE_NAMES = [
 
 export const ACTOR_MOVE_NAMES = [
   'idle_ear_twitch','idle_tail_flick',
+  'idle_act_stretch',
   'phone',
   ...STEP2_MOVE_NAMES,
   ...STEP3_MOVE_NAMES,
@@ -172,6 +174,8 @@ export interface ActorMoveContext {
 
 export interface ActorMoveOutput {
   yawn?: YawnFace;
+  /** Root lift in dots for the springs when the soles still touch the floor. */
+  rise?: number;
   cry?: CryFrame;
   phone?: PhonePose;
   downGaze?: number;
@@ -1068,6 +1072,13 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
         shadowHeightDots: 0,
         allowBlink: true,
       };
+    },
+  },
+
+  idle_act_stretch: {
+    name: 'idle_act_stretch', durationMs: STRETCH_MS, loop: false, fps: FPS.active, fadeInMs: 0, fadeOutMs: 0,
+    evaluate(_,ctx) {
+      return stretchPose(ctx,ctx.px ?? DEFAULT_ACTOR_PX);
     },
   },
 
