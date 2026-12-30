@@ -100,7 +100,6 @@ interface StoredSettings {
   lighting?: LightingMode;
   soundVolume?: number;
   soundMuted?: boolean;
-  actor3d?: boolean;
   screenBlacklist?: string[];
   meetingApps?: string[];
   position?: WindowPosition;
@@ -166,9 +165,6 @@ export function parseStoredSettings(raw: string): StoredSettings {
     }
     if (typeof obj.soundMuted === 'boolean') {
       out.soundMuted = obj.soundMuted;
-    }
-    if (typeof obj.actor3d === 'boolean') {
-      out.actor3d = obj.actor3d;
     }
     const blacklist = sanitizeStringList(obj.screenBlacklist);
     if (blacklist !== undefined) {
@@ -471,7 +467,6 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     lighting: stored.lighting ?? 'time',
     soundVolume: stored.soundVolume ?? 0.5,
     soundMuted: stored.soundMuted ?? false,
-    actor3d: stored.actor3d ?? true,
     screenBlacklist: stored.screenBlacklist
       ? [...stored.screenBlacklist]
       : [...DEFAULT_SCREEN_BLACKLIST],
@@ -938,9 +933,6 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     if (typeof partial.soundMuted === 'boolean') {
       stored.soundMuted = partial.soundMuted;
     }
-    if (typeof partial.actor3d === 'boolean') {
-      stored.actor3d = partial.actor3d;
-    }
     if (partial.screenBlacklist !== undefined) {
       const list = sanitizeStringList(partial.screenBlacklist);
       if (list !== undefined) {
@@ -1023,7 +1015,6 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       lighting: cfg.lighting,
       soundVolume: cfg.soundVolume,
       soundMuted: cfg.soundMuted,
-      actor3d: cfg.actor3d,
     };
   };
 

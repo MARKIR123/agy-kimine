@@ -87,14 +87,6 @@ export function trayTemplate(state:MenuState,handleMenuAction:(action:MenuAction
           handleMenuAction(state.soundMuted ? 'setSoundMuted:false' : 'setSoundMuted:true');
         },
       },
-      {
-        label: '3D 实时渲染',
-        type: 'checkbox',
-        checked: state.actor3d,
-        click: () => {
-          handleMenuAction(state.actor3d ? 'setActor3d:false' : 'setActor3d:true');
-        },
-      },
       { type: 'separator' },
       {
         label: '退出',

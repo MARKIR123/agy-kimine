@@ -39,7 +39,6 @@ describe('buildContextMenuModel', () => {
     lighting: 'time',
     soundVolume: 0.5,
     soundMuted: false,
-    actor3d: false,
     ...overrides,
   });
 
@@ -116,7 +115,6 @@ describe('buildContextMenuModel', () => {
       lighting: 'time',
       soundVolume: 0.75,
       soundMuted: false,
-      actor3d: false,
     });
 
     const soundItem = model.find((e) => e.id === 'sound') as ContextMenuSubmenuItem;
@@ -140,7 +138,6 @@ describe('buildContextMenuModel', () => {
       lighting: 'time',
       soundVolume: 0.5,
       soundMuted: true,
-      actor3d: false,
     });
     const mutedSound = mutedModel.find((e) => e.id === 'sound') as ContextMenuSubmenuItem;
     expect(mutedSound.children[0]).toMatchObject({
@@ -254,7 +251,6 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
     lighting: 'time',
     soundVolume: 0.5,
     soundMuted: false,
-    actor3d: false,
   });
 
   it('moves up/down skipping separators and wrapping around', () => {
@@ -323,7 +319,6 @@ describe('main menu-actions dispatcher', () => {
       lighting: 'time',
       soundVolume: 0.5,
       soundMuted: false,
-      actor3d: false,
       screenBlacklist: [],
       meetingApps: [],
     };
@@ -380,12 +375,8 @@ describe('main menu-actions dispatcher', () => {
     expect(dispatchMenuAction('setSoundVolume:0.75', h)).toBe(true);
     expect(h.updateSettings).toHaveBeenCalledWith({ soundVolume: 0.75 });
 
-    expect(dispatchMenuAction('setActor3d:true', h)).toBe(true);
-    expect(h.updateSettings).toHaveBeenCalledWith({ actor3d: true });
-
-    expect(dispatchMenuAction('setActor3d:false', h)).toBe(true);
-    expect(h.updateSettings).toHaveBeenCalledWith({ actor3d: false });
-
+    expect(dispatchMenuAction('setActor3d:true', h)).toBe(false);
+    expect(dispatchMenuAction('setActor3d:false', h)).toBe(false);
     expect(dispatchMenuAction('quit', h)).toBe(true);
     expect(h.quit).toHaveBeenCalledTimes(1);
   });
@@ -501,7 +492,6 @@ describe('PixelContextMenu DOM interactions', () => {
         lighting: 'time',
         soundVolume: 0.5,
         soundMuted: false,
-        actor3d: false,
       },
       { x: 60, y: 40 },
     );
@@ -513,7 +503,7 @@ describe('PixelContextMenu DOM interactions', () => {
 
     expect(menu.isOpen).toBe(true);
     expect(openChanges).toEqual([true]);
-    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(12);
+    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(11);
     expect(menu.menuEl.querySelectorAll('.px-menu-sep').length).toBe(1);
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
@@ -583,7 +573,6 @@ describe('PixelContextMenu DOM interactions', () => {
         lighting: 'time',
         soundVolume: 0.5,
         soundMuted: false,
-        actor3d: false,
       },
       { x: 60, y: 40 },
     );
@@ -634,7 +623,6 @@ describe('PixelContextMenu DOM interactions', () => {
       lighting: 'time',
       soundVolume: 0.5,
       soundMuted: false,
-      actor3d: false,
     };
     menu.open(state, { x: 60, y: 40 });
     (menu.menuEl.querySelector('[data-menu-id="quit"]') as HTMLButtonElement).click();

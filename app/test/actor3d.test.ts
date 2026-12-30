@@ -58,7 +58,6 @@ import { resolve } from 'node:path';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 import { listAllAtlasAnims } from '../src/renderer/sprites/variants.js';
 import type { StagePad } from '../src/renderer/stage/layout.js';
-import { buildContextMenuModel } from '../src/renderer/ui/context-menu.js';
 
 // The local atlas is optional in a clean placeholder-only checkout.
 const neonPath = resolve(import.meta.dirname, '../src/renderer/sprites/neon/big.json');
@@ -105,8 +104,8 @@ it('keeps the original 2D fallback alongside the requested cheek pose until the 
   expect(brain.preferredRubPose).toBeNull();
 });
 
-describe('actor3d toggle and fallback behavior', () => {
-  it('keeps stage pad completely unchanged when actor3d toggle is off', () => {
+describe('actor3d support and fallback behavior', () => {
+  it('keeps stage pad completely unchanged for atlas fallback', () => {
     const basePad: StagePad = { x: 8, top: 8, bottom: 4 };
     const offPad = computeActorStagePad(basePad, { w: 77, h: 122 }, 120, false);
     expect(offPad).toBe(basePad);
@@ -228,45 +227,6 @@ describe('actor3d toggle and fallback behavior', () => {
     }
   });
 
-  it('context menu shows 3D 实时渲染 unchecked when off and checked when on', () => {
-    const offModel = buildContextMenuModel({
-      visible: true,
-      scale: 2,
-      chatter: 'low',
-      screenWatch: 'peek',
-      lighting: 'time',
-      soundVolume: 0.5,
-      soundMuted: false,
-      actor3d: false,
-    });
-    expect(offModel).toContainEqual(
-      expect.objectContaining({
-        id: 'actor3d',
-        label: '3D 实时渲染',
-        action: 'setActor3d:true',
-        checked: false,
-      }),
-    );
-
-    const onModel = buildContextMenuModel({
-      visible: true,
-      scale: 2,
-      chatter: 'low',
-      screenWatch: 'peek',
-      lighting: 'time',
-      soundVolume: 0.5,
-      soundMuted: false,
-      actor3d: true,
-    });
-    expect(onModel).toContainEqual(
-      expect.objectContaining({
-        id: 'actor3d',
-        label: '3D 实时渲染',
-        action: 'setActor3d:false',
-        checked: true,
-      }),
-    );
-  });
 });
 
 describe('actor3d angle and heading snapping', () => {

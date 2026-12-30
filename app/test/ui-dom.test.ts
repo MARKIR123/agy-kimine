@@ -255,7 +255,6 @@ describe('ChatHistoryPanel DOM & context menu entry', () => {
       lighting: 'time',
       soundVolume: 0.5,
       soundMuted: false,
-      actor3d: false,
     });
     expect(model).toContainEqual(
       expect.objectContaining({

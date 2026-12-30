@@ -207,11 +207,11 @@ async function run(){
   assert.equal(await tick(600,8),'asleep');
   wc.send('pet:settings',{...settings,actor3d:false});
   await tick(1000,20);
-  await snap('睡着时切到 2D','asleep');
+  await snap('旧设置仍为 3D','asleep');
   fs.mkdirSync('../art/source/actor-live',{recursive:true});
   fs.writeFileSync('../art/source/actor-live/wiring.png',Buffer.from(await js('png()'),'base64'));
   console.log({sizes,states,grudge:save?.grudge,elapsed:Date.now()-started});
-  assert.equal(rows.at(-1)[2]!=='actor3d',true);
+  assert.equal(rows.every(row=>row[2]==='actor3d'),true);
   assert.ok(rows.every(row=>row.slice(3).every(d=>d>0)));
   assert.ok(states.some(([q,s])=>q&&s) && save.grudge>0);
   assert.deepEqual(errors,[]);
