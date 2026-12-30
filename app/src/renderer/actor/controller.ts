@@ -87,6 +87,7 @@ export interface QuantizedActorFrame {
   scales?: ActorScale[];
   ankles?: [number,number];
   fists?: [number,number];
+  downGaze?: number;
   bristle?: number;
   tailBristle?: number;
   eye: 0 | 1 | 2;
@@ -500,7 +501,8 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
   if (q.ankles) pose.ankles = q.ankles;
   if (q.fists) {
     pose.fists = q.fists;
-    pose.rollFace = true;
+    pose.chinRest = q.downGaze !== undefined;
+    pose.downGaze = q.downGaze;
   }
   if (q.bristle !== undefined) {
     pose.bristle = q.bristle;
@@ -829,8 +831,9 @@ export class Actor3dController {
 
       if (output.fists || output.ankles) {
         quantized.fists = output.fists;
+        quantized.downGaze = output.downGaze;
         quantized.ankles = output.ankles;
-        quantized.key += '|hands' + output.fists + '|feet' + output.ankles;
+        quantized.key += '|hands' + output.fists + '|feet' + output.ankles + '|eyes' + output.downGaze;
       }
       this.applyDynamics(quantized, input, elapsed / 1000, output);
       this.lastQuantized = quantized;
