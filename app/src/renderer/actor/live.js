@@ -118,6 +118,9 @@ void main(){int part=vK&31;int c=int(texture(uT,vec3(vT,float(vK>>5))).r*255.+.5
 #endif
  // Exchange the skin, trim and sleeve together in the same depth buffer.
  float coverage=vR.y>0.?uDrape.x:uDrape.y;
+ // As the arm folds, the original gold piping on the upper sleeve
+ // separates into specks. Keep the trim on the moving cuff alone.
+ if(coverage>0. && part==${G.top} && abs(vR.y)>13.*${PX} && c==${ci(N_.gold[0])})c=${ci(N_.skin_shade)};
  if(coverage>sleeveSample()){
    float along=abs(vR.y)/${PX};
    float curl=vR.y>0.?uCurl.x:uCurl.y;
@@ -172,6 +175,7 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
   if(p==${G.skirt}){if((b.y==${G.cuff}||b.y==${G.hand})&&i!=2&&z>d-.01)e=true;if(b.y==${G.top}&&i!=3&&z>d+.004)e=true;}}
  if(!face&&!(eye&&${FC.surface&&FC.surface.window?'true':'uOver>.5'})){if(eh)c=${isin('c',N_.hair_light_on.map(ci))}?${ci(N_.hair_light)}:${ci(N_.hair)};if(e&&!st)c=${N_.edge_by?'EBY[c]>=0?EBY[c]:':''}c==${ci(N_.cloth)}?${ci(N_.ink)}:${N_.cloth_light?`(${isin('c',N_.cloth_light_on.map(ci))}&&${isin('p',[G.top,G.skirt,G.cuff,G.hand])})?${ci(N_.cloth_light)}:`:''}${Object.entries(N_.edge||{}).map(([k,h])=>`p==${G[k]}?${ci(h)}:`).join('')}${ci(N_.cloth)};}${BLU?`{vec2 F=texelFetch(uB,P,0).rg*255.;if(F.r>.5&&!e&&F.g>d/${PX}*2.+${(127-2*(BLU.over||0)).toFixed(1)})c=TI[c+(F.r>1.5?${HX.length}:0)];}`:''}if(out_)c=${ci(N_.ink)};
  if(uRaised>.5 && p==${G.cuff} && !out_)c=a.x-1;
+
  if(uRound<0. && (p==19 || (p==${G.cuff} && a.x-1==${ci(N_.cloth)})))c=a.x-1;
  if(uRound<0. && p!=${G.hand} && p!=19)for(int i=0;i<4;i++){
    ivec2 q=P+D4[i];

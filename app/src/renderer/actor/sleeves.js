@@ -101,7 +101,12 @@ void main(){
     float mid=gravity*hang*(.54+.46*freeEdge+.18*belly);
     float size=mix(4.96,5.24,freeEdge)+hang*(.33+.51*freeEdge+.47*belly);
     float offset=y-mid;
-    float slope=gravity*.108;
+    // Taper only an outward, nearly level forearm. Keep the lower
+    // corner of the cuff about two dots farther out than the upper.
+    float level=smoothstep(.5,.9,axis.x*uSide)*(1.-smoothstep(.18,.54,abs(axis.y)));
+    offset-=level*.38*belly;
+    size-=level*1.68*(1.-smoothstep(0.,.89,t1));
+    float slope=mix(gravity*.108,-.17-axis.y,level);
     float edge=along-end+slope*y+.008*y*y;
     float acrossEdge=abs(offset)+max(0.,edge+1.35)*.66;
     float cap=min(along,0.);

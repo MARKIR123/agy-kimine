@@ -39,7 +39,7 @@ export function wakeReach(frame:Sample,age:number) {
     for(const bone of ['arm','fore']){
       const name=bone+suffix,local=pose.get(name)!;
       original=product(original,local);
-      const pitch=bone==='arm' ? 4+34*lift : 8+38*lift;
+      const pitch=bone==='arm' ? -10+48*lift : -1+47*lift;
       const target=product(axisAngle(2,-side*(24-10*lift)),axisAngle(0,side*pitch));
       const aimed=slerp(original,target,spread);
       append(frame.turns,name,product(inverse(parent),product(aimed,inverse(local))));
