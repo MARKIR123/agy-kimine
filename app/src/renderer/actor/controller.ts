@@ -498,7 +498,10 @@ export function buildActorPose(q: QuantizedActorFrame): ActorPose {
   };
   if (q.scales?.length) pose.scales = q.scales;
   if (q.ankles) pose.ankles = q.ankles;
-  if (q.fists) pose.fists = q.fists;
+  if (q.fists) {
+    pose.fists = q.fists;
+    pose.rollFace = true;
+  }
   if (q.bristle !== undefined) {
     pose.bristle = q.bristle;
     pose.tailBristle = q.tailBristle;
@@ -560,6 +563,7 @@ export class Actor3dController {
   private nextTiltAt: number | null = null;
 
   private activeMoveAnim: string | null = null;
+  private thinkRelease?: { start: number; age: number };
   private moveStartedAt = 0;
   private moveSeed = 0.25;
   private petSessionStartedAt: number | null = null;
@@ -625,6 +629,7 @@ export class Actor3dController {
     this.tiltEaseStartAt = null;
     this.nextTiltAt = null;
     this.activeMoveAnim = null;
+    this.thinkRelease = undefined;
     this.moveStartedAt = 0;
     this.moveSeed = 0.25;
     this.petSessionStartedAt = null;
@@ -676,6 +681,14 @@ export class Actor3dController {
       this.petSessionLastSeenAt = null;
     }
 
+    // Let a return to rest finish the gesture. Direct interactions preempt it.
+    if (reducedMotion || rest || contact || !/^(idle|idle_blink|gaze_.*)$/.test(anim)) {
+      this.thinkRelease = undefined;
+    } else if (this.activeMoveAnim === 'think') {
+      this.thinkRelease = { start: now, age: now - this.moveStartedAt };
+    } else if (this.thinkRelease && now - this.thinkRelease.start >= 500) {
+      this.thinkRelease = undefined;
+    }
     if (anim !== this.activeMoveAnim || input.restart) {
       this.activeMoveAnim = anim;
       this.moveStartedAt = now;
@@ -749,8 +762,9 @@ export class Actor3dController {
       return q;
     }
 
-    if (isMove) {
-      const elapsedMs = Math.max(0, now - this.moveStartedAt);
+    const move = this.thinkRelease ? 'think' : anim;
+    if (isActorMove(move)) {
+      const elapsedMs = Math.max(0, this.thinkRelease?.age ?? now - this.moveStartedAt);
       const petElapsedMs =
         isEnjoyPet && this.petSessionStartedAt !== null
           ? Math.max(0, now - this.petSessionStartedAt)
@@ -759,7 +773,8 @@ export class Actor3dController {
         input.cursor && Number.isFinite(input.cursor.x)
           ? input.cursor.x - input.bigNativeSize.w * 0.5
           : undefined;
-      const { spec, output } = evaluateActorMove(anim, {
+      const { spec, output } = evaluateActorMove(move, {
+        thinkReleaseMs: this.thinkRelease && now - this.thinkRelease.start,
         elapsedMs,
         idleClock: this.idleClock,
         reducedMotion,
@@ -812,6 +827,11 @@ export class Actor3dController {
         targetFps: spec.fps,
       });
 
+      if (output.fists || output.ankles) {
+        quantized.fists = output.fists;
+        quantized.ankles = output.ankles;
+        quantized.key += '|hands' + output.fists + '|feet' + output.ankles;
+      }
       this.applyDynamics(quantized, input, elapsed / 1000, output);
       this.lastQuantized = quantized;
       return quantized;
