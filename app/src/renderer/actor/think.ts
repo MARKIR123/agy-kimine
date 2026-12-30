@@ -33,7 +33,7 @@ export function thinkPose(ctx:ActorMoveContext,px:number,short:boolean):ActorMov
   const turns=f.turns;
   for(const [bone,up,forward] of f.offsets!) turns.push([bone,0,0,up*px,forward*px]);
   const glanceWeight=short||still?0:glance(age)*(1-ease(exit/180));
-  const downGaze=f.gaze*(1-glanceWeight)*(1-ease(exit/110));
+  const downGaze=f.gaze*(1-ease(exit/110));
   turns.push(['head',2,2.5*glanceWeight],['head',1,-1*glanceWeight]);
   // Settle both soles against the floor after shifting the weight onto L.
   // The heel is the pivot of the lifted shoe. Turn the whole leg outwards
@@ -49,8 +49,8 @@ export function thinkPose(ctx:ActorMoveContext,px:number,short:boolean):ActorMov
   turns.push(outward);
   const support=leg(turns,'L',0,drop*.93,0);
   return {
-    moodName:downGaze>.12||glanceWeight>.01?'annoyed':'open', yawDeg:0, lookDeg:0,
-    downGaze,scales:f.scales,fists:[f.gripL,f.gripR],ankles:[support,ankle],turns,
+    moodName:'open', yawDeg:0, lookDeg:0,
+    downGaze,sideGaze:glanceWeight,scales:f.scales,fists:[f.gripL,f.gripR],ankles:[support,ankle],turns,
     wave:null,air:0,crouch:0,shadowHeightDots:0,allowBlink:true,
   };
 }

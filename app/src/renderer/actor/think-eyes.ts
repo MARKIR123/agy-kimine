@@ -1,29 +1,42 @@
-// A single half-lowered lash line. The coloured part starts one row
-// below it when looking down. Move both irises together for a side glance.
-export function thinkingEyes(src:number[][], origin:number, down:number, blink=false) {
-  const rows=src.map(row=>row.map(()=>-1));
-  function draw(start:number, line:number, pattern:string, colours:number[]) {
-    for(let j=0;j<pattern.length;j++) {
-      const v=pattern[j];
-      if(v!=='.') rows[line+2][start-origin+j]=colours[Number(v)];
+type Layer = { y:number; g:number[][] };
+
+// Keep the standing lids and drooping lashes. Move each seven-column iris
+// with its outline and lower rim, exposing white on the trailing side.
+export function thinkingEyes(open:Layer, origin:number, glance:boolean, shut?:Layer) {
+  const src=shut??open;
+  const g=Array.from({length:10},()=>Array<number>(open.g[0].length).fill(-1));
+  for(let y=0;y<8;y++) {
+    const line=src.g[y-src.y-(shut?0:1)];
+    if(!line) continue;
+    const row=g[y]=line.slice();
+    if(!glance||shut) continue;
+    for(const [start,top] of [[32,3],[49,1]]) {
+      const left=start-origin;
+      if(y<=top) {
+        if(start===32) row[left+7]=line[left+6];
+        continue;
+      }
+      for(let x=left;x<left+7;x++) row[x+1]=line[x];
+      row[left]=line[left-1];
     }
   }
-  for(const [x,red] of [[29,true],[48,false]] as const) {
-    if(blink) {
-      draw(x,3,'00........00',[0]);
-      draw(x,4,'..00000000..',[0]);
-      continue;
+  g[9].fill(44,43-origin,46-origin);
+  return g;
+}
+
+// In the nearly frontal pose the curved face can skip a column of the
+// seven-dot iris. Keep the projected centre and depth of every sample.
+export function keepIrisWidth(columns:Map<number,[number,number]>, glance:boolean) {
+  for(const centre of [35,52]) {
+    const middle=centre+Number(glance);
+    let x0:number|undefined;
+    for(const [x,[q]] of columns) {
+      if(q>=middle) { x0=x-(q-middle); break; }
     }
-    const palette=red?[0,6,18,29,31,34]:[0,11,26,38,49,34];
-    draw(x,0,'000000000000',palette);
-    draw(x,1,'055555555550',palette);
-    draw(x,2,'05555555555.',palette);
-    draw(x,3,'.5555555555.',palette);
-    draw(x,4,'..55555555..',palette);
-    draw(x,5,'...555555...',palette);
-    const iris=x+(down?2:4);
-    ['0111110','0121520','0122220','0233332','.44444.'].forEach((row,i)=>draw(iris,1+i+down,row,palette));
+    if(x0===undefined) continue;
+    for(let dx=-3;dx<=3;dx++) {
+      const sample=columns.get(x0+dx);
+      if(sample) sample[0]=middle+dx;
+    }
   }
-  draw(43,9,'000',[44]);
-  return rows;
 }

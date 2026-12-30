@@ -32,6 +32,7 @@ export function leaveThinking(from: ActorPose, target: ActorPose, ms: number) {
   target.ankles=[mix(from.ankles?.[0],target.ankles?.[0]),mix(from.ankles?.[1],target.ankles?.[1])];
   target.chinRest=true;
   target.downGaze=mix(from.downGaze);
+  target.sideGaze=mix(from.sideGaze);
   if (ms<65) {
     target.eye=from.eye;
     target.mood=from.mood;
