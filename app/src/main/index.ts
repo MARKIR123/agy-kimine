@@ -221,11 +221,12 @@ if (!gotSingleInstanceLock) {
       const look = createLook({
         screen: screenContext, getSettings: () => petWindow!.getSettings(),
         askedByUser: (): boolean => main.askedByUser(),
+        resting: () => quiet,
         onLook: () => { void perform({ kind: 'pose', name: performCatalog.poses.includes('look_up') ? 'look_up' : 'listen' }); },
       });
       const main: MainSessionController = new MainSessionController({
         dir, registry,
-        look: () => quiet ? Promise.resolve({ok:false as const,reason:'她正在休息'}) : look(),
+        look,
         completed: (id,valid) => petWindow?.send('pet:turn-complete',{id,valid}),
         faces: () => performCatalog.faces,
         petState() {

@@ -1,3 +1,4 @@
+import {WALK_SPEED} from '../../shared/walk.js';
 import {isDrag} from '../../main/window-geometry.js';
 import type {MainBubble,PetApi,Rect} from '../../shared/types.js';
 import {motion} from '../actor/library.js';
@@ -48,6 +49,8 @@ type Ports=Partial<Pick<PetApi,'saveTemper'|'sleepState'|'sendMain'|'walkTo'|'ca
 type Input={blocked:boolean;interacting?:boolean;room?:Room;shaken?:boolean};
 type Press={side:-1|1;sensitive:boolean;stroke:boolean};
 const SAVE_MS=30_000;
+/** Go back to sleep if the end of a turn never reaches us. A late reply still shows and still counts. */
+export const REPLY_WAIT_MS=5*60_000;
 
 export class SleepWiring {
   readonly sleep=new Sleep();
@@ -63,6 +66,7 @@ export class SleepWiring {
   private walkId=0;
   private completedIds=new Set<string>();
   private talking=false;
+  private talkingSince=0;
   walking:'l'|'r'|null=null;
 
   constructor(private brain:BigCatBrain,private port:Ports,raw:unknown,now:number,wall:number){
@@ -112,6 +116,7 @@ export class SleepWiring {
     const elapsed=now-this.at;
     this.at=now;
     const s=this.sleep;
+    if(this.talking && now-this.talkingSince>=REPLY_WAIT_MS)this.stopTalking(now);
     if(elapsed>=TEMPER.away)s.delay(elapsed);
     this.temper.tick(wall,s.sleeping,input.interacting);
     if(input.shaken && s.held)s.shake(now);
@@ -126,7 +131,7 @@ export class SleepWiring {
           const id=++this.walkId;
           this.walking=dx<0?'l':'r';
           this.brain.setWalking(this.walking,now);
-          this.port.walkTo(room.windowX+dx,17*room.scale,true).then(result=>{
+          this.port.walkTo(room.windowX+dx,WALK_SPEED*room.scale,true).then(result=>{
             if(id!==this.walkId)return;
             this.walking=null;
             this.brain.setWalking(null,this.at);
@@ -184,6 +189,7 @@ export class SleepWiring {
   async sendMain(id:string,text:string,now:number){
     this.touch(now);
     this.talking=true;
+    this.talkingSince=now;
     this.sleep.talk(now,true);
     try{await this.port.sendMain?.(id,text)}
     catch(error){this.stopTalking(now);throw error}

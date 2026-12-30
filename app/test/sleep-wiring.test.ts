@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
-import {SleepWiring,nestPlacement,extent} from '../src/renderer/stage/sleep-wiring.js';
+import {SleepWiring,nestPlacement,extent,REPLY_WAIT_MS} from '../src/renderer/stage/sleep-wiring.js';
 import {BigCatBrain} from '../src/renderer/stage/bigcat.js';
 import {SLEEP} from '../src/renderer/stage/sleep.js';
 import {sleepFrame} from '../src/renderer/actor/sleep-pose.js';
@@ -48,6 +48,15 @@ describe('desktop sleep',()=>{
     const {wire,sleep,asleep}=setup();asleep();
     wire.press(1,false);wire.move(8,0,10,kind);wire.move(10,0,20,kind);wire.release(35,start);
     expect(sleep.pokes).toBe(1);
+  });
+  it('falls asleep again when the end of a turn never arrives',async()=>{
+    const {wire,asleep,sleep,tick}=setup();asleep();
+    await wire.sendMain('a','hello',0);
+    for(let t=1000;t<REPLY_WAIT_MS;t+=1000)tick(t);
+    expect(sleep.roused).toBe(true);
+    for(let t=REPLY_WAIT_MS;t<=REPLY_WAIT_MS+SLEEP.talkRest+1000;t+=1000)tick(t);
+    expect(sleep.roused).toBe(false);
+    expect(sleep.sleeping).toBe(true);
   });
   it('sends immediately, keeps pokes and replies, settles one confirmed user turn',async()=>{
     const {wire,asleep,sleep,port}=setup(20,45);asleep();

@@ -69,6 +69,7 @@ import {isDizzyLanding} from './stage/body-physics.js';
 import { buildPerformCatalog, executePerform } from './stage/perform.js';
 import { PET } from './stage/petting.js';
 import { RoamController } from './stage/roam.js';
+import { WALK_SPEED } from '../shared/walk.js';
 import type { RubSide } from './stage/rub-anims.js';
 import { TalkScheduler } from './stage/talk-scheduler.js';
 import {
@@ -3173,8 +3174,8 @@ async function boot(): Promise<void> {
         lastWalkScreenX = currScreenX;
       } else {
         lastWalkScreenX = null;
-        // Stationary preview walk (e.g. devPreviewAnim): match RoamController's 17 native px/s.
-        lastWalkDeltaNative = 17 * (Math.min(dtMs, 100) / 1000);
+        // Stationary preview walk (e.g. devPreviewAnim): match RoamController's cruising speed.
+        lastWalkDeltaNative = WALK_SPEED * (Math.min(dtMs, 100) / 1000);
       }
     } else {
       lastWalkScreenX = null;
