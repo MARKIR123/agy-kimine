@@ -80,9 +80,12 @@ export class PhoneSequence {
   }
 
   bubble(spoken:boolean,now:number,show:()=>void){
+    // A thought or notice must not swallow a reply still waiting for the
+    // pocket; the reply follows it as soon as the hands are free.
+    if(!spoken){show();return}
     this.pending=undefined;
-    if(spoken && this.status==='working')this.answered=true;
-    if(!spoken || !this.active){show();return}
+    if(this.status==='working')this.answered=true;
+    if(!this.active){show();return}
     this.pending=show;
     this.answered=true;
     this.close(now,true);

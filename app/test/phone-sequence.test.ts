@@ -89,3 +89,15 @@ it('catches a down/up poke between two render frames and a reply before entry',(
   expect(show).toHaveBeenCalledOnce();
   expect(at(3010)).toBeUndefined();
 });
+
+it('keeps a reply that is waiting for the pocket when a thought arrives',()=>{
+  const {phone,at}=setup();
+  at(3000);
+  const reply=vi.fn(),thought=vi.fn();
+  phone.bubble(true,3000,reply);
+  phone.bubble(false,3200,thought);
+  expect(thought).toHaveBeenCalledOnce();
+  expect(reply).not.toHaveBeenCalled();
+  expect(at(3630)).toBeUndefined();
+  expect(reply).toHaveBeenCalledOnce();
+});
