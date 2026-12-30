@@ -1,3 +1,5 @@
+import { bigCheer, sideSit, smallCheer } from '../src/renderer/actor/cheer-sit.js';
+import { inverse, product, xyz } from '../src/renderer/actor/rotation.js';
 import { expect, it } from 'vitest';
 import { BODY, readClip, sampleClip, type MotionClip } from '../src/renderer/actor/clip.js';
 import { motion } from '../src/renderer/actor/library.js';
@@ -75,5 +77,47 @@ it('rejects invalid versions, bone order, dimensions, ranges and event times',()
   for (const bad of [{fps:60},{bones:[...BODY].reverse()},{frames:[[NaN]]},{secondary:[['tail',4,[]]]},
     {tracks:{...raw.tracks,gripR:[0,1,2]}},{events:[[3,'oops']]},{scales:[null]}]) {
     expect(()=>readClip({...raw,...bad})).toThrow(/Invalid motion clip/);
+  }
+});
+
+// Measure relative rotations across the take. A folded knee can cross an
+// Euler branch without changing its direction.
+it('limits single-frame turns at the reach, knee and palm transitions',()=>{
+  function check(clip:MotionClip,bone:string,start:number,end:number,limit:number){
+    const offset=2+3*clip.bones.indexOf(bone);
+    expect(offset).toBeGreaterThanOrEqual(2);
+    for(let i=start;i<=end;i++){
+      const a=xyz(clip.frames[i-1],offset),b=xyz(clip.frames[i],offset);
+      const [x,y,z,w]=product(inverse(a),b);
+      const degrees=360/Math.PI*Math.atan2(Math.hypot(x,y,z),Math.abs(w));
+      expect(degrees,clip.name+' '+bone+' f'+i).toBeLessThan(limit);
+    }
+  }
+  for(const side of ['L','R']){
+    check(smallCheer,'arm'+side,7,10,5);
+    check(smallCheer,'fore'+side,7,10,15);
+    check(smallCheer,'shin'+side,17,22,18);
+    check(smallCheer,'shin'+side,35,38,12);
+    check(smallCheer,'fore'+side,41,46,18);
+    check(bigCheer,'shin'+side,24,32,26);
+    check(bigCheer,'shin'+side,60,63,10);
+  }
+  check(sideSit,'foreR',131,136,10);
+});
+
+it('rises in one push, accelerates into landing and cushions the contact',()=>{
+  const dz=(c:MotionClip,i:number)=>c.frames[i][1]-c.frames[i-1][1];
+  for(let i=17;i<=23;i++){
+    const v=dz(smallCheer,i);
+    expect(v).toBeGreaterThan(0);
+    if(i<=18)expect(v).toBeGreaterThan(dz(smallCheer,i-1));
+    else expect(v).toBeLessThan(dz(smallCheer,i-1));
+  }
+  expect(bigCheer.frames.filter(row=>row[1]>=15.5)).toHaveLength(1);
+  for(let i=24;i<=32;i++){
+    const v=dz(bigCheer,i);
+    expect(v).toBeLessThan(0);
+    if(i<=29)expect(v).toBeLessThan(dz(bigCheer,i-1));
+    else expect(v).toBeGreaterThan(dz(bigCheer,i-1));
   }
 });

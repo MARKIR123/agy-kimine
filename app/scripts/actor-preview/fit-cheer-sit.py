@@ -10,7 +10,7 @@ import numpy as np
 from numpy.linalg import norm
 from scipy.spatial.transform import Rotation as R
 from scipy.optimize import brentq
-from scipy.interpolate import PchipInterpolator
+from scipy.interpolate import CubicHermiteSpline, PchipInterpolator
 
 actor = Path(__file__).resolve().parents[2] / 'src/renderer/actor'
 data = json.loads((actor / 'actor.json').read_text(encoding='utf8'))
@@ -100,6 +100,19 @@ def cheer(i, big):
             39:[24,26,44,14,25,23],45:[24,27,43,14,25,23],
             52:[22,33,16,14,23,17],57:[15,28,6,10,21,18],62:[11,23,3,10,19,20]})
         toe = 0
+        # Leave the apex immediately. The first grounded sample already
+        # carries weight, so the same parabola ends below neutral.
+        if 20 < i < 29:
+            t = i-20
+            # Soften the knees just before contact without changing the
+            # airborne trajectory. The stance solver subtracts drop again.
+            drop = {27:.018, 28:.18}.get(i, 0)
+            flight = 16-.42*t-(16.98-.42*9)*(t/9)**2 + drop
+            tuck = curve(i, {20:1, 22:.87, 24:.56, 26:.20, 28:0})
+        if 29 <= i < 32:
+            drop = [.98, 2.96, 4.75][i-29]
+        if 60 <= i < 63:
+            drop = [.34, .105, .003][i-60]
         weight = ease(i,0,9)*(1-ease(i,53,62))
     else:
         drop, toe, grip, lift = curve(i, {
@@ -116,6 +129,13 @@ def cheer(i, big):
             47:[13,26,4,10,20,18],51:[11,23,3,10,19,20]})
         weight = ease(i,4,13)*(1-ease(i,43,51))
         flight = tuck = 0
+        # A straight knee is singular for the two-link solve. Take the
+        # weight on the toes while the knee is still unfolding.
+        if 17 <= i < 23:
+            drop, toe = [(3.24,0), (1.73,1), (.76,4.5), (.26,9.8),
+                         (.14,16.4), (.025,22)][i-17]
+        if 35 <= i < 38:
+            drop = [.006, .074, .32][i-35]
     hip, shin, rise = stance(drop, toe)
     rise += flight
     turns = [rot(), rot(), rot(), rot(y=-(3.5 if big else 7)*lift)]
@@ -144,6 +164,8 @@ def sit(i):
     breath = ease(i,66,86)*(1-ease(i,86,110))
     push = ease(i,115,123)*(1-ease(i,123,129))
     drop = 17.65*down-.20*settle
+    if 42 < i < 50:
+        drop += .55*np.sin(np.pi*(i-42)/8)**2
     hips, chest = rot(12*lean), rot(23*lean+.3*settle+1.4*push)
     head = rot(8*lean-5*settle+1.5*push)
     base = heads['hips']+[0,0,-drop]+hips.apply(heads['chest']-heads['hips'])
@@ -194,6 +216,22 @@ def sit(i):
     return turns,-drop,offsets,[*ankles,0,down,breath]
 
 
+def ease_reach(frames, sides, start, end):
+    # When the target passes through full extension, IK can flip the
+    # elbow plane in one sample. Join the two solved poses in rotation
+    # space, matching the incoming and outgoing angular velocities.
+    for side in sides:
+        for bone in ('arm', 'fore'):
+            k = 2+3*bones.index(bone+side)
+            track = frames[:, k:k+3]
+            poses = R.from_euler('xyz', track[[start-1, start, end, end+1]], degrees=True)
+            origin = poses[1]
+            a, b, c, d = (origin.inv()*poses).as_rotvec()
+            curve = CubicHermiteSpline([start, end], [b, c], [b-a, d-c])
+            rotations = origin*R.from_rotvec(curve(np.arange(start+1, end)))
+            track[start+1:end] = rotations.as_euler('xyz', degrees=True)
+
+
 def write(name, count, moods, events):
     frames, offsets = [], {}
     tracks = {k:[] for k in ('ankleL','ankleR','gripL','seated','breath','side','prone')}
@@ -208,6 +246,12 @@ def write(name, count, moods, events):
             offsets.setdefault(key,[]).append(v)
         for key,value in zip(tracks,[*values,0,0]):
             tracks[key].append(value)
+    frames = np.array(frames)
+    if name == 'cheer-b':
+        ease_reach(frames, 'LR', 6, 11)
+        ease_reach(frames, 'LR', 40, 46)
+    if name == 'sit':
+        ease_reach(frames, 'R', 130, 136)
     tracks['gripR'] = tracks['gripL']
     def pack(a):
         v = np.round(a,4)
