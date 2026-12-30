@@ -1,7 +1,8 @@
 import { FPS, type ActorRate } from './cadence.js';
 import type { ActorScale, ActorTurn } from './types.js';
 import { phonePose, PHONE_END, PHONE_HOLD, type PhoneTime, type PhonePose } from './phone.js';
-import { yawnPose, YAWN_MS, type YawnMouth } from './yawn.js';
+import type { YawnFace } from './yawn-face.js';
+import { yawnPose, YAWN_MS } from './yawn.js';
 import { thinkPose } from './think.js';
 import { cryPose, type CryFrame } from './cry.js';
 
@@ -170,7 +171,7 @@ export interface ActorMoveContext {
 }
 
 export interface ActorMoveOutput {
-  yawn?: YawnMouth;
+  yawn?: YawnFace;
   cry?: CryFrame;
   phone?: PhonePose;
   downGaze?: number;

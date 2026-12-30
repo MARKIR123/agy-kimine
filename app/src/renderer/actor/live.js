@@ -1,5 +1,6 @@
 import { phoneRenderer, phoneGrip } from './phone-prop.js';
 import { keepIrisWidth, thinkingEyes } from './think-eyes.js';
+import { yawnLayers } from './yawn-face.js';
 import { speechLayer } from './speech.js';
 import { cuffRig, CuffSprings } from './cuffs.js';
 import { Collision } from './collision.js';
@@ -73,7 +74,7 @@ void pose(out vec3 p,out vec3 n){vec4 a=vec4(0),b=vec4(0),c=vec4(0);for(int i=0;
     // Roll the knuckles up and inward, keeping the wrist seated in its cuff.
     if(side<0.) palm+=vec3(.7,.95,.9)*smoothstep(-1.,.1,radial.z);
     if(uPhone>.5) palm=axis*3.4+radial*vec3(3.2,3.05,3.65);
-    if(uPhone<-.5) palm=axis*3.4+radial*vec3(3.4,3.65,3.7);
+    if(uPhone<-.5) palm=axis*3.4+radial*vec3(3.4,4.1,4.1);
     p = mix(p,cuff+mix(roundFist,palm,fold)*${PX},fist);
 #else
     p = mix(p,cuff+(axis*2.85+radial*mix(3.32,7.5,front))*${PX},fist);
@@ -106,6 +107,13 @@ void main(){int part=vK&31;int c=int(texture(uT,vec3(vT,float(vK>>5))).r*255.+.5
  float sleeve=vR.y/${PX};
  if(fold>.35 && part==${G.top} && sleeve>12. && sleeve<23.)
    c=dot(vN.xyz,vec3(-.35,.72,.6))*s>-.12 ? ${ci(N_.skin_shade)}: ${L.shi[ci(N_.skin_shade)]};
+ // The folded cuff presents the navy lining at the wrist, with the
+ // gold seam on the sleeve side only. Keep the rim off the cheek.
+ if(uPhone<-.5 && fold>.35 && sleeve>31. && (part==${G.top} || part==${G.cuff})){
+   int white=${ci(N_.skin_shade)};
+   c=sleeve>37.1 ? ${ci(N_.cloth)} : sleeve>35.95 ? ${ci(N_.gold[0])} :
+     abs(vN.x)>.82 ? SH[SH[white]] : abs(vN.x)>.52 ? SH[white] : white;
+ }
  if(fold>.35 && sleeve< -24. && (part==${G.top} || part==${G.cuff})){
    // Continue the turned-up band onto the sleeve. The hem and both
    // short folds follow the cloth through the whole arm swing.
@@ -162,11 +170,23 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
      // Two short creases on the back of the curled fingers.
      vec2 v=left?l:r;
      float line=abs(abs(v.x+v.y*.24)-(left?1.15:1.45));
-     if(uRound>=0. && line<.43 && abs(v.y-.4)<(left?1.5:1.65)*curl)c=${FACE[3]};
+     if(uRound>1.5 && left){
+       // Anchor both marks on whole dots so neither blinks out mid-rub.
+       vec2 knuckle=floor(gl_FragCoord.xy)-floor(uCenters.xy);
+       if(abs(knuckle.x)==1. && knuckle.y>=-1. && knuckle.y<=0.)c=${FACE[3]};
+     }else if(uRound>=0. && line<.43 && abs(v.y-.4)<(left?1.5:1.65)*curl)c=${FACE[3]};
    }
-   if(uRound>.5 && (uRound<1.5 || left))for(int i=0;i<4;i++){
+   if(uRound>1.5 && left){
+     bool cheek=false,edge=false;
+     for(int i=0;i<4;i++){
+       int other=g(P+D4[i]).y;
+       cheek=cheek || other==${G.face};
+       edge=edge || other!=p;
+     }
+     if(edge)c=cheek && !out_ ? ${FACE[3]} : ${ci(N_.ink)};
+   }else if(uRound>.5 && uRound<1.5)for(int i=0;i<4;i++){
      int other=g(P+D4[i]).y;
-     if(other!=p)c=uRound<1.5 && curl>.5 && other==${G.face}?${FACE[3]}:${ci(N_.ink)};
+     if(other!=p)c=curl>.5 && other==${G.face}?${FACE[3]}:${ci(N_.ink)};
    }
  }
  vec3 n=vec3(0);for(int y=-2;y<3;y++)for(int x=-2;x<3;x++){ivec2 q=P+ivec2(x,y);if(g(q).y==p&&g(q).x>0)n+=texelFetch(uN,q,0).xyz*exp(-float(x*x+y*y)/2.42);}n=normalize(n+vec3(0,0,1e-4));if(face)n=normalize(n*.62+vec3(0,.05,.55));
@@ -314,28 +334,16 @@ function gazeLayer(glance,blink){
   if(!lowered.has(key))lowered.set(key,{y:0,g:thinkingEyes(FC.layers.open,C0,glance,blink?FC.layers.shut:undefined)});
   return lowered.get(key);
 }
-// Retain the approved eyes and palette. Contract only the painted mouth
-// on whole dots, with the same depth test against the nearer palm.
-function smallerYawn(rows,cols){
- const base=FC.layers.yawn,g=base.g.map(r=>r.slice());
- for(let i=11;i<g.length;i++)g[i].fill(-1,41-C0,48-C0);
- const start=44-(cols.length>>1);
- rows.forEach((row,i)=>cols.forEach((q,j)=>{
-   g[15-(rows.length>>1)+i][start+j-C0]=base.g[row][q-C0];
- }));
- return {y:base.y,g,m:[start,start+cols.length-1]};
-}
-const yawnLayers=FC.layers?.yawn && [null,smallerYawn([12,15,18],[42,44,46]),
- smallerYawn([11,13,14,16,18],[41,43,44,45,47])];
+const yawning=FC.layers?.yawn && yawnLayers(FC.layers,C0);
 let sideGaze=false,speech,thinking,yawn;
 const onFace=(mode,deg)=>{
  const base=thinking ? gazeLayer(sideGaze,mode===1) :
-   MOODS[mode]==='yawn' && yawnLayers?.[yawn] || FC.layers&&FC.layers[MOODS[mode]];
+   (mode===0 || MOODS[mode]==='yawn') && yawning?.[yawn] || FC.layers&&FC.layers[MOODS[mode]];
  const LY=base&&speech?speechLayer(FC.layers,base,base.g,C0,speech):base;
  const t=deg*RAD,E=LY?LY.g:L.eyes[MOODS[mode]]||L.eyes.open,F=FC.surface,cs=Math.cos(t),sn=Math.sin(t),HA=[...F.skip.map(ci),...FACE];
  const lay=(c0,c1,r0,r1,X,use,ends,fill)=>{const S=[],D=[];for(let q=c0-1;q<=c1+1;q++){const p=at('head',[X[q-C0]*PX,(q-F.middle+.5)*PX,F.z]);S.push((p[1]*cs-p[0]*sn)/PX+CW/2);D.push((p[0]*cs+p[1]*sn)/PX)}
   const col=new Map;for(let j=0;j+1<S.length;j++)if(S[j+1]>S[j])for(let x=Math.ceil(S[j]-.5);x+.5<S[j+1];x++){if(x<0||x>=CW)continue;const f=(x+.5-S[j])/(S[j+1]-S[j]),d=D[j]+(D[j+1]-D[j])*f,o=col.get(x);if(!o||o[1]<d)col.set(x,[c0-1+j+(f<.5?0:1),d])}
-  if(thinking && mode!==1 && X===F.eye && Math.abs(deg)<20)keepIrisWidth(col,sideGaze);
+  if((thinking || yawn==='peek') && mode!==1 && X===F.eye && Math.abs(deg)<20)keepIrisWidth(col,sideGaze || yawn==='peek');
   if(ends){const v=[...col].filter(([,[q]])=>q>=ends[0]&&q<=ends[1]).sort((a,b)=>a[0]-b[0]);if(v.length>2)v.forEach(([,o],i)=>o[0]=i===0?ends[0]:i===v.length-1?ends[1]:Math.max(ends[0]+1,Math.min(ends[1]-1,o[0])))}   // a turned smile keeps both its corners
   const y0=Math.round((TOP-at('head',[X[(c0+c1>>1)-C0]*PX,0,F.z])[2])/PX-.02)+11+(LY?LY.y:0);for(const[x,[q,d]]of col)if(q>=c0&&q<=c1)for(let i=r0;i<r1;i++){let c=fill===undefined?E[i]?.[q-C0]:fill;const y=y0+i;if(CO&&fill===undefined&&use===eye&&lash.includes(q)&&c!==INK&&i>3)c=CO[i<7?0:1];else if(c===undefined||y<0||y>=CH||!use(c,q))continue;const k=(y*CW+x)*2;eyeB[k]=c+1;eyeB[k+1]=Math.max(1,Math.min(255,Math.round(d*2+128)))}};
  const lash=FC.eyes.flatMap(e=>e.lash),eye=(c,q)=>lash.includes(q)?c===INK:!HA.includes(c),CO=!LY&&mode!==1&&mode!==2&&F.corner?F.corner.map(ci):null,bl=ci(SM.blush_on);

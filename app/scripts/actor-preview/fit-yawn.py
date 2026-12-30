@@ -150,11 +150,11 @@ def fit(variant, marks, arc):
         palm,elbow = (obs[i,:2]-gaze[i])*[.47,-.47]
         u = eye[i]
         if rub:
-            y = 3.65+u*(np.clip(palm[0],5,13)-3.65)
-            up = 42.5+u*(53+np.clip(palm[1],-3,1)-42.5)
+            y = 3.65+u*(np.clip(palm[0]+1,8.1,12.6)-3.65)
+            up = 42.5+u*(52.3+np.clip(palm[1],-3,1)-42.5)
         else:
-            y = 6.6+np.clip((palm[0]-5)*.21,-.9,1.6)
-            up = 46.6+np.clip((palm[1]+9)*.29,-1.4,1.2)
+            y = 5.35+np.clip((palm[0]-5)*.17,-.7,1.25)
+            up = 43.4+np.clip((palm[1]+9)*.20,-.8,.9)
         centre = np.array([32.,y,up])
         def chain(q):
             ra,rb,rc,depth,fwd,rise = q
@@ -206,11 +206,38 @@ def fit(variant, marks, arc):
                                  separators=(',',':'),allow_nan=False)+'\n')
 
 
+def verify_face(variant,raw,rows):
+    # Read the unlit native palette, before resizing or compositing the sheet.
+    # Coordinates are in the 128x144 actor view, not the reference movie.
+    def count(im,colors):
+        return sum((im == list(bytes.fromhex(c))).all(axis=2).sum() for c in colors)
+
+    ranges = [(42,71)] if variant=='a' else [(30,53),(57,75)]
+    for first,last in ranges:
+        for i in range(first,last+1):
+            y0,x0 = i//10*144,i%10*128
+            im = raw[y0:y0+144,x0:x0+128,2::-1]
+            mouth = count(im[61:73,58:72],['d06679','f292a6'])
+            if variant=='a':
+                assert mouth>=20, (variant,i,'lost open mouth')
+            elif i<=53:
+                assert mouth==0, (variant,i,'mouth peeking out')
+            else:
+                assert count(im[53:65,68:80],['98561c','e89e2c','ffda60','f6d87a'])==0, (variant,i,'iris')
+            _,side,up = rows[i]['palm']
+            x,y = int(64+side),int(112-up)
+            assert not count(im[y-3:y+3,x-3:x+3],['f6d87a','c69e4c']), (variant,i,'gold on fist')
+            assert not count(im[y-3:y+1,x-2:x+2],['1b142e']), (variant,i,'ink over skin')
+            assert count(im[y-1:y+1,x-1:x+2],['fab4b7'])>=2, (variant,i,'missing creases')
+        print(variant,first,last,'native contact pixels ok')
+
+
 def sheet(variant, phases):
     from vision import out
     name = 'yawn-'+variant
     raw = cv2.imread(str(out/(name+'-frames.png')),cv2.IMREAD_UNCHANGED)
     rows = json.loads((out/(name+'-frames.json')).read_text())
+    verify_face(variant,raw,rows)
     v = cv2.VideoCapture(str(Path(sys.argv[1])/(name+'.mp4')))
     film = [v.read()[1] for _ in range(120)]
     v.release()
@@ -236,7 +263,52 @@ def sheet(variant, phases):
     return board
 
 
+def hands():
+    # Keep the two 3b288e4 yawn-*-frames.png strips as yawn-*-before.png.
+    from vision import out
+    def actor(name,i):
+        raw = cv2.imread(str(out/('yawn-'+name+'.png')),cv2.IMREAD_UNCHANGED)
+        im = raw[144*(i//10):144*(i//10+1),128*(i%10):128*(i%10+1)]
+        return np.where(im[:,:,3:]>0,im[:,:,:3],(246,249,251)).astype(np.uint8)
+
+    def caption(panel,x,y,label):
+        cv2.putText(panel,label,(x,y),0,.6,(72,47,60),1,cv2.LINE_AA)
+
+    def crop(img):
+        return cv2.resize(img[43:85,38:92],(432,336),interpolation=0)
+
+    result = np.full((381*8+390,1570,3),(246,249,251),np.uint8)
+    for group,(variant,indices) in enumerate([('a',[42,60,72,108]),('b',[30,42,78,90])]):
+        v = cv2.VideoCapture(str(Path(sys.argv[1])/('yawn-'+variant+'.mp4')))
+        film = [v.read()[1] for _ in range(120)]
+        v.release()
+        for k,f in enumerate(indices):
+            y = 381*(group*4+k)
+            cell = result[y:y+381]
+            i = f if variant=='a' or f<=53 else f-18
+            before,after = [actor(variant+'-'+suffix,i) for suffix in ['before','frames']]
+            for x,title in [(10,'yawn-%s  f%03d  video'%(variant,f)),(433,'3b288e4   /   8x'),
+                            (884,'revised   /   8x'),(1340,'1x   before   /   after')]:
+                caption(cell,x,25,title)
+            cell[36:372,8:411] = cv2.resize(film[f][115:215,260:380],(403,336))
+            cell[36:372,427:859] = crop(before)
+            cell[36:372,876:1308] = crop(after)
+            for x,img in [(1320,before),(1444,after)]:
+                cell[121:265,x:x+120] = img[:,4:124]
+            cell[-2:] = (215,214,219)
+    for x,title,img in [(12,'standing',actor('a-frames',0)),(533,'thinking',actor('think-frames',25)),
+                        (1054,'yawn-a',actor('a-frames',60))]:
+        caption(result,x,len(result)-358,title+'   /   8x')
+        result[-343:-7,x:x+432] = crop(img)
+    cv2.imwrite(str(out/'yawn-hands.png'),result)
+    if '--parts' in sys.argv:
+        for i in range(5):
+            cv2.imwrite(str(out/('yawn-details%d.png'%i)),result[i*762:(i+1)*762])
+
+
 if '--sheet' in sys.argv:
+    if '--hands' in sys.argv:
+        hands()
     from vision import out
     a = sheet('a',[0,12,18,24,30,36,39,42,48,60,66,72,78,81,87,92,108,114])
     b = sheet('b',[0,12,18,21,24,30,42,48,53,72,75,78,84,90,93,99,102,108])

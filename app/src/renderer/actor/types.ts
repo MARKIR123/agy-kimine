@@ -26,7 +26,7 @@ export interface ActorPose {
   hanging?: boolean;
   /** Use the chin-rest hand shape and roll the face with the head. */
   chinRest?: boolean;
-  yawn?: import('./yawn.js').YawnMouth;
+  yawn?: import('./yawn-face.js').YawnFace;
   phone?: import('./phone.js').PhonePose;
   /** Lower the pupils within the thinking expression, 0..1. */
   downGaze?: number;

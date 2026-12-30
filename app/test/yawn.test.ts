@@ -4,6 +4,8 @@ import { Actor3dController, type Actor3dFrameInput } from '../src/renderer/actor
 import { evaluateActorMove } from '../src/renderer/actor/moves-ext.js';
 import { rotations } from '../src/renderer/actor/rotation.js';
 import type { ActorPose } from '../src/renderer/actor/types.js';
+import { yawnLayers } from '../src/renderer/actor/yawn-face.js';
+import actor from '../src/renderer/actor/actor.json';
 import { YAWN_MS } from '../src/renderer/actor/yawn.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 import { Petting } from '../src/renderer/stage/petting.js';
@@ -30,11 +32,30 @@ describe('yawn clips',()=>{
   it('covers the corner and gives the viewer a seven-frame peek',()=>{
     expect(YAWN_MS).toBe(115*1000/24);
     expect([24,30,36,48,71,78,81,88].map(i=>pose(i).yawn)).toEqual([1,2,3,3,3,2,1,0]);
-    expect(a.frames.filter((_,i)=>pose(i).moodName==='shy')).toHaveLength(7);
+    expect(a.frames.filter((_,i)=>pose(i).yawn==='peek')).toHaveLength(7);
     for(let i=42;i<=71;i++)expect(pose(i).fists).toEqual([1,0]);
     expect(pose(48,.749).yawn).toBe(3);
-    expect(pose(48,.75).yawn).toBe(2);
+    expect(pose(48,.75).yawn).toBe('covered');
     expect(pose(48,1,true)).toEqual(pose(0,0,true));
+  });
+
+  it('keeps the standing eyes for the glance and hides the covered features',()=>{
+    const {layers}=actor.face, origin=actor.eye0[1];
+    const {peek,rub,covered}=yawnLayers(layers,origin);
+    for(let i=105;i<=111;i++){
+      expect(pose(i).moodName).toBe('open');
+      expect(pose(i).yawn).toBe('peek');
+    }
+    expect(peek.g[0]).toEqual(layers.open.g[0]);
+    expect(peek.g[4].slice(33-origin,40-origin)).toEqual(layers.open.g[4].slice(32-origin,39-origin));
+    expect(peek.g.slice(7).flat().filter(c=>c>=0)).toEqual([44,44,44]);
+    for(let i=30;i<=53;i++)expect(pose(i,.8).yawn).toBe('covered');
+    expect(covered.g.slice(11).every(row=>row.slice(41-origin,48-origin).every(c=>c<0))).toBe(true);
+    for(let i=75;i<=93;i++)expect(pose(i-18,.8).yawn).toBe('rub');
+    for(const [i,row] of rub.g.entries()){
+      expect(row.slice(0,44-origin)).toEqual(layers.open.g[i].slice(0,44-origin));
+      expect(row.slice(44-origin).every(c=>c===0 || c===-1)).toBe(true);
+    }
   });
 
   it('cuts the reset, holding the wrist closed from the mouth to the eye',()=>{

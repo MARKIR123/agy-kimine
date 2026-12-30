@@ -17,12 +17,13 @@ async function capture(variant){
   S.pause=true;
   her.LM.collision?.reset();
   const c=new api.Controller({random:()=>.5});
-  const count=variant==='a'?115:91;
+  const reference=variant==='think';
+  const count=reference?30:variant==='a'?115:91;
   const strip=Object.assign(document.createElement('canvas'),{width:128*10,height:144*Math.ceil(count/10)});
   const ctx=strip.getContext('2d');
   const rows=[];
   for(let i=0;i<count;i++){
-    const o=c.render(her,{now:i*1000/24,anim:'idle_act_yawn',yawnVariant:variant,
+    const o=c.render(her,{now:i*1000/24,anim:reference?'think':'idle_act_yawn',yawnVariant:variant,
       cursor:null,light:{mode:'off'},reducedMotion:false,bigNativeSize:{w:128,h:144},moods:her.moods,px:data.px});
     ctx.putImageData(o.image,i%10*128,Math.floor(i/10)*144);
     const bone=her.LM.bone;
@@ -40,24 +41,25 @@ async function capture(variant){
 app.whenReady().then(async()=>{
   const win=new BrowserWindow({show:false,webPreferences:{backgroundThrottling:false}});
   await win.loadFile(path.join(dir,'preview-full.html'),{query:{capture:'1'}});
-  for(const variant of ['a','b']){
+  for(const variant of ['a','b','think']){
     const {img,rows}=await win.webContents.executeJavaScript('('+capture.toString()+')('+JSON.stringify(variant)+')');
     const base=path.join(dir,'yawn-'+variant);
     fs.writeFileSync(base+'-frames.png',Buffer.from(img.split(',')[1],'base64'));
     fs.writeFileSync(base+'-frames.json',JSON.stringify(rows));
+    if(variant==='think')continue;
     const assert=require('node:assert/strict');
     const peak=Math.max(...rows.map(r=>r.front));
     assert(peak<.24,'cuff points towards the viewer');
-    const ranges=variant==='a'?[[42,71,'mouth']]:[[30,53,'mouth'],[60,75,'eye']];
+    const ranges=variant==='a'?[[42,71,'mouth']]:[[30,53,'mouth'],[57,75,'eye']];
     for(const [start,end,key] of ranges){
       const poses=rows.slice(start,end+1);
       const depth=Math.min(...poses.map(r=>r.palm[0]-r[key][0]));
       assert(depth>4,'palm is behind the facial surface');
       const offsets=poses.map(r=>r.palm[1]-r[key][1]);
       const min=Math.min(...offsets),max=Math.max(...offsets);
-      if(variant==='a')assert(min>4 && max<8,'lost the corner of the mouth');
+      if(variant==='a')assert(min>4 && max<7,'lost the corner of the mouth');
       else if(key==='mouth')assert(min>0 && max<4,'mouth is uncovered');
-      else assert(min< -2 && max>0 && min> -5 && max<4,'missed the gold eye');
+      else assert(min< -1 && max>0 && min> -3 && max<3,'missed the gold eye');
       console.log(variant,key,poses.length,'frames, closest depth',depth,'lateral range',min,max);
     }
   }
