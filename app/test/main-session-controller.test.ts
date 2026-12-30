@@ -234,6 +234,12 @@ it('refreshes persona after checkpoints and version changes and validates expres
   c.say({ kind: 'say', text: '说话', face: 'happy' });
   expect(chat.mock.calls).toEqual([['cat','想法','os'],['cat','说话','say']]);
   expect(bubble.mock.calls.map(([m]) => m.face)).toEqual([undefined, 'happy']);
+  c.say({ kind: 'os', text: '猫'.repeat(30) });
+  c.takeInjection(pre);
+  c.say({ kind: 'os', text: '同一轮第三条' });
+  expect(chat).toHaveBeenCalledTimes(3);
+  expect(chat).toHaveBeenLastCalledWith('cat', '猫'.repeat(25), 'os');
+  expect(bubble).toHaveBeenCalledTimes(3);
 });
 
 it('piggybacks persona and changed state only on real main input, including after compaction', async () => {
