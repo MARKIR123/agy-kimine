@@ -1,6 +1,6 @@
-/** Native pixels per pair of steps. The reference takes 32 frames at 24 fps. */
-export const STRIDE = 78;
-export const WALK_SPEED = STRIDE * 24 / 32;
+/** v3 ankle moves +11.30 to -9.84 dots over 12 of 24 frames. */
+export const STRIDE = 42.28;
+export const WALK_SPEED = STRIDE;
 export const WALK_RAMP = .2;
 
 // Integral of a trapezoidal velocity profile. Very short walks have no cruise.

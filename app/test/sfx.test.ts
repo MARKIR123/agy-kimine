@@ -603,7 +603,7 @@ describe('sfx wiring helpers', () => {
       if (shouldPlayWalkStep(last, sample)) heard.push(i);
       last = sample;
     }
-    expect(heard).toEqual([0, 25, 50, 75]);
+    expect(heard).toEqual([13, 38, 63, 88]);
     expect(
       shouldPlayWalkStep({ anim: 'walk_r', frameIndex: 2 }, { anim: 'walk_r', frameIndex: 1 }),
     ).toBe(false);

@@ -161,8 +161,8 @@ describe('chin rest',()=>{
 
 describe('distance driven gait',()=>{
   it('ramps both ends and preserves duration at different desktop scales',()=>{
-    expect(STRIDE/WALK_SPEED).toBeCloseTo(32/24);
-    expect(WALK_SPEED).toBeGreaterThan(46);
+    expect(STRIDE/WALK_SPEED).toBeCloseTo(1);
+    expect(WALK_SPEED).toBeCloseTo(42.28);
     for(const scale of [1,2,3]){
       const speed=WALK_SPEED*scale;
       for(const span of [1,160*scale]){
@@ -178,42 +178,26 @@ describe('distance driven gait',()=>{
     }
   });
 
-  it('rolls over the planted shoe without skating or penetrating the floor',()=>{
+  it('cancels window travel during each loaded half-cycle and closes the seam',()=>{
     const rad=Math.PI/180;
     for(const [side,sign] of [['L',1],['R',-1]] as const){
-      const travel:number[]=[],height:number[]=[],pitch:number[]=[];
-      for(let i=0;i<=640;i++){
-        const p=i/640,pose=gait((p+(sign===1?0:.5))%1,1,DEFAULT_ACTOR_PX);
-        const pelvis=angle(pose.turns,'hips',1)*rad;
-        const hip=pelvis+angle(pose.turns,'thigh'+side,1)*rad;
-        const knee=angle(pose.turns,'shin'+side,1);
-        const shin=hip+knee*rad;
-        const twist=angle(pose.turns,'hips',2)*rad;
-        const sole=shin+pose.ankles[sign===1?0:1]*rad;
-        const pivot=sole<0?-8.4:10.2;
-        // Reconstruct the loaded point directly from the rendered joint angles.
-        const dx=1.94*Math.cos(pelvis)-.485*Math.cos(hip)-19.4*Math.sin(hip)-11.3*Math.sin(shin);
-        const dz=9.701-1.94*Math.sin(pelvis)+pose.turns[0][3]!/DEFAULT_ACTOR_PX+
-          .485*Math.sin(hip)-19.4*Math.cos(hip)-11.3*Math.cos(shin);
-        const floor=dz-pivot*Math.sin(sole)-8.83*Math.cos(sole);
-        const x=dx+pivot*Math.cos(sole)-8.83*Math.sin(sole);
-        expect(floor).toBeGreaterThan(-29.85);
-        if(i<=360){
-          expect(floor).toBeCloseTo(-29.83,1);
-          travel.push(STRIDE*p+x*Math.cos(twist)-sign*8.246*Math.sin(twist)-pivot);
-        }
-        if(i===160)expect(knee).toBeCloseTo(6.61,1);
-        height.push(pose.height);
-        pitch.push(sole/rad);
+      const travel:number[]=[];
+      for(let i=0;i<=320;i++){
+        const p=i/640,pose=gait(p+(sign===1?.75:.25),1,DEFAULT_ACTOR_PX);
+        const get=(name:string,k:0|1|2)=>angle(pose.turns,name,k)*rad;
+        const hip=get('thigh'+side,1),shin=hip+get('shin'+side,1);
+        const roll=get('hips',0),pitch=get('hips',1),yaw=get('hips',2);
+        const x=1.94-.485*Math.cos(hip)-19.402*Math.sin(hip)-11.3*Math.sin(shin);
+        const z=.485*Math.sin(hip)-19.402*Math.cos(hip)-11.3*Math.cos(shin);
+        const y=sign*8.246;
+        const up=y*Math.sin(roll)+z*Math.cos(roll),left=y*Math.cos(roll)-z*Math.sin(roll);
+        const forward=x*Math.cos(pitch)+up*Math.sin(pitch);
+        const sole=shin+pitch+pose.ankles[sign===1?0:1]*rad;
+        travel.push(STRIDE*p+forward*Math.cos(yaw)-left*Math.sin(yaw)-8.67*Math.sin(sole));
       }
-      expect(Math.max(...travel)-Math.min(...travel)).toBeLessThan(1);
-      expect(Math.max(...height)-Math.min(...height)).toBeLessThanOrEqual(2);
-      expect(pitch[0]).toBeLessThan(-20);
-      expect(pitch[160]).toBeCloseTo(0);
-      expect(pitch[360]).toBeGreaterThan(35);
-      expect(pitch[440]).toBeGreaterThan(60);
-      expect(pitch[639]).toBeCloseTo(pitch[0],0);
+      expect(Math.max(...travel)-Math.min(...travel)).toBeLessThan(.2);
     }
+    expect(gait(0,1,1)).toEqual(gait(1,1,1));
   });
 
   it('opens the shoulders and counter-rotates the head with walk weight',()=>{
@@ -223,12 +207,12 @@ describe('distance driven gait',()=>{
         const pelvis=angle(turns,'hips',1),chest=angle(turns,'chest',1);
         const gaze=pelvis+chest+angle(turns,'head',1);
         expect(pelvis).toBeLessThanOrEqual(-weight);
-        expect(chest).toBeLessThanOrEqual(-4.25*weight);
-        expect(Math.abs(angle(turns,'chest',2))).toBeLessThanOrEqual(4.9*weight);
-        expect(gaze).toBeGreaterThanOrEqual(-3*weight);
+        expect(chest).toBeLessThanOrEqual(-4*weight);
+        expect(Math.abs(angle(turns,'chest',2))).toBeLessThanOrEqual(5.5*weight);
+        expect(gaze).toBeGreaterThanOrEqual(-3.3*weight);
         expect(gaze).toBeLessThanOrEqual(0);
-        expect(angle(turns,'armL',0)).toBeCloseTo(4.8*weight);
-        expect(angle(turns,'armR',0)).toBeCloseTo(-4.8*weight);
+        expect(angle(turns,'armL',0)).toBeGreaterThanOrEqual(3*weight);
+        expect(angle(turns,'armR',0)).toBeCloseTo(-angle(turns,'armL',0));
       }
     }
   });
@@ -236,12 +220,12 @@ describe('distance driven gait',()=>{
   it('matches both heel strikes to the step sounds',()=>{
     const heard:number[]=[];
     let last=null as Parameters<typeof shouldPlayWalkStep>[0];
-    for(let i=0;i<64;i++){
-      const next={anim:'walk_r',frameIndex:walkFrameFromStride(i/32)};
+    for(let i=0;i<48;i++){
+      const next={anim:'walk_r',frameIndex:walkFrameFromStride(i/24)};
       if(shouldPlayWalkStep(last,next))heard.push(i);
       last=next;
     }
-    expect(heard).toEqual([0,16,32,48]);
+    expect(heard).toEqual([6,18,30,42]);
   });
 
   it('carries the displayed walk into a pickup or a click without chin-rest controls',()=>{

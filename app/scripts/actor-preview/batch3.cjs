@@ -1,5 +1,6 @@
 // Run from app/ after build. Only load renderer/preload and the isolated mini-window manager.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
+const solo=process.argv.includes('--solo');
 const baseline=process.argv.includes('--base'), measure=process.argv.includes('--cpu');
 const root=path.resolve(baseline?'node_modules/.cache/batch3-base':'out');
 if (!process.versions.electron) {
@@ -17,7 +18,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const settings={scale:2,actor3d:true,lighting:'off',screenWatch:'off',soundMuted:true,soundVolume:0,chatter:'off',reducedMotion:false};
 let area;
 const minis=Array.from({length:3},(_,i)=>({id:'child'+i,parentId:'fake',title:'整理笔记 '+(i+1),status:'working',source:'desktop',updatedAt:Date.now(),label:'整理中',unread:false}));
-let shown=measure?minis:[];
+let shown=measure&&!solo?minis:[];
 const sessions=()=>({aggregate:'idle',shown,all:shown,overflow:0,main:{bound:{conversationId:'fake',title:'测试',boundAt:1},online:true,delivery:'idle'}});
 async function run(){
   const started=Date.now();
@@ -91,8 +92,8 @@ async function run(){
     if(stage.dataset.bigMode!=='actor3d')throw Error(JSON.stringify(stage.dataset));
   })()`);
   if(measure){
-    await wait(2400);
-    if(!baseline){
+    await wait(solo?8500:2400);
+    if(!baseline&&!solo){
       assert.equal(windows().length,3);
       for(const child of windows()){
         console.log(child.getBounds(),await child.webContents.executeJavaScript("document.querySelector('canvas').dataset.anim"));
@@ -102,7 +103,7 @@ async function run(){
     assert.deepEqual(errors,[]);
     app.getAppMetrics();
     const values=[];
-    for(let i=0;i<6;i++){
+    for(let i=0;i<(solo?12:6);i++){
       await wait(1000);
       const rows=app.getAppMetrics();
       values.push(rows.reduce((s,p)=>s+p.cpu.percentCPUUsage,0));
@@ -186,7 +187,7 @@ async function run(){
     if(t%120===0||route)console.log({t,boredom:saved?.mood.boredom,mode:status.bigMode,phase:status.sleepPhase,anim:status.bigAnim,requests});
   }
   if(baseline)return;
-  assert.ok(route && !route.nest && route.speed===117,'no independent stroll');
+  assert.ok(route && !route.nest && route.speed===84.56,'no independent stroll');
 
   const home=center;
   const sign=Math.sign(route.x-pos().x);

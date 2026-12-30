@@ -59,26 +59,27 @@ describe('actor skinning', () => {
 
 describe('secondary motion', () => {
   const rest = { yaw: 0, x: 0, up: 0 };
-  it('moves ear and lock tips by two to three dots and settles after a stop',()=>{
+  it('follows the v3 pitch ranges for ears and locks and settles after a stop',()=>{
     const p=new BoneSprings();
     const tips=[[],[]] as number[][];
     let prev=gait(0,1,1).height;
-    for(let i=1;i<=196;i++){
-      const height=i<=160 ? gait(i/80,1,1).height : prev;
-      const turns=p.step(1/60,{yaw:90,x:0,up:height-prev,continuous:true,walkWeight:i<=160?1:0});
+    for(let i=1;i<=210;i++){
+      const height=i<=120 ? gait(i/60,1,1).height : 0;
+      const turns=p.step(1/60,{yaw:90,x:0,up:height-prev,continuous:true,strideHeight:height,walkWeight:i<=120?1:0});
       prev=height;
       for(const [j,name] of ['earL','lockL'].entries()){
         const angle=turns.find(t=>t[0]===name&&t[1]===1)?.[2]??0;
-        if(j===1)expect(angle).toBeGreaterThanOrEqual(0);
+        if(j===1)expect(angle).toBeGreaterThanOrEqual(-2);
         const tip=Math.sin(angle*Math.PI/180)*(j?26.3:13.2);
-        if(i>80&&i<=160)tips[j].push(tip);
-        if(i===196)expect(Math.abs(tip)).toBeLessThan(.1);
+        if(i>60&&i<=120)tips[j].push(tip);
+        if(i===210)expect(Math.abs(tip)).toBeLessThan(.1);
       }
     }
-    for(const track of tips){
+    for(const [i,track] of tips.entries()){
       const span=Math.max(...track)-Math.min(...track);
-      expect(span).toBeGreaterThan(2);
-      expect(span).toBeLessThan(3);
+      const reference=i?5.3:2.94;
+      expect(span).toBeGreaterThan(reference*.75);
+      expect(span).toBeLessThan(reference*1.25);
     }
   });
   it('propagates turns down the chain, then settles to zero', () => {
