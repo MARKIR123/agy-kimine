@@ -20,23 +20,20 @@ const think=(elapsedMs:number,short=false,still=false)=>
   evaluateActorMove(short?'idle_act_think':'think',{elapsedMs,reducedMotion:still,idleClock:0}).output;
 
 describe('chin rest',()=>{
-  it('moves the irises together within the lids without changing the source expression',()=>{
-    const grid=Array.from({length:14},(_,y)=>Array.from({length:34},(_,x)=>100*y+x));
-    for(const start of [4,22]){
-      for(let y=4;y<8;y++)grid[y][start]=34;
-      grid[7][start+1]=-1;
-    }
+  it('keeps a clear lid, two visible irises and the short mouth through glances and blinks',()=>{
+    const grid=Array.from({length:14},()=>Array(34).fill(-1));
     const copy=structuredClone(grid);
-    const down=thinkingEyes(grid,27,1);
-    expect(thinkingEyes(grid,27,0)).toBe(grid);
+    const [down,aside,blink]=[thinkingEyes(grid,27,1),thinkingEyes(grid,27,0),thinkingEyes(grid,27,1,true)];
     expect(grid).toEqual(copy);
-    expect(down.slice(0,4)).toEqual(grid.slice(0,4));
-    expect(down.slice(8)).toEqual(grid.slice(8));
-    for(const start of [4,22]){
-      expect(down[4][start+3]).toBe(34);
-      expect(down[5][start+3]).toBe(grid[4][start+5]);
-      expect(down[7][start+1]).toBe(-1);
-      expect(down[7][start+4]).toBe(grid[6][start+6]);
+    for(const face of [down,aside,blink]) {
+      expect(face.slice(0,2).flat().every(v=>v===-1)).toBe(true);
+      expect(face.slice(10).flat().filter(v=>v>=0)).toEqual([44,44,44]);
+    }
+    for(const [x,c] of [[2,18],[21,26]]){
+      expect(down[2].slice(x,x+12)).toEqual(Array(12).fill(0));
+      expect(down[5].indexOf(c)).toBe(aside[4].indexOf(c)-2);
+      expect(down[5].indexOf(c)).toBeGreaterThan(x);
+      expect(blink.flat()).not.toContain(c);
     }
   });
 
@@ -48,8 +45,10 @@ describe('chin rest',()=>{
     expect(angle(early.turns!,'head',1)).toBeCloseTo(0,1);
     const hold=buildActorPose(c.step(input('think',950)));
     expect(hold.chinRest).toBe(true);
-    expect(angle(hold.turns!,'head',0)).toBeCloseTo(9,0);
-    expect(angle(hold.turns!,'head',1)).toBeCloseTo(12,1);
+    const tilt=angle(hold.turns!,'head',0)+angle(hold.turns!,'chest',0);
+    expect(tilt).toBeGreaterThanOrEqual(3);
+    expect(tilt).toBeLessThanOrEqual(5);
+    expect(angle(hold.turns!,'head',1)).toBeCloseTo(5,1);
     expect(think(7200).downGaze).toBe(0);
     c.step(input('idle',1000));
     expect(c.step(input('idle',1060)).downGaze).toBeLessThan(.5);
@@ -78,7 +77,7 @@ describe('chin rest',()=>{
     expect(early.fists).toEqual([0,0]);
     expect(mid.fists![0]).toBeGreaterThan(mid.fists![1]);
     expect(angle(mid.turns,'head',1)).toBe(0);
-    expect(angle(hold.turns,'head',1)).toBeGreaterThan(5);
+    expect(angle(hold.turns,'head',1)).toBeCloseTo(5,1);
     expect(hold.fists).toEqual([1,1]);
     expect(hold.moodName).toBe('annoyed');
     expect(think(825,true).turns).toEqual(hold.turns);

@@ -40,8 +40,8 @@ export function thinkPose(ctx:ActorMoveContext,px:number,short:boolean):ActorMov
   // after solving its sagittal chain, so the raised toe reads in front view.
   const drop=-(f.offsets!.find(([name])=>name==='hips')![1])+(1-Math.cos(turns[0][2]*Math.PI/180))*39.77;
   const tap=exit>0 && time>=hold && exit<170 ? sampleClip(clip,loop).tap*(1-ease(exit/170)) : f.tap;
-  const pitch=-17*tap,rad=pitch*Math.PI/180;
-  const forward=14.5*f.step-8.51*(1-Math.cos(rad))+8.51*Math.sin(rad);
+  const pitch=-9.5*tap,rad=pitch*Math.PI/180;
+  const forward=8.9*f.step-8.51*(1-Math.cos(rad))+8.51*Math.sin(rad);
   const up=drop-8.51*Math.sin(rad)+8.51*(Math.cos(rad)-1);
   const yaw=turns.findIndex(([name,axis])=>name==='thighR'&&axis===2);
   const [outward]=turns.splice(yaw,1);

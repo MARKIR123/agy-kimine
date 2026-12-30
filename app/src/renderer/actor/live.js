@@ -92,6 +92,15 @@ void main(){int part=vK&31;int c=int(texture(uT,vec3(vT,float(vK>>5))).r*255.+.5
  float fold=vR.y>0.?uFold.x:uFold.y;
  if(fold>.05 && part==${G.top} && abs(vR.y)>22.*${PX} && ${isin('c',FACE)})
    c=dot(vN.xyz,vec3(-.35,.72,.6))*s>0.? ${ci(N_.skin_shade)}: ${L.shi[ci(N_.skin_shade)]};
+ // The folds expose the dark piping baked into the inside of the shirt.
+ // Select cloth in bind space; the gold edge and dark wristband stay put.
+ float sleeve=vR.y/${PX};
+ if(fold>.35 && part==${G.top} && ((sleeve< -24. && sleeve> -37.) ||
+                                  (sleeve>12. && sleeve<23.)))
+   c=dot(vN.xyz,vec3(-.35,.72,.6))*s>-.12 ? ${ci(N_.skin_shade)}: ${L.shi[ci(N_.skin_shade)]};
+ // The white stocking turns into the shadow of the hem at the knee.
+ if(fold>.35 && part==${G.leg} && sleeve<0. && c==${ci(N_.skin_shade)} &&
+    (vN.x*s>.36 || (vR.z> -14.*${PX} && vN.y*s<.45))) c=${L.shi[ci(N_.skin_shade)]};
 #endif
  oA=vec4(float(c+1)/255.,float(part)/255.,0.,1);oN=vec4(vN.xyz*s,vN.w);}`);
 const chinHeader=H+'\n#define CHIN_REST\n';
@@ -273,16 +282,16 @@ const terp=(x,a,b)=>{if(x<=a[0])return b[0];for(let i=1;i<a.length;i++)if(x<=a[i
 const MOODS=['open','shut','happy',...(FC.moods||[])],[R0,C0]=L.eye0,INK=ci(N_.ink),SM=FC.smile;
 /* with face.surface the face is not a flat sticker: every drawn column sits on the real curve of the face, so it moves exactly as the skin does, narrows as it turns away, and hair in front of it covers it */
 const lowered=new Map();
-function gazeLayer(src,down){
-  if(!lowered.has(down))lowered.set(down,thinkingEyes(src,C0,down));
-  return lowered.get(down);
+function gazeLayer(src,down,blink){
+  const key=blink?2:down;
+  if(!lowered.has(key))lowered.set(key,{...src,g:thinkingEyes(src.g,C0,down,blink)});
+  return lowered.get(key);
 }
-let downGaze=0,speech;
+let downGaze=0,speech,thinking;
 const onFace=(mode,deg)=>{
- const base=FC.layers&&FC.layers[MOODS[mode]];
- const grid=base&&downGaze&&MOODS[mode]==='annoyed'?gazeLayer(base.g,downGaze):base?.g;
- const LY=base&&speech?speechLayer(FC.layers,base,grid,C0,speech):base;
- const t=deg*RAD,E=LY?(speech?LY.g:grid):L.eyes[MOODS[mode]]||L.eyes.open,F=FC.surface,cs=Math.cos(t),sn=Math.sin(t),HA=[...F.skip.map(ci),...FACE];
+ const base=thinking ? gazeLayer(FC.layers.annoyed,downGaze,mode===1) : FC.layers&&FC.layers[MOODS[mode]];
+ const LY=base&&speech?speechLayer(FC.layers,base,base.g,C0,speech):base;
+ const t=deg*RAD,E=LY?LY.g:L.eyes[MOODS[mode]]||L.eyes.open,F=FC.surface,cs=Math.cos(t),sn=Math.sin(t),HA=[...F.skip.map(ci),...FACE];
  const lay=(c0,c1,r0,r1,X,use,ends,fill)=>{const S=[],D=[];for(let q=c0-1;q<=c1+1;q++){const p=at('head',[X[q-C0]*PX,(q-F.middle+.5)*PX,F.z]);S.push((p[1]*cs-p[0]*sn)/PX+CW/2);D.push((p[0]*cs+p[1]*sn)/PX)}
   const col=new Map;for(let j=0;j+1<S.length;j++)if(S[j+1]>S[j])for(let x=Math.ceil(S[j]-.5);x+.5<S[j+1];x++){if(x<0||x>=CW)continue;const f=(x+.5-S[j])/(S[j+1]-S[j]),d=D[j]+(D[j+1]-D[j])*f,o=col.get(x);if(!o||o[1]<d)col.set(x,[c0-1+j+(f<.5?0:1),d])}
   if(ends){const v=[...col].filter(([,[q]])=>q>=ends[0]&&q<=ends[1]).sort((a,b)=>a[0]-b[0]);if(v.length>2)v.forEach(([,o],i)=>o[0]=i===0?ends[0]:i===v.length-1?ends[1]:Math.max(ends[0]+1,Math.min(ends[1]-1,o[0])))}   // a turned smile keeps both its corners
@@ -319,6 +328,7 @@ const pbo=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.bufferDat
 const render=(s,view,frameOnly=false)=>{pose(s);
  faceRoll = null;
  downGaze=Math.round(s.downGaze||0);
+ thinking=s.chinRest && MOODS[s.mood]==='annoyed' && FC.layers?.annoyed;
  speech=s.speech;
  if ((s.hanging || s.chinRest) && FC.surface) {
    const r = M[id.head].r, angle = Math.atan2(-r[5], r[8]);

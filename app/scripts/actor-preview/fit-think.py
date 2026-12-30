@@ -71,19 +71,19 @@ shift=stage(0,15)
 weight=stage(12.6,21)
 eyes=stage(8,12)
 foot=stage(4,18)
-roll=9*weight+np.clip((measured(4,1)-measured(5,1))*1.4,-1.6,1.6)
+roll=2.7*weight+np.clip((measured(4,1)-measured(5,1))*.65,-.6,.6)
 dx=np.clip(measured(6,0),-.6,.6)
-lean=5.7*shift+dx
+lean=3.8*shift+dx
 frames=np.zeros((n,len(names),3))
 frames[:,0,0]=-lean
 frames[:,1,0]=lean
-frames[:,2,0]=3.7*shift
+frames[:,2,0]=1.6*shift
 frames[:,3,0]=roll
-frames[:,3,1]=12*weight
-frames[:,3,2]=-6*weight+np.clip(measured(4,0),-1,1)
-frames[:,8,0]=-7.3*shift
-# Move the right leg out and turn the shoe toward the silhouette.
-frames[:,10,2]=-63*foot
+frames[:,3,1]=5*weight
+frames[:,3,2]=-11*weight+np.clip(measured(4,0),-.5,.5)
+frames[:,8,0]=-4.8*shift
+# A small step, with the pelvis settling over the planted left shoe.
+frames[:,10,2]=-39*foot
 hands=[]
 offsets=[]
 scales=[]
@@ -95,14 +95,14 @@ for side,sgn,j,h in [('L',1,4,2),('R',-1,6,0)]:
     t=stage(2,18) if left else stage(5,20)
     grip=ease(2.5*t)
     hands.append(grip)
-    sizes=np.array([.82,1.245,.62] if left else [.8,1.03,.71])
+    sizes=np.array([.82,1.245,.62] if left else [.82,1.,.71])
     scales.append(['fore'+side,1+t[:,None]*(sizes-1)])
     offsets.append(['arm'+side,np.zeros((n,2))])
     reach=5.8 if left else 3.75
     # Retarget the camera coordinates to the model's shoulder/cheek line.
     # In depth keep the support palm directly below the loaded elbow.
-    elbow=np.array([25.,11.,13.3] if left else [23.,-12.4,19.2])
-    palm=np.array([24.55,-12.4,12.52] if left else [25.,-11.6,35.9])
+    elbow=np.array([25.,11.,13.3] if left else [23.,-12.4,17.6])
+    palm=np.array([24.55,-12.4,12.82] if left else [19.95,-13.,36.2])
     ref=np.median(paths[28:115,h:h+2],axis=0)
     armbind=R.from_matrix(bind[j])
     wristbind=armbind*R.from_matrix(bind[j+1])
@@ -124,7 +124,7 @@ for side,sgn,j,h in [('L',1,4,2),('R',-1,6,0)]:
         # Unproject through the translated pelvis and leaning chest.
         chest=rot(frames[k,2])
         pelvis=rot(frames[k,0]).apply(heads[1]-heads[0])+heads[0]-heads[1]
-        centre=heads[2]+pelvis+[0,0,-1.7*shift[k]]
+        centre=heads[2]+pelvis+[0,0,-.45*shift[k]]
         def goal(target,point):
             y,z=measured(point,0)[k],-measured(point,1)[k]
             return heads[2]+chest.inv().apply(target+[0,y*.46,z*.36]-centre)
@@ -155,8 +155,8 @@ for side,sgn,j,h in [('L',1,4,2),('R',-1,6,0)]:
         offsets[-1][1][k]=offsets[-1][1][21]
     for key,array in [('hand',h),('elbow',h+1)]:
         print(side,key,ref[array-h].round(2))
-offsets.append(['hips',np.c_[-3.85*shift,0*shift]])
-offsets.append(['chest',np.c_[2.15*shift,0*shift]])
+offsets.append(['hips',np.c_[-1.50*shift,0*shift]])
+offsets.append(['chest',np.c_[1.05*shift,0*shift]])
 # Reuse the measured grouped taps, ending each group on a flat sole.
 lift=ease(sample(tap))*hold
 beats=lift.copy()
