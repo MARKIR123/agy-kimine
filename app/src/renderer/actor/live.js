@@ -144,7 +144,7 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
  bool e=false,eh=false,out_=false;for(int i=0;i<4;i++){ivec2 q=P+D4[i],b=g(q);if(b.x==0){out_=true;continue;}float z=dp(q);bool hh=hr(b.y)&&hair;if(z-d>(b.y==p?.040:hh?.028:.016)){if(hh)eh=true;else e=true;}
   if(p==${G.skirt}){if((b.y==${G.cuff}||b.y==${G.hand})&&i!=2&&z>d-.01)e=true;if(b.y==${G.top}&&i!=3&&z>d+.004)e=true;}}
  if(!face&&!(eye&&${FC.surface&&FC.surface.window?'true':'uOver>.5'})){if(eh)c=${isin('c',N_.hair_light_on.map(ci))}?${ci(N_.hair_light)}:${ci(N_.hair)};if(e&&!st)c=${N_.edge_by?'EBY[c]>=0?EBY[c]:':''}c==${ci(N_.cloth)}?${ci(N_.ink)}:${N_.cloth_light?`(${isin('c',N_.cloth_light_on.map(ci))}&&${isin('p',[G.top,G.skirt,G.cuff,G.hand])})?${ci(N_.cloth_light)}:`:''}${Object.entries(N_.edge||{}).map(([k,h])=>`p==${G[k]}?${ci(h)}:`).join('')}${ci(N_.cloth)};}${BLU?`{vec2 F=texelFetch(uB,P,0).rg*255.;if(F.r>.5&&!e&&F.g>d/${PX}*2.+${(127-2*(BLU.over||0)).toFixed(1)})c=TI[c+(F.r>1.5?${HX.length}:0)];}`:''}if(out_)c=${ci(N_.ink)};
- if(uRound<0. && p==19)c=a.x-1;
+ if(uRound<0. && (p==19 || (p==${G.cuff} && a.x-1==${ci(N_.cloth)})))c=a.x-1;
  if(uRound<0. && p!=${G.hand} && p!=19)for(int i=0;i<4;i++){
    ivec2 q=P+D4[i];
    if(g(q).y==${G.hand} && dp(q)>d-.008)c=${ci(N_.ink)};
@@ -364,20 +364,23 @@ const render=(s,view,frameOnly=false)=>{pose(s);
  const h=view-s.yaw,deg=h/RAD;gl.disable(gl.BLEND);if(stT)stamps(h,s.sideStars);const md=s.eye===1&&(s.mood===2||(FC.still||[]).includes(MOODS[s.mood]))?s.mood:s.eye||s.mood||0;if(BLU)blush(md===1?s.mood||0:md,deg);eyes(md,deg,deg-(s.look||0));
  const uBristle=[s.bristle||0,s.tailBristle??s.bristle??0], uFists=s.fists||[0,0], uAnkles=s.ankles?s.ankles.map(d=>d*RAD):[0,0];
  const uFold=s.chinRest?uFists:[0,0];
- const palms=[];
+ const palms=[],cuffs=[];
  const uCenters=uFold[0]||uFold[1]?['foreL','foreR'].flatMap((name,i)=>{
    const r=M[id[name]].r,sign=i?-1:1;
    const point=worldAt(name,[7.45,sign*40.6,31].map(v=>v*PX));
    const reach=sign*(s.phone?3.4:i?3.75:5.8)*PX/Math.hypot(r[1],r[4],r[7]);
    const [x,y,z]=point.map((v,j)=>v+reach*r[3*j+1]);
-   if(s.phone)palms.push([x/PX,y/PX,z/PX]);
+   if(s.phone){
+     palms.push([x/PX,y/PX,z/PX]);
+     cuffs.push(point.map(v=>v/PX));
+   }
    const roll=i && !s.phone ? uFold[i]*PX : 0;
    return [CW/2+((y+.95*roll)*Math.cos(h)-(x+.7*roll)*Math.sin(h))/PX,(TOP-z-.9*roll)/PX+11];
  }):[0,0,0,0];
  (s.chinRest?P.chin:P.geo).use({uB:bone,uBristle,uFists,uFold,uAnkles,uPhone:s.phone?1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
  const hands=s.phone && palms.length===2 ? phoneGrip(palms,s.phone) : undefined;
  grip=hands?.reveal>0 ? hands : undefined;
- if(hands){gl.bindVertexArray(empty);drawPhone(hands,[Math.cos(h),Math.sin(h)],uFold)}
+ if(hands){gl.bindVertexArray(empty);drawPhone(hands,[Math.cos(h),Math.sin(h)],uFold,cuffs)}
  gl.disable(gl.DEPTH_TEST);
  full(P.vote,B.a,{},{uA:B.g.t[0],uN:B.g.t[1]});full(P.tidy,B.b,{uFirst:1,uPhone:s.phone?1:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.tidy,B.a,{uFirst:0,uPhone:s.phone?1:0},{uA:B.b.t[0],uN:B.b.t[1]});full(P.tidy,B.b,{uFirst:0,uPhone:s.phone?1:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.ink,B.o,{uFold,uCenters,uRound:s.phone?-1:Math.max(...uFists),uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
  // ActorFrame reads this frame's colour and picking mask directly. The

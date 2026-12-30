@@ -166,9 +166,10 @@ app.whenReady().then(async()=>{
   const load=name=>win.loadFile(path.join(dir,name),{query:{capture:'1'}});
   const save=(name,img)=>fs.writeFileSync(path.join(dir,name),Buffer.from(img.split(',')[1],'base64'));
   const input={views,refs:refs(),hands,quick:process.argv.includes('--quick')};
+  const halo=process.argv.includes('--halo');
   let before;
   if(hands){
-    await load('phone-before.html');
+    await load(halo?'phone-halo.html':'phone-before.html');
     before=(await run(shoot,input)).frames;
   }
   await load('preview-full.html');
@@ -176,7 +177,7 @@ app.whenReady().then(async()=>{
   console.log(JSON.stringify(stats));
   if(hands){
     const [sheet,review]=await run(compare,{...input,before,after:frames});
-    save('phone-hands.png',sheet);
+    save(halo?'phone-hands2.png':'phone-hands.png',sheet);
     save('phone-review.png',review);
     if(!input.quick && (!stats.count || stats.inside!==stats.count || stats.error>1e-4 || stats.gap<0))
       throw Error('Check the fingertip position and chin clearance');

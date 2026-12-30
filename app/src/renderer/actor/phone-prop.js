@@ -34,7 +34,7 @@ void main(){
   vec2 corner=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);
   gl_Position=vec4((p+corner*(abs(l-r)*.5+vec2(15.,12.)))/vec2(${W/2}.,${height/2}.)-1.,0.,1.);
 }`,H+`
-uniform vec3 uCenter,uLeft,uRight,uJoint,uPad;
+uniform vec3 uCenter,uLeft,uRight,uJoint,uPad,uCuffL,uCuffR;
 uniform vec2 uH;
 uniform vec3 uWeights;
 uniform vec2 uFold;
@@ -61,7 +61,7 @@ void finger(vec3 a,vec3 b,float r){
 }
 // Round knuckles and short pads wrapping around the lower corner.
 // Shade the two shallow finger creases in the palm's own coordinates.
-void fist(vec3 hand,float side,float hold){
+void fist(vec3 hand,vec3 cuff,float side,float hold){
   vec3 center=project(hand);
   // Align the knuckle contour to whole native dots. This keeps the
   // bottom arc from alternating between a flat edge and a single spike.
@@ -69,14 +69,16 @@ void fist(vec3 hand,float side,float hold){
   center.xy=round(center.xy-origin)+origin;
   vec2 v=pixel-center.xy;
   v.x*=side;
-  // Recessed lining on the outer/lower side of the hand.
-  vec2 rim=(v-vec2(1.65,-.65))/vec2(4.1,4.6);
-  float lining=dot(rim,rim);
-  if(lining<1. && center.z+.8>depth){
+  // Follow the wrist even when the arm points down toward the pocket.
+  // Only the sleeve side has lining. The fingertip side stays open.
+  vec2 axis=normalize(project(cuff).xy-project(hand).xy);
+  vec2 delta=pixel-center.xy;
+  float along=dot(delta,axis),across=dot(delta,vec2(-axis.y,axis.x));
+  if(along>1.4 && along<5.9 && abs(across)<3.8 && center.z+.8>depth){
     depth=center.z+.8;
     part=${G.cuff};
     normal=vec3(0.,0.,1.);
-    color=${id('29234e')};
+    color=${id(L.lines.cloth)};
   }
   float d=dot(v,v);
   if(d<9.3){
@@ -127,9 +129,9 @@ void main(){
     color=bevel>-.95 || back<t-.01 ? ${id('544c8e')} : ${id('29234e')};
     if(distance(local,vec2(-2.5,4.5))<1.1)color=${id('76b2f8')};
   }
-  if(uFold.x>.5)fist(uLeft,1.,smoothstep(0.,.8,transfer));
+  if(uFold.x>.5)fist(uLeft,uCuffL,1.,smoothstep(0.,.8,transfer));
   if(uFold.y>.5){
-    fist(uRight,-1.,smoothstep(.05,.6,reveal)*(1.-smoothstep(0.,.55,point)));
+    fist(uRight,uCuffR,-1.,smoothstep(.05,.6,reveal)*(1.-smoothstep(0.,.55,point)));
     if(point>.02){
       finger(uRight,uJoint,${radius});
       finger(uJoint,uPad,${radius});
@@ -140,9 +142,9 @@ void main(){
   oA=vec4(float(color+1)/255.,float(part)/255.,0.,1.);
   oN=vec4(normal,depth*${px});
 }`);
-  return (grip,uH,uFold)=>{
+  return (grip,uH,uFold,[uCuffL,uCuffR])=>{
     const {center,left,right,joint,pad,reveal,transfer,point}=grip;
-    program.use({uCenter:center,uH,uFold,uLeft:left,uRight:right,uJoint:joint,uPad:pad,
+    program.use({uCenter:center,uH,uFold,uCuffL,uCuffR,uLeft:left,uRight:right,uJoint:joint,uPad:pad,
       uWeights:[reveal,transfer,point],uFade:grip.fade});
     gl.drawArrays(gl.TRIANGLES,0,3);
   };
