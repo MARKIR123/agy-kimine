@@ -55,6 +55,8 @@ import {
 import { GazeController, hasGazeAnims, pickGazeDir } from './stage/gaze.js';
 import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad } from './stage/layout.js';
+import { PhoneSequence } from './stage/phone-sequence.js';
+import type { PhoneTime } from './actor/phone.js';
 import { BubbleSpeech } from './stage/bubble-speech.js';
 import { MiniJealousy } from './stage/minicat.js';
 import { SleepWiring, extent } from './stage/sleep-wiring.js';
@@ -187,6 +189,8 @@ async function boot(): Promise<void> {
   const gaze = hasGazeAnims(bigAtlas) ? new GazeController(bigAtlas) : null;
   let gazeCursor: CursorPosition | null = null;
   const voice = new BubbleSpeech();
+  const phone = new PhoneSequence();
+  let phoneTime: PhoneTime | undefined;
   const rest=new SleepWiring(bigCat,window.pet??{},savedTemper,bootNow,Date.now());
   const mood = rest.mood;
   bigCat.setMood(mood.mood, bootNow);
@@ -1131,6 +1135,7 @@ async function boot(): Promise<void> {
         } : undefined,
         bodyDeform,
         now: lastRenderNow,
+        phoneTime,
         anim: lastBigAnimName,
         reducedMotion: isReducedMotion(),
         cursor: miniLook?.cursor ?? gazeCursor,
@@ -1546,6 +1551,8 @@ async function boot(): Promise<void> {
     if (mainId !== bound) {
       rest.stopTalking(now);
       mainId = bound;
+      phone.reset();
+      phoneTime = undefined;
       mainStatus = undefined;
       speechBubble.hide();
       closeAllStatusCards();
@@ -1558,10 +1565,11 @@ async function boot(): Promise<void> {
     }
     if (mainId && payload.aggregate !== mainStatus) {
       mainStatus = payload.aggregate;
+      phone.change(mainStatus,now);
       bigCat.setThinking(mainStatus === 'thinking' || mainStatus === 'working', now);
       if(rest.quiet)rest.sleep.notice(now);
-      if (mainStatus === 'waiting' || mainStatus === 'maybe-waiting') reportBigCat('waiting', now);
-      if (mainStatus === 'done' || mainStatus === 'error') reportBigCat(mainStatus, now);
+      if (!phone.active && (mainStatus === 'waiting' || mainStatus === 'maybe-waiting')) reportBigCat('waiting', now);
+      if ((!phone.active && mainStatus === 'done') || mainStatus === 'error') reportBigCat(mainStatus, now);
     }
     if (!miniBusy && !rest.quiet && !dndActive && !speechIsObstructed()) {
       const report = payload.shown.find(view =>
@@ -1899,6 +1907,7 @@ async function boot(): Promise<void> {
     }
 
     if (action === 'rub') {
+      phone.interrupt(now);
       resetBodyDeform(now, true);
       const { x, y } = toBigNative(e.clientX, e.clientY);
       rest.touch(now);
@@ -2142,16 +2151,18 @@ async function boot(): Promise<void> {
       // The initial choose-main prompt also arrives as a "say".
       const kind = choose || retryId ? 'notice' : source;
       const text = plainText(raw);
-      if (inputBubble.isOpen && kind !== 'notice') {
-        inputBubble.setPreviewReply(kind === 'os' ? '（心声）' + text : text, kind !== 'os');
-        return;
-      }
-      const action = choose ? () => chooseMain() : retryId ? () => window.pet?.retryMain(retryId) : kind === 'reply' ? () => {
-        inputBubble.open();
-        inputBubble.setPreviewReply(text);
-      } : undefined;
-      speechBubble.showMain(kind,text,action,choose?'选择主会话':undefined);
-      if (kind !== 'notice') triggerSpeechBlips(text, sfx);
+      phone.bubble(kind==='reply' || kind==='say',performance.now(),()=>{
+        if (inputBubble.isOpen && kind !== 'notice') {
+          inputBubble.setPreviewReply(kind === 'os' ? '（心声）' + text : text, kind !== 'os');
+          return;
+        }
+        const action = choose ? () => chooseMain() : retryId ? () => window.pet?.retryMain(retryId) : kind === 'reply' ? () => {
+          inputBubble.open();
+          inputBubble.setPreviewReply(text);
+        } : undefined;
+        speechBubble.showMain(kind,text,action,choose?'选择主会话':undefined);
+        if (kind !== 'notice') triggerSpeechBlips(text, sfx);
+      });
     }));
     window.pet.onChatAppended?.((entry: ChatEntry) => {
       historyPanel.appendEntry(entry);
@@ -2275,13 +2286,20 @@ async function boot(): Promise<void> {
       nextPetMoodAt = now+PET.moodEvery;
     }
 
+    // The phone is a 3D main-session action. The fallback atlas still gets
+    // its original think/idle keys, and direct manipulation always wins.
+    phoneTime=phone.draw(now,!actor3d.isReady || rest.quiet || dndActive || !!devPreviewAnim ||
+      !!dragState || actor3d.grabbing || bigCat.dragPhase!=='none' || !!rubPress ||
+      rubSession.isActive || pet.phase!=='idle' || quitPlea.isVisible ||
+      (!!miniLook && now<miniLook.until),reduced);
+
     // Advance roaming state before big cat updates its animation
     roam.update(now, {
       wantsRoam: !rest.quiet && bigCat.wantsRoam,
       dnd: dndActive || reduced || rest.quiet || mainStatus === 'working' ||
         mainStatus === 'thinking' || mainStatus === 'waiting' || mainStatus === 'maybe-waiting',
       busy: userBusy,
-      interacting: speechIsObstructed() || !!dragState || miniBusy,
+      interacting: speechIsObstructed() || !!dragState || miniBusy || !!phoneTime,
       dragging: Boolean(dragState?.dragging),
     });
 
@@ -2347,10 +2365,11 @@ async function boot(): Promise<void> {
     lastWalkSample = walkSample;
     syncPurr();
     canvas.dataset.sleepPhase = rest.sleep.phase;
-    canvas.dataset.bigAnim = sel.anim;
+    canvas.dataset.bigAnim = phoneTime ? 'phone' : sel.anim;
     // Keep the atlas player primed with its own fallback if the 3D draw fails.
-    lastBigAnimName = devPreviewAnim === null
-      ? bigCat.preferredRubPose ?? rawBigAnim : rawBigAnim;
+    lastBigAnimName = phoneTime ? 'phone'
+      : phone.replying && rawBigAnim==='think' ? 'idle'
+      : devPreviewAnim === null ? bigCat.preferredRubPose ?? rawBigAnim : rawBigAnim;
     lastRenderNow = now;
     if (rawBigAnim === 'walk_l' || rawBigAnim === 'walk_r') {
       const currScreenX =

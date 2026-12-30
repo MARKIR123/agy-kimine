@@ -271,7 +271,11 @@ export class SessionRegistry extends EventEmitter<SessionRegistryEvents> {
 
       case 'PostInvocation': {
         record.retireSince = undefined;
-        if (record.status === 'idle') {
+        // The bridge has no token event. A completed model invocation is
+        // the first output signal for a bound root with no tool calls.
+        if (record.id === this.mainId && (record.status === 'thinking' || record.status === 'idle')) {
+          record.status = 'working';
+        } else if (record.status === 'idle') {
           record.status = 'thinking';
         }
         if (

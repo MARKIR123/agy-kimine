@@ -159,6 +159,9 @@ async function run(){
     };
     return true;
   })()`;
+  if(process.argv.includes('--phone')){
+    return require('./check-phone-session.cjs')({js,tick,wc,wait,sessions,errors,pointerScript});
+  }
   if(process.argv.includes('--batch4')){
     return require('./batch4.cjs')({win,wc,js,frame,tick,wait,mgr,errors,windows,pointerScript,
       cursor,center,floor,showMini(){
