@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { projectCreases, wristBasis } from '../src/renderer/actor/wrist-mesh.js';
+import { inkFingerGaps, projectCreases, wristBasis } from '../src/renderer/actor/wrist-mesh.js';
 import shapes from '../src/renderer/actor/wrist-mesh.json';
 
 const identity = [1,0,0, 0,1,0, 0,0,1];
@@ -59,19 +59,57 @@ it('projects three front folds, one on each side and none behind the fist', () =
   counts.forEach((count, i) => {
     const view = [Math.cos(i*Math.PI/2),Math.sin(i*Math.PI/2)];
     const lines = projectCreases(shapes.fist.creases, raised, [32,32,10], view, []);
-    expect(lines.length).toBe(6*count);
+    expect(lines.length).toBe(count);
   });
 });
 
-it('drops isolated or touching marks and keeps facing stable near the cutoff', () => {
+it('drops foreshortened marks and keeps facing stable near the cutoff', () => {
   const visible:boolean[] = [];
   const count = (facing:number) => {
     const line = (z:number,length:number) => ({
       anchors:[[2,3,z],[2,3+length,z]],
-      normal:[facing,0,Math.sqrt(1-facing*facing)],
+      normal:[facing,0,Math.sqrt(1-facing*facing)], facing:.38,
     });
-    return projectCreases([line(0,1.4),line(1,1.4),line(4,.2)], raised,
-      [32,32.5,10], [1,0], visible).length/6;
+    return projectCreases([line(0,1.4),line(4,.2)], raised,
+      [32,32.5,10], [1,0], visible).length;
   };
   expect([.32,.5,.32,.2,.32].map(count)).toEqual([0,1,1,0,0]);
+});
+
+const palette={hex:['ink','skin','da8096'],lines:{ink:'ink'},G:{hand:2,cuff:3}};
+const gap={x:4,y:3,z:0,dx:0,dy:1,vertical:true,thumb:false,open:false};
+function palm() {
+  const color=new Uint8Array(10*10*4),mask=new Uint8Array(color.length);
+  const at=(x:number,y:number)=>4*(x+y*10);
+  for(let x=1;x<9;x++)for(let y=1;y<9;y++){
+    color[at(x,y)]=x===1||x===8||y===1||y===8?1:2;
+    mask.set([252,0,128,2],at(x,y));
+  }
+  const draw=(...gaps:typeof gap[])=>inkFingerGaps(gaps,palette,10,color,mask);
+  const marks=()=>Array.from(color.keys()).filter(i=>color[i]===3).map(i=>i/4);
+  return {color,mask,at,draw,marks};
+}
+
+it('starts at a notched outline and drops a thumb that would meet a knuckle', () => {
+  const {draw,marks,at,color,mask}=palm();
+  draw(gap,{...gap,x:3,y:4,dx:1,dy:0,thumb:true});
+  expect(marks()).toEqual([34,44]);
+  expect(color[at(4,1)]).toBe(0);
+  expect(mask[at(4,1)+3]).toBe(0);
+  expect(color[at(4,2)]).toBe(1);
+});
+
+it('rejects a distant, occluded or interrupted path to the outline', () => {
+  const {draw,marks,at,mask}=palm();
+  mask[at(4,2)+3]=1;
+  draw(gap,{...gap,x:5,y:5},{...gap,x:6,z:4});
+  expect(marks()).toEqual([]);
+});
+
+it('permits a straight thumb from the cuff, and no loose dot at a short edge', () => {
+  const {draw,marks,at,mask}=palm();
+  mask[at(4,1)+3]=3;
+  mask[at(7,3)+3]=1;
+  draw({...gap,thumb:true},{...gap,x:7,y:2});
+  expect(marks()).toEqual([24,34]);
 });

@@ -1,3 +1,4 @@
+import { inkFingerGaps } from './wrist-mesh.js';
 /* An actor as plain pictures: one call gives her as RGBA dots on clear ground, for any program that draws 2D pixels itself.
    Needs live.js before it. const f=await ActorFrame(actor); const image=f.draw({yaw:0,t:0});  -> ImageData, 128 x 144 dots, one dot = one pixel.
    s: the pose of live.js (t, stride, walk, run, wave, air, crouch, look, side, back, flare, turns, yaw, eye, mood). s.yaw 0 looks at the viewer, positive turns her to the viewer's right.
@@ -96,7 +97,7 @@ const limit=Math.floor(6*1024*1024/(W*H*3+LM.bone.byteLength));
 function draw(s,light){
  check();
  yaw=s.yaw||0;
- const key=!light && !LM.clothMoving && !LM.sleevesRaised && s.loopKey;
+ const key=!s.wrists && !light && !LM.clothMoving && !LM.sleevesRaised && s.loopKey;
  const hit=key && loop.get(key);
  if(hit){
    LM.bone.set(hit.bone);
@@ -112,8 +113,9 @@ function draw(s,light){
  gl.bindFramebuffer(gl.FRAMEBUFFER,LM.B.o.f);
  read(0,C);
  if(light)read(1,N);
- maskReady=Boolean(light || key);
+ maskReady=Boolean(light || key || LM.wristGaps);
  if(maskReady)read(2,M);
+ if(LM.wristGaps)inkFingerGaps(LM.wristGaps,L,W,C,M);
  gl.readBuffer(gl.COLOR_ATTACHMENT0);
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
  if(key && limit && !LM.clothMoving){
@@ -140,7 +142,7 @@ function colorize(light){
 const pack=gl.PIXEL_PACK_BUFFER;
 const pixels=new Uint8Array(C.length+M.length);
 const displayed=LM.bone.slice(), next=LM.bone.slice();
-let buffer, nextYaw;
+let buffer, nextYaw, nextGaps;
 function queue(s) {
   check();
   if(!buffer){
@@ -157,6 +159,7 @@ function queue(s) {
   next.set(LM.bone);
   LM.bone.set(displayed);
   nextYaw=s.yaw||0;
+ nextGaps=LM.wristGaps;
   gl.bindFramebuffer(gl.FRAMEBUFFER,LM.B.o.f);
   gl.bindBuffer(pack,buffer);
   read(0,0);
@@ -173,6 +176,7 @@ function present() {
   gl.bindBuffer(pack,null);
   C.set(pixels.subarray(0,C.length));
   M.set(pixels.subarray(C.length));
+ if(nextGaps)inkFingerGaps(nextGaps,L,W,C,M);
   maskReady=true;
   LM.bone.set(next);
   yaw=nextYaw;

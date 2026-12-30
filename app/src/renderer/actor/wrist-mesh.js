@@ -1,3 +1,4 @@
+import { yawnHand } from './yawn-face.js';
 import shapes from './wrist-mesh.json';
 import { mul, transformNormal } from './rig.js';
 
@@ -29,38 +30,68 @@ export function wristBasis(fore, side, pose) {
 
 // Project with the same joint, camera and dot scale as the vertex shader.
 // Visibility belongs to a particular hand and shape, never to the other arm.
-export function projectCreases(creases,r,origin,view,visible) {
+export function projectCreases(creases,r,origin,view,visible,open=false) {
   const [c,s]=view;
-  const lines=[],occupied=[];
   const project=point=>{
     const [x,y,z]=[0,3,6].map(i=>r[i]*point[0]+r[i+1]*point[1]+r[i+2]*point[2]);
-    return [Math.floor(origin[0]+y*c-x*s),Math.floor(origin[1]-z),origin[2]+x*c+y*s];
+    return [origin[0]+y*c-x*s,origin[1]-z,origin[2]+x*c+y*s];
   };
-  const gap=(a,b)=>Math.max(Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1]));
-  creases.forEach(({anchors,normal,facing:threshold=.38},i)=>{
+  const gaps=[];
+  creases.forEach(({anchors,normal,facing,thumb},i)=>{
     const n=transformNormal(r,normal);
-    const facing=n[0]*c+n[1]*s;
-    visible[i]=facing>threshold-(visible[i] ? .09 : 0);
-    if(!visible[i] || lines.length>=18)return;
-    const [a,b]=anchors.map(project);
-    if(!gap(a,b) || gap(a,b)>2)return;
-    // At this scale a diagonal pair reads as two specks. Use a connected
-    // elbow on diagonals and quantize shallower strokes to the major axis.
-    const dx=b[0]-a[0],dy=b[1]-a[1];
-    if(Math.abs(dx)>Math.abs(dy))b[1]=a[1];
-    else if(Math.abs(dx)<Math.abs(dy))b[0]=a[0];
-    else{
-      b[0]=a[0]+Math.sign(dx);
-      b[1]=a[1]+Math.sign(dy);
-    }
-    const dots=[a,b];
-    if(gap(a,b)===2)dots.push([(a[0]+b[0])/2,(a[1]+b[1])/2]);
-    else if(dx && dy && Math.abs(dx)===Math.abs(dy))dots.push([a[0],b[1]]);
-    if(occupied.some(q=>dots.some(p=>gap(p,q)<2)))return;
-    occupied.push(...dots);
-    lines.push(...a,...b);
+    visible[i]=n[0]*c+n[1]*s>facing-(visible[i] ? .09 : 0);
+    if(!visible[i])return;
+    const [[x,y,z],[u,v]]=anchors.map(project);
+    if(Math.hypot(u-x,v-y)<.7)return;
+    const a=Math.round(Math.atan2(v-y,u-x)*4/Math.PI)*Math.PI/4;
+    gaps.push({x:Math.floor(x),y:Math.floor(y),z,open,thumb,
+      dx:Math.round(Math.cos(a)),dy:Math.round(Math.sin(a)),vertical:Math.abs(v-y)>Math.abs(u-x)});
   });
-  return lines;
+  return gaps;
+}
+
+// The native palette and part/depth buffers include the final outline.
+// Reserve whole strokes, fingers first, so a thumb can never join a gap.
+export function inkFingerGaps(gaps,L,width,color,mask) {
+  const ink=L.hex.indexOf(L.lines.ink)+1, line=L.hex.indexOf('da8096')+1;
+  const hand=p=>color[p] && mask[p+3]===L.G.hand;
+  const outline=p=>hand(p) && (color[p]===ink || color[p]===yawnHand.contour+1);
+  const skin=p=>hand(p) && !outline(p) && color[p]!==line;
+  const row=4*width;
+  const clear=p=>{
+    for(let y=-row;y<=row;y+=row)for(let x=-4;x<=4;x+=4)
+      if(hand(p+x+y) && color[p+x+y]===line)return false;
+    return true;
+  };
+  for(const {x,y,z,dx,dy,vertical,thumb,open} of gaps){
+    const step=4*dx+row*dy;
+    let edge=4*(y*width+x);
+    if(!hand(edge) || Math.abs((mask[edge+2]-128)*.5-z)>2.35)continue;
+    for(let i=0;i<3 && skin(edge);i++)edge-=step;
+    if(!outline(edge) && !(thumb && mask[edge+3]===L.G.cuff))continue;
+    // Diagonal rays hit a staircase. Use the better of its two inward
+    // normals for a straight, four-connected stroke without an elbow.
+    const axes=vertical ? [row*dy,4*dx] : [4*dx,row*dy];
+    for(const d of axes){
+      if(!d)continue;
+      const a=edge+d,b=a+d,c=b+d,across=Math.abs(d)===4 ? row : 4;
+      if(!skin(a) || !skin(b) || !clear(a) || !clear(b))continue;
+      // Only inset an exposed, flat silhouette. Never punch through
+      // cheek, sleeve or hair, or deepen an existing notch.
+      const notch=!thumb && !color[edge-d] && outline(edge-across) && outline(edge+across)
+        && skin(c) && clear(c);
+      const third=notch || (open && skin(c) && clear(c));
+      if(notch){
+        color[edge]=0;
+        mask.fill(0,edge,edge+4);
+        color[a]=ink;
+        mask[a]=255;
+      }else color[a]=line;
+      color[b]=line;
+      if(third)color[c]=line;
+      break;
+    }
+  }
 }
 
 function upload(gl,L,shape) {
@@ -112,6 +143,6 @@ export function wristRenderer(gl,L,geo,skin) {
     const origin=[(L.width||128)/2+y*c-x*s,L.top/L.px+11-z,x*c+y*s];
     const key=shape+side;
     if(!history.has(key))history.set(key,[]);
-    return projectCreases(shapes[shape].creases,r,origin,uH,history.get(key));
+    return projectCreases(shapes[shape].creases,r,origin,uH,history.get(key),shape==='open');
   };
 }

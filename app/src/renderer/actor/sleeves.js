@@ -183,6 +183,7 @@ void main(){
       if(texelFetch(uEyes,ivec2(gl_FragCoord.xy/${ss}.),0).r>0.)discard;
     }
   }
+  if(uMesh<0. && part==${G.hand} && color==${id('da8096')})color=${id(lines.skin[0])};
   gl_FragDepth=.5-.3*depth*${px};
   oA=vec4(float(color+1)/255.,float(part)/255.,0.,1.);
   oN=vec4(normal,depth*${px});

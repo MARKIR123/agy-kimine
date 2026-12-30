@@ -77,29 +77,34 @@ def sculpt(shape):
     surface = BVHTree.FromPolygons([Vector(p[:3])/64 for p in points], faces, all_triangles=True)
     creases = []
 
-    def crease(start, end, flank=0):
+    def crease(edge, inside, flank=0, thumb=False):
         anchors, normal = [], Vector((0, 0, 0))
-        for y, z in (start, end):
+        for y, z in (edge, inside):
             origin = (z, y, 10*flank) if flank else (10, y, z)
             direction = (0, 0, -flank) if flank else (-1, 0, 0)
             point, n, _, _ = surface.ray_cast(origin, direction)
             assert point is not None
             anchors.append([round(v, 4) for v in point])
             normal += n
+            if shape == 'open':
+                # A gap faces midway between the two finger walls.
+                opposite = math.copysign(3.03-abs(z), z)
+                _, other, _, _ = surface.ray_cast((10, y, opposite), (-1, 0, 0))
+                if other is not None:
+                    normal += other
         creases.append(dict(anchors=anchors, normal=[round(v, 4) for v in normal.normalized()],
-                            facing=.87 if flank else .38))
+                            facing=.87 if flank else .38, thumb=thumb))
 
     if shape == 'fist':
         for z in (-1.49, 1.49):
-            crease((5.18, z), (6.69, z))
-        crease((3.0, .05), (2.76, 1.87))
+            crease((6.94, z), (5.18, z))
         # Side folds become visible as the front rolls away.
         for side in (-1, 1):
-            crease((4.71, .55), (6.43, .55), side)
+            crease((6.65, .55), (4.71, .55), side)
+        crease((2.62, 2.73), (2.95, .65), thumb=True)
     else:
-        for z in (-1.07, 1.07):
-            crease((5.18, z), (7.06, z))
-        crease((2.66, 2.65), (4.12, 3.29))
+        for z in (-1.24, 1.24):
+            crease((8.41, z), (6.25, z))
     print(shape, len(points), 'vertices', len(triangles), 'triangles')
     return dict(points=points, triangles=triangles, creases=creases)
 

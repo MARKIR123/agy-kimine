@@ -242,7 +242,7 @@ $('mesh-hands').onchange=()=>{
 function previewWrists(anim,p,frame){
   if(!$('mesh-hands').checked)return;
   if(p.wave!=null && anim==='wave_oh')return [{shape:'open',wave:true},null];
-  if(!p.raisedSleeves || !(p.fists?.[0]>.5))return;
+  if(!p.raisedSleeves)return;
   const ramp=(a,b)=>Math.max(0,Math.min(1,(frame-a)/(b-a)));
   let twist,bend;
   if(anim==='idle_act_stretch'){
@@ -254,6 +254,9 @@ function previewWrists(anim,p,frame){
   }else if(anim==='cheer'){
     twist=90;bend=-25;
   }else return;
+  // During the blend keep the old silhouette without voting fragments
+  // of its painted creases into the first or last few frames.
+  if(!(p.fists?.[0]>.5))return [null,null];
   const pose={shape:'fist',twist,bend};
   return [pose,pose];
 }
