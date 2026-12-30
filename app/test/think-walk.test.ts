@@ -20,21 +20,37 @@ const think=(elapsedMs:number,short=false,still=false)=>
   evaluateActorMove(short?'idle_act_think':'think',{elapsedMs,reducedMotion:still,idleClock:0}).output;
 
 describe('chin rest',()=>{
-  it('keeps a clear lid, two visible irises and the short mouth through glances and blinks',()=>{
-    const grid=Array.from({length:14},()=>Array(34).fill(-1));
-    const copy=structuredClone(grid);
-    const [down,aside,blink]=[thinkingEyes(grid,27,1),thinkingEyes(grid,27,0),thinkingEyes(grid,27,1,true)];
-    expect(grid).toEqual(copy);
-    for(const face of [down,aside,blink]) {
-      expect(face.slice(0,2).flat().every(v=>v===-1)).toBe(true);
+  it('moves the standing half-lidded eye as a unit and uses the regular blink',()=>{
+    const grid=()=>Array.from({length:14},()=>Array(34).fill(-1));
+    const src={y:-2,g:grid()},shut={y:-4,g:grid()};
+    for(const [start,iris] of [[2,7],[21,25]]) {
+      src.g[3].fill(0,start,iris+5);
+      for(let row=4;row<=7;row++){
+        src.g[row].fill(34,start+1,iris);
+        src.g[row].splice(iris,6,0,row,iris,0,31,0);
+      }
+    }
+    shut.g[8].fill(0,3,10);
+    const copy=structuredClone(src);
+    const down=thinkingEyes(src,27,1),aside=thinkingEyes(src,27,0),blink=thinkingEyes(src,27,1,shut);
+    expect(src).toEqual(copy);
+    for(const face of [down,aside,blink])
       expect(face.slice(10).flat().filter(v=>v>=0)).toEqual([44,44,44]);
+    for(const [start,iris] of [[2,7],[21,25]]){
+      for(const [face,shift] of [[down,start===2?0:-3],[aside,start===2?1:-1]] as const) {
+        const top=3;
+        for(let y=top;y<top+2;y++)
+          expect(face[y].slice(start,iris+6+shift).every(c=>c===0)).toBe(true);
+        for(let k=0;k<4;k++)
+          expect(face[top+2+k].slice(iris+shift,iris+6+shift)).toEqual(src.g[4+k].slice(iris,iris+6));
+        if(shift===-3) {
+          expect(face[top+2][iris+shift-1]).toBe(-1);
+          expect(face[top+2].slice(iris+3,iris+6)).toEqual([34,34,34]);
+        } else expect(face[top+2][iris+shift-1]).toBe(34);
+      }
     }
-    for(const [x,c] of [[2,18],[21,26]]){
-      expect(down[2].slice(x,x+12)).toEqual(Array(12).fill(0));
-      expect(down[5].indexOf(c)).toBe(aside[4].indexOf(c)-2);
-      expect(down[5].indexOf(c)).toBeGreaterThan(x);
-      expect(blink.flat()).not.toContain(c);
-    }
+    expect(blink[6]).toEqual(shut.g[8]);
+    expect(blink.slice(0,10).flat().filter(v=>v>=0)).toEqual(Array(7).fill(0));
   });
 
   it('lowers the eyes before the head and keeps the effect specific to thinking',()=>{

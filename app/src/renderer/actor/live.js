@@ -68,6 +68,8 @@ void pose(out vec3 p,out vec3 n){vec4 a=vec4(0),b=vec4(0),c=vec4(0);for(int i=0;
     vec3 roundFist=axis*2.85+radial*mix(3.32,7.5,front);
     float fold=side>0.?uFold.x:uFold.y;
     vec3 palm=axis*(side>0.?5.8:3.75)+radial*(side>0.?vec3(3.3,5.6,4.5):vec3(4.8,5.35,4.1));
+    // Roll the knuckles up and inward, keeping the wrist seated in its cuff.
+    if(side<0.) palm+=vec3(.7,.95,.9)*smoothstep(-1.,.1,radial.z);
     p = mix(p,cuff+mix(roundFist,palm,fold)*${PX},fist);
 #else
     p = mix(p,cuff+(axis*2.85+radial*mix(3.32,7.5,front))*${PX},fist);
@@ -93,11 +95,21 @@ void main(){int part=vK&31;int c=int(texture(uT,vec3(vT,float(vK>>5))).r*255.+.5
  if(fold>.05 && part==${G.top} && abs(vR.y)>22.*${PX} && ${isin('c',FACE)})
    c=dot(vN.xyz,vec3(-.35,.72,.6))*s>0.? ${ci(N_.skin_shade)}: ${L.shi[ci(N_.skin_shade)]};
  // The folds expose the dark piping baked into the inside of the shirt.
- // Select cloth in bind space; the gold edge and dark wristband stay put.
+ // The left shoulder remains white as the arm crosses the body.
  float sleeve=vR.y/${PX};
- if(fold>.35 && part==${G.top} && ((sleeve< -24. && sleeve> -37.) ||
-                                  (sleeve>12. && sleeve<23.)))
+ if(fold>.35 && part==${G.top} && sleeve>12. && sleeve<23.)
    c=dot(vN.xyz,vec3(-.35,.72,.6))*s>-.12 ? ${ci(N_.skin_shade)}: ${L.shi[ci(N_.skin_shade)]};
+ if(fold>.35 && sleeve< -24. && (part==${G.top} || part==${G.cuff})){
+   // Continue the turned-up band onto the sleeve. The hem and both
+   // short folds follow the cloth through the whole arm swing.
+   float along=-sleeve,across=vR.x/${PX}-7.45;
+   float side=abs(vN.x);
+   bool crease=(across>-.5 && abs(along-32.5-.34*across)<.65) ||
+               (across< -1. && abs(along-30.+.32*across)<.65);
+   int white=${ci(N_.skin_shade)};
+   c=along>37.1 ? ${ci(N_.cloth)} : along>35.95 ? ${ci(N_.gold[0])} :
+     side>.82 ? SH[SH[white]] : side>.52 || crease ? SH[white] : white;
+ }
  // The white stocking turns into the shadow of the hem at the knee.
  if(fold>.35 && part==${G.leg} && sleeve<0. && c==${ci(N_.skin_shade)} &&
     (vN.x*s>.36 || (vR.z> -14.*${PX} && vN.y*s<.45))) c=${L.shi[ci(N_.skin_shade)]};
@@ -284,7 +296,7 @@ const MOODS=['open','shut','happy',...(FC.moods||[])],[R0,C0]=L.eye0,INK=ci(N_.i
 const lowered=new Map();
 function gazeLayer(src,down,blink){
   const key=blink?2:down;
-  if(!lowered.has(key))lowered.set(key,{...src,g:thinkingEyes(src.g,C0,down,blink)});
+  if(!lowered.has(key))lowered.set(key,{...src,g:thinkingEyes(src,C0,down,blink?FC.layers.shut:undefined)});
   return lowered.get(key);
 }
 let downGaze=0,speech,thinking;
@@ -342,7 +354,8 @@ const render=(s,view,frameOnly=false)=>{pose(s);
    const point=worldAt(name,[7.45,sign*40.6,31].map(v=>v*PX));
    const reach=sign*(i?3.75:5.8)*PX/Math.hypot(r[1],r[4],r[7]);
    const [x,y,z]=point.map((v,j)=>v+reach*r[3*j+1]);
-   return [CW/2+(y*Math.cos(h)-x*Math.sin(h))/PX,(TOP-z)/PX+11];
+   const roll=i ? uFold[i]*PX : 0;
+   return [CW/2+((y+.95*roll)*Math.cos(h)-(x+.7*roll)*Math.sin(h))/PX,(TOP-z-.9*roll)/PX+11];
  }):[0,0,0,0];
  (s.chinRest?P.chin:P.geo).use({uB:bone,uBristle,uFists,uFold,uAnkles,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);gl.disable(gl.DEPTH_TEST);
  full(P.vote,B.a,{},{uA:B.g.t[0],uN:B.g.t[1]});full(P.tidy,B.b,{uFirst:1},{uA:B.a.t[0],uN:B.a.t[1]});full(P.tidy,B.a,{uFirst:0},{uA:B.b.t[0],uN:B.b.t[1]});full(P.tidy,B.b,{uFirst:0},{uA:B.a.t[0],uN:B.a.t[1]});full(P.ink,B.o,{uFold,uCenters,uRound:Math.max(...uFists),uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
