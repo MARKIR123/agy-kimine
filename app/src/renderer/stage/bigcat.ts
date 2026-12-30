@@ -79,8 +79,6 @@ const LOW_ENERGY_ACTION_THRESHOLD = 25;
 const HIGH_BOREDOM_ACTION_THRESHOLD = 60;
 const HIGH_CURIOSITY_ACTION_THRESHOLD = 60;
 const MOOD_ACTION_WEIGHT = 3;
-const HIGH_BOREDOM_ROAM_THRESHOLD = 75;
-const DEFAULT_ROAM_BOREDOM_MS = 20_000;
 
 function collectIdleActions(atlas: AtlasJson | null): IdleActionAnim[] {
   if (!atlas) {
@@ -151,8 +149,6 @@ export interface BigCatOptions {
   idleActionChance?: number;
   /** Cooldown in ms after an idle action ends before another may trigger (default 20_000). */
   idleActionCooldownMs?: number;
-  /** Sustained high-boredom duration in ms before wanting to roam (default 20_000). */
-  roamBoredomMs?: number;
   /** Optional sprite atlas used to query hiss variants and animation durations. */
   atlas?: AtlasJson;
   /** Optional custom callback to query animation playthrough duration in ms (overrides atlas duration lookup). */
@@ -197,7 +193,6 @@ export class BigCatBrain {
     if (active !== this.dozing) this.clearIdleState();
     this.dozing = active;
   }
-  private readonly roamBoredomMs: number;
   private readonly atlas: AtlasJson | null;
   private readonly animDurationLookup: ((anim: string) => number | null) | null;
 
@@ -244,7 +239,7 @@ export class BigCatBrain {
   private lastIdleAction: IdleActionAnim | null = null;
 
   private mood: Mood | null = null;
-  private highBoredomSince: number | null = null;
+  private nextStroll: number;
   private roaming = false;
   private walkingDir: 'l' | 'r' | null = null;
   private gazeAnim: GazeAnim | null = null;
@@ -294,7 +289,7 @@ export class BigCatBrain {
       Math.max(0, opts.idleActionChance ?? 0.3),
     );
     this.idleActionCooldownMs = Math.max(0, opts.idleActionCooldownMs ?? 20_000);
-    this.roamBoredomMs = Math.max(0, opts.roamBoredomMs ?? DEFAULT_ROAM_BOREDOM_MS);
+    this.nextStroll = this.scheduleStroll(initialNow);
     this.atlas = opts.atlas ?? null;
     this.idleActionCandidates = collectIdleActions(this.atlas);
     this.animDurationLookup = opts.getAnimDurationMs ?? null;
@@ -350,13 +345,12 @@ export class BigCatBrain {
     ) {
       return false;
     }
-    if (this.mood === null || this.mood.boredom < HIGH_BOREDOM_ROAM_THRESHOLD) {
-      return false;
-    }
-    if (this.highBoredomSince === null) {
-      return false;
-    }
-    return this.lastNow - this.highBoredomSince >= this.roamBoredomMs;
+    return this.lastNow >= this.nextStroll;
+  }
+
+  private scheduleStroll(now: number) {
+    // A completed turn reduces boredom. Frequent replies must not starve walks.
+    return now + 150_000 + Math.random() * 120_000;
   }
 
   setMood(mood: Mood, now?: number): void {
@@ -364,7 +358,6 @@ export class BigCatBrain {
       this.lastNow = Math.max(this.lastNow, now);
     }
     this.mood = { ...mood };
-    this.syncHighBoredom(this.lastNow);
   }
 
   forceRoamSoon(now?: number): void {
@@ -372,12 +365,7 @@ export class BigCatBrain {
       this.lastNow = Math.max(this.lastNow, now);
     }
     this.markWakeEvent(now);
-    if (this.mood === null) {
-      this.mood = { boredom: 90, curiosity: 30, energy: 80, affection: 50 };
-    } else {
-      this.mood = { ...this.mood, boredom: 90 };
-    }
-    this.highBoredomSince = this.lastNow - this.roamBoredomMs;
+    this.nextStroll = this.lastNow;
   }
 
   roamStarted(now?: number): void {
@@ -385,7 +373,6 @@ export class BigCatBrain {
       this.lastNow = Math.max(this.lastNow, now);
     }
     this.roaming = true;
-    this.highBoredomSince = null;
     this.clearIdleState();
   }
 
@@ -395,7 +382,7 @@ export class BigCatBrain {
     }
     this.roaming = false;
     this.walkingDir = null;
-    this.highBoredomSince = null;
+    this.nextStroll = this.scheduleStroll(this.lastNow);
     this.markWakeEvent(now);
   }
 
@@ -643,7 +630,6 @@ export class BigCatBrain {
   update(now: number): BigCatAnimId {
     this.selectedRubPose = null;
     this.lastNow = Math.max(this.lastNow, now);
-    this.syncHighBoredom(now);
     if (this.pendingActivityReset) {
       this.lastActivityAt = Math.max(this.lastActivityAt, now);
       this.pendingActivityReset = false;
@@ -1077,19 +1063,6 @@ export class BigCatBrain {
       } else {
         this.nextIdleVariantCheckAt = now + this.idleVariantCheckIntervalMs;
       }
-    }
-  }
-
-  private syncHighBoredom(now: number): void {
-    if (this.mood === null) {
-      return;
-    }
-    if (this.mood.boredom >= HIGH_BOREDOM_ROAM_THRESHOLD) {
-      if (!this.roaming && this.highBoredomSince === null) {
-        this.highBoredomSince = now;
-      }
-    } else {
-      this.highBoredomSince = null;
     }
   }
 

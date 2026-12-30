@@ -294,7 +294,7 @@ async function boot(): Promise<void> {
       }
     },
     onLinger: (now) => {
-      bigCat.triggerIdleAction(['idle_act_look_back', 'idle_act_sit'], now);
+      bigCat.triggerIdleAction(['idle_act_look_back', 'idle_act_look_up'], now);
     },
   });
 
@@ -803,8 +803,6 @@ async function boot(): Promise<void> {
       }
       if (action === 'debugRoam') {
         const now = performance.now();
-        mood.setBoredom(90);
-        bigCat.setMood(mood.mood, now);
         bigCat.forceRoamSoon(now);
         return;
       }
@@ -2338,6 +2336,7 @@ async function boot(): Promise<void> {
 
   canvas.addEventListener('pointerdown', (e: PointerEvent) => {
     const hit = hitTest(e.clientX, e.clientY);
+    if (hit) roam.stopStroll();
     const action = classifyPointerDown(e.button, e.altKey, hit);
     if (!action || !hit) return;
 
@@ -2637,6 +2636,7 @@ async function boot(): Promise<void> {
       cancelActiveRub(now);
       resetBodyDeform(now,true);
       updateGrabStage();
+      roam.stopStroll();
       entering = true;
       quitPlea.cancel();
       gazeCursor = null;
@@ -2831,14 +2831,15 @@ async function boot(): Promise<void> {
     // Advance roaming state before big cat updates its animation
     roam.update(now, {
       wantsRoam: !rest.quiet && bigCat.wantsRoam,
-      dnd: dndActive,
+      dnd: dndActive || reduced || rest.quiet || mainStatus === 'working' ||
+        mainStatus === 'thinking' || mainStatus === 'waiting' || mainStatus === 'maybe-waiting',
       busy: userBusy,
-      interacting: isUserInteracting() || devPreviewAnim !== null,
+      interacting: speechIsObstructed() || !!dragState || !!pinnedCardId,
       dragging: Boolean(dragState?.dragging),
     });
 
     // Advance big cat
-    const gazeAnim = gaze?.update(now, gazeCursor, {
+    const gazeAnim = roam.phase === 'lingering' ? null : gaze?.update(now, gazeCursor, {
       busyWithOtherAnim: document.hidden || devPreviewAnim !== null || bigCat.busyWithOtherAnim,
       overCat: gazeCursor !== null && isOverBigCat(gazeCursor.x, gazeCursor.y),
     }) ?? null;
@@ -2915,7 +2916,7 @@ async function boot(): Promise<void> {
       } else {
         lastWalkScreenX = null;
         // Stationary preview walk (e.g. devPreviewAnim): match RoamController's cruising speed.
-        lastWalkDeltaNative = WALK_SPEED * (Math.min(dtMs, 100) / 1000);
+        lastWalkDeltaNative = devPreviewAnim ? WALK_SPEED * (Math.min(dtMs, 100) / 1000) : 0;
       }
     } else {
       lastWalkScreenX = null;
