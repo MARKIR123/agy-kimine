@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { STRIDE, WALK_RAMP, WALK_SPEED, walkDistance } from '../src/shared/walk.js';
-import { Actor3dController, type Actor3dFrameInput } from '../src/renderer/actor/controller.js';
+import { Actor3dController, buildActorPose, type Actor3dFrameInput } from '../src/renderer/actor/controller.js';
+import { thinkingEyes } from '../src/renderer/actor/think-eyes.js';
+import { inverse, product, rotations } from '../src/renderer/actor/rotation.js';
 import { DEFAULT_ACTOR_PX, evaluateActorMove } from '../src/renderer/actor/moves-ext.js';
 import { toeTap } from '../src/renderer/actor/think.js';
 import { gait } from '../src/renderer/actor/gait.js';
@@ -16,6 +18,58 @@ const think=(elapsedMs:number,short=false,still=false)=>
   evaluateActorMove(short?'idle_act_think':'think',{elapsedMs,reducedMotion:still,idleClock:0}).output;
 
 describe('chin rest',()=>{
+  it('moves the irises together within the lids without changing the source expression',()=>{
+    const grid=Array.from({length:14},(_,y)=>Array.from({length:34},(_,x)=>100*y+x));
+    for(const start of [4,22]){
+      for(let y=4;y<8;y++)grid[y][start]=34;
+      grid[7][start+1]=-1;
+    }
+    const copy=structuredClone(grid);
+    const down=thinkingEyes(grid,27,1);
+    expect(thinkingEyes(grid,27,0)).toBe(grid);
+    expect(grid).toEqual(copy);
+    expect(down.slice(0,4)).toEqual(grid.slice(0,4));
+    expect(down.slice(8)).toEqual(grid.slice(8));
+    for(const start of [4,22]){
+      expect(down[4][start+3]).toBe(34);
+      expect(down[5][start+3]).toBe(grid[4][start+5]);
+      expect(down[7][start+1]).toBe(-1);
+      expect(down[7][start+4]).toBe(grid[6][start+6]);
+    }
+  });
+
+  it('lowers the eyes before the head and keeps the effect specific to thinking',()=>{
+    const c=new Actor3dController();
+    c.step(input('think',0));
+    const early=buildActorPose(c.step(input('think',510)));
+    expect(early.downGaze).toBe(1);
+    expect(angle(early.turns!,'head',1)).toBe(0);
+    const hold=buildActorPose(c.step(input('think',950)));
+    expect(hold.chinRest).toBe(true);
+    expect(angle(hold.turns!,'head',0)).toBe(9);
+    expect(angle(hold.turns!,'head',1)).toBe(12);
+    expect(think(7200).downGaze).toBe(0);
+    c.step(input('idle',1000));
+    expect(c.step(input('idle',1060)).downGaze).toBeLessThan(.5);
+    expect(buildActorPose(c.step(input('idle',1500))).chinRest).toBeUndefined();
+    expect(buildActorPose(c.step(input('pet_annoyed',1550))).downGaze).toBeUndefined();
+  });
+
+  it('keeps both cuffs oblique and the supporting forearm horizontal',()=>{
+    for(let ms=0;ms<=1400;ms+=10){
+      const pose=think(ms,true);
+      const r=rotations([['armL',0,-63],['armR',0,63],['armL',1,-7],['armR',1,-7],
+        ['foreL',0,-7],['foreR',0,7],...pose.turns]);
+      for(const side of ['L','R']){
+        const q=product(r.get('arm'+side)!,r.get('fore'+side)!);
+        const direction=product(product(q,[0,side==='L'?1:-1,0,0]),inverse(q));
+        expect(direction[0]).toBeLessThan(.8);
+        if(ms===850)expect(side==='L'?-direction[1]:direction[2]).toBeGreaterThan(.95);
+      }
+      expect(Math.max(...pose.scales!.flatMap(s=>s[1]))).toBeLessThanOrEqual(1.25);
+    }
+  });
+
   it('shifts weight, folds the support, lifts the other hand, then lowers the head',()=>{
     const early=think(125),mid=think(360),hold=think(900);
     expect(angle(early.turns,'root',0)).toBeLessThan(0);
