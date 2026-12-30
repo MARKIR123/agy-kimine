@@ -16,23 +16,29 @@ const sample = (i:number,reducedMotion=false) => evaluateActorMove(stretch,{
 describe('stretch', () => {
   it('preserves the dip, sustained toe rise and fast landing without baked secondary motion', () => {
     expect(clip.secondary).toEqual([]);
-    expect(clip.frames).toHaveLength(109);
-    expect(sample(15).turns[0][3]).toBeCloseTo(-1);
-    for(const i of [...Array.from({length:21},(_,j)=>54+j),84,87]) {
+    expect(clip.frames).toHaveLength(90);
+    expect(sample(24).rise).toBeLessThan(-4);
+    expect(sample(64).rise).toBeLessThan(-3);
+    expect(sample(40).rise).toBeGreaterThan(3);
+    const mark=(name:string)=>Number(clip.events.find(([,event])=>event===name)?.[0]);
+    const hold=(mark('release')-mark('hold'))/clip.fps;
+    expect(hold).toBeGreaterThanOrEqual(.75);
+    expect(hold).toBeLessThanOrEqual(.85);
+    for(let i=0;i<90;i++){
       const f=sample(i);
-      expect(f.eye).toBe(1);
-      if(i<=74) expect(f.turns[0][3]).toBeCloseTo(1.58);
-      expect(f.fists).toEqual([1,1]);
+      expect(f.scales).toEqual([]);
+      if(i>=16 && i<68)expect(f.eye).toBe(1);
+      if(i>=12 && i<=66)expect(f.fists).toEqual([1,1]);
+      if(i>=36 && i<=55)expect(f.rise).toBeGreaterThan(2);
       for(const [index,side] of ['L','R'].entries()){
-        const shinPitch=f.turns.reduce((a,[bone,k,d])=>a+(k===1 && (bone==='thigh'+side || bone==='shin'+side)?d:0),0);
-        expect(shinPitch+(f.ankles?.[index]??0)).toBeCloseTo(i<=74?10:0);
+        const pitch=f.turns.reduce((a,[bone,k,d])=>a+(k===1 && (bone==='hips' || bone==='thigh'+side || bone==='shin'+side)?d:0),0);
+        expect(pitch+(f.ankles?.[index]??0)).toBeCloseTo(clip.tracks.step[i]*24);
       }
     }
-    expect(sample(87).turns[0][3]).toBeCloseTo(-.98);
-    expect(sample(99).allowBlink).toBe(false);
-    expect(sample(102)).toEqual(sample(0));
-    expect(sample(108)).toEqual(sample(0));
-    expect(sample(60,true)).toEqual(sample(0));
+    expect(sample(72).allowBlink).toBe(false);
+    expect(sample(85)).toEqual(sample(0));
+    expect(sample(89)).toEqual(sample(0));
+    expect(sample(40,true)).toEqual(sample(0));
   });
 
   it('uses the clip duration without an atlas entry, and clears the action on speech or work', () => {
@@ -64,10 +70,12 @@ describe('stretch', () => {
     const from=controller.pickupPose!;
     expect(from).toBe(pose!);
     expect(from.raisedSleeves).toBe(true);
+    expect(from.stretch).toBe(true);
     controller.render(frame,{...input,now:2550,anim});
     expect(pose!.ankles).toEqual(from.ankles);
     expect(pose!.fists).toEqual(from.fists);
     expect(pose!.raisedSleeves).toBe(true);
+    expect(pose!.stretch).toBe(true);
     expect(pose!.phone).toBeUndefined();
     expect(pose!.chinRest).toBeFalsy();
     const result=rotations(pose!.turns);
@@ -77,5 +85,6 @@ describe('stretch', () => {
     }
     controller.render(frame,{...input,now:2850,anim});
     expect(pose!.raisedSleeves).toBeFalsy();
+    expect(pose!.stretch).toBeFalsy();
   });
 });

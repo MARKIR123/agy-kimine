@@ -21,6 +21,7 @@ export interface ActorPose {
   fists?: [number, number];
   /** Keep the lining and compact palms visible when the sleeves turn up. */
   raisedSleeves?: boolean;
+  stretch?: boolean;
   /** Source frame for unfolding the planted legs during an interruption. */
   seated?: {frame:number; px:number};
   /** Shoe pitch relative to each shin, in degrees. */

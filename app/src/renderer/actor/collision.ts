@@ -109,7 +109,7 @@ function support(a:Volume,s:Support):Contact|null {
 
 // An arm or tuft may pass in front of the skull without touching it in 3D.
 // Keep the small projected eye/mouth area clear as a separate visual constraint.
-function face(a:Volume,head:Volume,yaw:number):Contact|null {
+function face(a:Volume,head:Volume,yaw:number,stretch:boolean):Contact|null {
   const c=Math.cos(yaw),s=Math.sin(yaw),h=head.axes!,m=head.basis!;
   const centre=plus(head.centre,col(m,2),-h[2]*.23);
   const rel=sub(a.a,centre),v=sub(a.b,a.a);
@@ -118,7 +118,9 @@ function face(a:Volume,head:Volume,yaw:number):Contact|null {
   const p=plus(a.a,v,t);
   if ((p[0]-centre[0])*c-(p[1]-centre[1])*s<h[0]*.42) return null;
   const x=side+du*t,z=p[2]-centre[2],l=Math.sqrt(x*x+z*z);
-  const depth=a.radius+h[1]*(a.group===2?.74:.57)-l;
+  // The stretch tucks the fists against the cheeks. Reserve the centre
+  // of the face for the eyes and mouth while keeping full skull contact.
+  const depth=a.radius+h[1]*(a.group!==2 ? .57 : stretch ? .45 : .74)-l;
   return depth>0?{p,n:l>.001?[s*x/l,c*x/l,z/l]:[0,0,-1],depth}:null;
 }
 
@@ -145,6 +147,7 @@ export class Collision {
   private yaw=0;
   private fists=0;
   private coverMouth=false;
+  private stretch=false;
   private binds:Shape[];
   private ground:number;
   private seated=false;
@@ -204,6 +207,7 @@ export class Collision {
     }
     this.seated=!!pose.seated;
     this.coverMouth=pose.yawn!==undefined;
+    this.stretch=!!pose.stretch;
     this.fists=Math.max(...(pose.fists??[0,0]));
     this.yaw=pose.yaw??0;
     for(const i of this.joints) this.pivots[i]=transform(matrices[i],this.heads[i],this.px);
@@ -326,7 +330,7 @@ export class Collision {
         // Intentional screen overlap at the mouth and gold eye. Keep all
         // physical contacts with the head, hair and chest above.
         if(this.coverMouth && a.group===2 && a.name.endsWith('L'))continue;
-        apply(a,'gaze',face(a,this.head,this.yaw),0,.15);
+        apply(a,'gaze',face(a,this.head,this.yaw,this.stretch),0,.15);
       }
     }
     return worst;

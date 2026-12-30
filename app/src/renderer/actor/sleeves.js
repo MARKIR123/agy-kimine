@@ -23,7 +23,7 @@ void main(){
   gl_Position=vec4((p+corner*(abs(uElbow.xy-uWrist.xy)*.5+12.))/vec2(${width/2}.,${height/2}.)-1.,0.,1.);
 }`,H+`
 uniform vec3 uElbow,uWrist;
-uniform float uSide,uCurl,uFloor;
+uniform float uSide,uCurl,uFloor,uStretch;
 uniform vec3 uFall;
 uniform sampler2D uEyes;
 ${sleeveSample}
@@ -55,6 +55,8 @@ void main(){
   bool meet=contact>.95;
   center=round(center+origin)-origin;
   center.x=mix(center.x,uSide*3.5,contact);
+  bool compact=uStretch>.5 && fist;
+  if(compact)center=floor(uWrist.xy+aim*(2.8+min(0.,uFall.z))*extension+origin)+.5-origin;
   vec2 d=pixel-center;
   vec2 palm=vec2(dot(d,vec2(-aim.y,aim.x))*uSide,dot(d,aim));
   float depth;
@@ -66,8 +68,8 @@ void main(){
   // follow it two native dots inward; no free-floating dots on the palm.
   float between=abs(abs(palm.x)-1.16);
   float ridge=1.-smoothstep(.17,.87,between);
-  if(fist && !meet && palm.y>3.68-.28*ridge)discard;
-  if(fist && (dot(palm,palm)<17.1 || dot(thumb,thumb)<2.45)){
+  if(fist && !compact && !meet && palm.y>3.68-.28*ridge)discard;
+  if(fist && (compact ? dot(palm,palm)<12.25 : dot(palm,palm)<17.1 || dot(thumb,thumb)<2.45)){
     // Anchor the creases to a native pixel so the two fingers remain
     // distinct even when the view is nearly parallel to the cuff.
     vec2 v=floor(d)+.5;
@@ -80,6 +82,11 @@ void main(){
     color=seam ? ${id('da8096')} : finger || joint ? ${L.shi[id(lines.skin[3])]} :
       light< -1.65 ? ${id(lines.skin[3])} :
       light<-.55 ? ${id(lines.skin[1])} : ${id(lines.skin[0])};
+    if(compact){
+      vec2 knuckle=floor(d+.5);
+      bool crease=abs(knuckle.x)==1. && knuckle.y<=-1.;
+      color=crease ? ${id('da8096')} : knuckle.y>1. ? ${id(lines.skin[1])} : ${id(lines.skin[0])};
+    }
     float n=sqrt(max(.1,18.-dot(d,d)));
     normal=normalize(vec3(d,n));
     depth=uWrist.z+4.6+.45*n;
@@ -104,9 +111,15 @@ void main(){
     // Taper only an outward, nearly level forearm. Keep the lower
     // corner of the cuff about two dots farther out than the upper.
     float level=smoothstep(.5,.9,axis.x*uSide)*(1.-smoothstep(.18,.54,abs(axis.y)));
+    if(compact){
+      // Weight gathers below the wrist as the forearm lifts.
+      offset-=gravity*rise*(.9*belly+.65*(1.-t1));
+      size-=rise*1.8*(1.-smoothstep(0.,.89,t1));
+    }
     offset-=level*.38*belly;
     size-=level*1.68*(1.-smoothstep(0.,.89,t1));
     float slope=mix(gravity*.108,-.17-axis.y,level);
+    if(compact)slope-=.18*rise;
     float edge=along-end+slope*y+.008*y*y;
     float acrossEdge=abs(offset)+max(0.,edge+1.35)*.66;
     float cap=min(along,0.);
@@ -136,6 +149,7 @@ void main(){
       if((markPad.y>1.68 && abs(markPad.x)<2.8 && split<.53) || (abs(markPad.x+3.36+.45*markPad.y)<.53 && markPad.y<1.25 && markPad.y> -1.9))color=${id('da8096')};
       part=${G.hand};
     }else if(h<=0. || edge>0.){
+      if(compact)discard;
       float toward=1.-smoothstep(8.,12.,span);
       float wristRadius=mix(3.62,3.02,toward)-.85*smoothstep(.2,1.6,along-span);
       if(along<end-1. || along>span+1.6+max(0.,uFall.z) || abs(across)>wristRadius)discard;
@@ -167,7 +181,7 @@ void main(){
   oA=vec4(float(color+1)/255.,float(part)/255.,0.,1.);
   oN=vec4(normal,depth*${px});
 }`);
-  return (worldAt,angle,folds,curl,uEyes,support)=>{
+  return (worldAt,angle,folds,curl,uEyes,support,stretch)=>{
     const uFloor=support?.floor??-1000;
     const c=Math.cos(angle),s=Math.sin(angle);
     for(const uSide of [1,-1]){
@@ -181,7 +195,7 @@ void main(){
       };
       const uElbow=project(L.heads[L.names.indexOf(bone)]);
       const uWrist=project([7.45*px,uSide*40.6*px,31*px]);
-      program.use({uElbow,uWrist,uSide,uCurl:curl[i],uFall:[coverage,rise,travel],uFloor},{uEyes});
+      program.use({uStretch:stretch?1:0,uElbow,uWrist,uSide,uCurl:curl[i],uFall:[coverage,rise,travel],uFloor},{uEyes});
       gl.drawArrays(gl.TRIANGLES,0,3);
     }
   };

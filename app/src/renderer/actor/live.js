@@ -1,3 +1,4 @@
+import { stretchFace } from './stretch-face.js';
 import { phoneRenderer, phoneGrip } from './phone-prop.js';
 import { sleeveRenderer, sleeveSample } from './sleeves.js';
 import { keepIrisWidth, thinkingEyes } from './think-eyes.js';
@@ -165,7 +166,7 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
  else if(a.x>0&&!(uPhone>.5&&a.y==${G.hand})&&!${isin('a.x',N_.keep.map(h=>ci(h)+1))}&&!${isin('a.y',[G.face,G.pin,G.gem,G.star,G.cuff,19])}){int n=0;ivec2 o=P;for(int i=0;i<4;i++)if(g(P+D4[i])==a){n++;o=P+D4[i];}int m=0;if(n==1)for(int i=0;i<4;i++)if(o+D4[i]!=P&&g(o+D4[i])==a)m++;
   if(n==0||n==1&&m==0){int best=0,bc=a.x;for(int i=0;i<9;i++){ivec2 v=g(P+ivec2(i%3-1,i/3-1));if(i==4||v.y!=a.y||v.x==a.x)continue;int c=0;for(int j=0;j<9;j++)if(j!=4&&g(P+ivec2(j%3-1,j/3-1))==v)c++;if(c>best){best=c;bc=v.x;}}a.x=bc;}}
  oA=vec4(vec2(a)/255.,texelFetch(uA,q,0).b,1);oN=texelFetch(uN,q,0);}`),
-ink:prog(null,H+`uniform sampler2D uA,uN,uE${L.stamps?',uK':''}${BLU?',uB':''};${BLU?`const int TI[${HX.length*2}]=${arr(TINT.flat(),'int')};`:''}${N_.edge_by?`const int EBY[${HX.length}]=${arr(HX.map(h=>h in N_.edge_by?ci(N_.edge_by[h]):-1),'int')};`:''}uniform float uOver,uTol,uRound,uYawnHand,uRaised;uniform vec2 uFold;uniform vec4 uCenters;layout(location=0)out vec4 oC;layout(location=1)out vec4 oN;layout(location=2)out vec4 oM;const int SH[${HX.length}]=${arr(L.shi,'int')};
+ink:prog(null,H+`uniform sampler2D uA,uN,uE${L.stamps?',uK':''}${BLU?',uB':''};${BLU?`const int TI[${HX.length*2}]=${arr(TINT.flat(),'int')};`:''}${N_.edge_by?`const int EBY[${HX.length}]=${arr(HX.map(h=>h in N_.edge_by?ci(N_.edge_by[h]):-1),'int')};`:''}uniform float uOver,uTol,uRound,uYawnHand,uRaised,uStretch;uniform vec2 uFold;uniform vec4 uCenters;layout(location=0)out vec4 oC;layout(location=1)out vec4 oN;layout(location=2)out vec4 oM;const int SH[${HX.length}]=${arr(L.shi,'int')};
 ivec2 g(ivec2 p){if(p.x<0||p.y<0||p.x>=${CW}||p.y>=${CH})return ivec2(0);return ivec2(texelFetch(uA,p,0).rg*255.+.5);}float dp(ivec2 p){return g(p).x>0?texelFetch(uN,p,0).w:-9.;}const bool THR=${THRU?'true':'false'};const int TH[${HX.length}]=${arr(through,'int')};bool hr(int k){return ${isin('k',HAIR)};}
 const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void main(){ivec2 P=ivec2(gl_FragCoord.xy),a=g(P);if(a.x==0){oC=vec4(0,0,0,1);oN=vec4(.498,.498,.498,1);oM=vec4(0,0,0,1);return;}if(uTol>0.&&${isin('a.y',[G.face,G.neck].filter(x=>x!==undefined))}){int n=0,h=-1;for(int i=0;i<9;i++)if(i!=4&&g(P+ivec2(i%3-1,i/3-1)).y==a.y)n++;for(int i=0;i<4;i++)if(hr(g(P+D4[i]).y))h=i;if(n==0&&h>=0)a=g(P+D4[h]);}int c=a.x-1,p=a.y;float d=dp(P);bool hair=hr(p),face=p==${G.face};
  if(hair&&(g(P+ivec2(1,0)).y==${G.face}||g(P-ivec2(1,0)).y==${G.face}||g(P+ivec2(0,1)).y==${G.face}))c=${N_.hair_on_skin?ci(N_.hair_on_skin):'SH[c]'};if(face&&hr(g(P-ivec2(0,1)).y)&&(uTol<=0.||(g(P+ivec2(1,0)).y==p&&hr(g(P+ivec2(1,-1)).y))||(g(P-ivec2(1,0)).y==p&&hr(g(P-ivec2(1,1)).y))))c=${ci(N_.skin_shade)};bool eye=false;if(uTol>0.?face||hair:face||uOver>.5&&p==${G.front}){vec2 E=texelFetch(uE,P,0).rg*255.;int e=int(E.r+.5);if(e>0&&(uTol<=0.||d/${PX}-(E.g-128.)*.5<(face?4.:${FC.surface&&FC.surface.window?'':`e-1==${ci(FC.smile.blush_on)}?-99.:`}${FC.surface&&FC.surface.window?`e-1==${ci(N_.skin[0])}||e-1==${ci(FC.smile.blush_on)}?${FC.surface.hair[1].toFixed(1)}:`:''}uTol))){c=e-1;eye=true;}else if(THR&&hair&&e>0&&TH[e-1]>=0&&d/${PX}-(E.g-128.)*.5<${(THRU?THRU.depth:0).toFixed(1)}){c=TH[e-1];eye=true;}}
@@ -213,9 +214,9 @@ const ivec2 D4[4]=ivec2[4](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));void m
      for(int i=0;i<4;i++){
        int other=g(P+D4[i]).y;
        cheek=cheek || other==${G.face};
-       border=border || (other!=p && (other!=${G.cuff} || curl>.5));
+       border=border || (other!=p && (other!=${G.cuff} || curl>.5 || uStretch>.5));
      }
-     if(border)c=cheek && !out_ ? ${yawnHand.contour} : ${ci(N_.ink)};
+     if(border)c=uStretch>.5 || (cheek && !out_) ? ${yawnHand.contour} : ${ci(N_.ink)};
    }
  }
  // Keep the contour on the hand only, not a second dark line in the hair.
@@ -312,6 +313,9 @@ const finish = s => {
   // driven by the pre-contact pose, and drape over the corrected forearm.
   const angles=probe?.cuffs??cuffSprings.step(forearms,s.collision?.now,s.noPhysics);
   folds=cuffSprings.drape(cuffs.joints.map(j=>M[j.parent]),s.collision?.now,s.noPhysics);
+  // Keep the compact knuckles until the fists actually open. Use the
+  // same subpixel samples for the sleeve swap and the hand underneath.
+  if(s.stretch)folds=folds.map((fold,i)=>({...fold,coverage:s.fists[i]}));
   if(probe?.measure){probe.cuffs=angles;probe.drape=folds;}
   if(probe?.dry)return;
   for(const [k,j] of cuffs.joints.entries()){
@@ -381,9 +385,10 @@ function gazeLayer(glance,blink){
   return lowered.get(key);
 }
 const yawning=FC.layers?.yawn && yawnLayers(FC.layers,C0);
-let sideGaze=false,speech,thinking,yawn;
+const squeezed=stretchFace(C0,HX);
+let sideGaze=false,speech,thinking,yawn,stretch;
 const onFace=(mode,deg)=>{
- const base=thinking ? gazeLayer(sideGaze,mode===1) :
+ const base=stretch && mode===1 ? squeezed : thinking ? gazeLayer(sideGaze,mode===1) :
    (mode===0 || MOODS[mode]==='yawn') && yawning?.[yawn] || FC.layers&&FC.layers[MOODS[mode]];
  const LY=base&&speech?speechLayer(FC.layers,base,base.g,C0,speech):base;
  const t=deg*RAD,E=LY?LY.g:L.eyes[MOODS[mode]]||L.eyes.open,F=FC.surface,cs=Math.cos(t),sn=Math.sin(t),HA=[...F.skip.map(ci),...FACE];
@@ -425,6 +430,7 @@ const render=(s,view,frameOnly=false)=>{pose(s);
  faceRoll = null;
  sideGaze=s.sideGaze>=.5;
  yawn=s.yawn;
+ stretch=s.stretch;
  thinking=s.chinRest && s.downGaze>=.5 && !s.mood && FC.layers?.open;
  speech=s.speech??(s.phone?.smile?{mouth:0,fade:0}:undefined);
  if ((s.hanging || s.chinRest || s.seated) && FC.surface) {
@@ -463,7 +469,7 @@ const render=(s,view,frameOnly=false)=>{pose(s);
  (s.chinRest?P.chin:P.geo).use({uDrape,uCurl,uB:bone,uBristle,uFists,uFold,uAnkles,uYawnHand:palm[3],uPhone:s.phone?1:s.yawn!==undefined?-1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
  if(raised){
    gl.bindVertexArray(empty);
-   drawSleeves(worldAt,h,folds,uCurl,eyeT,collision.support);
+   drawSleeves(worldAt,h,folds,uCurl,eyeT,collision.support,stretch);
  }
  const hands=s.phone && palms.length===2 ? phoneGrip(palms,s.phone) : undefined;
  grip=hands?.reveal>0 ? hands : undefined;
@@ -474,7 +480,7 @@ const render=(s,view,frameOnly=false)=>{pose(s);
  full(P.tidy,B.b,{uFirst:1,uPhone:keepHand,uPalm:noPalm},{uA:B.a.t[0],uN:B.a.t[1]});
  full(P.tidy,B.a,{uFirst:0,uPhone:keepHand,uPalm:noPalm},{uA:B.b.t[0],uN:B.b.t[1]});
  full(P.tidy,B.b,{uFirst:0,uPhone:keepHand,uPalm:palm},{uA:B.a.t[0],uN:B.a.t[1]});
- full(P.ink,B.o,{uFold,uCenters,uYawnHand:palm[3],uRaised:raised?1:0,uRound:s.phone?-1:s.yawn!==undefined && uFold[0]>.5?2:Math.max(...uFists),uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
+ full(P.ink,B.o,{uFold,uCenters,uStretch:stretch?1:0,uYawnHand:palm[3],uRaised:raised?1:0,uRound:s.phone?-1:s.yawn!==undefined && uFold[0]>.5?2:Math.max(...uFists),uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
  // ActorFrame reads this frame's colour and picking mask directly. The
  // delayed hit buffer and 16 room-light silhouettes are for scene users.
  if(frameOnly){gl.bindVertexArray(null);return}

@@ -77,6 +77,7 @@ export function blendFromPose(from: ActorPose, target: ActorPose, ms: number) {
   // Keep the displayed hand material until the arms have dropped.
   if (from.raisedSleeves && k<.65 && !target.phone?.reveal) {
     target.raisedSleeves=true;
+    if (from.stretch) target.stretch=true;
     delete target.phone;
     delete target.chinRest;
   }

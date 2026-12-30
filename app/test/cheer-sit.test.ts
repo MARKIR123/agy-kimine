@@ -129,7 +129,6 @@ describe('fitted cheers and side sit',()=>{
 
   it('bounds shoulder-elbow-wrist and hip-knee-ankle length on every standing frame',()=>{
     for(const name of ACTOR_MOVE_NAMES){
-      if(name==='idle_act_stretch') continue; // pending refit
       const frames=Math.ceil(getActorMoveSpec(name)!.durationMs*.024);
       let arm=0,leg=0;
       for(const seed of name==='idle_act_yawn'?[.25,.8]:[.25]){

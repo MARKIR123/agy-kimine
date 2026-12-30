@@ -1111,6 +1111,7 @@ export class Actor3dController {
     if (this.shouldRedraw(input.now, q)) {
       const pose = buildActorPose(q);
       if (this.raisedMove() && pose.fists?.some(v=>v>0)) pose.raisedSleeves=true;
+      if (this.activeMoveAnim==='idle_act_stretch' && pose.raisedSleeves) pose.stretch=true;
       if (this.cryBlend) {
         const from=this.cryBlend.pose;
         blendFromPose(from,pose,cryAge/240*handoffDuration(from));

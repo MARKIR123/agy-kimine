@@ -46,7 +46,7 @@ async function verify(baseline){
 
   const {names,heads,px}=data,still=new ImageData(128,144);
   const length=(a,b)=>Math.hypot(...a.map((v,k)=>v-b[k]));
-  let longest=0,known=0,draws=0;
+  let longest=0,draws=0;
   const keys=new Set([...Object.keys(NAME),...api.thirdMoves]);
   for(const key of keys){
     const anim=key==='yawn-b'?'idle_act_yawn':key;
@@ -65,11 +65,8 @@ async function verify(baseline){
         const shoulder=at('arm'+side),fore='fore'+side,elbow=at(fore);
         const fist=at(fore,[7.45,side==='L'?44:-44,31]);
         const total=length(shoulder,elbow)+length(elbow,fist);
-        if(anim==='idle_act_stretch')known=Math.max(known,total);
-        else {
-          if(!(total<=35))throw Error(key+' '+side+' at '+p.collision.now+' ms: '+total);
-          longest=Math.max(longest,total);
-        }
+        if(!(total<=35))throw Error(key+' '+side+' at '+p.collision.now+' ms: '+total);
+        longest=Math.max(longest,total);
       }
       return still;
     }};
@@ -77,7 +74,7 @@ async function verify(baseline){
       anim==='phone'?7.5:anim==='think'?5.5:anim==='cry'?10:0)*24);
     for(let i=0;i<=end;i++)c.render(frame,{...input(anim,i),yawnVariant:key==='yawn-b'?'b':'a'});
   }
-  return {identical:240,motions:keys.size,draws,longest,stretchPendingRefit:known};
+  return {identical:240,motions:keys.size,draws,longest};
 }
 app.whenReady().then(async()=>{
   const win=new BrowserWindow({show:false,webPreferences:{backgroundThrottling:false}});
