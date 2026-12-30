@@ -4,11 +4,12 @@ import { Actor3dController, buildActorPose, type Actor3dFrameInput } from '../sr
 import { keepIrisWidth, thinkingEyes } from '../src/renderer/actor/think-eyes.js';
 import { inverse, product, rotations } from '../src/renderer/actor/rotation.js';
 import { DEFAULT_ACTOR_PX, evaluateActorMove } from '../src/renderer/actor/moves-ext.js';
-import { HANDOFF_MS, leaveThinking } from '../src/renderer/actor/think-transition.js';
+import { HANDOFF_MS, blendFromPose } from '../src/renderer/actor/think-transition.js';
+import { shouldPlayWalkStep, walkFrameFromStride } from '../src/renderer/audio/triggers.js';
 import { readClip, sampleClip } from '../src/renderer/actor/clip.js';
 import raw from '../src/renderer/actor/clips/think.json';
 import { gait } from '../src/renderer/actor/gait.js';
-import type { ActorTurn } from '../src/renderer/actor/types.js';
+import type { ActorPose, ActorTurn } from '../src/renderer/actor/types.js';
 
 const input=(anim:string,now:number,walkDeltaNative=0):Actor3dFrameInput=>({
   anim,now,reducedMotion:false,cursor:null,light:{mode:'off',hour:12},
@@ -144,24 +145,24 @@ describe('chin rest',()=>{
   });
 
   it('carries a half-folded arm into a grab or interruption without snapping',()=>{
-    const from=think(420);
+    const from={...think(420),chinRest:true};
     const target=()=>({turns:[['head',1,15]] as ActorTurn[],fists:[0,0] as [number,number]});
     const first=target(),end=target();
-    leaveThinking(from,first,0);
+    blendFromPose(from,first,0);
     expect(first.fists).toEqual(from.fists);
     for(const name of ['armL','armR','foreL','foreR']){
       const a=rotations(first.turns).get(name)!,b=rotations(from.turns).get(name)!;
       expect(Math.abs(product(a,inverse(b))[3])).toBeCloseTo(1,6);
     }
-    leaveThinking(from,end,HANDOFF_MS);
+    blendFromPose(from,end,HANDOFF_MS);
     expect(end).toEqual(target());
   });
 });
 
 describe('distance driven gait',()=>{
   it('ramps both ends and preserves duration at different desktop scales',()=>{
-    expect(STRIDE/WALK_SPEED).toBeGreaterThanOrEqual(.95);
-    expect(STRIDE/WALK_SPEED).toBeLessThanOrEqual(1.15);
+    expect(STRIDE/WALK_SPEED).toBeCloseTo(32/24);
+    expect(WALK_SPEED).toBeGreaterThan(46);
     for(const scale of [1,2,3]){
       const speed=WALK_SPEED*scale;
       for(const span of [1,160*scale]){
@@ -177,22 +178,68 @@ describe('distance driven gait',()=>{
     }
   });
 
-  it('keeps both soles level and planted through the entire loaded phase',()=>{
+  it('rolls over the planted shoe without skating or penetrating the floor',()=>{
     const rad=Math.PI/180;
     for(const [side,sign] of [['L',1],['R',-1]] as const){
-      const x:number[]=[];
-      for(let i=0;i<=52;i++){
-        const p=i/100,pose=gait((p+(sign===1?0:.5))%1,1,DEFAULT_ACTOR_PX);
+      const travel:number[]=[],height:number[]=[],pitch:number[]=[];
+      for(let i=0;i<=640;i++){
+        const p=i/640,pose=gait((p+(sign===1?0:.5))%1,1,DEFAULT_ACTOR_PX);
         const hip=angle(pose.turns,'thigh'+side,1)*rad;
-        const shin=hip+angle(pose.turns,'shin'+side,1)*rad;
+        const knee=angle(pose.turns,'shin'+side,1);
+        const shin=hip+knee*rad;
         const twist=angle(pose.turns,'hips',2)*rad;
-        const dx=8.73-6.79-.485*Math.cos(hip)-19.4*Math.sin(hip)-11.3*Math.sin(shin);
-        x.push(STRIDE*p+dx*Math.cos(twist)-sign*8.25*Math.sin(twist));
-        expect(shin/rad+pose.ankles[sign===1?0:1]).toBeCloseTo(0);
-        expect(angle(pose.turns,'chest',2)).toBeCloseTo(-2*twist/rad);
+        const sole=shin+pose.ankles[sign===1?0:1]*rad;
+        const pivot=sole<0?-8.4:10.2;
+        // Reconstruct the loaded point directly from the rendered joint angles.
+        const dx=1.94-.485*Math.cos(hip)-19.4*Math.sin(hip)-11.3*Math.sin(shin);
+        const dz=9.701+pose.turns[0][3]!/DEFAULT_ACTOR_PX+.485*Math.sin(hip)-19.4*Math.cos(hip)-11.3*Math.cos(shin);
+        const floor=dz-pivot*Math.sin(sole)-8.83*Math.cos(sole);
+        const x=dx+pivot*Math.cos(sole)-8.83*Math.sin(sole);
+        expect(floor).toBeGreaterThan(-29.85);
+        if(i<=360){
+          expect(floor).toBeCloseTo(-29.83,1);
+          travel.push(STRIDE*p+x*Math.cos(twist)-sign*8.246*Math.sin(twist)-pivot);
+        }
+        if(i===160)expect(knee).toBeLessThan(8);
+        height.push(pose.height);
+        pitch.push(sole/rad);
       }
-      expect(Math.max(...x)-Math.min(...x)).toBeLessThan(2);
+      expect(Math.max(...travel)-Math.min(...travel)).toBeLessThan(1);
+      expect(Math.max(...height)-Math.min(...height)).toBeLessThanOrEqual(2);
+      expect(pitch[0]).toBeLessThan(-20);
+      expect(pitch[160]).toBeCloseTo(0);
+      expect(pitch[360]).toBeGreaterThan(35);
+      expect(pitch[440]).toBeGreaterThan(60);
+      expect(pitch[639]).toBeCloseTo(pitch[0],0);
     }
+  });
+
+  it('matches both heel strikes to the step sounds',()=>{
+    const heard:number[]=[];
+    let last=null as Parameters<typeof shouldPlayWalkStep>[0];
+    for(let i=0;i<64;i++){
+      const next={anim:'walk_r',frameIndex:walkFrameFromStride(i/32)};
+      if(shouldPlayWalkStep(last,next))heard.push(i);
+      last=next;
+    }
+    expect(heard).toEqual([0,16,32,48]);
+  });
+
+  it('carries the displayed walk into a pickup or a click without chin-rest controls',()=>{
+    const c=new Actor3dController(),poses:ActorPose[]=[];
+    const frame={draw(pose:ActorPose){poses.push(pose);return {} as ImageData;}};
+    for(let i=0;i<20;i++)c.render(frame,input('walk_r',i*20,1));
+    const from=c.pickupPose!;
+    expect(from).toBe(poses.at(-1));
+    const grab:ActorPose={yaw:0,t:0,hanging:true};
+    blendFromPose(from,grab,0);
+    expect(grab.ankles).toEqual(from.ankles);
+    expect(grab.chinRest).toBeUndefined();
+    c.render(frame,input('rub_head_r_0',400));
+    expect(poses.at(-1)?.ankles).toEqual(from.ankles);
+    expect(poses.at(-1)?.yaw).toBeCloseTo(from.yaw!);
+    c.render(frame,input('rub_head_r_0',680));
+    expect(c.pickupPose).toBeUndefined();
   });
 
   it('turns continuously without advancing the clock on a stationary frame',()=>{

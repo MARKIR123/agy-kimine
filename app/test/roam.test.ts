@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { WALK_SPEED } from '../src/shared/walk.js';
 import type { AtlasJson } from '../src/renderer/sprites/atlas.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 import {
@@ -143,7 +144,7 @@ describe('RoamController', () => {
 
     const call = walkCalls[0];
     // Native speed is scaled exactly once at the window boundary.
-    expect(call.speed).toBe(92);
+    expect(call.speed).toBe(2 * WALK_SPEED);
     // Target stays inside workArea and within half workArea width of home
     expect(call.targetX).toBeGreaterThanOrEqual(geometry.workArea.x);
     expect(call.targetX + geometry.winWidth).toBeLessThanOrEqual(
@@ -173,7 +174,7 @@ describe('RoamController', () => {
 
     controller.update(1_000, { wantsRoam: true, dnd: false, interacting: false });
     expect(controller.phase).toBe('walking_out');
-    expect(walkCalls[0].speed).toBe(46);
+    expect(walkCalls[0].speed).toBe(WALK_SPEED);
 
     // Arrive at outbound target
     geometry.currentX = walkCalls[0].targetX;
@@ -195,7 +196,7 @@ describe('RoamController', () => {
     expect(controller.phase).toBe('walking_home');
     expect(walkCalls).toHaveLength(2);
     expect(walkCalls[1].targetX).toBe(1500);
-    expect(walkCalls[1].speed).toBe(46);
+    expect(walkCalls[1].speed).toBe(WALK_SPEED);
     expect(walkDirs[walkDirs.length - 1]).toBe('r');
 
     // Arrive back home

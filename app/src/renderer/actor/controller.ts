@@ -4,7 +4,7 @@ import type { Sleep } from '../stage/sleep.js';
 import { smooth, type Petting } from '../stage/petting.js';
 import { BristleResponse } from './bristle-response.js';
 import { applySpeech, speechFor, type SpeechFrame } from './speech.js';
-import { HANDOFF_MS, leaveThinking } from './think-transition.js';
+import { blendFromPose, handoffDuration } from './think-transition.js';
 import { touchPose, type Touch } from './hands.js';
 import { moveAccents } from './accents.js';
 import { BoneSprings } from './physics.js';
@@ -573,7 +573,8 @@ export class Actor3dController {
   private thinkRelease?: { start: number; age: number };
   private departing?: { start:number; from:ActorPose };
   private thinking?: ActorPose;
-  get thinkingPose() { return this.thinking; }
+  private walkingPose?: ActorPose;
+  get pickupPose() { return this.thinking ?? this.walkingPose; }
   private moveStartedAt = 0;
   private moveSeed = 0.25;
   private petSessionStartedAt: number | null = null;
@@ -640,7 +641,7 @@ export class Actor3dController {
     this.nextTiltAt = null;
     this.activeMoveAnim = null;
     this.thinkRelease = undefined;
-    this.thinking = this.departing = undefined;
+    this.thinking = this.walkingPose = this.departing = undefined;
     this.moveStartedAt = 0;
     this.moveSeed = 0.25;
     this.petSessionStartedAt = null;
@@ -908,20 +909,22 @@ export class Actor3dController {
       targetFps: active ? FPS.active : FPS.quiet,
     });
 
+    let walkHeight=0;
     if(walking || this.walkBlend){
       const legs=gait(this.stride,smooth(this.walkBlend),px);
+      walkHeight=legs.height;
       quantized.extraTurns.push(...legs.turns);
       quantized.ankles=legs.ankles;
       quantized.key+='|gait'+this.stride+','+this.walkBlend;
     }
-    this.applyDynamics(quantized, rest ? {...input,anim} : input, elapsed / 1000);
+    this.applyDynamics(quantized, rest ? {...input,anim} : input, elapsed / 1000,undefined,undefined,walkHeight);
     if (motion || turning) quantized.urgentKey = 'pet';
     this.lastQuantized = quantized;
     return quantized;
   }
 
   private applyDynamics(q: QuantizedActorFrame, input: Actor3dFrameInput, dt: number,
-    move?: ActorMoveOutput, brush?: {left:number;right:number;tuft:number}): void {
+    move?: ActorMoveOutput, brush?: {left:number;right:number;tuft:number}, walkHeight=0): void {
     const age = input.now - this.moveStartedAt;
     const pressure = input.pet ? smooth((input.pet.warning-.55)/.45) : input.impatience ?? 0;
     const fur = this.fur.step(input.now, input.anim, age, input.reducedMotion, pressure);
@@ -953,7 +956,7 @@ export class Actor3dController {
 
     const pos = input.windowPosition;
     const prev = this.lastPosition;
-    const height = (move?.shadowHeightDots ?? 0) - (move?.crouch ?? 0) * 6;
+    const height = walkHeight + (move?.shadowHeightDots ?? 0) - (move?.crouch ?? 0) * 6;
     const walk = (input.anim === 'walk_l' ? -1 : 1) * Math.abs(input.walkDeltaNative ?? 0);
     let roll = q.tiltDeg + Math.atan(input.bodyShear ?? 0) * 180 / Math.PI;
     let pitch = q.pitchDeg;
@@ -1003,9 +1006,13 @@ export class Actor3dController {
     const q = this.step(input);
     if (input.reducedMotion || q.downGaze!==undefined) this.departing=undefined;
     else if (this.thinking && !this.departing) this.departing={start:input.now,from:this.thinking};
+    else if (this.walkingPose?.walk && !q.walk && !this.walkBlend && !this.departing) {
+      // A click can replace the gait before its normal deceleration ramp.
+      this.departing={start:input.now,from:this.walkingPose};
+    }
     if (this.departing) {
       const age=input.now-this.departing.start;
-      if (age>=HANDOFF_MS) {
+      if (age>=handoffDuration(this.departing.from)) {
         this.departing=this.thinking=undefined;
       } else {
         q.key+='|leave'+age;
@@ -1024,7 +1031,8 @@ export class Actor3dController {
     }
     if (this.shouldRedraw(input.now, q)) {
       const pose = buildActorPose(q);
-      if (this.departing) leaveThinking(this.departing.from,pose,input.now-this.departing.start);
+      if (this.departing) blendFromPose(this.departing.from,pose,input.now-this.departing.start);
+      this.walkingPose=!input.reducedMotion && (q.walk || this.walkBlend || this.departing && !this.departing.from.chinRest) ? pose : undefined;
       this.thinking=pose.chinRest && pose.fists?.some(v=>v>.01) ? pose : undefined;
       pose.collision={now:input.now};
       pose.noPhysics=input.reducedMotion;

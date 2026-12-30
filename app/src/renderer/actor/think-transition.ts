@@ -2,12 +2,14 @@ import { angles, identity, rotations, slerp } from './rotation.js';
 import type { ActorPose, ActorTurn } from './types.js';
 
 export const HANDOFF_MS = 420;
+export const handoffDuration = (from: ActorPose) => from.chinRest ? HANDOFF_MS : 240;
 
 // Use the displayed pose, including a partially folded elbow. Interpolate
 // rotations on the sphere: adjacent Euler representations can differ by 360°.
-export function leaveThinking(from: ActorPose, target: ActorPose, ms: number) {
-  if (ms >= HANDOFF_MS) return;
-  const t = Math.max(0,ms/HANDOFF_MS);
+export function blendFromPose(from: ActorPose, target: ActorPose, ms: number) {
+  const duration = handoffDuration(from);
+  if (ms >= duration) return;
+  const t = Math.max(0,ms/duration);
   const k = t*t*(3-2*t);
   const mix = (a=0,b=0)=>a+(b-a)*k;
   const start = rotations(from.turns), end = rotations(target.turns);
@@ -28,11 +30,13 @@ export function leaveThinking(from: ActorPose, target: ActorPose, ms: number) {
   target.yaw=mix(from.yaw,target.yaw);
   target.look=mix(from.look,target.look);
   target.t=mix(from.t,target.t);
-  target.fists=[mix(from.fists?.[0],target.fists?.[0]),mix(from.fists?.[1],target.fists?.[1])];
   target.ankles=[mix(from.ankles?.[0],target.ankles?.[0]),mix(from.ankles?.[1],target.ankles?.[1])];
-  target.chinRest=true;
-  target.downGaze=mix(from.downGaze);
-  target.sideGaze=mix(from.sideGaze);
+  if (from.chinRest) {
+    target.fists=[mix(from.fists?.[0],target.fists?.[0]),mix(from.fists?.[1],target.fists?.[1])];
+    target.chinRest=true;
+    target.downGaze=mix(from.downGaze);
+    target.sideGaze=mix(from.sideGaze);
+  }
   if (ms<65) {
     target.eye=from.eye;
     target.mood=from.mood;

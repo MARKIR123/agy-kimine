@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { WALK_SPEED } from '../src/shared/walk.js';
 import type { AtlasJson } from '../src/renderer/sprites/atlas.js';
 import { BigCatBrain } from '../src/renderer/stage/bigcat.js';
 import { MoodEngine } from '../src/renderer/stage/mood.js';
@@ -97,7 +98,7 @@ describe('performance tools', () => {
   it('move toward the cursor uses the roam work area', () => {
     const { ctx, walkTo } = fixture();
     expect(executePerform({ kind: 'move', to: 'toward_cursor' }, ctx)).toEqual({ ok: true });
-    expect(walkTo).toHaveBeenCalledWith(850, 46);
+    expect(walkTo).toHaveBeenCalledWith(850, WALK_SPEED);
   });
 
   it('set_mood clamps delta', () => {
@@ -132,6 +133,6 @@ describe('performance tools', () => {
     expect(ctx.brain.update(50)).toBe('idle_act_stretch');
     expect(walkTo).not.toHaveBeenCalled();
     ctx.brain.update(150);
-    expect(walkTo).toHaveBeenCalledExactlyOnceWith(530, 46);
+    expect(walkTo).toHaveBeenCalledExactlyOnceWith(530, WALK_SPEED);
   });
 });
