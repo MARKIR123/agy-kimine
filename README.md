@@ -4,6 +4,10 @@
 
 面向 **Antigravity 桌面端**的伴随式 3D / 像素桌宠。她绑定单一主会话，不是第二个对话大脑——在桌宠里说话、收到的回复、心声与小猫子代理状态，都直接来自你的主会话。
 
+![基米奈的六个日常动作：挥手、伸懒腰、看手机、被拎起来、睡觉、连窝端走](https://github.com/MARKIR123/agy-kimine/blob/showcase/showcase.png?raw=true)
+
+> **形象来源**：参考 Bilibili UP 主 [Oo肥鱼O](https://search.bilibili.com/all?keyword=Oo%E8%82%A5%E9%B1%BCO) 的氖猫，Gemini 娘原设计为 zipzippipe。立绘、3D 模型和图标主要借助 AI 制作。角色授权还在沟通，仓库里没有角色模型和立绘，请勿转载或另用。
+
 > **状态说明**：当前处于发版准备阶段。公开安装包与插件市场入口尚未发布；角色美术授权条款待补充（见文末声明）。
 
 ## 平台支持
