@@ -35,8 +35,8 @@ export class HoverBar {
     this.chatBtn = document.createElement('button');
     this.chatBtn.type = 'button';
     this.chatBtn.className = 'px-hoverbar-btn';
-    this.chatBtn.title = '和大氖猫说话';
-    this.chatBtn.setAttribute('aria-label', '和大氖猫说话');
+    this.chatBtn.title = '和基米奈说话';
+    this.chatBtn.setAttribute('aria-label', '和基米奈说话');
     this.chatBtn.appendChild(createPixelIcon('pencil', 'px-icon px-icon--bar'));
     this.chatBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -63,8 +63,8 @@ export class HoverBar {
     const hideBtn = this.hideBtn;
     hideBtn.type = 'button';
     hideBtn.className = 'px-hoverbar-btn';
-    hideBtn.title = '隐藏氖猫';
-    hideBtn.setAttribute('aria-label', '隐藏氖猫');
+    hideBtn.title = '隐藏基米奈';
+    hideBtn.setAttribute('aria-label', '隐藏基米奈');
     hideBtn.appendChild(createPixelIcon('eye', 'px-icon px-icon--bar'));
     hideBtn.addEventListener('click', (e) => {
       e.stopPropagation();

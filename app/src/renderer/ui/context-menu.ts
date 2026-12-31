@@ -603,7 +603,7 @@ export class PixelContextMenu {
     this.menuEl = document.createElement('div');
     this.menuEl.className = 'px-window px-context-menu px-interactive px-pop';
     this.menuEl.setAttribute('role', 'menu');
-    this.menuEl.setAttribute('aria-label', '氖猫右键菜单');
+    this.menuEl.setAttribute('aria-label', '基米奈右键菜单');
     this.menuEl.tabIndex = -1;
 
     this.submenuEl = document.createElement('div');

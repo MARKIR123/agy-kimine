@@ -59,15 +59,15 @@ function show(mode,title,line,label,action='status'){
 function paint(data,retry='status'){
   switch(data?.state){
     case 'running':return show('on','在桌面上','出门了，人在桌面上呢。','让她招个手','ping');
-    case 'hidden':return show('on','已隐藏','氖猫藏起来了。','叫她出来','summon');
+    case 'hidden':return show('on','已隐藏','基米奈藏起来了。','叫她出来','summon');
     case 'off':return show('off','窝里睡着了','……才没有在等你。','叫她出来','summon');
     case 'returning':return show('waiting','正在回窝','正在钻进窝里。','查看状态');
     case 'starting':return show('waiting','正在启动','等一下，耳朵还没理好。','查看状态');
-    default:return show('error','没有回应',data?.reason||'暂时联系不上氖猫。','重试',retry);
+    default:return show('error','没有回应',data?.reason||'暂时联系不上基米奈。','重试',retry);
   }
 }
 async function call(action){
-  const response=await request('tools/call',{name:'neon_pet_control',arguments:{action}},action==='dismiss'?27000:11000);
+  const response=await request('tools/call',{name:'kimine_pet_control',arguments:{action}},action==='dismiss'?27000:11000);
   return response.structuredContent;
 }
 async function run(action,background=false,observed){
@@ -82,7 +82,7 @@ async function run(action,background=false,observed){
   try{
     if(!ready){
       const init=await request('ui/initialize',{protocolVersion:'2026-01-26',
-        appInfo:{name:'agy-mascot',version:'0.3.0'},appCapabilities:{}},8000);
+        appInfo:{name:'agy-kimine',version:'0.3.0'},appCapabilities:{}},8000);
       context(init.hostContext);
       send('ui/notifications/initialized',{});
       ready=true;

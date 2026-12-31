@@ -4,14 +4,14 @@
       "command": "node",
       "args": ["${PLUGIN_ROOT}/scripts/pet-mcp.mjs"],
       "tools": {
-        "neon_say": { "eager": true },
-        "neon_look": { "eager": true },
-        "neon_recall": { "eager": true },
-        "neon_remember": { "eager": true },
-        "neon_update_memory": { "eager": true },
-        "neon_forget": { "eager": true },
-        "neon_summon_panel": { "eager": true },
-        "neon_pet_control": { "eager": true }
+        "kimine_say": { "eager": true },
+        "kimine_look": { "eager": true },
+        "kimine_recall": { "eager": true },
+        "kimine_remember": { "eager": true },
+        "kimine_update_memory": { "eager": true },
+        "kimine_forget": { "eager": true },
+        "kimine_summon_panel": { "eager": true },
+        "kimine_pet_control": { "eager": true }
       }
     }
   }

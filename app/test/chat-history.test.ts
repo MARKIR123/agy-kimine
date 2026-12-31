@@ -30,7 +30,7 @@ describe('ChatHistory', () => {
 
     expect(await history.list()).toEqual([]);
 
-    const e1: ChatEntry = { ts: 1000, role: 'user', kind: 'chat', text: '早安氖猫' };
+    const e1: ChatEntry = { ts: 1000, role: 'user', kind: 'chat', text: '早安基米奈' };
     const e2: ChatEntry = { ts: 2000, role: 'cat', kind: 'chat', text: '早安喵~' };
     const e3: ChatEntry = { ts: 3000, role: 'cat', kind: 'heartbeat', text: '今天写什么代码呀' };
 

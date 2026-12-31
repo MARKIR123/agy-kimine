@@ -234,7 +234,7 @@ export async function startStateServer(
           if (!res.destroyed) sendJson(res, 200, result);
           return;
         }
-        const name=urlPath==='/pet/look'?'neon_look':'neon_say';
+        const name=urlPath==='/pet/look'?'kimine_look':'kimine_say';
         if((urlPath==='/pet/look'||urlPath==='/pet/say') && opts.memory && !opts.memory.consume({name,args:body})){
           return sendJson(res,403,{error:'请在已绑定的主会话中调用'});
         }

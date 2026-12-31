@@ -32,7 +32,7 @@ it('only greets when she was already visible, with the same line as the chat',as
     expect(await new PetControls(port).control('summon')).not.toHaveProperty('already');
     expect(port.say).not.toHaveBeenCalled();
   }
-  const reply=await respond({id:1,method:'tools/call',params:{name:'neon_pet_control',arguments:{action:'summon'}}},undefined,
+  const reply=await respond({id:1,method:'tools/call',params:{name:'kimine_pet_control',arguments:{action:'summon'}}},undefined,
     async()=>({state:'running',already:true}));
   expect(JSON.stringify(reply)).toContain(ALREADY_HERE);
 });

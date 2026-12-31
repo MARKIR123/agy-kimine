@@ -6,12 +6,12 @@ type Bound = {conversationId:string};
 type Grant = {owner:Bound; until:number; call:NonNullable<BridgeEvent['memoryCall']>};
 const denied = {ok:false,error:'请在已绑定的主会话中调用记忆工具'};
 const TOOL_ARG_KEYS:Record<string,readonly string[]> = {
-  neon_say:['kind','text','face'],
-  neon_look:[],
-  neon_recall:['query','from','to'],
-  neon_remember:['kind','text'],
-  neon_update_memory:['id','text'],
-  neon_forget:['id'],
+  kimine_say:['kind','text','face'],
+  kimine_look:[],
+  kimine_recall:['query','from','to'],
+  kimine_remember:['kind','text'],
+  kimine_update_memory:['id','text'],
+  kimine_forget:['id'],
 };
 
 function isPlainObject(value:unknown):value is Record<string,unknown>{
@@ -64,21 +64,21 @@ export class MemoryTools {
     const {kind,text,id,query,from,to}=args;
     const invalid={ok:false,error:'记忆参数无效'};
     try {
-      if(name==='neon_recall'){
+      if(name==='kimine_recall'){
         if([query,from,to].some(s=>s!==undefined && typeof s!=='string'))return invalid;
         const items=await this.store.recall({query:query as string|undefined,from:from as string|undefined,
           to:to as string|undefined,limit:20});
         return owner===this.selected()?items:denied;
       }
-      if(name==='neon_forget' && typeof id==='string' && id){
+      if(name==='kimine_forget' && typeof id==='string' && id){
         if(!await this.store.forget(id))return {ok:false,error:'找不到这条记忆'};
         this.changed?.();
         return {ok:true,id};
       }
       if(typeof text!=='string')return invalid;
-      const result=name==='neon_remember' && (kind==='about_you'||kind==='diary'||kind==='self')
+      const result=name==='kimine_remember' && (kind==='about_you'||kind==='diary'||kind==='self')
         ? await this.store.remember(kind,text)
-        : name==='neon_update_memory' && typeof id==='string' && id ? await this.store.update(id,text) : null;
+        : name==='kimine_update_memory' && typeof id==='string' && id ? await this.store.update(id,text) : null;
       if(!result)return invalid;
       if('rejected' in result)return {ok:false,error:{sensitive:'含敏感信息',duplicate:'已经记过了',
         empty:'内容为空',not_found:'找不到这条记忆'}[result.rejected]};

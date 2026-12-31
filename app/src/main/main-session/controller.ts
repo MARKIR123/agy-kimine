@@ -126,7 +126,7 @@ export class MainSessionController implements MainHandlers {
     const now=Date.now();
     if (!this.chatter.reserve(p,now)) return;
     this.heartbeat='[pet] 心跳，'+new Date(now).toLocaleString('zh-CN')+'，心情：'+p.mood+
-      '。没有用户消息时可以用 neon_say 说一句，正文只回「。」。';
+      '。没有用户消息时可以用 kimine_say 说一句，正文只回「。」。';
     this.schedule('');
   }
 

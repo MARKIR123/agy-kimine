@@ -36,7 +36,7 @@ async function host(html,theme){
       const {method,params,id}=e.data;
       if(method==='ui/initialize')return post({id,result:{hostContext:{theme}}});
       if(method!=='tools/call')return;
-      check(params.name==='neon_pet_control','control only');
+      check(params.name==='kimine_pet_control','control only');
       const {action}=params.arguments;
       actions.push(action);
       if(action==='summon'){

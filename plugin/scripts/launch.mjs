@@ -7,7 +7,7 @@ import {post,readData} from './local.mjs';
 const delays=[5000,30000,120000];
 const offline={state:'off'};
 const failure=reason=>({state:'error',reason});
-const invalid=failure('请先手动打开一次新版氖猫，或检查安装。');
+const invalid=failure('请先手动打开一次新版基米奈，或检查安装。');
 
 export function launchEnv(env=process.env){
   const keep=/^(SystemRoot|windir|USERPROFILE|HOMEDRIVE|HOMEPATH|TEMP|TMP|APPDATA|LOCALAPPDATA|ProgramData|HOME|LANG|DISPLAY|XDG_RUNTIME_DIR)$/i;
@@ -38,7 +38,7 @@ export function launcher(dir=join(homedir(),'.agy-mascot'),{request=post,start=s
       return {state:data.state,...(data.already===true && {already:true})};
     }catch(e){
       if(status && (e.code==='ENOENT' || e.cause?.code==='ECONNREFUSED'))return offline;
-      return e.status===404 ? failure('请更新桌面上的氖猫。') : failure('桌宠没有回应，请检查连接后重试。');
+      return e.status===404 ? failure('请更新桌面上的基米奈。') : failure('桌宠没有回应，请检查连接后重试。');
     }
   }
 
@@ -64,7 +64,7 @@ export function launcher(dir=join(homedir(),'.agy-mascot'),{request=post,start=s
           const result=await call('status');
           if(dirty)continue;
           if(result.state!=='off' && result.state!=='starting')finish(result);
-          else if(!command && !existsSync(lock))finish(failure('未能叫出氖猫，请重试。'));
+          else if(!command && !existsSync(lock))finish(failure('未能叫出基米奈，请重试。'));
         }while(dirty && !done);
         checking=false;
       }

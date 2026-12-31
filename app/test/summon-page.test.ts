@@ -19,9 +19,9 @@ it('packages one self-contained resource before local install',async()=>{
   }finally{rmSync(root,{recursive:true,force:true});}
   const list=await respond({id:1,method:'tools/list'});
   if(!list || !('result' in list))throw Error('missing tools');
-  const panel=list.result.tools?.find((t:{name:string})=>t.name==='neon_summon_panel');
-  expect(panel).toMatchObject({_meta:{'com.google.antigravity/ui':{entrypoints:[{type:'aux_pane',title:'氖猫'}]}}});
-  const uri='ui://agy-mascot/summon.html';
+  const panel=list.result.tools?.find((t:{name:string})=>t.name==='kimine_summon_panel');
+  expect(panel).toMatchObject({_meta:{'com.google.antigravity/ui':{entrypoints:[{type:'aux_pane',title:'基米奈'}]}}});
+  const uri='ui://agy-kimine/summon.html';
   const res=await respond({id:2,method:'resources/read',params:{uri}},undefined,undefined,()=>page((name:string)=>Buffer.from(name).toString('base64')));
   expect(res).toMatchObject({result:{contents:[{uri,mimeType:'text/html;profile=mcp-app',text:expect.stringContaining('ui/initialize')}]}});
   const html=JSON.stringify(res);

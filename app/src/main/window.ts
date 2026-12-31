@@ -945,8 +945,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     if (partial.screenWatch !== undefined && isScreenWatch(partial.screenWatch)) {
       if (partial.screenWatch === 'watch' && !stored.watchConfirmed) {
         const choice = dialog.showMessageBoxSync(win, {
-          type: 'question', title: '允许氖猫看屏幕？',
-          message: '开启围观后，氖猫可以主动截图。截图会保存在主会话记录里，并占用会话上下文。',
+          type: 'question', title: '允许基米奈看屏幕？',
+          message: '开启围观后，基米奈可以主动截图。截图会保存在主会话记录里，并占用会话上下文。',
           buttons: ['允许', '取消'], defaultId: 1, cancelId: 1,
         });
         if (choice !== 0) {

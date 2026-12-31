@@ -2,23 +2,23 @@ import { it, expect, vi } from 'vitest';
 import { resolve } from 'node:path';
 import { pluginLocal } from '../scripts/plugin-local.mjs';
 
-function fake(installed: boolean, failures = 0) {
+function fake(installed: boolean, failures = 0, legacy = false) {
   const calls: (string[] | number)[] = [];
   const warn = vi.fn();
   const execute = async (args: string[]) => {
     calls.push(args);
     if (args[1] === 'uninstall' && failures-- > 0) throw Error('目录被占用');
-    return JSON.stringify([{ name: installed ? 'agy-mascot' : 'agy-mascot-other' }]);
+    return JSON.stringify([{ name: installed ? 'agy-kimine' : 'agy-kimine-other' }, ...legacy ? [{ name: 'agy-mascot' }] : []]);
   };
   const wait = async (ms: number) => { calls.push(ms); };
   return { calls, warn, options: { execute, wait, warn, prepare:vi.fn() } };
 }
 
 const list = ['plugin', 'list', '--json'];
-const disable = ['plugin', 'disable', 'agy-mascot'];
+const disable = ['plugin', 'disable', 'agy-kimine'];
 const install = ['plugin', 'install', resolve(import.meta.dirname, '../../plugin')];
-const uninstall = ['plugin', 'uninstall', 'agy-mascot'];
-const enable = ['plugin', 'enable', 'agy-mascot'];
+const uninstall = ['plugin', 'uninstall', 'agy-kimine'];
+const enable = ['plugin', 'enable', 'agy-kimine'];
 
 it('installs only the repository plugin and waits after disabling an existing copy', async () => {
   const fresh = fake(false);
@@ -27,6 +27,13 @@ it('installs only the repository plugin and waits after disabling an existing co
   const upgrade = fake(true);
   await pluginLocal('install', upgrade.options);
   expect(upgrade.calls).toEqual([list, disable, 4000, install, enable]);
+});
+
+it('replaces the plugin under its old name only after the new one works', async () => {
+  const old = ['plugin', 'uninstall', 'agy-mascot'];
+  const f = fake(false, 1, true);
+  await pluginLocal('install', f.options);
+  expect(f.calls).toEqual([list, ['plugin', 'disable', 'agy-mascot'], 4000, install, enable, old, 4000, old]);
 });
 
 it('disables before uninstall and waits between retries', async () => {

@@ -84,7 +84,7 @@ async function run(){
     console.log('order probe',ready);
     assert.equal(ready,'clear');
     assert.equal(pet.getSettings().shortcutTaken,true);
-    assert.equal(await js("document.querySelectorAll('.px-hoverbar-btn')[2].title"),'隐藏氖猫');
+    assert.equal(await js("document.querySelectorAll('.px-hoverbar-btn')[2].title"),'隐藏基米奈');
     const keys=['Ctrl+Alt+H','Alt+`'];
     const available=keys.filter(key=>!pet.updateSettings({toggleShortcut:key}).shortcutTaken);
     console.log('available choices',available);

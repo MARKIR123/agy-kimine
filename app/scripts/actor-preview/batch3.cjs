@@ -282,7 +282,7 @@ async function run(){
   await tick(450,12);
   assert.equal(Math.round(center-a),-160);
   assert.deepEqual(cats.map(w=>w.getBounds()),before);
-  await snap('04   拎起氖猫，小猫留在原地');
+  await snap('04   拎起基米奈，小猫留在原地');
   await js("press('up',-160,-92)");
   await wait(100);
   for(let i=0;i<16;i++)await tick(300,8);
@@ -313,7 +313,7 @@ async function run(){
   assert.deepEqual(fixed,{center,floor});
   console.log('reaction',reaction);
   assert.match(reaction.bigAnim,/^gaze_/);
-  await snap('06   拎起小猫，氖猫抬头看它');
+  await snap('06   拎起小猫，基米奈抬头看它');
   assert.ok(sheets.at(-1).note?.includes('哼'));
   await m("press('up',110,-222)");
   await wait(1800);

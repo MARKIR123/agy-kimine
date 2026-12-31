@@ -181,12 +181,12 @@ describe('ChatHistoryPanel DOM & context menu entry', () => {
     expect(rows[0].textContent).toContain('昨天的提问');
 
     expect(rows[1].textContent).toContain('14:05');
-    expect(rows[1].textContent).toContain('氖猫');
+    expect(rows[1].textContent).toContain('基米奈');
     expect(rows[1].textContent).toContain('（搭话）');
     expect(rows[1].textContent).toContain('主动搭话内容');
 
     expect(rows[2].textContent).toContain('14:30');
-    expect(rows[2].textContent).toContain('氖猫');
+    expect(rows[2].textContent).toContain('基米奈');
     expect(rows[2].textContent).toContain('（帮你看）');
     expect(rows[2].textContent).toContain('帮你看了屏幕');
 

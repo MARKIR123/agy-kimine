@@ -12,7 +12,7 @@ export function isShortcut(value:unknown):value is ToggleShortcut {
 }
 
 export function toggleLabel(state:ShortcutState,visible=true){
-  const action=visible?'隐藏氖猫':'显示氖猫';
+  const action=visible?'隐藏基米奈':'显示基米奈';
   const key=state.toggleShortcut;
   return key && key!=='off' && !state.shortcutTaken ? action+'  '+key : action;
 }

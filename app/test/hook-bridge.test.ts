@@ -380,23 +380,23 @@ it('uses 850ms timeout only for main PreToolUse with memoryCall and keeps 300ms 
     const directRes = await runBridge('PreToolUse', JSON.stringify({
       conversationId: 'main',
       rootConversationId: 'main',
-      toolCall: { name: 'mcp_agy-mascot_pet_neon_say', args: { kind: 'say', text: 'hi', toolSummary: 's', hostMeta: 1 } },
+      toolCall: { name: 'mcp_agy-kimine_pet_kimine_say', args: { kind: 'say', text: 'hi', toolSummary: 's', hostMeta: 1 } },
     }), home);
     expect(directRes.code).toBe(0);
     expect(JSON.parse(directRes.stdout)).toEqual({ decision: 'allow' });
     expect(results[0].completed).toBe(true);
-    expect(results[0].body.memoryCall).toEqual({ name: 'neon_say', args: { kind: 'say', text: 'hi' } });
+    expect(results[0].body.memoryCall).toEqual({ name: 'kimine_say', args: { kind: 'say', text: 'hi' } });
 
     // 2. Main PreToolUse with wrapped call_mcp_tool memoryCall also uses 850ms
     const wrappedRes = await runBridge('PreToolUse', JSON.stringify({
       conversationId: 'main',
       rootConversationId: 'main',
-      toolCall: { name: 'call_mcp_tool', args: { ServerName: 'agy-mascot_pet', ToolName: 'neon_look', Arguments: { toolSummary: 'l', extra: 2 } } },
+      toolCall: { name: 'call_mcp_tool', args: { ServerName: 'agy-kimine_pet', ToolName: 'kimine_look', Arguments: { toolSummary: 'l', extra: 2 } } },
     }), home);
     expect(wrappedRes.code).toBe(0);
     expect(JSON.parse(wrappedRes.stdout)).toEqual({ decision: 'allow' });
     expect(results[1].completed).toBe(true);
-    expect(results[1].body.memoryCall).toEqual({ name: 'neon_look', args: {} });
+    expect(results[1].body.memoryCall).toEqual({ name: 'kimine_look', args: {} });
 
     // 3. Main PreToolUse WITHOUT memoryCall (normal tool) still times out at 300ms
     const normalRes = await runBridge('PreToolUse', JSON.stringify({
@@ -413,10 +413,10 @@ it('uses 850ms timeout only for main PreToolUse with memoryCall and keeps 300ms 
     const nonMainRes = await runBridge('PreToolUse', JSON.stringify({
       conversationId: 'other',
       rootConversationId: 'other',
-      toolCall: { name: 'mcp_agy-mascot_pet_neon_say', args: { kind: 'say', text: 'hi' } },
+      toolCall: { name: 'mcp_agy-kimine_pet_kimine_say', args: { kind: 'say', text: 'hi' } },
     }), home);
     expect(nonMainRes.code).toBe(0);
-    expect(JSON.parse(nonMainRes.stdout)).toEqual({ decision: 'deny', reason: '这是氖猫主会话专用的工具' });
+    expect(JSON.parse(nonMainRes.stdout)).toEqual({ decision: 'deny', reason: '这是基米奈主会话专用的工具' });
     expect(results[3].completed).toBe(false);
     expect(results[3].body.memoryCall).toBeUndefined();
   } finally {

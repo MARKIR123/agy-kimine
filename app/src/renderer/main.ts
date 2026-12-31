@@ -116,9 +116,9 @@ const PET_ZONE_LABELS: Record<PetZone, string> = {
   body: '身子',
 };
 const REPORT_EVENTS: Record<ReportKind, string> = {
-  done: '小氖猫完成了任务',
-  error: '小氖猫遇到了错误',
-  waiting: '小氖猫在等用户',
+  done: '基米完成了任务',
+  error: '基米遇到了错误',
+  waiting: '基米在等用户',
 };
 
 interface DragState {
@@ -338,7 +338,7 @@ async function boot(): Promise<void> {
         run.physics.grab(pivot, now);
       }
     } else {
-      rememberEvent('用户把氖猫拖到了新位置');
+      rememberEvent('用户把基米奈拖到了新位置');
     }
   };
 
@@ -447,7 +447,7 @@ async function boot(): Promise<void> {
       bigCat.rubStart(now, zone, side, rubPoint);
       syncPurr();
       noteUserInteraction(now);
-      rememberEvent(`用户摸了氖猫的${PET_ZONE_LABELS[zone]}`);
+      rememberEvent(`用户摸了基米奈的${PET_ZONE_LABELS[zone]}`);
     },
     rubStroke: (now: number, zone: PetZone, side?: RubSide): void => {
       // The atlas detector only selects a legacy A/B pose. Every physical

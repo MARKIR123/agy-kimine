@@ -66,7 +66,7 @@ const ITEM_SUFFIX_RE =
   /^(.*?)\s*〔记于\s*(\d{4}-\d{2}-\d{2})\s*[｜|]\s*([^\s〕]+)〕\s*$/;
 const BULLET_PREFIX_RE = /^[-*]\s+/;
 
-const GIT_AUTHOR_NAME = 'Neon Cat';
+const GIT_AUTHOR_NAME = 'Kimine';
 const GIT_AUTHOR_EMAIL = 'neon@local';
 
 const SENSITIVE_PATTERNS: readonly RegExp[] = [

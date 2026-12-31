@@ -51,7 +51,7 @@ describe('petState', () => {
   });
 
   it('uses the approved persona without sample dialogue', () => {
-    expect(PERSONA_VERSION).toBe(3);
+    expect(PERSONA_VERSION).toBe(4);
     expect(MAIN_PERSONA).toContain('不要假定用户的性别');
     expect(MAIN_PERSONA).toContain('每轮 os 最多两次，每次不超过 25 字');
     expect(MAIN_PERSONA).toContain('本喵');

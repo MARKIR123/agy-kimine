@@ -1,12 +1,12 @@
 const MAX_USER_INPUT_LEN = 200;
 const MAX_TOOL_LABEL_LEN = 60;
 const MEMORY_TOOL_ARG_KEYS = Object.freeze({
-  neon_say: Object.freeze(['kind', 'text', 'face']),
-  neon_look: Object.freeze([]),
-  neon_recall: Object.freeze(['query', 'from', 'to']),
-  neon_remember: Object.freeze(['kind', 'text']),
-  neon_update_memory: Object.freeze(['id', 'text']),
-  neon_forget: Object.freeze(['id']),
+  kimine_say: Object.freeze(['kind', 'text', 'face']),
+  kimine_look: Object.freeze([]),
+  kimine_recall: Object.freeze(['query', 'from', 'to']),
+  kimine_remember: Object.freeze(['kind', 'text']),
+  kimine_update_memory: Object.freeze(['id', 'text']),
+  kimine_forget: Object.freeze(['id']),
 });
 
 /**
@@ -191,12 +191,12 @@ export function hookReply(ev, payload, options) {
   }
   if (ev === 'PreToolUse') {
     const tool = payload?.toolCall;
-    const name=tool?.name==='call_mcp_tool' && tool.args?.ServerName==='agy-mascot_pet'
-      ? tool.args.ToolName : /^mcp_agy-mascot_pet_(.+)$/.exec(tool?.name)?.[1];
-    if(name==='neon_summon_panel' || name==='neon_pet_control')return {decision:'allow'};
-    if (!main && (/^mcp_agy-mascot_pet_/.test(tool?.name) ||
-        (tool?.name === 'call_mcp_tool' && String(tool.args?.ServerName).includes('agy-mascot')))) {
-      return { decision: 'deny', reason: '这是氖猫主会话专用的工具' };
+    const name=tool?.name==='call_mcp_tool' && tool.args?.ServerName==='agy-kimine_pet'
+      ? tool.args.ToolName : /^mcp_agy-kimine_pet_(.+)$/.exec(tool?.name)?.[1];
+    if(name==='kimine_summon_panel' || name==='kimine_pet_control')return {decision:'allow'};
+    if (!main && (/^mcp_agy-kimine_pet_/.test(tool?.name) ||
+        (tool?.name === 'call_mcp_tool' && String(tool.args?.ServerName).includes('agy-kimine')))) {
+      return { decision: 'deny', reason: '这是基米奈主会话专用的工具' };
     }
     return { decision: 'allow' };
   }
@@ -280,8 +280,8 @@ export function toBridgeEvent(ev, payload, now = Date.now()) {
 
   if (ev==='PreToolUse' && payload.toolCall) {
     const {name,args}=payload.toolCall;
-    const wrapped=name==='call_mcp_tool' && args?.ServerName==='agy-mascot_pet';
-    const key=wrapped ? args.ToolName : /^mcp_agy-mascot_pet_(.+)$/.exec(name)?.[1];
+    const wrapped=name==='call_mcp_tool' && args?.ServerName==='agy-kimine_pet';
+    const key=wrapped ? args.ToolName : /^mcp_agy-kimine_pet_(.+)$/.exec(name)?.[1];
     if (typeof key==='string' && Object.hasOwn(MEMORY_TOOL_ARG_KEYS,key)) {
       let data=wrapped ? args.Arguments : args;
       if(typeof data==='string'){

@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
-  "name": "agy-mascot",
-  "displayName": "Agy Mascot (氖猫桌宠)",
+  "name": "agy-kimine",
+  "displayName": "基米奈桌宠",
   "version": "0.3.0",
   "description": "Antigravity 桌面端伴随式 3D/像素桌宠，绑定单一主会话，同步对话与工具状态。",
   "logo": "assets/logo.png",
@@ -10,11 +10,11 @@
     "name": "TBD (待填写作者名)",
     "url": "https://github.com/OWNER"
   },
-  "homepage": "https://github.com/OWNER/agy-mascot",
-  "repository": "https://github.com/OWNER/agy-mascot",
+  "homepage": "https://github.com/OWNER/agy-kimine",
+  "repository": "https://github.com/OWNER/agy-kimine",
   "suggestedPrompts": [
-    "把氖猫叫出来陪我干活",
-    "让氖猫看看我现在屏幕上是啥",
-    "看看氖猫记住了我哪些事"
+    "把基米奈叫出来陪我干活",
+    "让基米奈看看我现在屏幕上是啥",
+    "看看基米奈记住了我哪些事"
   ]
 }
