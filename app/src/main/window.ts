@@ -830,8 +830,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
         homePos.x,
         activeWalk.requestedTargetX,
         workArea,
-        stageSize.width,
-      );
+        base.width,
+      ) - inset.x;
       activeWalk.walkY = Math.round(getGroundY(workArea));
     }
     emitWalkState();
