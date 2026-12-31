@@ -306,7 +306,9 @@ it('accepts a memory call only once for the selected desktop root and the exact 
   const {toBridgeEvent}=await import('../../plugin/scripts/bridge-core.mjs');
   let selected:{conversationId:string}|null=null;
   const memory=new MemoryTools(new MemoryStore({dir,git:null}),()=>selected);
-  const srv=await startStateServer({port: testPort(),homeDir:dir,onHook:vi.fn(),memory});
+  const main={say:vi.fn(),look:vi.fn(async()=>({ok:false as const,reason:'不可见'})),
+    knockResult:vi.fn(),takeInjection:vi.fn(),nextKnock:vi.fn()};
+  const srv=await startStateServer({port: testPort(),homeDir:dir,onHook:vi.fn(),memory,main});
   cleanups.push(()=>srv.close());
   const post=async(route:string,data:unknown)=>{
     const r=await fetch('http://127.0.0.1:'+srv.port+route,{method:'POST',
@@ -320,6 +322,22 @@ it('accepts a memory call only once for the selected desktop root and the exact 
   const create='neon_remember', args={kind:'about_you',text:'喜欢烤布蕾'};
   await authorize(create,args);
   selected={conversationId:'a'};
+  const speech={kind:'say',text:'早上好'};
+  await authorize('neon_pet_control',{action:'ping'});
+  await authorize('neon_look',{},'b','b');
+  expect(await post('/pet/look',{})).toHaveProperty('error');
+  expect(await post('/pet/say',speech)).toHaveProperty('error');
+  expect(main.look).not.toHaveBeenCalled();
+  expect(main.say).not.toHaveBeenCalled();
+  await authorize('neon_look',{});
+  await authorize('neon_say',speech);
+  expect(await post('/pet/say',{...speech,text:'换掉'})).toHaveProperty('error');
+  await post('/pet/look',{});
+  await post('/pet/say',speech);
+  expect(main.look).toHaveBeenCalledOnce();
+  expect(main.say).toHaveBeenCalledOnce();
+  expect(await post('/pet/look',{})).toHaveProperty('error');
+  expect(await post('/pet/say',speech)).toHaveProperty('error');
   // Step 1 plugins report a tool label but no memory operation or arguments.
   await post('/hook',{ev:'PreToolUse',conversationId:'a',store:'desktop',
     tool:{name:'mcp_agy-mascot_pet_neon_remember',label:'remember'},t:Date.now()});

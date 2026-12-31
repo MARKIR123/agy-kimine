@@ -234,6 +234,10 @@ export async function startStateServer(
           if (!res.destroyed) sendJson(res, 200, result);
           return;
         }
+        const name=urlPath==='/pet/look'?'neon_look':'neon_say';
+        if((urlPath==='/pet/look'||urlPath==='/pet/say') && opts.memory && !opts.memory.consume({name,args:body})){
+          return sendJson(res,403,{error:'请在已绑定的主会话中调用'});
+        }
         if (urlPath === '/pet/look') {
           const result = await main.look();
           return sendJson(res, 200, result.ok ? { ...result, png: result.png.toString('base64') } : result);
