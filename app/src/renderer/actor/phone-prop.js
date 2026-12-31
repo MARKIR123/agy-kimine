@@ -21,7 +21,7 @@ export function phoneGrip(palms,pose) {
 
 // Analytic rounded case and finger capsules in the same multisampled
 // depth/material pass as the skin. Ortho rays use the actor's view angle.
-export function phoneRenderer(gl,prog,H,L,W,height,ss,omitCreases) {
+export function phoneRenderer(gl,prog,H,L,W,height,ss) {
   const {G,px,top}=L;
   const id=h=>L.hex.indexOf(h);
   const program=prog(H+`
@@ -60,7 +60,6 @@ void finger(vec3 a,vec3 b,float r){
   color=normal.y<-.45 ? ${id(L.lines.skin[1])} : ${id(L.lines.skin[0])};
 }
 // Round knuckles and short pads wrapping around the lower corner.
-// Shade the two shallow finger creases in the palm's own coordinates.
 void fist(vec3 hand,vec3 cuff,float side,float hold){
   vec3 center=project(hand);
   // Align the knuckle contour to whole native dots. This keeps the
@@ -99,10 +98,6 @@ void fist(vec3 hand,vec3 cuff,float side,float hold){
       vec3 off=vec3(0.,0.,float(i)*1.5);
       finger(base+off,tip+off+vec3(0.,abs(float(i))*.45*side,0.),.95);
     }
-    float row=floor(v.y);
-    float edge=side*(floor(pixel.x)+.5-project(uCenter).x);
-    if(${omitCreases?'false':'true'} && hold>.45 && part==${G.hand} && edge>=3.5 && edge<5.5 && (row==0. || row==-2.))
-      color=${id(L.lines.skin[3])};
   }
 }
 void main(){
