@@ -224,6 +224,55 @@ describe('placeContextMenu & placeContextSubmenu (positioning & edge flip)', () 
     );
     expect(fitsInBounds(tightRight, bounds)).toBe(true);
   });
+
+  it('respects preferredSide=left for root menu and submenu, and respects shifted screen minX/minY bounds (Req 2)', () => {
+    const placeMenuAny = placeContextMenu as unknown as (
+      pointer: { x: number; y: number },
+      menuSize: { width: number; height: number },
+      bounds: StageBounds & { minX?: number; minY?: number },
+      opts?: { preferredSide?: 'right' | 'left' },
+    ) => ReturnType<typeof placeContextMenu>;
+    const placeSubAny = placeContextSubmenu as unknown as (
+      parentItemRect: { left: number; top: number; width: number; height: number },
+      submenuSize: { width: number; height: number },
+      bounds: StageBounds & { minX?: number; minY?: number },
+      gapPx?: number,
+      topOffsetPx?: number,
+      opts?: { preferredSide?: 'right' | 'left' },
+    ) => ReturnType<typeof placeContextSubmenu>;
+
+    // Even when there is room on the right, preferredSide='left' opens the root menu leftward from pointer.x.
+    const leftMenu = placeMenuAny(
+      { x: 300, y: 80 },
+      { width: 160, height: 120 },
+      { width: 700, height: 400, margin: 6 },
+      { preferredSide: 'left' },
+    );
+    expect(leftMenu.flippedX).toBe(true);
+    expect(leftMenu.left).toBe(300 - 160);
+
+    // Submenu also honors preferredSide='left' to cascade outward away from the cat.
+    const leftSub = placeSubAny(
+      { left: 260, top: 80, width: 160, height: 32 },
+      { width: 180, height: 96 },
+      { width: 700, height: 400, margin: 6 },
+      2,
+      0,
+      { preferredSide: 'left' },
+    );
+    expect(leftSub.side).toBe('left');
+    expect(leftSub.left).toBe(260 - 180 - 2);
+
+    // Shifted visible screen rect inside a wider transparent window (e.g. negative monitor mapped into stage space).
+    const shiftedMenu = placeMenuAny(
+      { x: 180, y: 80 },
+      { width: 180, height: 120 },
+      { minX: 120, minY: 20, width: 320, height: 300, margin: 6 },
+      { preferredSide: 'left' },
+    );
+    expect(shiftedMenu.left).toBeGreaterThanOrEqual(126);
+    expect(shiftedMenu.left + shiftedMenu.width).toBeLessThanOrEqual(314);
+  });
 });
 
 describe('reduceContextMenuKey (keyboard navigation reducer)', () => {

@@ -58,6 +58,11 @@ import {
 import { GazeController, hasGazeAnims, pickGazeDir } from './stage/gaze.js';
 import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad } from './stage/layout.js';
+import {
+  CONTEXT_MENU_GAP_NATIVE,
+  computeStageDimensionsPure,
+  type Size2D,
+} from './stage/stage-layout.js';
 import { PhoneSequence } from './stage/phone-sequence.js';
 import type { PhoneTime } from './actor/phone.js';
 import { STRETCH_MS } from './actor/stretch.js';
@@ -371,8 +376,8 @@ async function boot(): Promise<void> {
 
   let devPreviewPanel: DevPreviewPanel | null = null;
   let devPreviewAnim: string | null = null;
-  let contextMenuAnchorNativeX = 0;
   let contextMenuAnchorContentY = 0;
+  let contextMenuSide: 'right' | 'left' = 'right';
   let contextMenuOpenSeq = 0;
   let historyOpenSeq = 0;
 
@@ -419,6 +424,12 @@ async function boot(): Promise<void> {
   let lastStagePadX = stagePad.x;
   let lastStagePadTop = stagePad.top;
   let stageOffsetY = 0;
+  let leftExtraNative = 0;
+  let rightExtraNative = 0;
+  let topExtraNative = 0;
+  let leftInsetPx = 0;
+  let rightInsetPx = 0;
+  let topInsetPx = 0;
   const footOffsetY = (): number =>
     stageOffsetY + (stagePad.top + bigAtlas.baseline + 1) * settings.scale;
   let interactive = false;
@@ -976,103 +987,46 @@ async function boot(): Promise<void> {
     }
   };
 
-  const computeRequiredUiSpace = (): {
-    topPadNative: number;
-    minTotalWidthNative: number;
-    rightPadNative: number;
-  } => {
+  const normalStagePad = () =>
+    computeActorStagePad(baseStagePad, bigAtlas.nativeSize, bigAtlas.baseline, true);
+
+  const measureElementBox = (el: HTMLElement): Size2D => ({
+    width: el.offsetWidth,
+    height: el.offsetHeight,
+  });
+
+  const buildStageLayoutInput = () => {
     const scale = settings.scale;
-    let topPadNative = 0;
-    let minTotalWidthNative = 0;
-    let rightPadNative = overflowCount > 0 ? OVERFLOW_BADGE_SPACE : 0;
-
-    const measureTopFromBig = (el: HTMLElement, minNativeH: number, minNativeW: number): number => {
-      const measuredH = el.offsetHeight > 0 ? Math.ceil(el.offsetHeight / scale) : minNativeH;
-      const measuredW = el.offsetWidth > 0 ? Math.ceil(el.offsetWidth / scale) : minNativeW;
-      minTotalWidthNative = Math.max(minTotalWidthNative, measuredW + stagePad.x * 2);
-      return Math.max(minNativeH, measuredH) + 10;
-    };
-
-    // Big Cat's quit plea, chat and speech bubbles share the space above her head.
-    let bigStackTop = 0;
-    if (quitPlea.isVisible) {
-      bigStackTop += measureTopFromBig(quitPlea.element, 42, 136);
-    } else if (inputBubble.isOpen) {
-      bigStackTop += measureTopFromBig(inputBubble.element, 66, 174);
-    } else if (speechBubble.isVisible) {
-      bigStackTop += measureTopFromBig(speechBubble.element, 22, 128);
-    }
-    if (bigStackTop > 0) {
-      bigStackTop += 6; // breathing room at top edge
-    }
-    topPadNative = Math.max(topPadNative, bigStackTop);
-
-    // Session Tray above Big Cat
-    if (sessionTray.isOpen) {
-      topPadNative = Math.max(
-        topPadNative,
-        measureTopFromBig(sessionTray.element, 96, 170) + 4,
-      );
-    }
-
-    // Dev animation preview panel above Big Cat (dev mode only)
-    if (devPreviewPanel?.isOpen) {
-      topPadNative = Math.max(
-        topPadNative,
-        measureTopFromBig(devPreviewPanel.element, 128, 170) + 4,
-      );
-    }
-
-    // Pixel Context Menu (expand stage temporarily so menu + submenu fit cleanly; restores on close)
-    if (contextMenu.isVisible) {
-      const { main, maxSubmenu } = contextMenu.measureSizes(scale);
-      const mainNativeW = Math.ceil(main.width / scale);
-      const mainNativeH = Math.ceil(main.height / scale);
-      const subNativeW = Math.ceil(maxSubmenu.width / scale);
-      const subNativeH = Math.ceil(maxSubmenu.height / scale);
-      const marginNative = 4;
-      const minBothW = mainNativeW + subNativeW + marginNative * 3;
-      const desiredRightW =
-        Math.ceil(contextMenuAnchorNativeX) + mainNativeW + subNativeW + marginNative * 2;
-      const catsSpanNativeW = bigAtlas.nativeSize.w + stagePad.x * 2;
-      // The menu opens beside the clicked cat, so always leave room to its right.
-      const menuTargetW = Math.max(minBothW, desiredRightW, catsSpanNativeW);
-      minTotalWidthNative = Math.max(minTotalWidthNative, menuTargetW);
-
-      const neededMenuH = Math.max(mainNativeH, subNativeH) + marginNative * 2;
-      const baseStageH =
-        bigAtlas.nativeSize.h +
-        stagePad.top +
-        stagePad.bottom +
-        HOVER_BAR_SPACE;
-      if (neededMenuH > baseStageH) {
-        topPadNative = Math.max(topPadNative, neededMenuH - baseStageH);
-      }
-    }
-
+    const normalPad = normalStagePad();
     const rightPanel = getRightSidePanel();
-    if (rightPanel) {
-      const marginNative = 4;
-      const panelNativeW = Math.ceil(rightPanel.element.offsetWidth / scale) || rightPanel.width;
-      const panelNativeH = Math.ceil(rightPanel.element.offsetHeight / scale) || rightPanel.height;
-      const panelAnchorNativeX = stagePad.x + bigAtlas.nativeSize.w + 3;
-      minTotalWidthNative = Math.max(
-        minTotalWidthNative,
-        panelAnchorNativeX + panelNativeW + marginNative,
-      );
-
-      const neededPanelH = panelNativeH + marginNative * 2;
-      const baseStageH =
-        bigAtlas.nativeSize.h +
-        stagePad.top +
-        stagePad.bottom +
-        HOVER_BAR_SPACE;
-      if (neededPanelH > baseStageH) {
-        topPadNative = Math.max(topPadNative, neededPanelH - baseStageH);
-      }
-    }
-
-    return { topPadNative, minTotalWidthNative, rightPadNative };
+    const menuSizes = contextMenu.isVisible ? contextMenu.measureSizes(scale) : null;
+    const catScreenCenterX = workArea
+      ? workArea.x + (normalPad.x + bigAtlas.nativeSize.w / 2) * scale
+      : null;
+    return {
+      scale,
+      bigSize: bigAtlas.nativeSize,
+      baseline: bigAtlas.baseline,
+      normalPad,
+      stagePad,
+      hoverBarSpace: HOVER_BAR_SPACE,
+      overflowCount,
+      overflowBadgeSpace: OVERFLOW_BADGE_SPACE,
+      margin,
+      grabStage,
+      quitPlea: quitPlea.isVisible ? measureElementBox(quitPlea.element) : null,
+      inputBubble: !quitPlea.isVisible && inputBubble.isOpen ? measureElementBox(inputBubble.element) : null,
+      speechBubble:
+        !quitPlea.isVisible && !inputBubble.isOpen && speechBubble.isVisible
+          ? measureElementBox(speechBubble.element)
+          : null,
+      sessionTray: sessionTray.isOpen ? measureElementBox(sessionTray.element) : null,
+      devPreview: devPreviewPanel?.isOpen ? measureElementBox(devPreviewPanel.element) : null,
+      contextMenu: menuSizes,
+      rightPanel: rightPanel ? measureElementBox(rightPanel.element) : null,
+      workArea: workArea?.workArea ?? null,
+      catScreenCenterX,
+    };
   };
 
   const bigBaseW = bigAtlas.puppet
@@ -1250,7 +1204,7 @@ async function boot(): Promise<void> {
     if(clip){
       ctx.save();
       ctx.beginPath();
-      ctx.rect(clip.workArea.x-clip.x+margin.x*scale,0,clip.workArea.width,lastStageH);
+      ctx.rect(clip.workArea.x-clip.x+leftInsetPx,0,clip.workArea.width,lastStageH);
       ctx.clip();
     }
     drawBigCat(bigDrawX, bigDrawY, scale, DAYLIGHT);
@@ -1263,21 +1217,25 @@ async function boot(): Promise<void> {
   };
 
   const syncStageDimensions = (): void => {
-    const { topPadNative, minTotalWidthNative, rightPadNative } =
-      computeRequiredUiSpace();
-
-    const baseNativeW = bigAtlas.nativeSize.w + (stagePad.x-margin.x) * 2 + rightPadNative;
-    const nativeW = Math.max(baseNativeW, minTotalWidthNative)+margin.x+margin.right;
-    const stageCatsH = bigAtlas.nativeSize.h;
-    const nativeH =
-      topPadNative +
-      stageCatsH +
-      stagePad.top +
-      stagePad.bottom +
-      HOVER_BAR_SPACE;
-
     const scale = settings.scale;
-    const nextOffsetY = Math.round(topPadNative * scale);
+    const normalPad = normalStagePad();
+    const layout = computeStageDimensionsPure(buildStageLayoutInput());
+
+    contextMenuSide = layout.contextMenuSide;
+    leftExtraNative = layout.leftExtraNative;
+    rightExtraNative = layout.rightExtraNative;
+    topExtraNative = layout.topExtraNative;
+    leftInsetPx = layout.grabInset?.x ?? 0;
+    rightInsetPx = layout.grabInset?.right ?? 0;
+    topInsetPx = layout.grabInset?.y ?? 0;
+
+    stagePad = {
+      x: normalPad.x + leftExtraNative,
+      top: normalPad.top + margin.y,
+      bottom: normalPad.bottom + margin.y,
+    };
+
+    const nextOffsetY = layout.stageOffsetY;
     const geometryChanged =
       nextOffsetY !== stageOffsetY ||
       scale !== lastStageScale ||
@@ -1288,18 +1246,18 @@ async function boot(): Promise<void> {
     lastStagePadX = stagePad.x;
     lastStagePadTop = stagePad.top;
 
-    const pixelW = Math.max(1, Math.ceil(nativeW * scale));
-    const pixelH = Math.max(1, Math.ceil(nativeH * scale));
+    const pixelW = layout.pixelW;
+    const pixelH = layout.pixelH;
 
-    const ratio=window.devicePixelRatio||1;
-    const sizeChanged = pixelW !== lastStageW || pixelH !== lastStageH || ratio!==stageRatio;
+    const ratio = window.devicePixelRatio || 1;
+    const sizeChanged = pixelW !== lastStageW || pixelH !== lastStageH || ratio !== stageRatio;
     if (sizeChanged) {
       lastStageW = pixelW;
       lastStageH = pixelH;
       stageRatio = ratio;
-      canvas.width = Math.round(pixelW*ratio);
-      canvas.height = Math.round(pixelH*ratio);
-      ctx.setTransform(ratio,0,0,ratio,0,0);
+      canvas.width = Math.round(pixelW * ratio);
+      canvas.height = Math.round(pixelH * ratio);
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       canvas.style.width = `${pixelW}px`;
       canvas.style.height = `${pixelH}px`;
       uiRoot.style.width = `${pixelW}px`;
@@ -1309,10 +1267,10 @@ async function boot(): Promise<void> {
     if (sizeChanged || geometryChanged) {
       window.pet?.setStageSize(pixelW, pixelH, {
         scale,
-        grabInset: grabStage ? { x:margin.x*scale,right:margin.right*scale,y:margin.y*scale } : undefined,
+        grabInset: layout.grabInset,
         pad: { x: stagePad.x, top: stagePad.top + stageOffsetY / scale },
-        centerOffsetX: (stagePad.x + bigAtlas.nativeSize.w / 2) * scale,
-        footOffsetY: footOffsetY(),
+        centerOffsetX: layout.centerOffsetX,
+        footOffsetY: layout.footOffsetY,
       });
     }
   };
@@ -1337,8 +1295,9 @@ async function boot(): Promise<void> {
   };
 
   const applyWorkArea = (state: PetWorkArea): void => {
-    if(state.width!==lastStageW-(margin.x+margin.right)*settings.scale ||
-      state.footOffsetY!==footOffsetY()-margin.y*settings.scale)return;
+    const expectedWidth = lastStageW - leftInsetPx - rightInsetPx;
+    const expectedFoot = footOffsetY() - topInsetPx;
+    if (Math.abs(state.width - expectedWidth) > 1 || Math.abs(state.footOffsetY - expectedFoot) > 1) return;
     workArea = state;
     if (dragState?.dragging || pendingDrop || walkState?.walking) return;
     if (bodyRun?.movesWindow) {
@@ -1425,7 +1384,7 @@ async function boot(): Promise<void> {
     const centerX = (stagePad.x + bigAtlas.nativeSize.w / 2) * scale;
     const footY = footOffsetY();
     const availableBottom = workArea
-      ? workArea.workArea.y + workArea.workArea.height - workArea.y
+      ? workArea.workArea.y + workArea.workArea.height - (workArea.y - topInsetPx)
       : lastStageH;
     const belowFeet = footY + scale;
     const y = belowFeet + barH <= availableBottom ? belowFeet : footY - barH - scale;
@@ -1471,6 +1430,47 @@ async function boot(): Promise<void> {
       overflowBadge.element.style.top = `${Math.round(badgeY)}px`;
     }
 
+    const visibleBounds = (edgeMargin: number): { minX: number; minY: number; width: number; height: number; margin: number } => {
+      if (!workArea) {
+        return { minX: 0, minY: 0, width: lastStageW, height: lastStageH, margin: edgeMargin };
+      }
+      const winX = workArea.x - leftInsetPx;
+      const winY = workArea.y - topInsetPx;
+      const wa = workArea.workArea;
+      const minX = Math.max(0, wa.x - winX);
+      const minY = Math.max(0, wa.y - winY);
+      const maxX = Math.min(lastStageW, wa.x + wa.width - winX);
+      const maxY = Math.min(lastStageH, wa.y + wa.height - winY);
+      return {
+        minX,
+        minY,
+        width: maxX > minX ? maxX : lastStageW,
+        height: maxY > minY ? maxY : lastStageH,
+        margin: edgeMargin,
+      };
+    };
+
+    const placeInVisible = (anchor: AnchorRect, size: { width: number; height: number }): PlacedRect => {
+      const vb = visibleBounds(margin);
+      const localAnchor: AnchorRect = {
+        x: anchor.x - vb.minX,
+        y: anchor.y - vb.minY,
+        width: anchor.width,
+        height: anchor.height,
+      };
+      const localBounds: StageBounds = {
+        width: vb.width - vb.minX,
+        height: vb.height - vb.minY,
+        margin: vb.margin,
+      };
+      const placed = placeFloatingRect(localAnchor, size, localBounds, gap, 'top');
+      return {
+        ...placed,
+        left: placed.left + vb.minX,
+        top: placed.top + vb.minY,
+      };
+    };
+
     const primaryBubble = quitPlea.isVisible ? quitPlea.element
       : inputBubble.isOpen ? inputBubble.element
       : speechBubble.isVisible ? speechBubble.element : null;
@@ -1479,10 +1479,7 @@ async function boot(): Promise<void> {
       height: primaryBubble.offsetHeight || (quitPlea.isVisible ? 42 : inputBubble.isOpen ? 66 : 22) * scale,
     } : null;
     if (primaryBubble && primarySize) {
-      applyPlacedRect(
-        primaryBubble,
-        placeFloatingRect(bigAnchor, primarySize, bounds, gap, 'top'),
-      );
+      applyPlacedRect(primaryBubble, placeInVisible(bigAnchor, primarySize));
     }
 
     // 4. Session Tray above Big Cat (auto-flips/shifts if constrained)
@@ -1491,10 +1488,7 @@ async function boot(): Promise<void> {
         width: sessionTray.element.offsetWidth || 164 * scale,
         height: sessionTray.element.offsetHeight || 96 * scale,
       };
-      applyPlacedRect(
-        sessionTray.element,
-        placeFloatingRect(bigAnchor, traySize, bounds, gap, 'top'),
-      );
+      applyPlacedRect(sessionTray.element, placeInVisible(bigAnchor, traySize));
     }
 
     // 4b. Dev animation preview panel above Big Cat (dev mode only)
@@ -1503,24 +1497,22 @@ async function boot(): Promise<void> {
         width: devPreviewPanel.element.offsetWidth || 166 * scale,
         height: devPreviewPanel.element.offsetHeight || 128 * scale,
       };
-      applyPlacedRect(
-        devPreviewPanel.element,
-        placeFloatingRect(bigAnchor, previewSize, bounds, gap, 'top'),
-      );
+      applyPlacedRect(devPreviewPanel.element, placeInVisible(bigAnchor, previewSize));
     }
 
-    // 7. Pixel Context Menu anchored at right-click pointer (with edge flip/clamp)
+    // 7. Pixel Context Menu anchored beside the cat on the roomier screen side (never pushes the cat)
     if (contextMenu.isVisible) {
+      const menuGapPx = Math.round(CONTEXT_MENU_GAP_NATIVE * scale);
+      const anchorX =
+        contextMenuSide === 'left'
+          ? Math.round(stagePad.x * scale - menuGapPx)
+          : Math.round((stagePad.x + bigAtlas.nativeSize.w) * scale + menuGapPx);
       const pointer = {
-        x: Math.round(contextMenuAnchorNativeX * scale),
+        x: anchorX,
         y: Math.round(stageOffsetY + contextMenuAnchorContentY * scale),
       };
-      const menuBounds: StageBounds = {
-        width: lastStageW,
-        height: lastStageH,
-        margin: 4 * scale,
-      };
-      contextMenu.updateLayout(pointer, menuBounds, scale);
+      const menuBounds = visibleBounds(Math.round(4 * scale));
+      contextMenu.updateLayout(pointer, menuBounds, scale, contextMenuSide);
     }
 
     const rightPanel = getRightSidePanel();
@@ -1541,9 +1533,11 @@ async function boot(): Promise<void> {
 
   const applySettings = (next: Settings): void => {
     settings = next;
-    stagePad = computeActorStagePad(baseStagePad,bigAtlas.nativeSize,bigAtlas.baseline,true);
-    if (grabStage) stagePad = { x:stagePad.x+margin.x, top:stagePad.top+margin.y,
-      bottom:stagePad.bottom+margin.y };
+    stagePad = {
+      x: normalStagePad().x + leftExtraNative,
+      top: normalStagePad().top + margin.y,
+      bottom: normalStagePad().bottom + margin.y,
+    };
     sfx.setVolume(next.soundVolume);
     sfx.setMuted(next.soundMuted);
     const rm = isReducedMotion();
@@ -1613,7 +1607,7 @@ async function boot(): Promise<void> {
   const isOverBigCat = (x: number, y: number): boolean => {
     if (bigRenderedWithActor3d) {
       if(rest.sleep.inNest && workArea && !rest.sleep.held){
-        const screenX=workArea.x+(stagePad.x-margin.x+x)*settings.scale;
+        const screenX=workArea.x+(stagePad.x-leftExtraNative+x)*settings.scale;
         const area=workArea.workArea;
         if(screenX<area.x || screenX>=area.x+area.width)return false;
       }
@@ -2068,26 +2062,28 @@ async function boot(): Promise<void> {
     }
     resetBodyDeform(performance.now(), true);
 
-    contextMenuAnchorNativeX = stagePad.x + bigAtlas.nativeSize.w + 3;
     openMenu(e.clientY);
   });
 
   let restoreDraft = false;
   function chooseMain(restore=false) {
     restoreDraft=restore;
-    contextMenuAnchorNativeX=stagePad.x+bigAtlas.nativeSize.w+3;
     openMenu(stageOffsetY+stagePad.top*settings.scale,true);
   }
   function openMenu(clientY:number,choose=false){
     const scale=settings.scale;
     contextMenuAnchorContentY = (clientY - stageOffsetY) / scale;
     const show=(state:MenuState)=>{
+      const menuGapPx = Math.round(CONTEXT_MENU_GAP_NATIVE * scale);
+      const pointer = {
+        x:
+          contextMenuSide === 'left'
+            ? Math.round(stagePad.x * scale - menuGapPx)
+            : Math.round((stagePad.x + bigAtlas.nativeSize.w) * scale + menuGapPx),
+        y: Math.round(stageOffsetY + contextMenuAnchorContentY * scale),
+      };
       contextMenu.open(state,pointer);
       if(choose)contextMenu.openSubmenuById('mainSession');
-    };
-    const pointer = {
-      x: Math.round(contextMenuAnchorNativeX * scale),
-      y: Math.round(clientY),
     };
     const seq = ++contextMenuOpenSeq;
 
@@ -2100,17 +2096,19 @@ async function boot(): Promise<void> {
       soundMuted: settings.soundMuted,
     };
 
-    if (window.pet?.getMenuState) {
-      void window.pet
-        .getMenuState()
-        .then((state) => {
-          if (seq !== contextMenuOpenSeq) return;
-          show(state ?? fallbackState);
-        })
-        .catch(() => {
-          if (seq !== contextMenuOpenSeq) return;
-          show(fallbackState);
-        });
+    const menuPromise = window.pet?.getMenuState
+      ? window.pet.getMenuState().catch(() => fallbackState)
+      : Promise.resolve(fallbackState);
+    const areaPromise = window.pet?.getWorkArea
+      ? window.pet.getWorkArea().catch(() => null)
+      : Promise.resolve(null);
+
+    if (window.pet) {
+      void Promise.all([menuPromise, areaPromise]).then(([state, freshArea]) => {
+        if (seq !== contextMenuOpenSeq) return;
+        if (freshArea) workArea = freshArea;
+        show(state ?? fallbackState);
+      });
     } else {
       show(fallbackState);
     }
@@ -2301,7 +2299,7 @@ async function boot(): Promise<void> {
     const scale=settings.scale;
     const room=workArea && actor3d.canNest && !reduced ? {
       ...workArea.workArea,windowX:workArea.x,scale,
-      center:workArea.x+(stagePad.x-margin.x+actorAlignment.offsetX+64)*scale,
+      center:workArea.x+(stagePad.x-leftExtraNative+actorAlignment.offsetX+64)*scale,
     }:undefined;
     const previousPhase=rest.sleep.phase;
     rest.step(now,wall,{room,shaken:actor3d.shaken,interacting:isUserInteracting(),
