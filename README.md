@@ -1,21 +1,81 @@
-# 基米奈桌宠（Kimine）
+<div align="center">
 
-> [English Overview](#english-overview) · [协议与素材声明](#开源协议与素材来源声明)
+<img src="https://github.com/MARKIR123/agy-kimine/blob/showcase/hero.gif?raw=true" width="800" alt="基米奈：住在桌面上的像素猫娘，只认你的一个 Antigravity 会话。下面排着七个她，在赌气、看手机、伸懒腰、炸毛、坐着、挥手和弯腰。">
 
-面向 **Antigravity 桌面端**的伴随式 3D / 像素桌宠。她绑定单一主会话，不是第二个对话大脑——在桌宠里说话、收到的回复、心声与小猫子代理状态，都直接来自你的主会话。
+# 基米奈 Kimine
 
-![基米奈的六个日常动作：挥手、伸懒腰、看手机、被拎起来、睡觉、连窝端走](https://github.com/MARKIR123/agy-kimine/blob/showcase/showcase.png?raw=true)
+**住在桌面上的像素猫娘，给 Antigravity 桌面端做的桌宠。**
+
+嘴上说着「才不是在等你」，其实一直在旁边看着。
+
+[安装](#安装) · [设置](#猫猫设置) · [隐私](#隐私) · [开发](#开发) · [协议](#协议与素材) · [English](#english)
+
+</div>
 
 > **形象来源**：参考 Bilibili UP 主 [Oo肥鱼O](https://search.bilibili.com/all?keyword=Oo%E8%82%A5%E9%B1%BCO) 的氖猫，Gemini 娘原设计为 zipzippipe。立绘、3D 模型和图标主要借助 AI 制作。角色授权还在沟通，仓库里没有角色模型和立绘，请勿转载或另用。
 
-> **状态说明**：当前处于发版准备阶段。公开安装包与插件市场入口尚未发布；角色美术授权条款待补充（见文末声明）。
+## 她平时在干什么
 
-## 平台支持
+<p align="center"><img src="https://github.com/MARKIR123/agy-kimine/blob/showcase/showcase.png?raw=true" width="800" alt="六个日常动作：挥手、伸懒腰、看手机、被拎起来、睡觉、连窝端走"></p>
 
-- **操作系统**：**Windows 10 / 11**（前台窗口探测、全局快捷键、透明置顶穿透窗口均面向 Windows 桌面端）
-- **宿主环境**：Antigravity 桌面端（依赖插件钩子、MCP 服务与 Sidecar；不支持 CLI 或远程控制模式）
+- **可以摸，也可以拎。** 摸头会眯眼打呼噜，摸太久会自己走开。拎不同的地方，反应也不一样，惹急了会炸毛。
+- **有自己的作息。** 散步、伸懒腰、打哈欠，困了就爬进窝。睡着时可以连窝一起端走。
+- **陪你干活。** 她只绑定一个 Antigravity 主会话。你在忙，她就在旁边看手机。会话派出子代理时，旁边会多出几只小猫「基米」。
+- **能说话。** 在桌宠里打字，消息直接发进那个会话，回复和心声再从她的气泡里冒出来。她没有第二个脑子。
 
-## 功能一览
+角色是实时渲染的 3D 模型，再画成像素。头发、耳朵、裙子和尾巴都有物理。
+
+## 猫猫设置
+
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/MARKIR123/agy-kimine/blob/showcase/settings-dark.png?raw=true">
+  <img src="https://github.com/MARKIR123/agy-kimine/blob/showcase/settings-light.png?raw=true" width="770" alt="设置窗口的小嗓门页：音量、四种说话声音和撸猫呼噜">
+</picture></p>
+
+右键她，选「猫猫设置…」。选东西的时候，桌面上的她会盯着你的鼠标，还会有反应。
+
+| 想做什么 | 怎么做 |
+| --- | --- |
+| 叫她出来 | 在对话里输入 `/kimine` |
+| 让她认这个会话 | `/kimine 绑定`，也可以加昵称，例如 `/kimine 绑定 工作` |
+| 送她回窝 | `/kimine 回窝`，或右键「送她回窝」 |
+| 让她躲一会儿 | `Ctrl+Alt+N`，可以在设置里换 |
+| 不让她看屏幕 | 右键「快闭眼！」 |
+
+## 安装
+
+> 还在预览阶段，公开安装包和插件市场入口都没有发布。
+
+需要 **Windows 10 / 11（x64）**、**Antigravity 桌面端**和 **[Node.js 20](https://nodejs.org) 或更高版本**。装好 Node.js 后重启 Antigravity。
+
+发布后，安装插件，再输入 `/kimine` 或从侧面板叫她出来。第一次会先问你，同意后才下载约 158 MB 的运行时，请留出至少 700 MB 空间。
+
+- 安装包：`[待发布占位：Release 下载地址]`
+- 插件市场：`[待发布占位：插件市场条目]`
+
+## 隐私
+
+- 聊天记录、记忆和设置都存在本机的 `~/.agy-mascot/`，本项目没有自己的服务器。
+- 默认只看前台程序名和窗口标题，不截图。截图要你开启或明确要求才会有，结果交给你绑定的会话。
+- 密码管理器、银行和无痕窗口默认在隐私名单里，不截图，也不上报标题。
+
+<details>
+<summary>权限和数据的完整说明</summary>
+
+- **仅本机回环通信**：桌宠本机状态服务仅监听 `127.0.0.1`，所有请求均需校验随机生成的 `x-agy-mascot-token` 令牌。
+- **钩子范围（`plugin/hooks.json`）**：注册 `SessionStart`、`PreInvocation`、`PostInvocation`、`PreToolUse`、`PostToolUse`、`Stop`。仅对已绑定的桌面端主会话注入消息；绑定时由桌面端根会话的 `PreToolUse` 钩子提供会话 ID。
+- **MCP 工具范围（`plugin/mcp_config.json`）**：
+  - 仅限已绑定主会话：`kimine_say`（发言/心声）、`kimine_look`（按屏幕设置看一眼）、`kimine_recall`、`kimine_remember`、`kimine_update_memory`、`kimine_forget`。
+  - 侧面板召唤控制：`kimine_summon_panel`、`kimine_pet_control`（只接受固定动作：查看状态、召唤、绑定、招手、回窝、下载安装、查看进度、取消、清理、开始菜单快捷方式。下载地址和校验值写死在插件里，下载和清理都要先经你确认，不执行任意命令）。
+  - `kimine_pet_control` 的 `bind` 操作仅接受可选的 `nickname`，不接受会话 ID。等待授权超时或保存失败时会返回错误。
+- **环境变量隔离**：启动桌宠进程时仅保留必要的系统目录与用户目录环境变量，不向 Electron 进程透传 `ANTIGRAVITY_*` 等令牌或密钥。
+- **看屏幕隐私边界**：命中黑名单的窗口绝不截图、不上报标题；截图仅作为 MCP 工具结果返回给你自己的主会话上下文，本项目不会向任何第三方服务器上传截图、聊天记录或记忆数据。
+- **本地数据目录**：绑定状态、设置、聊天记录与记忆文件均保存在本机 `~/.agy-mascot/` 目录（及 Electron `userData` 目录）。
+
+</details>
+
+<details>
+<summary>完整功能清单</summary>
 
 - **3D 动作与物理互动**
   - 本地 WebGL2 实时渲染 3D 角色，支持视线跟随、揉头/撸猫、拎起与甩动弹簧物理、散步巡游、打哈欠、伸懒腰、坐下、欢呼、看手机、整理窝/睡觉与退出挽留哭泣动作。
@@ -45,21 +105,14 @@
   - 气泡可选轻响、喵声、电子音或关闭。摸毛声跟着手速变化，醒着和睡着时有不同的呼噜声。
   - 「小嗓门」里能开关声音、调整总音量、语音和呼噜音量，选择不说话、叮！、喵语或像素哔哔，也能试听。静音时试听只会提示。
 
-## 安装与运行
+</details>
 
-1. 先从 [Node.js 官网](https://nodejs.org) 安装 **Node.js 20 或更高版本**，装好后重启 Antigravity。钩子和侧面板需要系统能找到 `node` 命令。
-2. 在 Windows x64 上安装基米奈插件，输入 `/kimine` 或从侧面板叫她出来。首次使用时确认下载约 158 MB 的运行时，请先留出至少 700 MB 空间。
+## 开发
 
-### 制作安装包
+仓库里没有角色模型和立绘，直接运行会看到占位小人。
 
-在 `app/` 目录运行 `npm run pack:release -- --local`。本地测试包写入仓库根目录的 `dist/`，文件名带 `-local`，不可对外发布。需要本地的模型和精灵、`app/src/main/tray.png` 以及 `art/source/summon/` 中的三张插件图片。
-
-正式打包用 `npm run pack:release`。先补全发布信息，在 LICENSE 中单独写明「角色美术授权依据」及覆盖模型和图标的授权范围。命令会构建桌宠、检查发布文件、运行 `agy plugin validate --strict` 并生成 ZIP 和 SHA-256。
-
-### 公开安装（待发布）
-
-- 桌面安装包下载：`[待发布占位：Release 下载地址]`
-- AGY 插件市场安装入口：`[待发布占位：插件市场条目]`
+<details>
+<summary>本地构建、安装插件和打包</summary>
 
 ### 本地开发构建与插件安装
 
@@ -87,19 +140,15 @@
 
 > **提示**：`plugin/plugin.json` 中的 `author`、`homepage`、`repository` 字段目前为发版占位符，正式发布前需替换为实际信息；`logo` 字段将在图标素材定稿后补入。
 
-## 权限与隐私透明说明
+### 制作安装包
 
-- **仅本机回环通信**：桌宠本机状态服务仅监听 `127.0.0.1`，所有请求均需校验随机生成的 `x-agy-mascot-token` 令牌。
-- **钩子范围（`plugin/hooks.json`）**：注册 `SessionStart`、`PreInvocation`、`PostInvocation`、`PreToolUse`、`PostToolUse`、`Stop`。仅对已绑定的桌面端主会话注入消息；绑定时由桌面端根会话的 `PreToolUse` 钩子提供会话 ID。
-- **MCP 工具范围（`plugin/mcp_config.json`）**：
-  - 仅限已绑定主会话：`kimine_say`（发言/心声）、`kimine_look`（按屏幕设置看一眼）、`kimine_recall`、`kimine_remember`、`kimine_update_memory`、`kimine_forget`。
-  - 侧面板召唤控制：`kimine_summon_panel`、`kimine_pet_control`（只接受固定动作：查看状态、召唤、绑定、招手、回窝、下载安装、查看进度、取消、清理、开始菜单快捷方式。下载地址和校验值写死在插件里，下载和清理都要先经你确认，不执行任意命令）。
-  - `kimine_pet_control` 的 `bind` 操作仅接受可选的 `nickname`，不接受会话 ID。等待授权超时或保存失败时会返回错误。
-- **环境变量隔离**：启动桌宠进程时仅保留必要的系统目录与用户目录环境变量，不向 Electron 进程透传 `ANTIGRAVITY_*` 等令牌或密钥。
-- **看屏幕隐私边界**：命中黑名单的窗口绝不截图、不上报标题；截图仅作为 MCP 工具结果返回给你自己的主会话上下文，本项目不会向任何第三方服务器上传截图、聊天记录或记忆数据。
-- **本地数据目录**：绑定状态、设置、聊天记录与记忆文件均保存在本机 `~/.agy-mascot/` 目录（及 Electron `userData` 目录）。
+在 `app/` 目录运行 `npm run pack:release -- --local`。本地测试包写入仓库根目录的 `dist/`，文件名带 `-local`，不可对外发布。需要本地的模型和精灵、`app/src/main/tray.png` 以及 `art/source/summon/` 中的三张插件图片。
 
-## 开源协议与素材来源声明
+正式打包用 `npm run pack:release`。先补全发布信息，在 LICENSE 中单独写明「角色美术授权依据」及覆盖模型和图标的授权范围。命令会构建桌宠、检查发布文件、运行 `agy plugin validate --strict` 并生成 ZIP 和 SHA-256。
+
+</details>
+
+## 协议与素材
 
 本项目采用**代码与美术素材分离**的许可方式（详见 [LICENSE](LICENSE)）：
 
@@ -111,11 +160,14 @@
 
 ---
 
-<a id="english-overview"></a>
-## English Overview
+<a id="english"></a>
+<details>
+<summary><b>English</b></summary>
 
 **Kimine** is a companion 3D/pixel desktop pet for **Antigravity Desktop** on **Windows 10 / 11**. Instead of running a separate chat brain, it binds to a single desktop main session: messages sent from the pet are injected into that session via Antigravity hooks, sub-agents appear alongside the pet as mini cats, and replies, inner thoughts, and optional on-demand screen peeks stay strictly tied to your local session.
 
 Key features include real-time WebGL2 3D animation and physics (with automatic graceful fallback to the built-in 2D placeholder sprite and a one-time notice if `app/src/renderer/actor/actor.json` is missing), an auxiliary summon pane (`aux_pane`) and `/kimine` ("基米奈") slash command, configurable global hide/show shortcuts (`Ctrl+Alt+N` by default), four-mode screen watching (`peek` / `watch` / `summon` / `off`) with a default privacy blacklist, persistent local memory tools, chatter frequency controls, and Web Audio SFX including separate awake and sleeping purr loops (see `app/src/renderer/audio/SOURCES.md`).
 
 All local IPC stays on `127.0.0.1` with per-instance token authentication. Public installers and marketplace listings are not yet published. Source code and character artwork are licensed **separately** — see [LICENSE](LICENSE): source code is under MIT, while character artwork, 3D models, textures, and sprites are **NOT** MIT-licensed (`[Authorization details pending]`).
+
+</details>
