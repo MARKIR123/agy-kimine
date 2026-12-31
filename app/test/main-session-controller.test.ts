@@ -484,3 +484,20 @@ it('reports the sidecar leaving only when its connection drops or goes silent',a
   vi.advanceTimersByTime(35000);
   expect(connection.mock.lastCall).toEqual([false]);
 });
+
+it('lets two Antigravity processes wait side by side and leaves with the last one',async()=>{
+  const c=create(),stops=[new AbortController(),new AbortController()];
+  c.bind('a');
+  const settled=vi.fn();
+  const older=c.nextKnock(stops[0].signal),newer=c.nextKnock(stops[1].signal);
+  void older.then(settled);
+  c.send('你好');
+  expect(await newer).toMatchObject({conversationId:'a'});
+  expect(settled).not.toHaveBeenCalled();
+  void c.nextKnock(stops[1].signal);
+  stops[1].abort();
+  expect(connection).not.toHaveBeenCalledWith(false);
+  stops[0].abort();
+  expect(await older).toBeNull();
+  expect(connection.mock.lastCall).toEqual([false]);
+});

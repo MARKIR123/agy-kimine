@@ -49,7 +49,8 @@ export class MainSessionController implements MainHandlers {
   private bound: MainBinding | null;
   private onlineUntil = 0;
   private expires?: NodeJS.Timeout;
-  private poll?: (job: Knock | null) => void;
+  /** One per Antigravity process. The newest takes the next knock. */
+  private polls: ((job: Knock | null) => void)[] = [];
   private knock?: Knock & { sent: boolean; timer: NodeJS.Timeout; busy: boolean };
   private turn?: Turn;
   private reading?: Turn;
@@ -156,7 +157,7 @@ export class MainSessionController implements MainHandlers {
 
   pulse(p:Pulse) {
     this.prompt(!p.dnd && !p.fullscreen && !p.quiet && !p.interacting);
-    if (!this.bound || !this.poll || this.knock || this.turn || this.reading || this.pending().length ||
+    if (!this.bound || !this.polls.length || this.knock || this.turn || this.reading || this.pending().length ||
         this.deps.registry.hasRunningChildren(this.bound.conversationId) ||
         ['thinking','working','waiting','maybe-waiting'].includes(this.deps.registry.aggregate())) return;
     const now=Date.now();
@@ -199,10 +200,11 @@ export class MainSessionController implements MainHandlers {
   }
 
   private dispatch() {
-    if (!this.poll || !this.knock || this.knock.sent) return;
+    const poll = this.polls.at(-1);
+    if (!poll || !this.knock || this.knock.sent) return;
     const { id, conversationId } = this.knock;
     this.knock.sent = true;
-    this.poll({ id, conversationId });
+    poll({ id, conversationId });
   }
 
   nextKnock(signal: AbortSignal): Promise<Knock | null> {
@@ -222,23 +224,22 @@ export class MainSessionController implements MainHandlers {
     }, 35000);
     this.expires.unref();
     this.deps.changed();
-    this.poll?.(null);
     return new Promise(resolve => {
       const close = () => finish(null);
       const dropped = () => {
         close();
-        this.deps.connection?.(false);
+        if (!this.polls.length) this.deps.connection?.(false);
       };
       const timer = setTimeout(close, 25000);
       timer.unref();
       const finish = (result: Knock | null) => {
         signal.removeEventListener('abort', dropped);
         clearTimeout(timer);
-        this.poll = undefined;
+        this.polls = this.polls.filter(poll => poll !== finish);
         resolve(result);
       };
       signal.addEventListener('abort', dropped, { once: true });
-      this.poll = finish;
+      this.polls.push(finish);
       this.dispatch();
     });
   }
