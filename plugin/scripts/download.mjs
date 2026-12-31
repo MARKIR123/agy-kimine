@@ -54,6 +54,8 @@ export async function download(dir,report,signal,archive=electron,space=freeByte
   for(const [i,url] of archive.urls.entries()){
     signal.throwIfAborted();
     if(size()===archive.size)break;
+    // Leave a slow first source, but stay with the last one unless it stalls.
+    const limit=i===archive.urls.length-1?'1024':'204800';
     const start=Date.now(),base=size();
     const meter=()=>{
       const bytes=size();
@@ -63,7 +65,7 @@ export async function download(dir,report,signal,archive=electron,space=freeByte
     meter();
     try{
       await execute(curl,['-q','--fail','--location','--proto',protocol,'--proto-redir',protocol,
-        '--connect-timeout','10','--speed-time','15','--speed-limit','204800','--max-filesize',String(archive.size),
+        '--connect-timeout','10','--speed-time','15','--speed-limit',limit,'--max-filesize',String(archive.size),
         '--continue-at','-','--output',part,url],signal,meter);
       break;
     }catch(error){

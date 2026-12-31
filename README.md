@@ -87,7 +87,7 @@
 - **钩子范围（`plugin/hooks.json`）**：注册 `SessionStart`、`PreInvocation`、`PostInvocation`、`PreToolUse`、`PostToolUse`、`Stop`。仅对已绑定的桌面端主会话注入消息；其他会话与 CLI 会话立即返回默认空响应，桌宠离线时快速失败，不拖慢会话。
 - **MCP 工具范围（`plugin/mcp_config.json`）**：
   - 仅限已绑定主会话：`kimine_say`（发言/心声）、`kimine_look`（按屏幕设置看一眼）、`kimine_recall`、`kimine_remember`、`kimine_update_memory`、`kimine_forget`。
-  - 侧面板召唤控制：`kimine_summon_panel`、`kimine_pet_control`（仅接受 `status`、`summon`、`ping`、`dismiss` 四个动作，不直接访问本机端口、不执行任意命令）。
+  - 侧面板召唤控制：`kimine_summon_panel`、`kimine_pet_control`（只接受固定动作：查看状态、召唤、招手、回窝、下载安装、查看进度、取消、清理、开始菜单快捷方式。下载地址和校验值写死在插件里，下载和清理都要先经你确认，不执行任意命令）。
 - **环境变量隔离**：启动桌宠进程时仅保留必要的系统目录与用户目录环境变量，不向 Electron 进程透传 `ANTIGRAVITY_*` 等令牌或密钥。
 - **看屏幕隐私边界**：命中黑名单的窗口绝不截图、不上报标题；截图仅作为 MCP 工具结果返回给你自己的主会话上下文，本项目不会向任何第三方服务器上传截图、聊天记录或记忆数据。
 - **本地数据目录**：绑定状态、设置、聊天记录与记忆文件均保存在本机 `~/.agy-mascot/` 目录（及 Electron `userData` 目录）。

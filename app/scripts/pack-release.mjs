@@ -79,7 +79,7 @@ export function pack(local=false){
   const manifest=JSON.parse(read(join(plugin,'plugin.json')));
   const pkg=JSON.parse(read(join(app,'package.json')));
   metadata(manifest,pkg,read(join(root,'LICENSE')),read(join(root,'README.md')),local);
-  const name='agy-mascot-'+version(pkg.version)+(local?'-local':'');
+  const name='agy-kimine-'+version(pkg.version)+(local?'-local':'');
   const dist=join(root,'dist');
   mkdirSync(dist,{recursive:true});
   plain(dist,true);

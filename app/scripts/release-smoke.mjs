@@ -12,7 +12,7 @@ import {electron,systemTool} from '../../plugin/scripts/download.mjs';
 const cached=process.argv[3]==='--cached-archive'?process.argv[4]:undefined;
 const agree=!!cached || process.argv[3]==='--agree-download';
 const archive=resolve(process.argv[2]);
-assert.match(archive,/agy-mascot-\d+\.\d+\.\d+-local\.zip$/);
+assert.match(archive,/agy-kimine-\d+\.\d+\.\d+-local\.zip$/);
 assert.equal(createHash('sha256').update(readFileSync(archive)).digest('hex'),readFileSync(archive+'.sha256','utf8').split(' ')[0]);
 const home=realpathSync.native(mkdtempSync(join(tmpdir(),'基米奈 smoke ')));
 const root=join(home,'plugin'),data=join(home,'.agy-mascot'),profile=join(home,'userData');
