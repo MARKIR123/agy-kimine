@@ -42,7 +42,7 @@ it('exposes one aux pane and restricts the RPC operations even without hooks',as
   expect(await rpc('resources/list')).toMatchObject({result:{resources:[{uri}]}});
   expect(await rpc('resources/read',{uri:'file:///server.json'})).toHaveProperty('error');
   expect(await rpc('tools/call',{name:'kimine_summon_panel'})).toMatchObject({result:{structuredContent:{state:'status'}}});
-  for(const args of [{action:'look'},{action:'summon',exe:'evil'},{action:'kimine_say'},{}]){
+  for(const args of [{action:'look'},{action:'summon',exe:'evil'},{action:'install'},{action:'cleanup'},{action:'install',confirmed:false},{action:'install',confirmed:true,url:'http://invalid'},{action:'kimine_say'},{}]){
     expect(await rpc('tools/call',{name:'kimine_pet_control',arguments:args})).toHaveProperty('error');
   }
   expect(await rpc('tools/call',{name:'kimine_summon_panel',arguments:{action:'summon'}})).toHaveProperty('error');

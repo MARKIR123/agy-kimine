@@ -4,7 +4,7 @@ if(!process.versions.electron){
   const profile=fs.mkdtempDisposableSync(path.join(os.tmpdir(),'neon-panel-'));
   try{
     require('node:child_process').execFileSync(require('electron'),[__filename,'--user-data-dir='+profile.path,...process.argv.slice(2)],
-      {stdio:'inherit',windowsHide:true,timeout:60000});
+      {stdio:'inherit',windowsHide:true,timeout:90000});
   }finally{profile.remove();}
   return;
 }
@@ -116,6 +116,71 @@ async function host(html,theme){
   };
   return paints;
 }
+async function releaseHost(html,theme){
+  document.body.style='display:flex;margin:0;background:'+(theme==='dark'?'#191a1e':'#f5f5f8');
+  const next=()=>new Promise(resolve=>setTimeout(resolve,16));
+  const until=async predicate=>{
+    for(let i=0;i<180;i++){if(predicate())return;await next();}
+    throw Error('panel transition timed out');
+  };
+  const panels=await Promise.all(['offer','transfer','check','installed'].map(async variant=>{
+    const frame=document.createElement('iframe');
+    frame.style='border:0;width:350px;height:426px';
+    document.body.append(frame);
+    const el=id=>frame.contentDocument.getElementById(id);
+    const calls=[];
+    let state={state:'off',needsInstall:true},pending;
+    if(variant==='installed')state={state:'off',installed:true};
+    if(variant==='check')state={state:'installing',phase:'verify',revision:'v'};
+    const reply=(id,result)=>frame.contentWindow.postMessage({jsonrpc:'2.0',id,result},'*');
+    window.addEventListener('message',e=>{
+      if(e.source!==frame.contentWindow)return;
+      const {id,method,params}=e.data;
+      if(method==='ui/initialize')return reply(id,{hostContext:{theme}});
+      if(method!=='tools/call')return;
+      const {action,confirmed}=params.arguments;
+      calls.push(action);
+      if(action==='summon')return reply(id,{structuredContent:{state:'consent'}});
+      if(action==='install' && confirmed)state={state:'installing',phase:'download',percent:47,speed:6320,source:'GitHub',revision:'a'};
+      if(action==='wait'){pending=id;return;}
+      if(action==='cancel'){
+        state={state:'error',reason:'已取消，下载进度已保留。'};
+        reply(pending,{structuredContent:state});
+      }
+      if(action==='shortcut')state.shortcut=true;
+      if(action==='cleanup' && confirmed)state={state:'off',needsInstall:true};
+      reply(id,{structuredContent:state});
+    });
+    frame.srcdoc=html.replace('<script>',"<script>Object.defineProperty(document,'hidden',{value:false});");
+    await until(()=>el('act')&&!el('act').disabled);
+    if(variant==='offer'||variant==='transfer'){
+      el('act').click();await until(()=>el('act').dataset.action==='install');
+      if(calls.includes('install'))throw Error('early download');
+      if(variant==='transfer'){
+        el('act').click();await until(()=>!!pending && el('detail').textContent.includes('47%'));
+      }
+    }
+    return {el,calls,finish:()=>reply(pending,{structuredContent:{state:'error',reason:'SHA-256 校验失败，已删除下载文件。'}})};
+  }));
+  window.more=async()=>{
+    const [a,b,c,d]=panels;
+    b.el('act').click();c.finish();
+    d.el('shortcut').click();
+    await until(()=>d.el('shortcut').textContent.includes('移除'));
+    d.el('clean').click();await until(()=>d.el('card').className==='confirm');
+    if(d.calls.includes('cleanup'))throw Error('early cleanup');
+    await until(()=>b.el('card').className==='error' && c.el('card').className==='error');
+    a.el('home').click();
+    await next();await next();
+  };
+  window.complete=async()=>{
+    const d=panels[3];
+    d.el('act').click();
+    await until(()=>d.calls.includes('cleanup'));
+    return panels.map(p=>p.calls.join('/'));
+  };
+  await next();await next();
+}
 app.on('window-all-closed',()=>{});
 async function main(){
   const {prepareArt}=await import('../plugin-local.mjs');
@@ -149,6 +214,22 @@ async function main(){
     await js('afterUp()');
     input.detach();
     console.log(await js('finish()'));
+    const preview='<body><script>window.test=('+releaseHost.toString()+')('+JSON.stringify(html).replaceAll('<','\\u003c')+','+JSON.stringify(theme)+')</script>';
+    win.setContentSize(1400,426);
+    console.log('install previews',theme);
+    await win.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(preview));
+    await js('window.test');
+    console.log('previews ready');
+    const capture=async label=>{
+      if(!artwork)return;
+      await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(resolve,100))))');
+      fs.mkdirSync('../art/source/summon',{recursive:true});
+      fs.writeFileSync('../art/source/summon/pack-'+label+'-'+theme+'.png',(await win.webContents.capturePage()).toPNG());
+    };
+    await capture('install');
+    await js('more()');
+    await capture('cleanup');
+    console.log(await js('complete()'));
     win.destroy();
   }
 }

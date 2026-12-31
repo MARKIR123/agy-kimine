@@ -319,7 +319,10 @@ if (!gotSingleInstanceLock) {
           loaded = true;
           try {
             mkdirSync(dir,{recursive:true});
-            writeRecord(path.join(dir,'launch.json'),{exe:process.execPath,appDir:app.getAppPath()});
+            const exe=process.execPath,appDir=app.getAppPath(),version=app.getVersion();
+            const development=exe===path.join(appDir,'node_modules/electron/dist/electron.exe');
+            if(development)writeRecord(path.join(dir,'development.json'),{appDir});
+            writeRecord(path.join(dir,'launch.json'),{layout:development?'development':'installed',version,exe,appDir});
           }catch{console.warn('[main] 无法记录桌宠启动位置');}
           setTimeout(clearFailures,30_000).unref();
         }

@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "agy-kimine",
   "displayName": "基米奈桌宠",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Antigravity 桌面端伴随式 3D/像素桌宠，绑定单一主会话，同步对话与工具状态。",
   "logo": "assets/logo.png",
   "license": "SEE LICENSE IN LICENSE",
