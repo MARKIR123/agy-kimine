@@ -1,7 +1,10 @@
 import type { SessionStatus } from '../../shared/types.js';
 import { PHONE_HOLD, PHONE_RELEASE, PHONE_END, type PhoneTime } from '../actor/phone.js';
 
-const MIN_WORK=2200, THINK_GRACE=950, FAST_EXIT=620;
+// Models usually think for 1 to 17 seconds between two tools of one turn.
+const MIN_WORK=2200, THINK_GRACE=18_000, FAST_EXIT=620;
+// A long tool may be waiting for approval. Glance up now and then, keep tapping.
+const GLANCE_EVERY=7000, GLANCE=1400;
 const loop=PHONE_RELEASE-PHONE_HOLD;
 
 interface Exit {
@@ -13,7 +16,7 @@ interface Exit {
 }
 
 // Only the bound main session drives this clock. All times share draw's ms.
-// Pausing a tool for approval freezes its finger phase, not its gaze.
+// A confirmed approval freezes the finger phase, not the gaze.
 export class PhoneSequence {
   private status?:SessionStatus;
   private changed=0;
@@ -27,7 +30,8 @@ export class PhoneSequence {
 
   get replying(){return this.answered && !this.active}
   get active(){return this.at!==undefined}
-  private get waiting(){return this.status==='waiting' || this.status==='maybe-waiting'}
+  private get waiting(){return this.status==='waiting'}
+  private get unsure(){return this.status==='maybe-waiting'}
 
   change(status:SessionStatus,now:number){
     this.changed=now;
@@ -105,9 +109,9 @@ export class PhoneSequence {
     if(!this.exit){
       if(!this.waiting)this.elapsed+=dt;
       else if(this.elapsed<PHONE_HOLD)this.elapsed=Math.min(PHONE_HOLD,this.elapsed+dt);
-      const look=this.waiting?1:0;
+      const look=this.waiting || (this.unsure && (now-this.changed)%GLANCE_EVERY<GLANCE)?1:0;
       this.up+=Math.sign(look-this.up)*Math.min(Math.abs(look-this.up),dt/240);
-      const keep=this.waiting || this.status==='working' ||
+      const keep=this.waiting || this.unsure || this.status==='working' ||
         (this.status==='thinking' && now-this.changed<THINK_GRACE);
       if(!keep && (reduced || this.elapsed>=PHONE_HOLD+MIN_WORK))this.close(now,false);
     }

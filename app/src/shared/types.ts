@@ -201,6 +201,8 @@ export type MenuAction =
   | 'debugRoam';
 
 export interface MainState {
+  /** Increases only for new, explicit input in the bound desktop conversation. */
+  userInputSeq?: number;
   bound: { conversationId: string; title: string; boundAt: number } | null;
   online: boolean;
   delivery: 'idle' | 'sending' | 'waiting-busy' | 'failed';

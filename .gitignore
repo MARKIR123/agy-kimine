@@ -11,3 +11,4 @@ __pycache__/
 .venv-depth/
 # Character artwork, kept out of git until it is licensed
 plugin/assets/logo.png
+app/src/main/tray.png

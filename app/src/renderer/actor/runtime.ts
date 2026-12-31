@@ -3,7 +3,7 @@ import { Speech } from './speech.js';
 export type { SpeechBeat } from './speech.js';
 import { placeImage, visiblePixel } from './placement.js';
 import { prepareActor } from './prepare.js';
-import { HandMotion, HeadPress, type RubPoint } from './hands.js';
+import { HandMotion, HeadPress, type HandStamp, type RubPoint } from './hands.js';
 import { GrabPlayer, type GrabImage } from './grab.js';
 import { pick, GRAB_SIZE, type Anchor } from './pickup.js';
 import type { Point } from './pendulum.js';
@@ -38,6 +38,7 @@ export interface Actor3dRuntimeDrawParams extends Omit<Actor3dFrameInput,'speech
   alignment: ActorAlignment;
   bodyDeform: BodyDeform;
   tidyBed?: SleepImage['bed'];
+  carryBasket?: boolean;
   grabPoint?: Point;
   rubPoint?: RubPoint;
   interacting?: boolean;
@@ -333,7 +334,10 @@ export class Actor3dRuntime {
       sourceCanvas = this.deformCanvas;
     }
 
-    const stamps=this.hands.layout(wide?.contacts);
+    const bed=params.carryBasket && this.sleeping?.bed;
+    const stamps:HandStamp[]=bed ? [false,true].map(mirror=>({
+      pose:'lift',mirror,frame:0,x:bed.x+(mirror?bed.width-9:9),y:bed.y+bed.height-26,
+    })) : this.hands.layout(wide?.contacts);
     const paintFx=this.data && this.fx && this.fxInput && this.fx.prepare(this.data,target,
       shiftedDeform ? this.deformImageData! : rendered.image,{
         ...this.fxInput(params.now,this.controller,this.player),reduced:reducedMotion,sleep,

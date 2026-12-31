@@ -1,24 +1,38 @@
 import {expect,it,vi} from 'vitest';
-import {PetControls} from '../src/main/pet-controls.js';
+import {respond,alreadyHere} from '../../plugin/scripts/pet-mcp.mjs';
+import {PetControls,ALREADY_HERE} from '../src/main/pet-controls.js';
 
 it('observes passively, shows, waves, coalesces requests and quits on animation timeout',async()=>{
   vi.useFakeTimers();
   try{
-    const port={state:()=>'running' as const,show:vi.fn(),hide:vi.fn(),send:vi.fn(),quit:vi.fn()};
+    const port={state:()=>'running' as const,show:vi.fn(),hide:vi.fn(),send:vi.fn(),say:vi.fn(),quit:vi.fn()};
     const controls=new PetControls(port);
     expect(controls.status().state).toBe('running');
     expect(port.show).not.toHaveBeenCalled();
     await expect(controls.control('look')).rejects.toThrow();
-    await controls.control('summon');
-    await controls.control('ping');
+    expect(await controls.control('summon')).toMatchObject({state:'running',already:true});
+    expect(port.say).toHaveBeenCalledWith(ALREADY_HERE);
+    expect(await controls.control('ping')).not.toHaveProperty('already');
     expect(port.show).toHaveBeenCalledTimes(2);
     expect(port.send).toHaveBeenCalledWith('ping');
     const results=Promise.all([controls.control('dismiss'),controls.control('dismiss')]);
     expect(controls.status().state).toBe('returning');
-    expect(port.send).toHaveBeenCalledTimes(2);
+    expect(port.send).toHaveBeenCalledTimes(3);
     await vi.runAllTimersAsync();
     expect((await results)[0].state).toBe('off');
     expect(port.hide).toHaveBeenCalledOnce();
     expect(port.quit).toHaveBeenCalledOnce();
   }finally{vi.useRealTimers();}
+});
+
+it('only greets when she was already visible, with the same line as the chat',async()=>{
+  expect(alreadyHere).toBe(ALREADY_HERE);
+  for(const state of ['hidden','starting'] as const){
+    const port={state:()=>state,show:vi.fn(),hide:vi.fn(),send:vi.fn(),say:vi.fn(),quit:vi.fn()};
+    expect(await new PetControls(port).control('summon')).not.toHaveProperty('already');
+    expect(port.say).not.toHaveBeenCalled();
+  }
+  const reply=await respond({id:1,method:'tools/call',params:{name:'kimine_pet_control',arguments:{action:'summon'}}},undefined,
+    async()=>({state:'running',already:true}));
+  expect(JSON.stringify(reply)).toContain(ALREADY_HERE);
 });

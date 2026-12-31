@@ -34,15 +34,15 @@ export function formatChatSpeaker(
   if (entry.role === 'user') {
     return { name: '你' };
   }
-  if (entry.kind === 'os') return {name:'氖猫',tag:'（心声）'};
-  if (entry.kind === 'say') return {name:'氖猫',tag:'（说话）'};
+  if (entry.kind === 'os') return {name:'基米奈',tag:'（心声）'};
+  if (entry.kind === 'say') return {name:'基米奈',tag:'（说话）'};
   if (entry.kind === 'heartbeat') {
-    return { name: '氖猫', tag: '（搭话）' };
+    return { name: '基米奈', tag: '（搭话）' };
   }
   if (entry.kind === 'summon') {
-    return { name: '氖猫', tag: '（帮你看）' };
+    return { name: '基米奈', tag: '（帮你看）' };
   }
-  return { name: '氖猫' };
+  return { name: '基米奈' };
 }
 
 /**

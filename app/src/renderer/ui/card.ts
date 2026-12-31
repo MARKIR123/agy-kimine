@@ -153,7 +153,7 @@ export class StatusCardView {
 
     const titleLine = document.createElement('div');
     titleLine.className = 'px-card-title';
-    const rawTitle = session.title.trim() || `小氖猫 ${slotIndex}号`;
+    const rawTitle = session.title.trim() || `基米 ${slotIndex}号`;
     titleLine.textContent = `${rawTitle}：`;
 
     const labelLine = document.createElement('div');

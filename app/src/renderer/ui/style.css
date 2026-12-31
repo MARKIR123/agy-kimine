@@ -1467,7 +1467,7 @@
 .px-quit-plea {
   /* Size to the content, not to the space left beside the cat. */
   width: max-content;
-  max-width: calc(144 * var(--px));
+  max-width: min(144 * var(--px), 100vw - 10 * var(--px));
   padding: calc(4 * var(--px)) calc(5 * var(--px));
   display: flex;
   flex-direction: column;
@@ -1490,6 +1490,7 @@
 }
 
 /* Leave overlay controls and their hover cursors alone. */
+canvas.basket-rim { cursor: grab !important; }
 canvas.actor-hand { cursor: none !important; }
 
 .px-history-item[data-kind="os"] .px-history-text {

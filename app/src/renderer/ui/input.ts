@@ -46,7 +46,7 @@ export class InputBubble {
 
     const titleText = document.createElement('span');
     titleText.className = 'px-titlebar-text';
-    titleText.textContent = '和大氖猫说话';
+    titleText.textContent = '和基米奈说话';
 
     this.closeBtn = document.createElement('button');
     this.closeBtn.type = 'button';

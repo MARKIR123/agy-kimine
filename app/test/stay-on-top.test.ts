@@ -47,13 +47,13 @@ describe('hide shortcut',()=>{
   it('only offers supported keys and shows a conflict without advertising a dead binding',()=>{
     for(const option of shortcutOptions(state))expect(parseMenuAction(option.action)).toEqual({kind:'setShortcut',key:option.key});
     expect(parseMenuAction('setShortcut:Ctrl+C')).toBeNull();
-    expect(toggleLabel(state)).toBe('隐藏氖猫  Ctrl+Alt+N');
-    expect(toggleLabel({...state,toggleShortcut:'off'})).toBe('隐藏氖猫');
+    expect(toggleLabel(state)).toBe('隐藏基米奈  Ctrl+Alt+N');
+    expect(toggleLabel({...state,toggleShortcut:'off'})).toBe('隐藏基米奈');
     const busy={...state,shortcutTaken:true};
-    expect(buildContextMenuModel(busy).find(e=>e.id==='hide')).toMatchObject({label:'隐藏氖猫'});
+    expect(buildContextMenuModel(busy).find(e=>e.id==='hide')).toMatchObject({label:'隐藏基米奈'});
     expect(shortcutOptions(busy)[0].label).toContain('被占用');
-    expect(trayTemplate({...busy,visible:false},vi.fn())[1].label).toBe('显示氖猫');
-    expect(trayTemplate({...state,visible:false},vi.fn())[1].label).toBe('显示氖猫  Ctrl+Alt+N');
+    expect(trayTemplate({...busy,visible:false},vi.fn())[1].label).toBe('显示基米奈');
+    expect(trayTemplate({...state,visible:false},vi.fn())[1].label).toBe('显示基米奈  Ctrl+Alt+N');
   });
   it('rejects screen looks even on direct request while hidden or when hidden mid-request',async()=>{
     let hidden=true;

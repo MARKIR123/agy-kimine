@@ -317,20 +317,20 @@ it('accepts a memory call only once for the selected desktop root and the exact 
   };
   const authorize=(name:string,args:object,conversationId='a',rootConversationId='a')=>
     post('/hook',toBridgeEvent('PreToolUse',{conversationId,rootConversationId,
-      toolCall:{name:'mcp_agy-mascot_pet_'+name,args}},Date.now()));
+      toolCall:{name:'mcp_agy-kimine_pet_'+name,args}},Date.now()));
   const call=(name:string,args:object)=>post('/pet/memory',{name,args});
-  const create='neon_remember', args={kind:'about_you',text:'喜欢烤布蕾'};
+  const create='kimine_remember', args={kind:'about_you',text:'喜欢烤布蕾'};
   await authorize(create,args);
   selected={conversationId:'a'};
   const speech={kind:'say',text:'早上好'};
-  await authorize('neon_pet_control',{action:'ping'});
-  await authorize('neon_look',{},'b','b');
+  await authorize('kimine_pet_control',{action:'ping'});
+  await authorize('kimine_look',{},'b','b');
   expect(await post('/pet/look',{})).toHaveProperty('error');
   expect(await post('/pet/say',speech)).toHaveProperty('error');
   expect(main.look).not.toHaveBeenCalled();
   expect(main.say).not.toHaveBeenCalled();
-  await authorize('neon_look',{});
-  await authorize('neon_say',speech);
+  await authorize('kimine_look',{});
+  await authorize('kimine_say',speech);
   expect(await post('/pet/say',{...speech,text:'换掉'})).toHaveProperty('error');
   await post('/pet/look',{});
   await post('/pet/say',speech);
@@ -340,7 +340,7 @@ it('accepts a memory call only once for the selected desktop root and the exact 
   expect(await post('/pet/say',speech)).toHaveProperty('error');
   // Step 1 plugins report a tool label but no memory operation or arguments.
   await post('/hook',{ev:'PreToolUse',conversationId:'a',store:'desktop',
-    tool:{name:'mcp_agy-mascot_pet_neon_remember',label:'remember'},t:Date.now()});
+    tool:{name:'mcp_agy-kimine_pet_kimine_remember',label:'remember'},t:Date.now()});
   expect(await call(create,args)).toMatchObject({ok:false});
   await authorize(create,args,'b','b');
   await authorize(create,args,'child');
@@ -351,18 +351,18 @@ it('accepts a memory call only once for the selected desktop root and the exact 
   const {id}=await call(create,args);
   expect(id).toBeTruthy();
   expect(await call(create,args)).toMatchObject({ok:false});
-  await authorize('neon_recall',{});
-  expect(await call('neon_recall',{})).toMatchObject([{id,text:args.text}]);
+  await authorize('kimine_recall',{});
+  expect(await call('kimine_recall',{})).toMatchObject([{id,text:args.text}]);
   const update={id,text:'喜欢果冻'};
-  await authorize('neon_update_memory',update);
-  expect(await call('neon_update_memory',update)).toMatchObject({id});
-  await authorize('neon_forget',{id});
+  await authorize('kimine_update_memory',update);
+  expect(await call('kimine_update_memory',update)).toMatchObject({id});
+  await authorize('kimine_forget',{id});
   selected={conversationId:'b'};
-  expect(await call('neon_forget',{id})).toMatchObject({ok:false});
-  await authorize('neon_forget',{id},'b','b');
-  expect(await call('neon_forget',{id})).toMatchObject({ok:true});
-  await authorize('neon_recall',{},'b','b');
-  expect(await call('neon_recall',{})).toEqual([]);
+  expect(await call('kimine_forget',{id})).toMatchObject({ok:false});
+  await authorize('kimine_forget',{id},'b','b');
+  expect(await call('kimine_forget',{id})).toMatchObject({ok:true});
+  await authorize('kimine_recall',{},'b','b');
+  expect(await call('kimine_recall',{})).toEqual([]);
 });
 
 describe('MemoryTools grant whitelist and strict enforcement', () => {
@@ -398,46 +398,46 @@ describe('MemoryTools grant whitelist and strict enforcement', () => {
     for (const mode of ['direct', 'wrapped'] as const) {
       const auth = (name: string, args: Record<string, unknown>) => {
         const toolCall = mode === 'direct'
-          ? { name: 'mcp_agy-mascot_pet_' + name, args: { ...args, ...hostNoise } }
-          : { name: 'call_mcp_tool', args: { ServerName: 'agy-mascot_pet', ToolName: name, Arguments: { ...args, ...hostNoise } } };
+          ? { name: 'mcp_agy-kimine_pet_' + name, args: { ...args, ...hostNoise } }
+          : { name: 'call_mcp_tool', args: { ServerName: 'agy-kimine_pet', ToolName: name, Arguments: { ...args, ...hostNoise } } };
         return post('/hook', toBridgeEvent('PreToolUse', { conversationId: 'main', rootConversationId: 'main', toolCall }, Date.now()));
       };
 
-      // 1. neon_say
+      // 1. kimine_say
       const sayArgs = { kind: 'say', text: '嗨', face: 'smile' };
-      await auth('neon_say', sayArgs);
+      await auth('kimine_say', sayArgs);
       expect((await post('/pet/say', sayArgs)).status).toBe(204);
 
-      // 2. neon_look
-      await auth('neon_look', {});
+      // 2. kimine_look
+      await auth('kimine_look', {});
       expect((await post('/pet/look', {})).status).toBe(200);
 
-      // 3. neon_remember
+      // 3. kimine_remember
       const remArgs = { kind: 'about_you', text: `喜欢抹茶-${mode}` };
-      await auth('neon_remember', remArgs);
-      const remRes = await post('/pet/memory', { name: 'neon_remember', args: remArgs });
+      await auth('kimine_remember', remArgs);
+      const remRes = await post('/pet/memory', { name: 'kimine_remember', args: remArgs });
       expect(remRes.status).toBe(200);
       expect(remRes.body.ok).toBe(true);
       createdId = remRes.body.id;
 
-      // 4. neon_recall
+      // 4. kimine_recall
       const recArgs = { query: `抹茶-${mode}` };
-      await auth('neon_recall', { ...recArgs, from: undefined, to: undefined });
-      const recRes = await post('/pet/memory', { name: 'neon_recall', args: recArgs });
+      await auth('kimine_recall', { ...recArgs, from: undefined, to: undefined });
+      const recRes = await post('/pet/memory', { name: 'kimine_recall', args: recArgs });
       expect(recRes.status).toBe(200);
       expect(recRes.body).toMatchObject([{ id: createdId }]);
 
-      // 5. neon_update_memory
+      // 5. kimine_update_memory
       const updArgs = { id: createdId, text: `喜欢拿铁-${mode}` };
-      await auth('neon_update_memory', updArgs);
-      const updRes = await post('/pet/memory', { name: 'neon_update_memory', args: updArgs });
+      await auth('kimine_update_memory', updArgs);
+      const updRes = await post('/pet/memory', { name: 'kimine_update_memory', args: updArgs });
       expect(updRes.status).toBe(200);
       expect(updRes.body).toMatchObject({ ok: true, id: createdId });
 
-      // 6. neon_forget
+      // 6. kimine_forget
       const fgtArgs = { id: createdId };
-      await auth('neon_forget', fgtArgs);
-      const fgtRes = await post('/pet/memory', { name: 'neon_forget', args: fgtArgs });
+      await auth('kimine_forget', fgtArgs);
+      const fgtRes = await post('/pet/memory', { name: 'kimine_forget', args: fgtArgs });
       expect(fgtRes.status).toBe(200);
       expect(fgtRes.body).toMatchObject({ ok: true, id: createdId });
     }
@@ -481,14 +481,14 @@ describe('MemoryTools grant whitelist and strict enforcement', () => {
     };
 
     // Unknown tool names & non-plain objects are ignored
-    for (const badTool of ['unknown', 'neon_pet_control', 'toString', 'constructor', '__proto__']) {
+    for (const badTool of ['unknown', 'kimine_pet_control', 'toString', 'constructor', '__proto__']) {
       rawAuth(badTool, {});
       expect(memory.consume({ name: badTool, args: {} })).toBeUndefined();
     }
     for (const badArgs of [null, undefined, [], 'str', 123, true, new Date(), new Map()]) {
-      rawAuth('neon_look', badArgs);
-      expect(memory.consume({ name: 'neon_look', args: badArgs })).toBeUndefined();
-      expect(memory.consume({ name: 'neon_look', args: {} })).toBeUndefined();
+      rawAuth('kimine_look', badArgs);
+      expect(memory.consume({ name: 'kimine_look', args: badArgs })).toBeUndefined();
+      expect(memory.consume({ name: 'kimine_look', args: {} })).toBeUndefined();
     }
     memory.authorize({
       ev: 'PreToolUse',
@@ -500,7 +500,7 @@ describe('MemoryTools grant whitelist and strict enforcement', () => {
     });
 
     // Authorize directly with dirty host fields (simulating unstripped event)
-    rawAuth('neon_say', { kind: 'say', text: '测试', face: undefined, toolSummary: 's', hostMeta: 1 });
+    rawAuth('kimine_say', { kind: 'say', text: '测试', face: undefined, toolSummary: 's', hostMeta: 1 });
     // Extra field in consume body is rejected (403)
     expect((await post('/pet/say', { kind: 'say', text: '测试', toolSummary: 's' })).status).toBe(403);
     // Different text is rejected (403)
@@ -513,41 +513,41 @@ describe('MemoryTools grant whitelist and strict enforcement', () => {
     expect((await post('/pet/say', { kind: 'say', text: '测试' })).status).toBe(403);
 
     // Non-matching declared field variants
-    rawAuth('neon_remember', { kind: 'diary', text: '记一条', toolSummary: 's', extra: 1 });
-    expect(memory.consume({ name: 'neon_remember', args: { kind: 'self', text: '记一条' } })).toBeUndefined();
-    expect(memory.consume({ name: 'neon_remember', args: { kind: 'diary', text: '记两条' } })).toBeUndefined();
-    expect(memory.consume({ name: 'neon_remember', args: { kind: 'diary', text: '记一条' } })).toEqual({
-      name: 'neon_remember',
+    rawAuth('kimine_remember', { kind: 'diary', text: '记一条', toolSummary: 's', extra: 1 });
+    expect(memory.consume({ name: 'kimine_remember', args: { kind: 'self', text: '记一条' } })).toBeUndefined();
+    expect(memory.consume({ name: 'kimine_remember', args: { kind: 'diary', text: '记两条' } })).toBeUndefined();
+    expect(memory.consume({ name: 'kimine_remember', args: { kind: 'diary', text: '记一条' } })).toEqual({
+      name: 'kimine_remember',
       args: { kind: 'diary', text: '记一条' },
     });
 
-    rawAuth('neon_recall', { query: '猫', from: '2026-01-01', toolSummary: 's', extra: 2 });
-    expect(memory.consume({ name: 'neon_recall', args: { query: '猫' } })).toBeUndefined();
-    expect(memory.consume({ name: 'neon_recall', args: { query: '狗', from: '2026-01-01' } })).toBeUndefined();
-    expect(memory.consume({ name: 'neon_recall', args: { query: '猫', from: '2026-01-01' } })).toEqual({
-      name: 'neon_recall',
+    rawAuth('kimine_recall', { query: '猫', from: '2026-01-01', toolSummary: 's', extra: 2 });
+    expect(memory.consume({ name: 'kimine_recall', args: { query: '猫' } })).toBeUndefined();
+    expect(memory.consume({ name: 'kimine_recall', args: { query: '狗', from: '2026-01-01' } })).toBeUndefined();
+    expect(memory.consume({ name: 'kimine_recall', args: { query: '猫', from: '2026-01-01' } })).toEqual({
+      name: 'kimine_recall',
       args: { query: '猫', from: '2026-01-01' },
     });
 
-    rawAuth('neon_forget', { id: 'abc', toolSummary: 's', extra: 3 });
-    expect(memory.consume({ name: 'neon_forget', args: { id: 'xyz' } })).toBeUndefined();
-    expect(memory.consume({ name: 'neon_forget', args: { id: 'abc' } })).toEqual({
-      name: 'neon_forget',
+    rawAuth('kimine_forget', { id: 'abc', toolSummary: 's', extra: 3 });
+    expect(memory.consume({ name: 'kimine_forget', args: { id: 'xyz' } })).toBeUndefined();
+    expect(memory.consume({ name: 'kimine_forget', args: { id: 'abc' } })).toEqual({
+      name: 'kimine_forget',
       args: { id: 'abc' },
     });
 
     // Non-main session, subagent, cli store rejected
-    rawAuth('neon_look', { toolSummary: 's' }, { conversationId: 'other', rootConversationId: 'other' });
-    rawAuth('neon_look', { toolSummary: 's' }, { conversationId: 'child', rootConversationId: 'main' });
-    rawAuth('neon_look', { toolSummary: 's' }, { conversationId: 'main', rootConversationId: 'other' });
-    rawAuth('neon_look', { toolSummary: 's' }, { store: 'cli' });
+    rawAuth('kimine_look', { toolSummary: 's' }, { conversationId: 'other', rootConversationId: 'other' });
+    rawAuth('kimine_look', { toolSummary: 's' }, { conversationId: 'child', rootConversationId: 'main' });
+    rawAuth('kimine_look', { toolSummary: 's' }, { conversationId: 'main', rootConversationId: 'other' });
+    rawAuth('kimine_look', { toolSummary: 's' }, { store: 'cli' });
     expect((await post('/pet/look', {})).status).toBe(403);
 
     // TTL expiration (> 15s) rejected
     const baseNow = Date.now();
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow);
     try {
-      rawAuth('neon_look', { toolSummary: 's', extra: 1 });
+      rawAuth('kimine_look', { toolSummary: 's', extra: 1 });
       nowSpy.mockReturnValue(baseNow + 15_001);
       expect((await post('/pet/look', {})).status).toBe(403);
     } finally {

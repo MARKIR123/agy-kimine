@@ -15,6 +15,7 @@ function setup(){
   writeFileSync(exe,'');
   writeFileSync(join(dir,'out/main/index.js'),'');
   writeFileSync(join(dir,'package.json'),JSON.stringify({name:'agy-mascot-app',main:'./out/main/index.js'}));
+  writeFileSync(join(dir,'development.json'),JSON.stringify({appDir:dir}));
   writeFileSync(join(dir,'launch.json'),JSON.stringify({exe,appDir:dir}));
   return dir;
 }
@@ -73,4 +74,19 @@ it.each([404,401,408])('never launches on ambiguous status %s',async status=>{
   const request=async()=>{throw {status}};
   expect((await launcher(dir,{request,start})('summon')).state).toBe('error');
   expect(start).not.toHaveBeenCalled();
+});
+
+it('asks a visible pet to greet, but never right after starting her',async()=>{
+  const dir=setup();
+  const actions:unknown[]=[];
+  const request=async(path:string,body:{action?:string})=>{
+    if(path==='/pet/control')actions.push(body.action);
+    return {service:'agy-mascot',version:1,state:'running',already:path==='/pet/control'};
+  };
+  const start=vi.fn(()=>{setImmediate(()=>writeFileSync(join(dir,'server.json'),'{}'));return child();});
+  const run=launcher(dir,{start,request});
+  expect(await run('summon')).toEqual({state:'running'});
+  expect(actions).toEqual([]);
+  expect(await run('summon')).toEqual({state:'running',already:true});
+  expect(actions).toEqual(['summon']);
 });

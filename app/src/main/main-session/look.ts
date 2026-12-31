@@ -14,7 +14,7 @@ export function createLook(deps: {
   return async () => {
     const { screen } = deps;
     const allowed = () => {
-      if(deps.hidden?.())return '氖猫已隐藏';
+      if(deps.hidden?.())return '基米奈已隐藏';
       const { screenWatch } = deps.getSettings();
       if (screenWatch === 'off') return '现在是不看屏幕模式';
       if (!deps.askedByUser() && screenWatch !== 'watch') return '需要用户先让我看屏幕';

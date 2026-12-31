@@ -50,6 +50,25 @@ export class MainSessionController implements MainHandlers {
   private knock?: Knock & { sent: boolean; timer: NodeJS.Timeout; busy: boolean };
   private turn?: Turn;
   private reading?: Turn;
+  private userInputSeq = 0;
+  private seenStep?: number;
+  private watchingSince = 0;
+
+  private baseline() {
+    this.watchingSince = Date.now();
+    const file = this.bound && this.deps.registry.getTranscriptPath(this.bound.conversationId);
+    this.seenStep = file ? turnBoundary(file).lastStep : undefined;
+  }
+
+  private observeInput(step: number, lastStep: number, createdAt = 0) {
+    // On restart the registry may not know the transcript until its first hook.
+    const fresh = this.seenStep === undefined ? createdAt > this.watchingSince : step > this.seenStep;
+    this.seenStep = Math.max(this.seenStep ?? -1, lastStep);
+    if (fresh) {
+      this.userInputSeq++;
+      this.deps.changed();
+    }
+  }
 
   constructor(private deps: Dependencies) {
     this.binding = new MainSessionBinding(join(deps.dir, 'main-session.json'));
@@ -57,6 +76,7 @@ export class MainSessionController implements MainHandlers {
     this.personaFile = join(deps.dir, 'persona.json');
     this.chatter = new Chatter(join(deps.dir, 'chatter.json'));
     this.bound = this.binding.get();
+    this.baseline();
     // 重启时无法确定旧的敲门是否生效，保留原文并等用户重试。
     this.failPending();
     deps.registry.setMain(this.bound?.conversationId ?? null);
@@ -74,7 +94,7 @@ export class MainSessionController implements MainHandlers {
   state(): MainState {
     const items = this.pending();
     const failedId = items.find(i => i.state === 'failed')?.id;
-    return { bound: this.bound, online: Date.now() < this.onlineUntil, failedId,
+    return { userInputSeq: this.userInputSeq, bound: this.bound, online: Date.now() < this.onlineUntil, failedId,
       delivery: failedId ? 'failed' : this.knock?.busy ? 'waiting-busy' : items.length ? 'sending' : 'idle' };
   }
 
@@ -101,6 +121,7 @@ export class MainSessionController implements MainHandlers {
     this.events = [];
     this.binding.set(target ? { conversationId: target.id, title: target.title } : null);
     this.bound = this.binding.get();
+    this.baseline();
     this.failPending();
     this.deps.registry.setMain(id);
     this.deps.changed();
@@ -126,7 +147,7 @@ export class MainSessionController implements MainHandlers {
     const now=Date.now();
     if (!this.chatter.reserve(p,now)) return;
     this.heartbeat='[pet] 心跳，'+new Date(now).toLocaleString('zh-CN')+'，心情：'+p.mood+
-      '。没有用户消息时可以用 neon_say 说一句，正文只回「。」。';
+      '。没有用户消息时可以用 kimine_say 说一句，正文只回「。」。';
     this.schedule('');
   }
 
@@ -248,6 +269,7 @@ export class MainSessionController implements MainHandlers {
     const file = e.transcriptPath ?? this.deps.registry.getTranscriptPath(e.conversationId) ?? '';
     // 新敲门可能紧跟上一轮 Stop，先固定上一轮可读的范围。
     const boundary = turnBoundary(file, this.reading?.after);
+    if (file) this.observeInput(boundary.explicitStep, boundary.lastStep, boundary.explicitAt);
     if (this.reading) {
       this.reading.snapshot = boundary.previous;
       this.reading = undefined;
@@ -341,6 +363,8 @@ export class MainSessionController implements MainHandlers {
     if (!this.matches(e) || this.bound !== target) return;
     if (this.reading === turn) this.reading = undefined;
     read = turn.snapshot ?? read;
+    // A user can interject after PreInvocation while a tool is still running.
+    this.observeInput(read.explicitStep, read.lastStep);
     // 每条注入记录只能核销一条待发消息，用户在桌面端输入的同文消息不参与。
     const confirmed: string[] = [], failed: string[] = [];
     for (const item of turn.items) {

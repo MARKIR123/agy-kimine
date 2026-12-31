@@ -157,9 +157,20 @@ async function run(){
   };
   const tick=(ms,n=1)=>js('tick('+ms+','+n+')');
   await tick(70000);await tick(1300,24);await snap('犯困','drowsy');
+  if(process.argv.includes('--rules')){
+    wc.send('pet:sessions',{aggregate:'working',all:[],shown:[],overflow:0,
+      main:{bound:{conversationId:'fake',title:'测试'},userInputSeq:2,delivery:'idle'}});
+    assert.equal(await tick(100,3),'drowsy');
+  }
   await tick(90000);await tick(2100,42);await snap('拖窝','nesting');
   await tick(2500,50);await snap('跨进窝','nesting');
   await tick(4000,80);await snap('蜷起来睡','asleep');
+  if(process.argv.includes('--rules')){
+    await require('./sleep-rules.cjs')({js,wc,tick,area,get geo(){return geo},save:()=>save});
+    assert.deepEqual(errors,[]);
+    win.destroy();
+    return;
+  }
   // Cursor IPC uses base sprite coordinates. Check a visible rim and an empty corner.
   wc.send('pet:cursor',{x:geo.centerOffsetX/geo.scale-geo.pad.x,
     y:geo.footOffsetY/geo.scale-geo.pad.top-5});

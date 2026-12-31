@@ -1,4 +1,4 @@
-# Agy Mascot（氖猫桌宠）
+# 基米奈桌宠（Kimine）
 
 > [English Overview](#english-overview) · [协议与素材声明](#开源协议与素材来源声明)
 
@@ -21,7 +21,7 @@
   - 气泡支持展示普通发言、心声（`（心声）` 前缀虚线框）、主会话回复（超过 60 字自动截断，点击「查看全文」展开）与状态通知。
   - 主会话派生的子代理会以身旁小猫的形式出现（最多同时显示 6 只，超出部分显示 `+N` 徽标），可查看进度、汇报结果并自动离场。
 - **召唤卡与斜杠召唤**
-  - 通过 Antigravity 侧面板的插件入口打开「氖猫」召唤卡（`aux_pane`），支持查看状态、叫她出来、招手和送她回窝。
+  - 通过 Antigravity 侧面板的插件入口打开「基米奈」召唤卡（`aux_pane`），支持查看状态、叫她出来、招手和送她回窝。
   - 在主会话中输入 `/kimine`（基米奈）也可显式召唤。若与其他命令重名，以 Antigravity 命令菜单实际显示为准。
   - 右键菜单提供「聊天时自动出来」（默认开启）：绑定主会话有新用户输入时自动唤醒她；送她回窝或正常退出后进入 10 分钟冷却。
 - **置顶、隐藏与快捷键**
@@ -33,13 +33,22 @@
   - 前台命中黑名单关键词时拒绝截图且不上报窗口标题（默认：`1Password`、`Bitwarden`、`KeePass`、`银行`、`Bank`、`隐私`、`InPrivate`、`无痕`、`Incognito`）。
   - 检测到全屏或会议应用（默认：`Zoom`、`Teams`、`腾讯会议`、`wemeetapp`、`飞书会议`）时自动进入免打扰。
 - **长期记忆与碎碎念**
-  - 提供「她的记忆」与「聊天记录」面板，并向已绑定主会话开放 `neon_recall`、`neon_remember`、`neon_update_memory`、`neon_forget` 按需记忆工具。
+  - 提供「她的记忆」与「聊天记录」面板，并向已绑定主会话开放 `kimine_recall`、`kimine_remember`、`kimine_update_memory`、`kimine_forget` 按需记忆工具。
   - 「碎碎念」频率可选：**关** / **少 · 45 分钟 / 每天 8 次**（默认）/ **多 · 15 分钟 / 每天 30 次**；主会话干活时顺路发出的心声每轮最多 2 条。
 - **声音与真实呼噜声**
   - 基于 Web Audio 的气泡打字音、脚步声与落地音效，以及真实猫呼噜声循环（连续撸猫约 700 ms 后渐起）。
   - 右键菜单「声音」支持静音开关与音量档位（`0%` / `25%` / `50%` / `75%` / `100%`）；托盘菜单支持快速静音。
 
 ## 安装与运行
+
+1. 先从 [Node.js 官网](https://nodejs.org) 安装 **Node.js 20 或更高版本**，装好后重启 Antigravity。钩子和侧面板需要系统能找到 `node` 命令。
+2. 在 Windows x64 上安装基米奈插件，输入 `/kimine` 或从侧面板叫她出来。首次使用时确认下载约 158 MB 的运行时，请先留出至少 700 MB 空间。
+
+### 制作安装包
+
+在 `app/` 目录运行 `npm run pack:release -- --local`。本地测试包写入仓库根目录的 `dist/`，文件名带 `-local`，不可对外发布。需要本地的模型和精灵、`app/src/main/tray.png` 以及 `art/source/summon/` 中的三张插件图片。
+
+正式打包用 `npm run pack:release`。先补全发布信息，在 LICENSE 中单独写明「角色美术授权依据」及覆盖模型和图标的授权范围。命令会构建桌宠、检查发布文件、运行 `agy plugin validate --strict` 并生成 ZIP 和 SHA-256。
 
 ### 公开安装（待发布）
 
@@ -77,8 +86,8 @@
 - **仅本机回环通信**：桌宠本机状态服务仅监听 `127.0.0.1`，所有请求均需校验随机生成的 `x-agy-mascot-token` 令牌。
 - **钩子范围（`plugin/hooks.json`）**：注册 `SessionStart`、`PreInvocation`、`PostInvocation`、`PreToolUse`、`PostToolUse`、`Stop`。仅对已绑定的桌面端主会话注入消息；其他会话与 CLI 会话立即返回默认空响应，桌宠离线时快速失败，不拖慢会话。
 - **MCP 工具范围（`plugin/mcp_config.json`）**：
-  - 仅限已绑定主会话：`neon_say`（发言/心声）、`neon_look`（按屏幕设置看一眼）、`neon_recall`、`neon_remember`、`neon_update_memory`、`neon_forget`。
-  - 侧面板召唤控制：`neon_summon_panel`、`neon_pet_control`（仅接受 `status`、`summon`、`ping`、`dismiss` 四个动作，不直接访问本机端口、不执行任意命令）。
+  - 仅限已绑定主会话：`kimine_say`（发言/心声）、`kimine_look`（按屏幕设置看一眼）、`kimine_recall`、`kimine_remember`、`kimine_update_memory`、`kimine_forget`。
+  - 侧面板召唤控制：`kimine_summon_panel`、`kimine_pet_control`（只接受固定动作：查看状态、召唤、招手、回窝、下载安装、查看进度、取消、清理、开始菜单快捷方式。下载地址和校验值写死在插件里，下载和清理都要先经你确认，不执行任意命令）。
 - **环境变量隔离**：启动桌宠进程时仅保留必要的系统目录与用户目录环境变量，不向 Electron 进程透传 `ANTIGRAVITY_*` 等令牌或密钥。
 - **看屏幕隐私边界**：命中黑名单的窗口绝不截图、不上报标题；截图仅作为 MCP 工具结果返回给你自己的主会话上下文，本项目不会向任何第三方服务器上传截图、聊天记录或记忆数据。
 - **本地数据目录**：绑定状态、设置、聊天记录与记忆文件均保存在本机 `~/.agy-mascot/` 目录（及 Electron `userData` 目录）。
@@ -98,7 +107,7 @@
 <a id="english-overview"></a>
 ## English Overview
 
-**Agy Mascot** is a companion 3D/pixel desktop pet for **Antigravity Desktop** on **Windows 10 / 11**. Instead of running a separate chat brain, it binds to a single desktop main session: messages sent from the pet are injected into that session via Antigravity hooks, sub-agents appear alongside the pet as mini cats, and replies, inner thoughts, and optional on-demand screen peeks stay strictly tied to your local session.
+**Kimine** is a companion 3D/pixel desktop pet for **Antigravity Desktop** on **Windows 10 / 11**. Instead of running a separate chat brain, it binds to a single desktop main session: messages sent from the pet are injected into that session via Antigravity hooks, sub-agents appear alongside the pet as mini cats, and replies, inner thoughts, and optional on-demand screen peeks stay strictly tied to your local session.
 
 Key features include real-time WebGL2 3D animation and physics (with automatic graceful fallback to the built-in 2D placeholder sprite and a one-time notice if `app/src/renderer/actor/actor.json` is missing), an auxiliary summon pane (`aux_pane`) and `/kimine` ("基米奈") slash command, configurable global hide/show shortcuts (`Ctrl+Alt+N` by default), four-mode screen watching (`peek` / `watch` / `summon` / `off`) with a default privacy blacklist, persistent local memory tools, chatter frequency controls, and Web Audio SFX including a public-domain real cat purr loop (`app/src/renderer/audio/purr.ogg`).
 

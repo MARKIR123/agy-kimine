@@ -411,6 +411,7 @@ export interface PetWindowOptions {
   mainMenu?(): Pick<MenuState, 'mainId' | 'mainCandidates' | 'autoStart'>;
   toggleAutoStart?():void;
   bindMain?(id: string | null): void;
+  trayIcon?: Electron.NativeImage;
   onQuit(): void;
 }
 
@@ -944,8 +945,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     if (partial.screenWatch !== undefined && isScreenWatch(partial.screenWatch)) {
       if (partial.screenWatch === 'watch' && !stored.watchConfirmed) {
         const choice = dialog.showMessageBoxSync(win, {
-          type: 'question', title: '允许氖猫看屏幕？',
-          message: '开启围观后，氖猫可以主动截图。截图会保存在主会话记录里，并占用会话上下文。',
+          type: 'question', title: '允许基米奈看屏幕？',
+          message: '开启围观后，基米奈可以主动截图。截图会保存在主会话记录里，并占用会话上下文。',
           buttons: ['允许', '取消'], defaultId: 1, cancelId: 1,
         });
         if (choice !== 0) {
@@ -1066,8 +1067,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   shortcutTaken=!shortcut.bind(stored.toggleShortcut??TOGGLE_SHORTCUT);
   try {
-    tray = new Tray(createTrayIcon());
-    tray.setToolTip('氖猫桌宠 (agy-mascot)');
+    tray = new Tray(opts.trayIcon ?? createTrayIcon());
+    tray.setToolTip('基米奈桌宠');
     tray.setContextMenu(buildPetMenu());
     tray.on('click', () => toggleVisible());
   } catch (err) {

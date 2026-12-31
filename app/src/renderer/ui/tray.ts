@@ -198,7 +198,7 @@ export class SessionTray {
 
       const title = document.createElement('span');
       title.className = 'px-tray-title';
-      title.textContent = session.title.trim() || `小氖猫 ${slotLabel}`;
+      title.textContent = session.title.trim() || `基米 ${slotLabel}`;
 
       const badge = document.createElement('span');
       badge.className = 'px-tray-source';

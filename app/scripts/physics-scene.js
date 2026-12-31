@@ -26,7 +26,7 @@ export async function capture(baseline, data) {
     ctx.font = '600 ' + size + 'px "Microsoft YaHei", sans-serif';
     ctx.fillText(str, x, y);
   };
-  label(sheet, '大氖猫   /   骨骼与弹簧', 36, 173, 39);
+  label(sheet, '基米奈   /   骨骼与弹簧', 36, 173, 39);
   label(sheet, '128 × 144     ·     3 倍像素     ·     灰线为脚底基准', 38, 234, 23, '#bac8df');
   label(sheet, '物理 120 Hz     /     转身与急停 16 fps', 38, 287, 23, '#bac8df');
 

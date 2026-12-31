@@ -39,6 +39,7 @@ import { writeRecord } from './server-info.js';
 import { AutoStart } from './auto-start.js';
 import { PetControls } from './pet-controls.js';
 import { startStateServer, type StateServerHandle } from './state-server.js';
+import { characterTrayIcon } from './tray-icon.js';
 import { TemperStore } from './temper-store.js';
 import {
   createPetWindow,
@@ -75,7 +76,10 @@ if (!gotSingleInstanceLock) {
         tickTimer = null;
       }
       disposeForegroundProbe();
-      petWindow?.dispose();
+      // Late renderer messages must not access a destroyed BrowserWindow.
+      const closing = petWindow;
+      petWindow = null;
+      closing?.dispose();
       if (stateServer) {
         await stateServer.close();
         stateServer = null;
@@ -246,6 +250,7 @@ if (!gotSingleInstanceLock) {
         return {id,title:view.title,status:view.status,recent:file?await readTranscriptTail(file):[]};
       };
       petWindow = createPetWindow({
+        trayIcon:characterTrayIcon(),
         readProgress, markRead:id=>registry.markRead(id),
         toggleAutoStart:()=>{
           try{autoStart.toggle();}catch{console.warn('[main] 无法保存自动启动设置');}
@@ -317,7 +322,10 @@ if (!gotSingleInstanceLock) {
           loaded = true;
           try {
             mkdirSync(dir,{recursive:true});
-            writeRecord(path.join(dir,'launch.json'),{exe:process.execPath,appDir:app.getAppPath()});
+            const exe=process.execPath,appDir=app.getAppPath(),version=app.getVersion();
+            const development=exe===path.join(appDir,'node_modules/electron/dist/electron.exe');
+            if(development)writeRecord(path.join(dir,'development.json'),{appDir});
+            writeRecord(path.join(dir,'launch.json'),{layout:development?'development':'installed',version,exe,appDir});
           }catch{console.warn('[main] 无法记录桌宠启动位置');}
           setTimeout(clearFailures,30_000).unref();
         }
@@ -438,6 +446,7 @@ if (!gotSingleInstanceLock) {
         show:()=>petWindow?.show(),
         hide:()=>petWindow?.hide(),
         send:action=>petWindow?.send('pet:summon',action),
+        say:text=>petWindow?.send('pet:main-bubble',{kind:'say',text}),
         quit:()=>app.quit(),
       });
       // The boss key pauses rendering. Finish a return instead of waiting for its timeout.

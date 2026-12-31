@@ -9,7 +9,7 @@ import { take2 } from './take2.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [out = resolve(here, '../../../art/source/actor-live/preview.html'), ...sources] = process.argv.slice(2);
-if (!sources.length) sources.push('氖猫 · 动作预览=' + resolve(here, '../..'));
+if (!sources.length) sources.push('基米奈 · 动作预览=' + resolve(here, '../..'));
 if (!out || !sources.length) throw new Error('usage: build.mjs <out.html> "<label>=<app dir>" ...');
 const safe = (s) => s.replace(/<\/(script)/gi, '<\\/$1');
 

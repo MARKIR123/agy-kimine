@@ -1,7 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
 import {SleepWiring,nestPlacement,extent,REPLY_WAIT_MS} from '../src/renderer/stage/sleep-wiring.js';
-import {BubbleSpeech} from '../src/renderer/stage/bubble-speech.js';
-import {Speech} from '../src/renderer/actor/speech.js';
 import {BigCatBrain} from '../src/renderer/stage/bigcat.js';
 import {SLEEP} from '../src/renderer/stage/sleep.js';
 import {sleepFrame} from '../src/renderer/actor/sleep-pose.js';
@@ -87,54 +85,62 @@ describe('desktop sleep',()=>{
     wire.press(1,false);wire.move(8,0,10,kind);wire.move(10,0,20,kind);wire.release(35,start);
     expect(sleep.pokes).toBe(1);
   });
-  it('falls asleep again when the end of a turn never arrives',async()=>{
-    const {wire,asleep,sleep,tick}=setup();asleep();
-    await wire.sendMain('a','hello',0);
-    for(let t=1000;t<REPLY_WAIT_MS;t+=1000)tick(t);
-    expect(sleep.roused).toBe(true);
-    for(let t=REPLY_WAIT_MS;t<=REPLY_WAIT_MS+SLEEP.talkRest+1000;t+=1000)tick(t);
-    expect(sleep.roused).toBe(false);
-    expect(sleep.sleeping).toBe(true);
-  });
-  it('sends immediately, keeps pokes and replies, settles one confirmed user turn',async()=>{
-    const {wire,asleep,sleep,port}=setup(20,45);asleep();
+  it('sends immediately and wakes only once even with a reply during wake-up',async()=>{
+    const {wire,asleep,sleep,port,tick}=setup();asleep();
+    sleep.talk(1,true);
     const apply=vi.spyOn(wire.temper,'apply');
     const pending=wire.sendMain('a','hello',5);
     expect(port.sendMain).toHaveBeenCalledExactlyOnceWith('a','hello');
-    expect(sleep.roused).toBe(true);
-    wire.press(1,false);wire.release(10,start);
+    expect(sleep.phase).toBe('waking');
+    wire.request(10);
+    tick(12,true);
+    expect(sleep.since).toBe(5);
     const show=vi.fn();
     wire.bubble({kind:'os',text:'thinking'},15,show);
     wire.bubble({kind:'reply',text:'ok'},20,show);
-    expect(show).toHaveBeenCalledTimes(2);
-    expect(sleep.pokes).toBe(1);
+    expect(show.mock.calls.map(([msg])=>msg.text)).toEqual(['thinking','ok']);
     wire.completed('one',true,21,start+21);
     wire.completed('one',true,22,start+22);
-    expect(apply.mock.calls.map(c=>c[0].kind)).toEqual(['talked']);
-    expect(sleep.sleeping).toBe(true);
+    expect(apply.mock.calls.map(c=>c[0].kind)).toEqual(['woke','talked']);
+    expect(wire.temper.toSave(start+22)).toMatchObject({grudge:0,woken:{count:0}});
+    tick(5+SLEEP.waking,true);
+    expect(sleep.phase).toBe('packing');
+    tick(5+SLEEP.waking+SLEEP.packing,true);
+    expect(sleep.phase).toBe('awake');
     await pending;
   });
-  it('speaks in the half-awake pose and cuts off the mouth on falling back asleep',async()=>{
+  it('respects hidden and reduced motion and releases a stalled turn',()=>{
+    const {wire,asleep,sleep,tick}=setup();asleep();
+    wire.pause('hidden',true,5,start+5);
+    wire.request(10,true);
+    expect(sleep.sleeping).toBe(true);
+    wire.pause('hidden',false,15,start+15);
+    wire.request(20,true);
+    expect(sleep.phase).toBe('awake');
+    for(let t=1000;t<=REPLY_WAIT_MS;t+=1000)tick(t);
+    expect(sleep.phase).toBe('awake');
+    tick(REPLY_WAIT_MS+1000);
+    expect(sleep.phase).toBe('drowsy');
+  });
+  it.each([-1,1] as const)('leans into a gentle head or back stroke from side %i',side=>{
+    const {wire,sleep,asleep}=setup();asleep();
+    wire.press(side,false);
+    wire.move(9,3,20,'head');
+    wire.move(12,5,35);
+    wire.release(50,start+50);
+    expect(sleep).toMatchObject({phase:'asleep',pokes:0,last:{kind:'nuzzle',side}});
+  });
+  it.each(['gentle','shaken','dropped'])('keeps a basket carry separate from body grabs (%s)',mode=>{
     const {wire,sleep,asleep,tick}=setup();asleep();
-    const voice=new Speech(()=>.5),line=new BubbleSpeech();
-    const draw=(now:number)=>{
-      tick(now);
-      line.draw(voice,now,!wire.canSpeak);
-      return voice.sample(now)?.mouth;
-    };
-    line.change('没醒');
-    expect(draw(0)).toBeUndefined();
-    await wire.sendMain('a','醒着吗',5);
-    wire.completed('a',true,10,start+10);
-    wire.bubble({kind:'reply',text:'嗯！'},15,({text})=>line.change(text));
-    expect(draw(15)).toBe(2);
-    expect(sleep.sleeping && sleep.roused).toBe(true);
-    draw(1000);
-    for(let t=2000;t<SLEEP.talkRest;t+=1000)tick(t);
-    line.change('再睡会儿');
-    expect(draw(SLEEP.talkRest)).toBe(1);
-    expect(draw(SLEEP.talkRest+10)).toBeUndefined();
-    expect(sleep.sleeping && !sleep.roused).toBe(true);
+    sleep.carrying=true;
+    tick(5000,true);
+    expect(sleep).toMatchObject({phase:'asleep',held:false,pokes:0});
+    if(mode==='shaken')sleep.shake(5010);
+    wire.land(5100,mode==='dropped',start+5100);
+    const rough=mode!=='gentle';
+    expect(sleep.phase).toBe(rough?'grumpy':'asleep');
+    expect(wire.temper.toSave(start+5100).woken?.count).toBe(rough?1:0);
+    expect(wire.temper.grudge>0).toBe(rough);
   });
   it('displays required notifications without waking or awarding chat',()=>{
     const {wire,asleep,sleep}=setup();asleep();
