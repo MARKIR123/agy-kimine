@@ -16,12 +16,12 @@ const { mockState, FakeWindow } = vi.hoisted(() => {
   class FakeWin extends EE {
     bounds = { x: 0, y: 0, width: 200, height: 200 };
     visible = false;
-    webContents = {
+    webContents = Object.assign(new EE(), {
       ipc: Object.assign(new EE(), { handle: vi.fn() }),
       setAudioMuted:vi.fn(),
       send: vi.fn(),
       isDestroyed: () => false,
-    };
+    });
     setAlwaysOnTop = vi.fn();
     setIgnoreMouseEvents = vi.fn();
     setResizable = vi.fn();
@@ -152,6 +152,44 @@ afterEach(() => {
 });
 
 describe('window resize anchor invariance (Req 1A, 1B, 2, 3)', () => {
+  it('only repeats a stationary cursor for live hit testing or a fresh renderer', () => {
+    vi.useFakeTimers();
+    const original = mockState.cursor;
+    try {
+      const ctrl = createAt({ x: 300, y: 400, displayId: 1 });
+      const win = mockState.createdWindows[0];
+      const geo: BigCatStageGeometry = { scale: 2, pad: { x: 26, top: 12 }, centerOffsetX: 129, footOffsetY: 266 };
+      ctrl.setStageSize(258, 304, geo);
+      win.emit('ready-to-show');
+      const sent = () => win.webContents.send.mock.calls.filter(([name]) => name === 'pet:cursor');
+      vi.advanceTimersByTime(500);
+      expect(sent()).toHaveLength(1);
+      ctrl.moveBy(8, 0);
+      vi.advanceTimersByTime(200);
+      expect(sent()).toHaveLength(2);
+      expect(sent()[1][1].x).toBe(sent()[0][1].x - 4);
+      win.webContents.emit('did-finish-load');
+      vi.advanceTimersByTime(200);
+      expect(sent()).toHaveLength(3);
+      ctrl.hide();
+      vi.advanceTimersByTime(200);
+      expect(sent()).toHaveLength(3);
+      ctrl.show();
+      vi.advanceTimersByTime(200);
+      expect(sent()).toHaveLength(4);
+      ctrl.setStageSize(338, 304, { ...geo, grabInset: { x: 40, y: 0 }, centerOffsetX: 169 });
+      mockState.cursor = { x: win.bounds.x + 100, y: win.bounds.y + 200 };
+      vi.advanceTimersByTime(300);
+      expect(sent()).toHaveLength(7);
+      mockState.cursor = original;
+      vi.advanceTimersByTime(300);
+      expect(sent()).toHaveLength(8);
+    } finally {
+      mockState.cursor = original;
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the anchor on show and clamps to a remaining display when unplugged',async()=>{
     const ctrl=createAt({x:-1140,y:480,displayId:2});
     const before=ctrl.getWorkArea();
