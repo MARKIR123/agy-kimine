@@ -1,0 +1,8 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-mascot-probe",
+  "displayName": "氖猫测试",
+  "version": "0.1.0",
+  "description": "离线测试侧面板、消息卡和按钮。只模拟氖猫出门和回窝。",
+  "license": "MIT"
+}
