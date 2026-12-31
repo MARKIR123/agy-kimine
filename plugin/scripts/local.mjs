@@ -16,6 +16,6 @@ export async function post(route, data, timeout = 5000, dir = undefined) {
     headers: { 'content-type': 'application/json', 'x-agy-mascot-token': info.token },
     body: JSON.stringify(data),
   });
-  if (!response.ok) throw Error('request failed');
+  if (!response.ok) throw Object.assign(Error('request failed'),{status:response.status});
   return response.status === 204 ? null : response.json();
 }
