@@ -8,6 +8,8 @@ export interface CryFrame {
   rise: number;
   lip: number;
   tears: [number,number];
+  /** One hand has left the chest, so the folded cuffs do not apply. */
+  parted?: boolean;
 }
 
 function ease(t:number) {
@@ -62,4 +64,26 @@ export function cryPose(elapsed:number,px:number):ActorMoveOutput {
     turns,fists:[1,1],ankles:[leg(turns,'L',0,6,0),leg(turns,'R',0,6,0)],
     side:tremor*2,back:sob*2,flare:0,shadowHeightDots:0,allowBlink:false,
   };
+}
+
+export const FAREWELL_RAISE_MS=420;
+
+// The tearful goodbye: one hand stays at her chest while the other lifts into
+// a small, slow wave. Interpolate the same six turns so the arm never jumps.
+export function farewellPose(elapsed:number,px:number):ActorMoveOutput {
+  const pose=cryPose(elapsed,px);
+  const k=ease(elapsed/FAREWELL_RAISE_MS);
+  const swing=Math.sin(Math.max(0,elapsed-FAREWELL_RAISE_MS)/1000*2*Math.PI*1.1);
+  const raised=new Map<string,number>([
+    ['armL0',70],['armL1',7],['armL2',-22],['foreL0',58+13*swing],['foreL1',0],['foreL2',0],
+  ]);
+  pose.turns=pose.turns.map(([bone,axis,degrees,up=0,forward=0])=>{
+    const goal=raised.get(bone+axis);
+    return goal===undefined ? [bone,axis,degrees,up,forward]
+      : [bone,axis,degrees+(goal-degrees)*k,up*(1-k),forward*(1-k)];
+  });
+  pose.turns.push(['head',2,-3*k]);
+  pose.fists=[1-k,1];
+  pose.cry={...pose.cry!,parted:true};
+  return pose;
 }

@@ -7,7 +7,7 @@ import type { YawnFace } from './yawn-face.js';
 import { yawnPose, YAWN_MS } from './yawn.js';
 import { thinkPose } from './think.js';
 import { stretchPose, STRETCH_MS } from './stretch.js';
-import { cryPose, type CryFrame } from './cry.js';
+import { cryPose, farewellPose, FAREWELL_RAISE_MS, type CryFrame } from './cry.js';
 
 /** Default pixel scale in meters from actor.json (used when runtime px is unavailable in tests). */
 export const DEFAULT_ACTOR_PX = 0.010308477237048664;
@@ -115,6 +115,7 @@ export const ACTOR_MOVE_NAMES = [
   'idle_act_stretch',
   'phone',
   'tidy-nest',
+  'farewell',
   ...STEP2_MOVE_NAMES,
   ...STEP3_MOVE_NAMES,
 ] as const;
@@ -768,6 +769,18 @@ const MOVE_SPECS: Readonly<Record<ActorMoveName, ActorMoveSpec>> = {
     fadeOutMs: 0,
     evaluate(_k, ctx) {
       return cryPose(ctx.reducedMotion ? 0 : ctx.elapsedMs, ctx.px ?? DEFAULT_ACTOR_PX);
+    },
+  },
+
+  farewell: {
+    name: 'farewell',
+    durationMs: 3400,
+    loop: true,
+    fps: FPS.active,
+    fadeInMs: 0,
+    fadeOutMs: 0,
+    evaluate(_k, ctx) {
+      return farewellPose(ctx.reducedMotion ? FAREWELL_RAISE_MS : ctx.elapsedMs, ctx.px ?? DEFAULT_ACTOR_PX);
     },
   },
 

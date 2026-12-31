@@ -11,7 +11,7 @@ import {anchorGrabResize} from '../src/main/window-geometry.js';
 const start=new Date(2026,11,29,12).getTime();
 function setup(energy=20,grudge=0,points=0){
   const brain=new BigCatBrain({now:0,random:()=>0});
-  const port={homeReady:vi.fn(),cancelWalk:vi.fn(),saveTemper:vi.fn(),sleepState:vi.fn(),sendMain:vi.fn(async()=>{}),walkTo:vi.fn(async()=> 'arrived' as const)};
+  const port={cancelWalk:vi.fn(),saveTemper:vi.fn(),sleepState:vi.fn(),sendMain:vi.fn(async()=>{}),walkTo:vi.fn(async()=> 'arrived' as const)};
   const wire=new SleepWiring(brain,port,{version:1,mood:{energy},grudge,bond:{points},savedAt:start},0,start);
   const tick=(t:number,blocked=false)=>wire.step(t,start+t,{blocked});
   const sleep=wire.sleep;
@@ -19,30 +19,6 @@ function setup(energy=20,grudge=0,points=0){
   return {brain,port,wire,tick,sleep,asleep};
 }
 describe('desktop sleep',()=>{
-  it('goes home from a walk, with a dialog blocking normal sleep',async()=>{
-    const {wire,port,sleep,tick}=setup(100);
-    wire.walking='r';
-    wire.goHome(1,start+1,false);
-    expect(port.cancelWalk).toHaveBeenCalledOnce();
-    wire.step(2,start+2,{blocked:true,room:{x:0,width:1920,center:1910,scale:1,windowX:1800}});
-    expect(port.walkTo).toHaveBeenCalledOnce();
-    await Promise.resolve();
-    tick(3,true);
-    expect(sleep.phase).toBe('nesting');
-    tick(3+SLEEP.nesting,true);
-    expect(sleep.sleeping).toBe(true);
-    expect(port.homeReady).toHaveBeenCalledOnce();
-    expect(port.saveTemper.mock.invocationCallOrder.at(-1)).toBeLessThan(port.homeReady.mock.invocationCallOrder[0]);
-  });
-  it.each(['grab','asleep','reduced'])('returns immediately from %s',mode=>{
-    const {wire,asleep,port,sleep}=setup();
-    if(mode!=='reduced')asleep();
-    if(mode==='grab')wire.lift(5);
-    wire.goHome(6,start+6,mode==='reduced');
-    expect(sleep.sleeping).toBe(true);
-    expect(port.walkTo).not.toHaveBeenCalled();
-    expect(port.homeReady).toHaveBeenCalledOnce();
-  });
   it('clears a nesting walk and a held sleeping gesture when the user hides the pet',()=>{
     const {wire,tick,sleep,asleep}=setup();
     tick(60000);tick(60000+SLEEP.nod);

@@ -56,8 +56,8 @@ if (!gotSingleInstanceLock) {
 } else {
   const dir = path.join(os.homedir(), MASCOT_DATA_DIR);
   const autoStart=new AutoStart(dir);
-  let goHome=()=>{app.quit();};
-  const companion=new Companion(()=>goHome());
+  let controls:PetControls|undefined;
+  const companion=new Companion({leave:()=>void controls?.leave('host-closed'),back:()=>controls?.keep()});
   const clearFailures=()=>{
     try {rmSync(path.join(dir,'start-failures.json'),{force:true});} catch { /* best effort */ }
   };
@@ -432,7 +432,7 @@ if (!gotSingleInstanceLock) {
       });
 
       ipcMain.on(QUIT_CONFIRMED_CHANNEL, () => {
-        app.quit();
+        if(!controls?.gone())app.quit();
       });
 
       ipcMain.on('pet:move-by', (_event, dx: number, dy: number) => {
@@ -463,7 +463,7 @@ if (!gotSingleInstanceLock) {
 
       ipcMain.handle('pet:walk-state', () => petWindow?.getWalkState());
 
-      const controls=new PetControls({
+      const pet=controls=new PetControls({
         state:()=>!loaded?'starting':petWindow?.window.isVisible()?'running':'hidden',
         show:()=>petWindow?.show(),
         hide:()=>petWindow?.hide(),
@@ -471,14 +471,15 @@ if (!gotSingleInstanceLock) {
         say:text=>petWindow?.send('pet:main-bubble',{kind:'say',text}),
         quit:()=>app.quit(),
       });
-      goHome=()=>{void controls.control('dismiss');};
-      // The boss key pauses rendering. Finish a return instead of waiting for its timeout.
-      petWindow.window.on('hide',()=>controls.homeReady());
-      ipcMain.on('pet:home-ready',event=>{
-        if(event.sender===petWindow?.window.webContents)controls.homeReady();
+      // The boss key pauses rendering. Leave now instead of waiting for the timeout.
+      petWindow.window.on('hide',()=>pet.gone());
+      ipcMain.on('pet:stayed',event=>{
+        if(event.sender!==petWindow?.window.webContents)return;
+        companion.stay();
+        pet.stayed();
       });
       stateServer = await startStateServer({
-        controls,
+        controls:pet,
         binding:new BindTool((id,nickname)=>{
           const view=registry.get(id);
           if(!view || view.parentId || view.source!=='desktop')return false;

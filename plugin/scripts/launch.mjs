@@ -37,7 +37,8 @@ export function launcher(dir=join(homedir(),'.agy-mascot'),{request=post,start=s
       const data=await request(status?'/pet/status':'/pet/control',status?{}:{action},action==='dismiss'?25000:500,dir);
       if(data?.service!=='agy-mascot' || data.version!==1 ||
         !['starting','running','hidden','returning',...(action==='dismiss'?['off']:[])].includes(data.state))return invalid;
-      return {state:data.state,...(data.already===true && {already:true})};
+      return {state:data.state,...(data.already===true && {already:true}),
+        ...(data.stayed===true && {reason:'她被你留下来了，还在桌面上。'})};
     }catch(e){
       if(status && (e.code==='ENOENT' || e.cause?.code==='ECONNREFUSED'))return offline;
       return e.status===404 ? failure('请更新桌面上的基米奈。') : failure('桌宠没有回应，请检查连接后重试。');

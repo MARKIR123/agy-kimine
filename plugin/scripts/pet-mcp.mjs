@@ -111,7 +111,7 @@ export async function respond({ id, method, params = {} }, request = privateRequ
        (waiting&&(typeof args.revision!=='string'||args.revision.length>64)))
       return {...response,error:{code:-32602,message:'操作无效'}};
     const result=supported(process.versions.node)?await operate(action,args):{state:'error',reason:nodeHelp};
-    const label={installing:'基米奈正在安装，关掉面板也会继续。',running:'基米奈在桌面上。',hidden:'基米奈已隐藏。',off:'基米奈在窝里。',starting:'正在启动。',returning:'正在回窝。'};
+    const label={installing:'基米奈正在安装，关掉面板也会继续。',running:'基米奈在桌面上。',hidden:'基米奈已隐藏。',off:'基米奈在窝里。',starting:'正在启动。',returning:'她正在桌面上和你告别。'};
     return {...response,result:{structuredContent:result,content:[text(result.reason??(result.already?alreadyHere:label[result.state]))],
       ...(result.state==='error'?{isError:true}:{})}};
   }

@@ -229,9 +229,10 @@ export class Actor3dRuntime {
       return false;
     }
 
+    const tearful=params.anim==='cry' || params.anim==='farewell';
     if (!this.active) {
       const idle = params.anim === 'idle' || params.anim.startsWith('gaze_');
-      if (!sleep && params.anim!=='cry' && (!idle || params.interacting || params.pet || params.restSide || params.grabPoint || params.rubPoint || params.impatience !== undefined)) {
+      if (!sleep && !tearful && (!idle || params.interacting || params.pet || params.restSide || params.grabPoint || params.rubPoint || params.impatience !== undefined)) {
         return false;
       }
       this.active = true;
@@ -241,7 +242,7 @@ export class Actor3dRuntime {
       this.hands.update(params.now,this.player && !this.released ? this.player.anchor.kind : undefined,
         params.reducedMotion);
     }
-    const crying=params.anim==='cry' && !sleep;
+    const crying=tearful && !sleep;
     const player=crying ? undefined : this.player;
     const touch = this.headPress.update(params.now,this.player || crying ? undefined : params.rubPoint,params.reducedMotion);
     // Leave room above the jump and to the right of the raised tail.

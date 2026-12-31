@@ -91,7 +91,7 @@ import {
   type PlacedRect,
   type StageBounds,
 } from './ui/layout.js';
-import { QuitPleaBubble } from './ui/quit-plea.js';
+import { QUIT_HOST_LINES, QuitPleaBubble } from './ui/quit-plea.js';
 import { plainText } from './ui/plain-text.js';
 import { SpeechBubble } from './ui/speech.js';
 import { SessionTray } from './ui/tray.js';
@@ -889,9 +889,13 @@ async function boot(): Promise<void> {
     onQuit: () => {
       window.pet?.quitConfirmed();
     },
+    onStay: () => window.pet?.stayed?.(),
+    onFade: () => document.body.classList.add('px-leaving'),
     onPleaChange: (pleading) => {
       const now = performance.now();
       if (pleading) {
+        rest.touch(now);
+        rest.sleep.interrupt(now);
         resetBodyDeform(now, true);
         speechBubble.hide();
         if (contextMenu.isVisible) {
@@ -916,7 +920,8 @@ async function boot(): Promise<void> {
         hoverBar.setVisible(false);
         hoverOverBigFeet = false;
         hoverOverBar = false;
-        window.pet?.setFocusable(true);
+        // Only a quit from her own menu may take the keyboard.
+        if (!quitPlea.isLeaving) window.pet?.setFocusable(true);
       } else if (
         !inputBubble.isOpen &&
         !contextMenu.isOpen &&
@@ -1151,9 +1156,10 @@ async function boot(): Promise<void> {
     if (actor3d.isReady) {
       // The dialog owns the 3D pose even when the atlas skips animations
       // for reduced motion. The 2D fallback keeps its original selection.
-      const pleading=quitPlea.isPleading;
+      const farewell=quitPlea.isFarewell;
+      const pleading=quitPlea.isPleading || farewell;
       const reducedMotion=isReducedMotion();
-      let anim=pleading?'cry':lastBigAnimName;
+      let anim=farewell?'farewell':pleading?'cry':lastBigAnimName;
       let response:ReturnType<MenuReaction['sample']>;
       let cursor=miniLook?.cursor??gazeCursor;
       if(contextMenu.isOpen || reaction.active){
@@ -2408,6 +2414,10 @@ async function boot(): Promise<void> {
       // The bridge can be ready several seconds before the nest and wave rig.
       if(!isReducedMotion() && !actor3d.isReady)await actor3d.whenReady();
       const now=performance.now();
+      if(action==='keep'){
+        quitPlea.stay();
+        return;
+      }
       if(action==='ping'){
         rest.touch(now);
         rest.sleep.interrupt(now);
@@ -2422,18 +2432,7 @@ async function boot(): Promise<void> {
       roam.stopStroll();
       roam.interruptRetreat();
       window.pet?.cancelWalk?.();
-      quitPlea.cancel();
-      contextMenuOpenSeq++;
-      contextMenu.close({immediate:true});
-      speechBubble.hide();
-      inputBubble.close();
-      sessionTray.close();
-      historyOpenSeq++;
-      historyPanel.close();
-      memoryPanel.close();
-      devPreviewPanel?.close();
-      closeAllStatusCards();
-      rest.goHome(now,Date.now(),isReducedMotion() || !actor3d.canNest);
+      quitPlea.requestLeave(action==='host-closed'?QUIT_HOST_LINES:undefined);
     });
     window.pet.onConfirmQuit(() => {
       quitPlea.requestQuit();

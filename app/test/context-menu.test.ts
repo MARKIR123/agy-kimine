@@ -513,7 +513,7 @@ describe('PixelContextMenu DOM interactions', () => {
     menu.element.remove();
   });
 
-  it('second quit click while pleading quits immediately', () => {
+  it('a second quit click goes on to the goodbye and a third skips it', () => {
     const atlas = makeQuitAtlas(['idle', 'cry']);
     const brain = new BigCatBrain({ now: 0, atlas, random: () => 0.99 });
     const onQuit = vi.fn();
@@ -546,9 +546,12 @@ describe('PixelContextMenu DOM interactions', () => {
     expect(plea.isPleading).toBe(true);
     expect(onQuit).not.toHaveBeenCalled();
 
-    // Open menu again while pleading and click quit a second time -> exits immediately
+    // Open menu again while pleading and click quit a second time -> goodbye
     menu.open(state, { x: 60, y: 40 });
     (menu.menuEl.querySelector('[data-menu-id="quit"]') as HTMLButtonElement).click();
+    expect(plea.isFarewell).toBe(true);
+    expect(onQuit).not.toHaveBeenCalled();
+    plea.requestQuit();
     expect(onQuit).toHaveBeenCalledTimes(1);
     expect(plea.isVisible).toBe(false);
 

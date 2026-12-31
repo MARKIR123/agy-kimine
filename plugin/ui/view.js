@@ -86,7 +86,7 @@ function paint(data,retry='status'){
     case 'running':return show('on','在桌面上',data.reason||'出门了，人在桌面上呢。','让她招个手','ping');
     case 'hidden':return show('on','已隐藏','基米奈藏起来了。','叫她出来','summon');
     case 'off':return show('off','窝里睡着了',data.reason||'……才没有在等你。','叫她出来','summon');
-    case 'returning':return show('waiting','正在回窝','正在钻进窝里。','查看状态');
+    case 'returning':return show('waiting','正在告别','她在桌面上等你回话。','查看状态');
     case 'starting':return show('waiting','正在启动','等一下，耳朵还没理好。','查看状态');
     default:return show('error',data?.reason?.includes('已取消')?'已取消':data?.reason?.includes('校验')?'校验失败':'没有回应',data?.reason||'暂时联系不上基米奈。','重试',retry);
   }
@@ -142,7 +142,7 @@ async function run(action,background=false,observed){
         return;
       }
     }
-    if(action==='dismiss')show('on','正在回窝','正在钻进窝里。','等她回窝…');
+    if(action==='dismiss')show('on','正在告别','她在桌面上等你回话。','等她回话…');
     result=await call(action);
     paint(result,['cleanup','install','cancel','shortcut'].includes(action)?'status':action);
     if(result?.state==='installing')void follow(result,id);

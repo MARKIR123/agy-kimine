@@ -10,13 +10,20 @@ export const QUIT_PLEA_LINES: readonly string[] = [
   '走之前……再摸摸我好不好？',
 ];
 
+export const QUIT_HOST_LINES: readonly string[] = [
+  'Antigravity 关掉了……我也得走了吗？',
+  '要下班了吗……不再陪我一会儿？',
+];
+
 export const QUIT_HAPPY_LINE = '嘿嘿，就知道你舍不得我~';
-export const QUIT_FAREWELL_LINE = '那……下次见哦';
+export const QUIT_FAREWELL_LINE = '那……下次见哦。别让我等太久……';
 
 export const QUIT_PLEA_TIMEOUT_MS = 10_000;
 export const QUIT_HAPPY_ANIM_MS = 1_500;
 export const QUIT_HAPPY_BUBBLE_MS = 2_000;
-export const QUIT_FAREWELL_MS = 800;
+/** Raise the hand and wave, then fade away. */
+export const QUIT_FAREWELL_MS = 2_800;
+export const QUIT_FADE_MS = 700;
 export const QUIT_STAY_AFFECTION_DELTA = 5;
 
 export type QuitPleaPhase = 'idle' | 'pleading' | 'happy' | 'farewell';
@@ -51,6 +58,9 @@ export function resolveQuitAnim(
 
 export interface QuitPleaCallbacks {
   onQuit(): void;
+  /** She was asked to leave, by the chat or by Antigravity closing, and stays. */
+  onStay?(): void;
+  onFade?(): void;
   onPleaChange?(pleading: boolean): void;
   onLayoutChange(): void;
   bigCat?: BigCatBrain;
@@ -75,6 +85,8 @@ export class QuitPleaBubble {
   private lastLine: string | null = null;
   private timer: number | null = null;
   private playedAnim = false;
+  /** Without an answer she goes, instead of dropping the question. */
+  private _leaving = false;
 
   constructor(private readonly callbacks: QuitPleaCallbacks) {
     this.random = callbacks.random ?? Math.random;
@@ -130,24 +142,41 @@ export class QuitPleaBubble {
     return this._phase === 'pleading';
   }
 
+  get isFarewell(): boolean {
+    return this._phase === 'farewell';
+  }
+
+  get isLeaving(): boolean {
+    return this._leaving;
+  }
+
+  /** Chat dismissal or Antigravity closing: ask, then leave unless kept. */
+  requestLeave(lines: readonly string[] = QUIT_PLEA_LINES): void {
+    if (this._phase === 'farewell') return;
+    this._leaving = true;
+    if (this._phase !== 'pleading') this.plead(lines);
+  }
+
   requestQuit(): void {
-    if (this._phase === 'pleading' || this._phase === 'farewell') {
+    if (this._phase === 'pleading') {
+      this.confirm();
+      return;
+    }
+    if (this._phase === 'farewell') {
+      // Asked once more during the goodbye: skip the rest of it.
       this.clearTimer();
       this.stopOwnedAnim();
-      const wasPleading = this._phase === 'pleading';
-      this._phase = 'idle';
-      this.actionsEl.hidden = true;
-      this.element.hidden = true;
-      if (wasPleading) {
-        this.callbacks.onPleaChange?.(false);
-      }
-      this.callbacks.onLayoutChange();
-      this.callbacks.onQuit();
+      this.finish();
       return;
     }
 
+    this._leaving = false;
+    this.plead(QUIT_PLEA_LINES);
+  }
+
+  private plead(lines: readonly string[]): void {
     this.clearTimer();
-    const line = pickNonRepeatingLine(QUIT_PLEA_LINES, this.lastLine, this.random);
+    const line = pickNonRepeatingLine(lines, this.lastLine, this.random);
     this.lastLine = line;
     this._phase = 'pleading';
     this.textEl.textContent = line;
@@ -161,9 +190,9 @@ export class QuitPleaBubble {
 
     this.timer = window.setTimeout(() => {
       this.timer = null;
-      if (this._phase === 'pleading') {
-        this.cancel();
-      }
+      if (this._phase !== 'pleading') return;
+      if (this._leaving) this.confirm();
+      else this.cancel();
     }, QUIT_PLEA_TIMEOUT_MS);
   }
 
@@ -174,17 +203,23 @@ export class QuitPleaBubble {
     this.textEl.textContent = QUIT_FAREWELL_LINE;
     this.actionsEl.hidden = true;
     this.callbacks.onPleaChange?.(false);
+    this.playAnim(['wave_oh', 'idle'], QUIT_FAREWELL_MS + QUIT_FADE_MS);
     this.callbacks.onLayoutChange();
 
     this.timer = window.setTimeout(() => {
-      this.timer = null;
-      if (this._phase !== 'farewell') return;
-      this._phase = 'idle';
-      this.playedAnim = false;
-      this.element.hidden = true;
-      this.callbacks.onLayoutChange();
-      this.callbacks.onQuit();
+      this.callbacks.onFade?.();
+      this.timer = window.setTimeout(() => this.finish(), QUIT_FADE_MS);
     }, QUIT_FAREWELL_MS);
+  }
+
+  private finish(): void {
+    this.timer = null;
+    if (this._phase !== 'farewell') return;
+    this._phase = 'idle';
+    this.playedAnim = false;
+    this.element.hidden = true;
+    this.callbacks.onLayoutChange();
+    this.callbacks.onQuit();
   }
 
   stay(): void {
@@ -194,6 +229,7 @@ export class QuitPleaBubble {
     this.textEl.textContent = QUIT_HAPPY_LINE;
     this.actionsEl.hidden = true;
     this.callbacks.onPleaChange?.(false);
+    this.stayed();
 
     if (this.callbacks.mood) {
       const now = this.now();
@@ -227,8 +263,15 @@ export class QuitPleaBubble {
     this.stopOwnedAnim();
     if (wasPleading) {
       this.callbacks.onPleaChange?.(false);
+      this.stayed();
     }
     this.callbacks.onLayoutChange();
+  }
+
+  private stayed(): void {
+    if (!this._leaving) return;
+    this._leaving = false;
+    this.callbacks.onStay?.();
   }
 
   dispose(): void {

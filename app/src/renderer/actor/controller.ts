@@ -1137,8 +1137,8 @@ export class Actor3dController {
       const image = frame.draw(pose, q.light);
       const raised=!!(frame.LM?.sleevesRaised || pose.raisedSleeves || pose.wave!=null);
       this.displayed={pose,cry:q.cry,raised,anim:this.activeMoveAnim};
-      if (q.cry && cryAge>=180) paintCry(image,q.cry,cryAge>=225);
-      if (this.cryBlend?.cry && !toCry && cryAge<55) paintCry(image,this.cryBlend.cry,cryAge<25);
+      if (q.cry && cryAge>=180) paintCry(image,q.cry,cryAge>=225 && !q.cry.parted);
+      if (this.cryBlend?.cry && !toCry && cryAge<55) paintCry(image,this.cryBlend.cry,cryAge<25 && !this.cryBlend.cry.parted);
       this.cachedImage = image;
       this.lastPoseKey = q.key;
       this.cadence.mark(input.now,q.urgentKey!==this.lastUrgentKey ? FPS.active : q.targetFps);

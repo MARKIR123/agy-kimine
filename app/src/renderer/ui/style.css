@@ -1398,10 +1398,18 @@
    Quit Plea Bubble ("真的要走吗……？" + 真的要走 / 再陪陪你)
    ========================================================================== */
 
+/* After the goodbye. QUIT_FADE_MS in quit-plea.ts. */
+body.px-leaving {
+  opacity: 0;
+  transition: opacity 700ms ease-in;
+}
+
 .px-quit-plea {
   /* Size to the content, not to the space left beside the cat. */
   width: max-content;
   max-width: min(144 * var(--px), 100vw - 10 * var(--px));
+  /* A narrow window must grow to fit both buttons, not squeeze them out. */
+  min-width: min-content;
   padding: calc(4 * var(--px)) calc(5 * var(--px));
   display: flex;
   flex-direction: column;

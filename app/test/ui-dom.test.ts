@@ -11,8 +11,11 @@ import { HoverBar, OverflowBadge } from '../src/renderer/ui/hoverbar.js';
 import { InputBubble } from '../src/renderer/ui/input.js';
 import { MemoryPanel } from '../src/renderer/ui/memory-panel.js';
 import {
+  QUIT_FADE_MS,
   QUIT_FAREWELL_LINE,
+  QUIT_FAREWELL_MS,
   QUIT_HAPPY_LINE,
+  QUIT_HOST_LINES,
   QUIT_PLEA_LINES,
   QuitPleaBubble,
 } from '../src/renderer/ui/quit-plea.js';
@@ -299,7 +302,7 @@ describe('QuitPleaBubble DOM & state flow', () => {
       expect(plea.actionsEl.hidden).toBe(true);
       expect(onQuit).not.toHaveBeenCalled();
 
-      vi.advanceTimersByTime(799);
+      vi.advanceTimersByTime(QUIT_FAREWELL_MS+QUIT_FADE_MS-1);
       expect(onQuit).not.toHaveBeenCalled();
 
       vi.advanceTimersByTime(1);
@@ -310,6 +313,34 @@ describe('QuitPleaBubble DOM & state flow', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('asks before leaving with Antigravity, goes without an answer and reports being kept',()=>{
+    vi.useFakeTimers();
+    try{
+      const onQuit=vi.fn(),onStay=vi.fn(),onFade=vi.fn();
+      const plea=new QuitPleaBubble({onQuit,onStay,onFade,onLayoutChange:vi.fn(),random:()=>0});
+      plea.requestLeave(QUIT_HOST_LINES);
+      expect(plea.textEl.textContent).toBe(QUIT_HOST_LINES[0]);
+      plea.stayBtn.click();
+      expect(onStay).toHaveBeenCalledOnce();
+      plea.requestLeave();
+      plea.cancel();
+      expect(onStay).toHaveBeenCalledTimes(2);
+      // A question already open from the menu also turns into a departure.
+      plea.requestQuit();
+      plea.requestLeave(QUIT_HOST_LINES);
+      vi.advanceTimersByTime(10000);
+      expect(plea.isFarewell).toBe(true);
+      plea.cancel();plea.stay();plea.requestLeave();
+      vi.advanceTimersByTime(QUIT_FAREWELL_MS);
+      expect(onFade).toHaveBeenCalledOnce();
+      expect(onQuit).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(QUIT_FADE_MS);
+      expect(onQuit).toHaveBeenCalledOnce();
+      expect(onStay).toHaveBeenCalledTimes(2);
+      plea.dispose();
+    }finally{vi.useRealTimers();}
   });
 
   it('stay cancels and shows a happy line', () => {
