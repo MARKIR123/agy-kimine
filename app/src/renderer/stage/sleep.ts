@@ -12,7 +12,7 @@ export const SLEEP = {
 export type SleepPhase = 'awake' | 'drowsy' | 'nesting' | 'asleep' | 'waking' | 'grumpy' | 'packing';
 export type SleepPose = 'curl' | 'side' | 'prone';
 export type PokeReaction = 'swat' | 'push' | 'roll' | 'glare' | 'wake';
-type WakeCause = 'rested' | 'poked' | 'lifted' | 'shaken' | 'dropped';
+type WakeCause = 'request' | 'rested' | 'poked' | 'lifted' | 'shaken' | 'dropped';
 export type SleepEvent = { kind: 'fell_asleep' } | { kind: 'woke'; cause: WakeCause; depth: number };
 export interface SleepInput { energy: number; idleMs: number; blocked: boolean; grumpyMs: number }
 
@@ -26,6 +26,8 @@ export class Sleep {
   grumpyMs = 4_000;
   pokes = 0;
   held = false;
+  carrying = false;
+  forWork = false;
   roused = false;
   last?: { kind: PokeReaction | 'nuzzle' | 'ear'; at: number; side: -1 | 1 };
 
@@ -102,14 +104,14 @@ export class Sleep {
         this.advanceSleep(now);
         if (this.held) {
           if (now - this.liftedAt >= SLEEP.liftWake) this.wake(now, 'lifted');
-        } else if (!this.roused) {
+        } else if (!this.roused && !this.carrying) {
           if (input.energy >= SLEEP.wakeEnergy) this.wake(now, 'rested');
           else if (now >= this.rollAt) this.roll(now);
         }
         break;
       case 'waking':
       case 'grumpy':
-        if (!this.held && age >= (this.phase === 'waking' ? SLEEP.waking : Math.max(input.grumpyMs,motionLength('grumpy',0)))) {
+        if (!this.held && !this.carrying && age >= (this.phase === 'waking' ? SLEEP.waking : Math.max(input.grumpyMs,motionLength('grumpy',0)))) {
           this.enter('packing', now);
         }
         break;
@@ -130,8 +132,16 @@ export class Sleep {
   private wake(now: number, cause: WakeCause) {
     this.advanceSleep(now);
     this.roused = false;
-    this.enter(cause === 'rested' ? 'waking' : 'grumpy', now);
+    this.enter(cause === 'rested' || cause === 'request' ? 'waking' : 'grumpy', now);
     this.events.push({ kind: 'woke', cause, depth: this.depth });
+  }
+
+  request(now: number, reduced: boolean) {
+    if (this.sleeping) this.wake(now, 'request');
+    if (this.phase === 'waking' || this.phase === 'packing') {
+      this.forWork = true;
+      if (reduced && !this.held && !this.carrying) this.interrupt(now);
+    }
   }
 
   poke(now: number, side: -1 | 1): PokeReaction | null {
@@ -178,6 +188,11 @@ export class Sleep {
   }
 
   putDown(now: number, hard: boolean) {
+    if (this.carrying) {
+      this.carrying = false;
+      if (hard && this.sleeping) this.wake(now, 'dropped');
+      return;
+    }
     if (!this.held) return;
     this.held = false;
     if (this.phase==='awake') this.since=now;
@@ -190,7 +205,7 @@ export class Sleep {
     this.enter('awake', now);
     this.pokes = this.depth = this.quietAt = 0;
     this.rolledAt = -Infinity;
-    this.held = this.roused = false;
+    this.carrying = this.forWork = this.held = this.roused = false;
     this.last = undefined;
   }
 

@@ -67,10 +67,12 @@ import {
 } from './stage/stage-layout.js';
 import { PhoneSequence } from './stage/phone-sequence.js';
 import type { PhoneTime } from './actor/phone.js';
+import { Cadence, FPS } from './actor/cadence.js';
 import { STRETCH_MS } from './actor/stretch.js';
 import { BubbleSpeech } from './stage/bubble-speech.js';
 import { MiniJealousy } from './stage/minicat.js';
 import { SleepWiring, extent } from './stage/sleep-wiring.js';
+import {BasketCarry,BASKET_IMPACT} from './stage/basket.js';
 import {isDizzyLanding} from './stage/body-physics.js';
 import { buildPerformCatalog, executePerform } from './stage/perform.js';
 import { PET } from './stage/petting.js';
@@ -124,6 +126,7 @@ const REPORT_EVENTS: Record<ReportKind, string> = {
 interface DragState {
   anchor?: Anchor | null;
   basketOffset?: number;
+  basket?: BasketCarry;
   pointerId: number;
   button: number;
   hit: 'big' | string;
@@ -343,13 +346,13 @@ async function boot(): Promise<void> {
   };
 
   const resetBodyDeform = (now: number, cancelDrag = false): void => {
-    if(cancelDrag && rest.sleep.held)rest.land(now,false,Date.now());
+    if(cancelDrag && (rest.sleep.held || rest.sleep.carrying))rest.land(now,false,Date.now());
     if (cancelDrag && dragState) {
       const state = dragState;
       dragState = null;
       releaseCaptureSafe(state.pointerId);
       if (state.dragging) {
-        setBigCatDragged(false, now);
+        if (!state.basket) setBigCatDragged(false, now);
         interruptHands();
         actor3d.endGrab();
         updateGrabStage();
@@ -389,6 +392,7 @@ async function boot(): Promise<void> {
   const jealousy = new MiniJealousy();
   let allSessions: SessionView[] = [];
   let mainId: string | undefined;
+  let userInputSeq = 0;
   let mainStatus: SessionView['status'] | undefined;
   let overflowCount = 0;
 
@@ -531,7 +535,8 @@ async function boot(): Promise<void> {
     onMain: async (id, text) => {
       const now = performance.now();
       noteUserInteraction(now);
-      await rest.sendMain(id,text,now);
+      if(dndActive)await window.pet?.sendMain(id,text);
+      else await rest.sendMain(id,text,now,isReducedMotion());
     },
     onRetry: id => window.pet?.retryMain(id),
     onGoMain: id => window.pet?.goLook(id),
@@ -1042,6 +1047,7 @@ async function boot(): Promise<void> {
   let grabStage = false;
   function grabPoint() {
     const scale=settings.scale;
+    if (dragState?.basket) return;
     if (dragState) return { x:dragState.lastScreenX/scale, y:dragState.lastScreenY/scale };
     if (nestPin && workArea && rest.sleep.inNest) return {
       x:(nestPin.startX+workArea.x-nestPin.x)/scale,
@@ -1096,6 +1102,7 @@ async function boot(): Promise<void> {
         alignment: actorAlignment,
         beginPaint,
         tidyBed,
+        carryBasket: !!dragState?.basket && dragState.dragging,
         sleep:!pleading && devPreviewAnim===null?rest.visual(actor3d.canNest):undefined,
         interacting: isUserInteracting() || !!dragState || speechBubble.isVisible,
         pet: !pleading && devPreviewAnim===null && bigCat.petting.phase!=='idle' ? bigCat.petting : undefined,
@@ -1126,7 +1133,7 @@ async function boot(): Promise<void> {
         grabPoint: undefined, rubPoint: undefined,
       }));
       pendingActor3dRestart = false;
-      handCursor(canvas,drawn3d && actor3d.hands.hidesPointer);
+      handCursor(canvas,drawn3d && (params.carryBasket || actor3d.hands.hidesPointer));
       if (drawn3d) {
         bigRenderedWithActor3d = true;
         if (canvas.dataset.bigMode !== 'actor3d') canvas.dataset.bigMode = 'actor3d';
@@ -1310,11 +1317,20 @@ async function boot(): Promise<void> {
     return bodyRun;
   };
 
+  function moveBasket(state: DragState) {
+    if (!workArea || !state.basket) return;
+    const {x,y}=state.basket.position(workArea,state.lastScreenX,state.lastScreenY,window.screen,settings.scale);
+    if(x===workArea.x && y===workArea.y)return;
+    window.pet?.moveBy(x-workArea.x,y-workArea.y);
+    workArea={...workArea,x,y};
+  }
+
   const applyWorkArea = (state: PetWorkArea): void => {
     const expectedWidth = lastStageW - leftInsetPx - rightInsetPx;
     const expectedFoot = footOffsetY() - topInsetPx;
     if (Math.abs(state.width - expectedWidth) > 1 || Math.abs(state.footOffsetY - expectedFoot) > 1) return;
     workArea = state;
+    if (dragState?.dragging && dragState.basket) moveBasket(dragState);
     if (dragState?.dragging || pendingDrop || walkState?.walking) return;
     if (bodyRun?.movesWindow) {
       bodyRun.physics.setStageGeometry(state.width, state.footOffsetY);
@@ -1350,9 +1366,13 @@ async function boot(): Promise<void> {
         sfx.thud(normalizeLandingStrength(frame.landedSpeed));
       }
       // A drop right on the floor can settle without a landing velocity.
-      const dropped = (actor3d.released || rest.sleep.held) && !frame.airborne;
-      if(dropped)rest.land(now,isDizzyLanding(frame.landedSpeed),Date.now());
-      bigCat.setBodyMotion(frame.airborne,frame.landedSpeed !== undefined || dropped,now,
+      const carrying=rest.sleep.carrying;
+      const dropped = (actor3d.released || rest.sleep.held || carrying) && !frame.airborne;
+      if(dropped){
+        const hard=isDizzyLanding(frame.landedSpeed,carrying?BASKET_IMPACT:undefined);
+        rest.land(now,hard && !(carrying && dndActive),Date.now());
+      }
+      if(!carrying)bigCat.setBodyMotion(frame.airborne,frame.landedSpeed !== undefined || dropped,now,
         frame.landedSpeed,dropped ? { shaken:actor3d.shaken,tail:actor3d.grabbedTail } : undefined);
       if (dropped) {
         actor3d.endGrab();
@@ -1579,6 +1599,11 @@ async function boot(): Promise<void> {
   const applySessions = (payload: SessionsPayload): void => {
     const now = performance.now();
     const bound = payload.main?.bound?.conversationId;
+    const seq = payload.main?.userInputSeq ?? 0;
+    if (bound && bound === mainId && seq > userInputSeq && !dndActive && !userHidden && !document.hidden) {
+      rest.request(now,isReducedMotion());
+    }
+    userInputSeq = seq;
     if (mainId !== bound) {
       rest.stopTalking(now);
       mainId = bound;
@@ -1712,9 +1737,9 @@ async function boot(): Promise<void> {
       bodyRun?.physics.reset();
       bodyRun = null;
       bodyDeform = { ...ZERO_DEFORM };
-      setBigCatDragged(false, now);
+      if (!state.basket) setBigCatDragged(false, now);
       handCursor(canvas,false);
-      const shift = actor3d.releaseGrab(now);
+      const shift = state.basket ? undefined : actor3d.releaseGrab(now);
       const pet = window.pet;
       if (shift) pet?.moveBy(shift.x*settings.scale,shift.y*settings.scale);
       if (pet) {
@@ -1723,7 +1748,7 @@ async function boot(): Promise<void> {
           ...state.samples,
           { x: event.screenX, y: event.screenY, at: now },
         ]);
-        const canThrow = allowThrow && !dndActive;
+        const canThrow = !state.basket && allowThrow && !dndActive;
         void pet.getWorkArea().then((area) => {
           if (pendingDrop !== state) return;
           pendingDrop = null;
@@ -1771,13 +1796,25 @@ async function boot(): Promise<void> {
       const totalDy = e.screenY - dragState.startScreenY;
       if (!dragState.dragging && isDrag(totalDx, totalDy)) {
         dragState.dragging = true;
-        setBigCatDragged(true, now, dragState.pivot);
+        if(dragState.basket){
+          bodyRun=pendingDrop=null;
+          nestPin=undefined;
+          bodyDeform={...ZERO_DEFORM};
+          window.pet?.startCarry?.();
+          roam.onDragStarted();
+          rest.sleep.carrying=true;
+        }else setBigCatDragged(true, now, dragState.pivot);
       }
       if (dragState.dragging) {
         const stepDx = e.screenX - dragState.lastScreenX;
         const stepDy = e.screenY - dragState.lastScreenY;
         dragState.lastScreenX = e.screenX;
         dragState.lastScreenY = e.screenY;
+        if(dragState.basket){
+          moveBasket(dragState);
+          if(!dndActive && dragState.basket.shaken(e.screenX,e.screenY,now))rest.sleep.shake(now);
+          return;
+        }
         if (stepDx !== 0 || stepDy !== 0) {
           bodyRun?.physics.drag(stepDx, stepDy, now);
           pendingChainImpulseX += stepDx / settings.scale;
@@ -1848,6 +1885,8 @@ async function boot(): Promise<void> {
     }
 
     const hit = hitTest(e.clientX, e.clientY);
+    canvas.classList.toggle('basket-rim',rest.sleep.sleeping && hit==='big' && bigRenderedWithActor3d &&
+      actor3d.onBasket(toBigNative(e.clientX,e.clientY),actorAlignment));
     setInteractive(hit !== null);
 
     if (contextMenu.isOpen) {
@@ -1905,8 +1944,10 @@ async function boot(): Promise<void> {
   canvas.addEventListener('pointerdown', (e: PointerEvent) => {
     const hit = hitTest(e.clientX, e.clientY);
     if (hit) roam.stopStroll();
-    const action = classifyPointerDown(e.button, e.altKey, hit);
-    if (!action || !hit) return;
+    const rim=hit==='big' && bigRenderedWithActor3d && actor3d.onBasket(toBigNative(e.clientX,e.clientY),actorAlignment);
+    const basket=rim && rest.sleep.sleeping && (e.button===0 || e.button===1);
+    const action = basket ? 'drag' : classifyPointerDown(e.button, e.altKey, hit);
+    if (!action || !hit || (basket && !workArea)) return;
 
     if (e.button === 1) {
       e.preventDefault();
@@ -1929,9 +1970,9 @@ async function boot(): Promise<void> {
         pointerId: e.pointerId,
         button: e.button,
         hit,
-        basketOffset:hit==='big' && bigRenderedWithActor3d && actor3d.onBasket(toBigNative(e.clientX,e.clientY),actorAlignment)
-          ? tidyBed?.x??0 : undefined,
-        anchor: hit === 'big' && bigRenderedWithActor3d
+        basketOffset:rim ? tidyBed?.x??0 : undefined,
+        basket:basket && workArea ? new BasketCarry(workArea,e.screenX,e.screenY,now) : undefined,
+        anchor: !basket && hit === 'big' && bigRenderedWithActor3d
           ? actor3d.capture(toBigNative(e.clientX,e.clientY),actorAlignment) : null,
         pivot: dragPivot(hit, e.clientX, e.clientY),
         startScreenX: e.screenX,
@@ -2232,7 +2273,7 @@ async function boot(): Promise<void> {
     window.pet.onTurnComplete?.((id,valid)=>rest.completed(id,valid,performance.now(),Date.now()));
     window.pet.onRestPause?.((reason,on)=>rest.pause(reason,on,performance.now(),Date.now()));
     window.pet.onMainBubble(message=>{
-      if(message.unread || userHidden || document.hidden || unread.length || (showingUnread && speechBubble.isVisible)){
+      if(message.unread || userHidden || document.hidden || unread.length || ((showingUnread || rest.sleep.forWork) && speechBubble.isVisible)){
         unread.push(message);
         refreshHoverBarState();
       }else{
@@ -2379,6 +2420,7 @@ async function boot(): Promise<void> {
   let wasDizzy = false;
   let wasInDizzySequence = false;
 
+  const stillStage = new Cadence();
   const renderLoop = (now: number): void => {
     if(rest.suspended || document.hidden){requestAnimationFrame(renderLoop);return;}
     if(unread.length)showUnread?.();
@@ -2411,11 +2453,13 @@ async function boot(): Promise<void> {
     const previousPhase=rest.sleep.phase;
     rest.step(now,wall,{room,shaken:actor3d.shaken,interacting:isUserInteracting(),
       blocked:isUserInteracting() || roam.isRoaming || (!rest.walking && !!walkState?.walking) ||
-        devPreviewAnim!==null || mainStatus==='working' || mainStatus==='thinking'});
+        // Background hooks can report work during nodding or nesting.
+        // Only a fresh request interrupts sleep already in progress.
+        devPreviewAnim!==null || (!rest.quiet && (mainStatus==='working' || mainStatus==='thinking'))});
     const free=canTidy(mainStatus,phone.active,reduced,speechIsObstructed() || !!dragState || !!devPreviewAnim || !!roam.restSide ||
       dndActive || miniBusy || roam.isRoaming || (!!walkState?.walking && !tidy.walking));
     if(rest.sleep.phase==='packing' && previousPhase!=='packing'){
-      rest.sleep.leaveNest=tidy.prepare(now,room,previousPhase==='waking',!free);
+      rest.sleep.leaveNest=tidy.prepare(now,room,previousPhase==='waking',!free || rest.sleep.forWork);
     }
     roam.updatePet(now,pet,dndActive || reduced);
     rest.petProgress(wall);
@@ -2428,7 +2472,7 @@ async function boot(): Promise<void> {
 
     // The phone is a 3D main-session action. The fallback atlas still gets
     // its original think/idle keys, and direct manipulation always wins.
-    phoneTime=phone.draw(now,!actor3d.isReady || rest.quiet || dndActive || !!devPreviewAnim ||
+    phoneTime=phone.draw(now,!actor3d.isReady || rest.quiet || actor3d.drawingNest || dndActive || !!devPreviewAnim ||
       !!dragState || actor3d.grabbing || bigCat.dragPhase!=='none' || !!rubPress ||
       rubSession.isActive || pet.phase!=='idle' || quitPlea.isVisible ||
       (!!miniLook && now<miniLook.until),reduced);
@@ -2550,6 +2594,17 @@ async function boot(): Promise<void> {
       dragPhase === 'float' ||
       dragPhase === 'fall' ||
       dragPhase === 'land';
+    // On high-refresh displays, avoid rebuilding the same stage between
+    // actor samples. Keep the input, physics and animation clocks above live.
+    const still=bigRenderedWithActor3d && (rest.sleep.sleeping || (!rest.quiet && lastBigAnimName==='idle'))
+      && !dragState && !bodyRun && !actor3d.grabbing && !actor3d.hands.visible && !tidy.active
+      && !speechIsObstructed() && !pendingActor3dRestart;
+    if(still && !stillStage.due(now,FPS.active)){
+      requestAnimationFrame(renderLoop);
+      return;
+    }
+    if(still)stillStage.mark(now,FPS.active);
+    else stillStage.reset();
     const painted=drawStage(hideShadow ? -1 : 0);
     updateGrabStage();
     if (painted && (actor3d.grabBounds || actor3d.sleepOffset)) positionUiElements();

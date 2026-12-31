@@ -156,10 +156,16 @@ async function readTail(filePath: string, maxBytes: number): Promise<string> {
 const TURN_BYTES = 4 * 1024 * 1024;
 export interface TurnRead { userTexts: string[]; reply: string; lastStep: number }
 
+function explicitInput(row: {source?:unknown;content?:unknown}) {
+  if (row.source !== 'USER_EXPLICIT' || typeof row.content !== 'string') return false;
+  const text = (/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(row.content)?.[1] ?? row.content).trim();
+  return !!text && !text.startsWith('[pet] knock') && !text.startsWith('[pet] 心跳');
+}
+
 // PreInvocation 必须在返回注入内容之前记录分界，避免把上一轮同文消息当作送达凭据。
 export function turnBoundary(file: string, previousAfter?: number) {
   let lastStep = -1, checkpoint = -1;
-  let lastInput = -1, lastResponse = -1;
+  let lastInput = -1, lastResponse = -1, explicitStep = -1, explicitAt = 0;
   let fd: number | undefined;
   let chunk = '';
   try {
@@ -172,12 +178,18 @@ export function turnBoundary(file: string, previousAfter?: number) {
       if (!Number.isInteger(row?.step_index)) continue;
       lastStep = row.step_index;
       if (row.type === 'CHECKPOINT') checkpoint = lastStep;
-      if (row.type === 'USER_INPUT') lastInput = lastStep;
+      if (row.type === 'USER_INPUT') {
+        lastInput = lastStep;
+        if (explicitInput(row)) {
+          explicitStep = lastStep;
+          explicitAt = Date.parse(row.created_at);
+        }
+      }
       if (row.type === 'PLANNER_RESPONSE') lastResponse = lastStep;
     }
   } catch { /* 新会话的文件可能还不存在。 */ }
   finally { if (fd !== undefined) closeSync(fd); }
-  return { lastStep, checkpoint, hasNewInput: lastInput > lastResponse,
+  return { lastStep, checkpoint, explicitStep, explicitAt, hasNewInput: lastInput > lastResponse,
     previous: previousAfter === undefined ? undefined : parseTurn(chunk, previousAfter) };
 }
 
@@ -189,7 +201,7 @@ function parseTurn(chunk: string, afterStep: number) {
   const userTexts: string[] = [];
   const injected: string[] = [];
   const paragraphs: string[] = [];
-  let lastStep = afterStep;
+  let lastStep = afterStep, explicitStep = -1;
   for (const row of parseLines(chunk)) {
     if (!Number.isInteger(row?.step_index) || row.step_index <= afterStep) continue;
     lastStep = Math.max(lastStep, row.step_index);
@@ -197,6 +209,7 @@ function parseTurn(chunk: string, afterStep: number) {
     if (row.type === 'USER_INPUT') {
       paragraphs.length = 0;
       const text = /<USER_REQUEST>\r?\n([\s\S]*)\r?\n<\/USER_REQUEST>\s*(?:<ADDITIONAL_METADATA>|$)/.exec(content)?.[1] ?? content;
+      if (explicitInput(row)) explicitStep = row.step_index;
       userTexts.push(text);
       if (row.source === 'SYSTEM_SDK') injected.push(text);
     } else if (row.type === 'PLANNER_RESPONSE' && content.trim()) {
@@ -204,7 +217,7 @@ function parseTurn(chunk: string, afterStep: number) {
     }
   }
   const body = paragraphs.join('\n\n');
-  return { userTexts, injected, hasBody: !!body, reply: body.trim() === '。' ? '' : body, lastStep };
+  return { userTexts, injected, explicitStep, hasBody: !!body, reply: body.trim() === '。' ? '' : body, lastStep };
 }
 
 export async function readTurn(file: string, afterStep: number): Promise<TurnRead> {

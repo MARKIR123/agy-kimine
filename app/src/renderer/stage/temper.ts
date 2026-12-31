@@ -131,6 +131,8 @@ export class Temper {
         this.lastWokeAt = wallNow;
         const startup = this.startupWake;
         this.startupWake = false;
+        // Taking a request is neither a disturbance nor a full night's rest.
+        if (ev.cause === 'request') return;
         if (ev.cause === 'rested') {
           if (startup) return;
           this.bond.rested(wallNow);
