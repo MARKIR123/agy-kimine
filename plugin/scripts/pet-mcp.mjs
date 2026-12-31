@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import {nodeHelp,supported} from './node-check.mjs';
 import { validBind } from './bridge-core.mjs';
 import { manage } from './install.mjs';
+import { sourceOnly } from './layout.mjs';
 
 const resource={uri:'ui://agy-kimine/summon.html',name:'基米奈',mimeType:'text/html;profile=mcp-app'};
 // Same line as the bubble in app/src/main/pet-controls.ts.
@@ -79,7 +80,7 @@ export async function respond({ id, method, params = {} }, request = privateRequ
   if(method==='resources/read'){
     if(params?.uri!==resource.uri)return {...response,error:{code:-32002,message:'没有这个资源'}};
     try{return {...response,result:{contents:[{...resource,text:render()}]}};}
-    catch{return {...response,error:{code:-32603,message:'缺少卡片资源，请重新安装插件。'}};}
+    catch{return {...response,error:{code:-32603,message:sourceOnly}};}
   }
   if (method !== 'tools/call' || !tools.some(t => t.name === params?.name)) {
     return { ...response, error: { code: -32601, message: '未知工具或请求' } };

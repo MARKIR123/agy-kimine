@@ -11,7 +11,7 @@ const icons={
   nest:'.k........k.|kpk......kpk|kpwkkkkkkwpk|kwddddddddwk|kwwddddddwwk|kwwwwwwwwwwk|kdddddddddddk|kdyddyyddydk|kdddddddddddk|kwwwwwwwwwwk|.kkkkkkkkkk.|............',
   voice:'............|.....kk.....|....kvk..k..|.kkkvvk...k.|kvvvvvk.k..k|kvvvvvk..k.k|kvvvvvk..k.k|kvvvvvk.k..k|.kkkvvk...k.|....kvk..k..|.....kk.....|............',
   x:'............|............|..kk....kk..|...kk..kk...|....kkkk....|.....kk.....|....kkkk....|...kk..kk...|..kk....kk..|............|............|............',
-  paw:'............|..pp....pp..|.pppp..pppp.|.pppp..pppp.|pp.pp..pp.pp|ppp......ppp|ppp.pppp.ppp|.p.pppppp.p.|..pppppppp..|..pppppppp..|...pp..pp...|............',
+  paw:'............|...pp..pp...|...pp..pp...|.p.pp..pp.p.|pp........pp|pp..pppp..pp|...pppppp...|..pppppppp..|..pppppppp..|..pppppppp..|...pp..pp...|............',
   chat2:'............|.kkkkkkkkkk.|kwppwwwwppwk|kppppwwppppk|kppppppppppk|kwppppppppwk|kwwppppppwwk|kwwwppppwwwk|.kkkwppkkkk.|...kwk......|...kk.......|............',
   bind2:'kkk......kkk|kvvkk..kkvvk|kvvvvkkvvvvk|kvvvvkkvvvvk|kvvkkyykkvvk|kkkkyyyykkkk|..kyyyyk....|.kyyyyyyk...|.kkkkkkkk...|..kddk......|...kk.......|............',
   gear2:'............|..kk....kk..|.kvvkkkkvvk.|.kvvvvvvvvk.|..kvkkkkvk..|..kvkwwkvk..|..kvkwwkvk..|..kvkkkkvk..|.kvvvvvvvvk.|.kvvkkkkvvk.|..kk....kk..|............',

@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readData} from './local.mjs';
 import {consent,control,development,launchEnv} from './launch.mjs';
-import {atomic,bundle,check,cleanup,installed,plain,runtimeExe} from './layout.mjs';
+import {atomic,bundle,check,cleanup,installed,plain,runtimeExe,sourceOnly} from './layout.mjs';
 import {download,systemTool} from './download.mjs';
 
 const data=join(homedir(),'.agy-mascot');
@@ -128,10 +128,13 @@ export function manager(dir=data,run=control,start=startWorker,root=undefined){
       const dev=development(dir);
       const source=dev?null:bundle(root);
       const available=!!(source && existsSync(dir) && existsSync(join(dir,'runtime')) && runtimeExe(dir));
+      // Never ask to download a runtime that would have nothing to run.
+      if(!source && !dev && offline && (action==='install'||action==='summon') &&
+        !(existsSync(join(dir,'runtime')) && runtimeExe(dir)))return error(sourceOnly);
       if(action==='install'){
         if(args.confirmed!==true)return consent;
         if(!offline || dev || available)return run('summon');
-        if(!source)return error('插件缺少应用文件，请重新安装。');
+        if(!source)return error(sourceOnly);
         if(process.platform!=='win32'||process.arch!=='x64')return error('目前只支持 Windows x64。');
         mkdirSync(dir,{recursive:true});
         plain(dir,true);

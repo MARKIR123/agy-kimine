@@ -189,3 +189,15 @@ it('adds and removes the shortcut only in an isolated start menu',()=>{
     expect(existsSync(join(dest,'基米奈桌宠.lnk'))).toBe(false);
   }finally{vi.unstubAllEnvs();}
 });
+it('says it is a source checkout before asking for any download',async()=>{
+  const dir=temp(),root=temp(),start=vi.fn();
+  atomic(join(root,'plugin.json'),{version:'0.4.0'});
+  const run=vi.fn(async action=>action==='status'?{state:'off'}:{state:'consent',reason:'下载'});
+  const control=manager(dir,run,start,root);
+  for(const [action,args] of [['summon'],['install',{confirmed:false}],['install',{confirmed:true}]]){
+    const result=await control(action,args);
+    expect(result).toEqual({state:'error',reason:expect.stringContaining('只有源码')});
+  }
+  expect(start).not.toHaveBeenCalled();
+  expect((await control('status')).state).toBe('off');
+});

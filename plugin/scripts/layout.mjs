@@ -4,6 +4,8 @@ import {fileURLToPath} from 'node:url';
 import {readData} from './local.mjs';
 
 export const pluginRoot=fileURLToPath(new URL('../',import.meta.url));
+// Installing straight from the source repository leaves out the built app and the artwork.
+export const sourceOnly='这里只有源码，没有桌宠程序和图片，叫不出基米奈。请安装正式发布的插件包。';
 export const runtime='electron-45.5.0-win32-x64';
 const semver=/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const marker='.kimine-owner';

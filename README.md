@@ -44,14 +44,25 @@
 
 ## 安装
 
-> 还在预览阶段，公开安装包和插件市场入口都没有发布。
+> 还在预览阶段，安装包 `[待发布]`，下面的 `release` 分支现在还不存在。直接安装仓库主页只会得到源码，叫不出她。
 
-需要 **Windows 10 / 11（x64）**、**Antigravity 桌面端**和 **[Node.js 20](https://nodejs.org) 或更高版本**。装好 Node.js 后重启 Antigravity。
+需要 **Windows 10 / 11（x64）**、**Antigravity 桌面端**、**[Node.js 20](https://nodejs.org) 或更高版本**和 **[Git](https://git-scm.com)**。装好后重启 Antigravity。
 
-发布后，安装插件，再输入 `/kimine` 或从侧面板叫她出来。第一次会先问你，同意后才下载约 158 MB 的运行时，请留出至少 700 MB 空间。
+1. 在终端运行：
 
-- 安装包：`[待发布占位：Release 下载地址]`
-- 插件市场：`[待发布占位：插件市场条目]`
+   ```powershell
+   agy plugin install https://github.com/MARKIR123/agy-kimine/tree/release
+   ```
+
+2. 打开 Antigravity，在你常用的主会话里输入 `/kimine`。第一次会先问你，同意后才下载约 158 MB 的 Electron 运行时，请留出至少 700 MB 空间。
+3. 等她出来，再输入 `/kimine 绑定`，她就认住这个会话了。
+
+<details>
+<summary>Antigravity 自己就是 Electron 应用，为什么还要装 Node.js？</summary>
+
+插件的钩子和侧面板要靠系统里的 `node` 命令运行。Antigravity 内置的 Node.js 没有给它们提供可用的入口。下载的 158 MB 是 Electron，用来显示桌面上的她，和 Node.js 是两回事。
+
+</details>
 
 ## 隐私
 
