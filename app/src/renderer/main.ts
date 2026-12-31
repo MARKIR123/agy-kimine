@@ -2512,6 +2512,16 @@ async function boot(): Promise<void> {
   const stillStage = new Cadence();
   const renderLoop = (now: number): void => {
     if(rest.suspended || document.hidden){requestAnimationFrame(renderLoop);return;}
+    // On high-refresh displays, a stationary frame has no intermediate
+    // physics to advance. Resume immediately on input or a mode transition.
+    if(!stillStage.due(now,FPS.active) && !unread.length && !dragState && !bodyRun &&
+      !phone.active && !tidy.active && !roam.isRoaming && !walkState?.walking &&
+      !speechIsObstructed() && !pendingActor3dRestart && !actor3d.grabbing &&
+      !rest.sleep.roused && bigCat.petting.phase==='idle' && !devPreviewAnim &&
+      (rest.sleep.sleeping || (!rest.quiet && lastBigAnimName==='idle'))){
+      requestAnimationFrame(renderLoop);
+      return;
+    }
     if(unread.length)showUnread?.();
     if ((window.devicePixelRatio||1)!==stageRatio) syncStageDimensions();
     const reduced = isReducedMotion();
@@ -2683,8 +2693,7 @@ async function boot(): Promise<void> {
       dragPhase === 'float' ||
       dragPhase === 'fall' ||
       dragPhase === 'land';
-    // On high-refresh displays, avoid rebuilding the same stage between
-    // actor samples. Keep the input, physics and animation clocks above live.
+    // Only arm the stationary frame limit after a settled draw.
     const still=bigRenderedWithActor3d && (rest.sleep.sleeping || (!rest.quiet && lastBigAnimName==='idle'))
       && !dragState && !bodyRun && !actor3d.grabbing && !actor3d.hands.visible && !tidy.active
       && !speechIsObstructed() && !pendingActor3dRestart;
