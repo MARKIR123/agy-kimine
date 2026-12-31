@@ -48,13 +48,19 @@ This includes, without limitation:
     plugin/ui/*.png)
   - Any derivative artwork rendered or extracted from the above assets
 
-Unless and until a separate written license is granted by the rights holder,
-all rights are reserved, and unauthorized reproduction, redistribution,
-modification, or commercial use is NOT permitted.
+Art credit / 美术署名: Oo肥鱼O (Bilibili)
+Original Gemini character design / Gemini 娘原设计: ZipZipPipe
 
-[待补充：原作者授权条款与署名方式]
-(Placeholder — to be completed only after explicit permission terms and
-attribution requirements are confirmed by the original artist and project owner.)
+The illustrations, 3D model and icon were made for this project with AI tools,
+using the character in Oo肥鱼O's videos as reference.
+
+角色美术授权依据：Oo肥鱼O 于 2026-12-31 通过 Bilibili 私信同意本项目作为免费插件发布到 GitHub 和 Antigravity 插件市场，并希望在美术中署名；范围包括参考其哈基米形象制作的立绘、3D 模型、像素图和图标。
+
+The permission covers publishing and using this artwork as part of this free,
+non-commercial plugin. It does not license the artwork to third parties. You
+may install and use the plugin free of charge. Redistributing, extracting,
+modifying or reusing the artwork elsewhere, or any commercial use, needs
+separate permission from the rights holders. All other rights are reserved.
 
 ==============================================================================
 Other Assets (Separate Notices)

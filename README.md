@@ -12,7 +12,9 @@
 
 </div>
 
-> **形象来源**：参考 Bilibili UP 主 [Oo肥鱼O](https://search.bilibili.com/all?keyword=Oo%E8%82%A5%E9%B1%BCO) 的氖猫，Gemini 娘原设计为 zipzippipe。立绘、3D 模型和图标主要借助 AI 制作。角色授权还在沟通，仓库里没有角色模型和立绘，请勿转载或另用。
+> **美术**：[Oo肥鱼O](https://search.bilibili.com/all?keyword=Oo%E8%82%A5%E9%B1%BCO)（Bilibili）。基米奈参考老师视频里的哈基米，已获老师同意，作为免费插件发布。谢谢肥鱼老师！
+>
+> Gemini 娘原设计：ZipZipPipe。立绘、3D 模型和图标由本项目借助 AI 制作。请勿商用，也不要把角色素材拆出来另用。
 
 ## 她平时在干什么
 
@@ -149,13 +151,11 @@
    npm run plugin:uninstall
    ```
 
-> **提示**：`plugin/plugin.json` 中的 `author`、`homepage`、`repository` 字段目前为发版占位符，正式发布前需替换为实际信息；`logo` 字段将在图标素材定稿后补入。
-
 ### 制作安装包
 
 在 `app/` 目录运行 `npm run pack:release -- --local`。本地测试包写入仓库根目录的 `dist/`，文件名带 `-local`，不可对外发布。需要本地的模型和精灵、`app/src/main/tray.png` 以及 `art/source/summon/` 中的三张插件图片。
 
-正式打包用 `npm run pack:release`。先补全发布信息，在 LICENSE 中单独写明「角色美术授权依据」及覆盖模型和图标的授权范围。命令会构建桌宠、检查发布文件、运行 `agy plugin validate --strict` 并生成 ZIP 和 SHA-256。
+正式打包用 `npm run pack:release`。命令会先核对版本、署名和 LICENSE 里的「角色美术授权依据」，再构建桌宠、检查发布文件、运行 `agy plugin validate --strict` 并生成 ZIP 和 SHA-256。
 
 </details>
 
@@ -164,8 +164,8 @@
 本项目采用**代码与美术素材分离**的许可方式（详见 [LICENSE](LICENSE)）：
 
 - **源代码与文档**：采用 **MIT License**（不含下方角色美术、3D 模型与视觉素材）。
-- **角色原画、衍生 3D 模型与精灵素材**：**不适用 MIT 协议**，保留所有权利，禁止未经授权的再分发或商用。
-  - 角色原画致谢与授权状态：`[待补充：原作者授权说明与署名方式]`
+- **角色立绘、3D 模型、像素图和图标**：**不适用 MIT 协议**。美术署名 **Oo肥鱼O**，Gemini 娘原设计 **ZipZipPipe**。
+  - 肥鱼老师同意本项目作为免费插件发布到 GitHub 和 Antigravity 插件市场。你可以免费使用插件，想推荐给别人请分享本仓库链接；转载素材、拆出另用、改作或商用，需要另外征得权利人同意。
 - **音频素材**。两段呼噜均由 Google Flow（Omni 1.2 Flash）按项目参考画面生成，不属于公有领域。其余声音由代码合成。详见 [app/src/renderer/audio/SOURCES.md](app/src/renderer/audio/SOURCES.md)。
 - **内置字体**：遵循 `app/src/renderer/fonts/OFL.txt`（SIL Open Font License）。
 
@@ -179,6 +179,6 @@
 
 Key features include real-time WebGL2 3D animation and physics (with automatic graceful fallback to the built-in 2D placeholder sprite and a one-time notice if `app/src/renderer/actor/actor.json` is missing), an auxiliary summon pane (`aux_pane`) and `/kimine` ("基米奈") slash command, configurable global hide/show shortcuts (`Ctrl+Alt+N` by default), four-mode screen watching (`peek` / `watch` / `summon` / `off`) with a default privacy blacklist, persistent local memory tools, chatter frequency controls, and Web Audio SFX including separate awake and sleeping purr loops (see `app/src/renderer/audio/SOURCES.md`).
 
-All local IPC stays on `127.0.0.1` with per-instance token authentication. Public installers and marketplace listings are not yet published. Source code and character artwork are licensed **separately** — see [LICENSE](LICENSE): source code is under MIT, while character artwork, 3D models, textures, and sprites are **NOT** MIT-licensed (`[Authorization details pending]`).
+All local IPC stays on `127.0.0.1` with per-instance token authentication. Public installers and marketplace listings are not yet published. Source code and character artwork are licensed **separately** — see [LICENSE](LICENSE): source code is under MIT, while character artwork, 3D models, textures, and sprites are **NOT** MIT-licensed. Art credit: **Oo肥鱼O** (Bilibili), who agreed to this free plugin being published. Original Gemini character design: **ZipZipPipe**. Non-commercial use only.
 
 </details>
