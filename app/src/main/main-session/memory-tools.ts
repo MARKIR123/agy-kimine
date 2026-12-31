@@ -23,11 +23,18 @@ export class MemoryTools {
     this.grants.push({owner,until:now+15000,call:event.memoryCall});
   }
 
-  async call(body:Record<string,unknown>){
+  consume(body:Record<string,unknown>){
     const owner=this.selected();
     const index=this.grants.findIndex(g=>g.owner===owner && g.until>Date.now() && isDeepStrictEqual(body,g.call));
-    if(index<0)return denied;
-    const [{call:{name,args}}]=this.grants.splice(index,1);
+    if(index<0)return;
+    return this.grants.splice(index,1)[0].call;
+  }
+
+  async call(body:Record<string,unknown>){
+    const owner=this.selected();
+    const grant=this.consume(body);
+    if(!grant)return denied;
+    const {name,args}=grant;
     if(!args || typeof args!=='object' || Array.isArray(args))return denied;
     const {kind,text,id,query,from,to}=args;
     const invalid={ok:false,error:'记忆参数无效'};

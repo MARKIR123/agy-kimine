@@ -34,6 +34,10 @@ import { MEMORY_IPC_CHANNELS, registerMemoryIpc } from './memory-ipc.js';
 import { QUIT_CONFIRMED_CHANNEL } from './menu-actions.js';
 import { SessionRegistry } from './registry.js';
 import { disposeForegroundProbe, ScreenContext } from './screen-context.js';
+import { rmSync, mkdirSync } from 'node:fs';
+import { writeRecord } from './server-info.js';
+import { AutoStart } from './auto-start.js';
+import { PetControls } from './pet-controls.js';
 import { startStateServer, type StateServerHandle } from './state-server.js';
 import { TemperStore } from './temper-store.js';
 import {
@@ -47,6 +51,10 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   const dir = path.join(os.homedir(), MASCOT_DATA_DIR);
+  const autoStart=new AutoStart(dir);
+  const clearFailures=()=>{
+    try {rmSync(path.join(dir,'start-failures.json'),{force:true});} catch { /* best effort */ }
+  };
   const temperStore = new TemperStore(dir);
   let petWindow: PetWindowController | null = null;
   let stateServer: StateServerHandle | null = null;
@@ -81,6 +89,8 @@ if (!gotSingleInstanceLock) {
   };
 
   app.on('before-quit', (event) => {
+    try{autoStart.quit();}catch{console.warn('[main] 无法保存回窝时间');}
+    clearFailures();
     if (!cleanedUp) {
       event.preventDefault();
       void cleanup().finally(() => {
@@ -225,7 +235,10 @@ if (!gotSingleInstanceLock) {
       };
       petWindow = createPetWindow({
         readProgress, markRead:id=>registry.markRead(id),
-        mainMenu: () => ({ mainId: main.state().bound?.conversationId, mainCandidates: main.candidates() }),
+        toggleAutoStart:()=>{
+          try{autoStart.toggle();}catch{console.warn('[main] 无法保存自动启动设置');}
+        },
+        mainMenu: () => ({ autoStart:autoStart.enabled, mainId: main.state().bound?.conversationId, mainCandidates: main.candidates() }),
         bindMain: id => main.bind(id),
         onQuit: () => {
           app.quit();
@@ -286,7 +299,15 @@ if (!gotSingleInstanceLock) {
       });
       ipcMain.handle('pet:get-sessions', () => {
         // 渲染进程加载完图集、注册气泡监听之后才请求初始列表。
-        loaded = true;
+        if(!loaded){
+          // Publishing the launch record is also the renderer-ready signal.
+          loaded = true;
+          try {
+            mkdirSync(dir,{recursive:true});
+            writeRecord(path.join(dir,'launch.json'),{exe:process.execPath,appDir:app.getAppPath()});
+          }catch{console.warn('[main] 无法记录桌宠启动位置');}
+          setTimeout(clearFailures,30_000).unref();
+        }
         for (const message of initialBubbles.splice(0)) petWindow?.send('pet:main-bubble', message);
         return buildSessionsPayload();
       });
@@ -398,7 +419,18 @@ if (!gotSingleInstanceLock) {
 
       ipcMain.handle('pet:walk-state', () => petWindow?.getWalkState());
 
+      const controls=new PetControls({
+        state:()=>!loaded?'starting':petWindow?.window.isVisible()?'running':'hidden',
+        show:()=>petWindow?.show(),
+        hide:()=>petWindow?.hide(),
+        send:action=>petWindow?.send('pet:summon',action),
+        quit:()=>app.quit(),
+      });
+      ipcMain.on('pet:home-ready',event=>{
+        if(event.sender===petWindow?.window.webContents)controls.homeReady();
+      });
       stateServer = await startStateServer({
+        controls,
         main, memory:new MemoryTools(memoryStore,()=>main.state().bound,()=>petWindow?.send(MEMORY_IPC_CHANNELS.changed)),
         onHook(event) {
           registry.applyHook(event);

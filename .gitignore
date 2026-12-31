@@ -3,6 +3,7 @@ out/
 dist/
 .superpowers/
 art/source/
+plugin/ui/*.png
 app/src/renderer/sprites/neon/
 app/src/renderer/actor/actor.json
 app/src/renderer/actor/cry.local.json

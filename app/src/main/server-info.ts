@@ -14,7 +14,13 @@ export function writeServerInfo(
 ): void {
   const filePath = getServerInfoPath(homeDir);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(info), 'utf8');
+  writeRecord(filePath, info);
+}
+
+export function writeRecord(filePath:string, data:unknown) {
+  const tmp=filePath+'.'+process.pid+'.tmp';
+  fs.writeFileSync(tmp,JSON.stringify(data),{mode:0o600});
+  fs.renameSync(tmp,filePath);
 }
 
 export function readServerInfo(

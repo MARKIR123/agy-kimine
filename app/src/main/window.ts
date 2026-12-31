@@ -401,7 +401,8 @@ export async function goLookSession(
 export interface PetWindowOptions {
   readProgress(id:string):Promise<ProgressView|null>;
   markRead(id:string):void;
-  mainMenu?(): Pick<MenuState, 'mainId' | 'mainCandidates'>;
+  mainMenu?(): Pick<MenuState, 'mainId' | 'mainCandidates' | 'autoStart'>;
+  toggleAutoStart?():void;
   bindMain?(id: string | null): void;
   onQuit(): void;
 }
@@ -976,6 +977,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   const menuActionHandlers: MenuActionHandlers = {
     bindMain: opts.bindMain,
+    toggleAutoStart: opts.toggleAutoStart,
     hide,
     toggleVisible,
     updateSettings,

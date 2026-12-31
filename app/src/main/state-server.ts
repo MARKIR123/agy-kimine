@@ -38,6 +38,7 @@ export interface MainHandlers {
 }
 
 export interface StateServerOptions {
+  controls?: import('./pet-controls.js').PetControls;
   main?: MainHandlers;
   port?: number;
   onHook(e: BridgeEvent): void;
@@ -175,7 +176,8 @@ export async function startStateServer(
     const isMemory = opts.memory && urlPath === '/pet/memory';
 
     const isMain = opts.main && ['/sidecar/next', '/sidecar/result', '/pet/say', '/pet/look'].includes(urlPath);
-    if (!isHook && !isMemory && !isMain) {
+    const isControl = opts.controls && (urlPath==='/pet/status' || urlPath==='/pet/control');
+    if (!isControl && !isHook && !isMemory && !isMain) {
       req.resume();
       sendJson(res, 404, { error: 'Not found' });
       return;
@@ -204,6 +206,10 @@ export async function startStateServer(
     }
 
     try {
+      if(isControl && opts.controls){
+        const status=urlPath==='/pet/status' ? opts.controls.status() : await opts.controls.control(body.action);
+        return sendJson(res,200,status);
+      }
       if (isHook) {
         const event = body as unknown as BridgeEvent;
         opts.onHook(event);
@@ -227,6 +233,10 @@ export async function startStateServer(
           const result = await main.nextKnock(poll.signal);
           if (!res.destroyed) sendJson(res, 200, result);
           return;
+        }
+        const name=urlPath==='/pet/look'?'neon_look':'neon_say';
+        if((urlPath==='/pet/look'||urlPath==='/pet/say') && opts.memory && !opts.memory.consume({name,args:body})){
+          return sendJson(res,403,{error:'请在已绑定的主会话中调用'});
         }
         if (urlPath === '/pet/look') {
           const result = await main.look();

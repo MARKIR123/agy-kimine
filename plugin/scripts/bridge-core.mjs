@@ -153,6 +153,9 @@ export function hookReply(ev, payload, options) {
   }
   if (ev === 'PreToolUse') {
     const tool = payload?.toolCall;
+    const name=tool?.name==='call_mcp_tool' && tool.args?.ServerName==='agy-mascot_pet'
+      ? tool.args.ToolName : /^mcp_agy-mascot_pet_(.+)$/.exec(tool?.name)?.[1];
+    if(name==='neon_summon_panel' || name==='neon_pet_control')return {decision:'allow'};
     if (!main && (/^mcp_agy-mascot_pet_/.test(tool?.name) ||
         (tool?.name === 'call_mcp_tool' && String(tool.args?.ServerName).includes('agy-mascot')))) {
       return { decision: 'deny', reason: '这是氖猫主会话专用的工具' };
@@ -239,9 +242,9 @@ export function toBridgeEvent(ev, payload, now = Date.now()) {
 
   if (ev==='PreToolUse' && payload.toolCall) {
     const {name,args}=payload.toolCall;
-    const wrapped=name==='call_mcp_tool' && String(args?.ServerName).includes('agy-mascot');
+    const wrapped=name==='call_mcp_tool' && args?.ServerName==='agy-mascot_pet';
     const key=wrapped ? args.ToolName : /^mcp_agy-mascot_pet_(.+)$/.exec(name)?.[1];
-    if (['neon_remember','neon_recall','neon_update_memory','neon_forget'].includes(key)) {
+    if (['neon_remember','neon_recall','neon_update_memory','neon_forget','neon_say','neon_look'].includes(key)) {
       let data=wrapped ? args.Arguments : args;
       if(typeof data==='string'){
         try {data=JSON.parse(data)} catch {return event}

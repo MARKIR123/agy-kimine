@@ -193,7 +193,11 @@ it('limits injection and both pet tool call formats to the main root', () => {
   for (const payload of [{ conversationId: 'c', rootConversationId: 'm' }, { conversationId: 'x' },
     { conversationId: 'm', rootConversationId: 'x' }]) {
     expect(hookReply('PreInvocation', payload, options)).toEqual({});
-    for (const toolCall of [{name:'mcp_agy-mascot_pet_neon_forget'},{ name: 'mcp_agy-mascot_pet_neon_look' },
+    for(const name of ['neon_summon_panel','neon_pet_control']){
+      for(const toolCall of [{name:'mcp_agy-mascot_pet_'+name},{name:'call_mcp_tool',args:{ServerName:'agy-mascot_pet',ToolName:name}}])
+        expect(hookReply('PreToolUse',{...payload,toolCall},options)).toEqual({decision:'allow'});
+    }
+    for (const toolCall of [{name:'mcp_agy-mascot_pet_neon_say'},{name:'mcp_agy-mascot_pet_neon_forget'},{ name: 'mcp_agy-mascot_pet_neon_look' },
       { name: 'call_mcp_tool', args: { ServerName: 'agy-mascot_pet' } }]) {
       expect(hookReply('PreToolUse', { ...payload, toolCall }, options))
         .toEqual({ decision: 'deny', reason: '这是氖猫主会话专用的工具' });

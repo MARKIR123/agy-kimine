@@ -19,6 +19,17 @@ const next = (c: MainSessionController) => c.nextKnock(new AbortController().sig
 function row(step_index: number, type: string, content = '', source = 'SYSTEM_SDK') {
   appendFileSync(file, JSON.stringify({ step_index, type, content, source }) + '\n');
 }
+it('does not replay a desktop wake-up message when its first hook was offline',async()=>{
+  ready();
+  row(0,'USER_INPUT','叫醒她','USER_EXPLICIT');
+  const c=create();
+  row(1,'PLANNER_RESPONSE','主会话已有回答','MODEL');
+  await c.onHook(event('Stop'));
+  expect(bubble).not.toHaveBeenCalled();
+  expect(chat).not.toHaveBeenCalled();
+  expect(c.takeInjection(event('PreInvocation')).some(step=>'userMessage' in step)).toBe(false);
+});
+
 function ready() {
   const c = create();
   c.bind('a');

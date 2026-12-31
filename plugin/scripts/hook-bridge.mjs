@@ -68,7 +68,15 @@ async function main() {
       if (main && ev === 'PreInvocation' && readData('main-session.json')?.conversationId === mainId) {
         injectSteps = response?.injectSteps;
       }
-    } catch { /* 桌宠离线或超时，保留默认回复。 */ }
+    } catch (error) {
+      if(main && ev==='PreInvocation' && event.store==='desktop' &&
+         (error.code==='ENOENT' || error.cause?.code==='ECONNREFUSED')){
+        try{
+          const {submit}=await import('./auto-start.mjs');
+          submit(event);
+        }catch{ /* Never interfere with the original conversation. */ }
+      }
+    }
   }
 
   const reply = JSON.stringify(hookReply(ev, payload, { mainId, injectSteps })) + '\n';

@@ -202,6 +202,10 @@ export function buildContextMenuModel(
       ],
     },
     {
+      kind:'action',id:'autoStart',label:'聊天时自动出来',
+      icon:state.autoStart!==false?'check':'chat',checked:state.autoStart!==false,action:'toggleAutoStart',
+    },
+    {
       kind: 'action',
       id: 'chatHistory',
       label: '聊天记录',
@@ -803,6 +807,10 @@ export class PixelContextMenu {
       btn.dataset.menuId = entry.id;
       btn.setAttribute('role', 'menuitem');
 
+      if(entry.kind==='action' && entry.action==='toggleAutoStart'){
+        btn.setAttribute('role','menuitemcheckbox');
+        btn.setAttribute('aria-checked',String(entry.checked));
+      }
       if (entry.kind === 'action' && entry.danger) {
         btn.classList.add('px-menu-item--danger');
       }
