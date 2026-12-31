@@ -76,7 +76,10 @@ if (!gotSingleInstanceLock) {
         tickTimer = null;
       }
       disposeForegroundProbe();
-      petWindow?.dispose();
+      // Late renderer messages must not access a destroyed BrowserWindow.
+      const closing = petWindow;
+      petWindow = null;
+      closing?.dispose();
       if (stateServer) {
         await stateServer.close();
         stateServer = null;

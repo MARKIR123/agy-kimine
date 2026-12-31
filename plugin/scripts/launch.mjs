@@ -47,7 +47,8 @@ export function launcher(dir=join(homedir(),'.agy-mascot'),{request=post,start=s
   // Subscribe before spawning or rechecking the lock. No polling while starting or idle.
   function waitReady(command){
     return new Promise(resolve=>{
-      const timer=setTimeout(()=>finish(failure('启动超时，请检查桌宠。')),8000);
+      // A newly extracted Windows runtime can take over 8s on first launch.
+      const timer=setTimeout(()=>finish(failure('启动超时，请检查桌宠。')),20000);
       let checking=false,dirty=false,done=false,watcher,child;
       function finish(value){
         if(done)return;

@@ -44,6 +44,12 @@
 1. 先从 [Node.js 官网](https://nodejs.org) 安装 **Node.js 20 或更高版本**，装好后重启 Antigravity。钩子和侧面板需要系统能找到 `node` 命令。
 2. 在 Windows x64 上安装基米奈插件，输入 `/kimine` 或从侧面板叫她出来。首次使用时确认下载约 158 MB 的运行时，请先留出至少 700 MB 空间。
 
+### 制作安装包
+
+在 `app/` 目录运行 `npm run pack:release -- --local`。本地测试包写入仓库根目录的 `dist/`，文件名带 `-local`，不可对外发布。需要本地的模型和精灵、`app/src/main/tray.png` 以及 `art/source/summon/` 中的三张插件图片。
+
+正式打包用 `npm run pack:release`。先补全发布信息，在 LICENSE 中单独写明「角色美术授权依据」及覆盖模型和图标的授权范围。命令会构建桌宠、检查发布文件、运行 `agy plugin validate --strict` 并生成 ZIP 和 SHA-256。
+
 ### 公开安装（待发布）
 
 - 桌面安装包下载：`[待发布占位：Release 下载地址]`

@@ -95,7 +95,7 @@ async function call(action,revision){
   const args={action};
   if(action==='install'||action==='cleanup')args.confirmed=true;
   if(action==='wait')args.revision=revision;
-  const response=await request('tools/call',{name:'kimine_pet_control',arguments:args},action==='dismiss'||action==='wait'?27000:18000);
+  const response=await request('tools/call',{name:'kimine_pet_control',arguments:args},action==='summon'?45000:27000);
   return response.structuredContent;
 }
 async function follow(state,id){
