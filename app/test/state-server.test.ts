@@ -364,3 +364,194 @@ it('accepts a memory call only once for the selected desktop root and the exact 
   await authorize('neon_recall',{},'b','b');
   expect(await call('neon_recall',{})).toEqual([]);
 });
+
+describe('MemoryTools grant whitelist and strict enforcement', () => {
+  it('authorizes all 6 tools with host-injected fields in both direct and wrapped formats', async () => {
+    const dir = makeTempHome();
+    const { MemoryStore } = await import('../src/main/memory-store.js');
+    const { MemoryTools } = await import('../src/main/main-session/memory-tools.js');
+    const { toBridgeEvent } = await import('../../plugin/scripts/bridge-core.mjs');
+    const selected: { conversationId: string } = { conversationId: 'main' };
+    const memory = new MemoryTools(new MemoryStore({ dir, git: null }), () => selected);
+    const main = {
+      say: vi.fn(),
+      look: vi.fn(async () => ({ ok: false as const, reason: '不可见' })),
+      knockResult: vi.fn(),
+      takeInjection: vi.fn(),
+      nextKnock: vi.fn(),
+    };
+    const srv = await startStateServer({ port: testPort(), homeDir: dir, onHook: vi.fn(), memory, main });
+    cleanups.push(() => srv.close());
+
+    const post = async (route: string, data: unknown) => {
+      const r = await fetch('http://127.0.0.1:' + srv.port + route, {
+        method: 'POST',
+        headers: { [SERVER_TOKEN_HEADER]: srv.token },
+        body: JSON.stringify(data),
+      });
+      return { status: r.status, body: r.status === 204 ? null : await r.json() };
+    };
+
+    const hostNoise = { toolSummary: '宿主摘要', hostMeta: { traceId: 'abc' }, extraFlag: true };
+    let createdId = '';
+
+    for (const mode of ['direct', 'wrapped'] as const) {
+      const auth = (name: string, args: Record<string, unknown>) => {
+        const toolCall = mode === 'direct'
+          ? { name: 'mcp_agy-mascot_pet_' + name, args: { ...args, ...hostNoise } }
+          : { name: 'call_mcp_tool', args: { ServerName: 'agy-mascot_pet', ToolName: name, Arguments: { ...args, ...hostNoise } } };
+        return post('/hook', toBridgeEvent('PreToolUse', { conversationId: 'main', rootConversationId: 'main', toolCall }, Date.now()));
+      };
+
+      // 1. neon_say
+      const sayArgs = { kind: 'say', text: '嗨', face: 'smile' };
+      await auth('neon_say', sayArgs);
+      expect((await post('/pet/say', sayArgs)).status).toBe(204);
+
+      // 2. neon_look
+      await auth('neon_look', {});
+      expect((await post('/pet/look', {})).status).toBe(200);
+
+      // 3. neon_remember
+      const remArgs = { kind: 'about_you', text: `喜欢抹茶-${mode}` };
+      await auth('neon_remember', remArgs);
+      const remRes = await post('/pet/memory', { name: 'neon_remember', args: remArgs });
+      expect(remRes.status).toBe(200);
+      expect(remRes.body.ok).toBe(true);
+      createdId = remRes.body.id;
+
+      // 4. neon_recall
+      const recArgs = { query: `抹茶-${mode}` };
+      await auth('neon_recall', { ...recArgs, from: undefined, to: undefined });
+      const recRes = await post('/pet/memory', { name: 'neon_recall', args: recArgs });
+      expect(recRes.status).toBe(200);
+      expect(recRes.body).toMatchObject([{ id: createdId }]);
+
+      // 5. neon_update_memory
+      const updArgs = { id: createdId, text: `喜欢拿铁-${mode}` };
+      await auth('neon_update_memory', updArgs);
+      const updRes = await post('/pet/memory', { name: 'neon_update_memory', args: updArgs });
+      expect(updRes.status).toBe(200);
+      expect(updRes.body).toMatchObject({ ok: true, id: createdId });
+
+      // 6. neon_forget
+      const fgtArgs = { id: createdId };
+      await auth('neon_forget', fgtArgs);
+      const fgtRes = await post('/pet/memory', { name: 'neon_forget', args: fgtArgs });
+      expect(fgtRes.status).toBe(200);
+      expect(fgtRes.body).toMatchObject({ ok: true, id: createdId });
+    }
+  });
+
+  it('strips host fields in MemoryTools.authorize directly and enforces strict consume, identity, replay, and TTL', async () => {
+    const dir = makeTempHome();
+    const { MemoryStore } = await import('../src/main/memory-store.js');
+    const { MemoryTools } = await import('../src/main/main-session/memory-tools.js');
+    const selected: { conversationId: string } = { conversationId: 'main' };
+    const memory = new MemoryTools(new MemoryStore({ dir, git: null }), () => selected);
+    const main = {
+      say: vi.fn(),
+      look: vi.fn(async () => ({ ok: false as const, reason: '不可见' })),
+      knockResult: vi.fn(),
+      takeInjection: vi.fn(),
+      nextKnock: vi.fn(),
+    };
+    const srv = await startStateServer({ port: testPort(), homeDir: dir, onHook: vi.fn(), memory, main });
+    cleanups.push(() => srv.close());
+
+    const post = async (route: string, data: unknown) => {
+      const r = await fetch('http://127.0.0.1:' + srv.port + route, {
+        method: 'POST',
+        headers: { [SERVER_TOKEN_HEADER]: srv.token },
+        body: JSON.stringify(data),
+      });
+      return { status: r.status, body: r.status === 204 ? null : await r.json() };
+    };
+
+    const rawAuth = (name: string, args: unknown, extra: Partial<BridgeEvent> = {}) => {
+      memory.authorize({
+        ev: 'PreToolUse',
+        conversationId: 'main',
+        rootConversationId: 'main',
+        store: 'desktop',
+        t: Date.now(),
+        memoryCall: { name, args: args as Record<string, unknown> },
+        ...extra,
+      });
+    };
+
+    // Unknown tool names & non-plain objects are ignored
+    for (const badTool of ['unknown', 'neon_pet_control', 'toString', 'constructor', '__proto__']) {
+      rawAuth(badTool, {});
+      expect(memory.consume({ name: badTool, args: {} })).toBeUndefined();
+    }
+    for (const badArgs of [null, undefined, [], 'str', 123, true, new Date(), new Map()]) {
+      rawAuth('neon_look', badArgs);
+      expect(memory.consume({ name: 'neon_look', args: badArgs })).toBeUndefined();
+      expect(memory.consume({ name: 'neon_look', args: {} })).toBeUndefined();
+    }
+    memory.authorize({
+      ev: 'PreToolUse',
+      conversationId: 'main',
+      rootConversationId: 'main',
+      store: 'desktop',
+      t: Date.now(),
+      memoryCall: 'bad' as unknown as BridgeEvent['memoryCall'],
+    });
+
+    // Authorize directly with dirty host fields (simulating unstripped event)
+    rawAuth('neon_say', { kind: 'say', text: '测试', face: undefined, toolSummary: 's', hostMeta: 1 });
+    // Extra field in consume body is rejected (403)
+    expect((await post('/pet/say', { kind: 'say', text: '测试', toolSummary: 's' })).status).toBe(403);
+    // Different text is rejected (403)
+    expect((await post('/pet/say', { kind: 'say', text: '篡改' })).status).toBe(403);
+    // Extra declared field not in grant is rejected (403)
+    expect((await post('/pet/say', { kind: 'say', text: '测试', face: 'cry' })).status).toBe(403);
+    // Exact clean args succeed (face: undefined matched omitted face)
+    expect((await post('/pet/say', { kind: 'say', text: '测试' })).status).toBe(204);
+    // Replay is rejected (403)
+    expect((await post('/pet/say', { kind: 'say', text: '测试' })).status).toBe(403);
+
+    // Non-matching declared field variants
+    rawAuth('neon_remember', { kind: 'diary', text: '记一条', toolSummary: 's', extra: 1 });
+    expect(memory.consume({ name: 'neon_remember', args: { kind: 'self', text: '记一条' } })).toBeUndefined();
+    expect(memory.consume({ name: 'neon_remember', args: { kind: 'diary', text: '记两条' } })).toBeUndefined();
+    expect(memory.consume({ name: 'neon_remember', args: { kind: 'diary', text: '记一条' } })).toEqual({
+      name: 'neon_remember',
+      args: { kind: 'diary', text: '记一条' },
+    });
+
+    rawAuth('neon_recall', { query: '猫', from: '2026-01-01', toolSummary: 's', extra: 2 });
+    expect(memory.consume({ name: 'neon_recall', args: { query: '猫' } })).toBeUndefined();
+    expect(memory.consume({ name: 'neon_recall', args: { query: '狗', from: '2026-01-01' } })).toBeUndefined();
+    expect(memory.consume({ name: 'neon_recall', args: { query: '猫', from: '2026-01-01' } })).toEqual({
+      name: 'neon_recall',
+      args: { query: '猫', from: '2026-01-01' },
+    });
+
+    rawAuth('neon_forget', { id: 'abc', toolSummary: 's', extra: 3 });
+    expect(memory.consume({ name: 'neon_forget', args: { id: 'xyz' } })).toBeUndefined();
+    expect(memory.consume({ name: 'neon_forget', args: { id: 'abc' } })).toEqual({
+      name: 'neon_forget',
+      args: { id: 'abc' },
+    });
+
+    // Non-main session, subagent, cli store rejected
+    rawAuth('neon_look', { toolSummary: 's' }, { conversationId: 'other', rootConversationId: 'other' });
+    rawAuth('neon_look', { toolSummary: 's' }, { conversationId: 'child', rootConversationId: 'main' });
+    rawAuth('neon_look', { toolSummary: 's' }, { conversationId: 'main', rootConversationId: 'other' });
+    rawAuth('neon_look', { toolSummary: 's' }, { store: 'cli' });
+    expect((await post('/pet/look', {})).status).toBe(403);
+
+    // TTL expiration (> 15s) rejected
+    const baseNow = Date.now();
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow);
+    try {
+      rawAuth('neon_look', { toolSummary: 's', extra: 1 });
+      nowSpy.mockReturnValue(baseNow + 15_001);
+      expect((await post('/pet/look', {})).status).toBe(403);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+});
