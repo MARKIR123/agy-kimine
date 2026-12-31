@@ -154,6 +154,7 @@ export interface Settings {
 }
 
 export interface MenuState {
+  autoStart?: boolean;
   mainCandidates?: Pick<SessionView, 'id' | 'title' | 'updatedAt'>[];
   mainId?: string;
   visible: boolean;
@@ -181,6 +182,7 @@ export type MemoryUpdateResult = MemoryItem | { rejected: MemoryUpdateRejectReas
 
 export type MenuAction =
   | `bindMain:${string}`
+  | 'toggleAutoStart'
   | 'hide'
   | `setScale:${1 | 2 | 3 | 4}`
   | `setChatter:${ChatterMode}`

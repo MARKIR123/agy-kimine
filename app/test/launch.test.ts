@@ -26,6 +26,21 @@ it('uses a fixed executable, app name and minimal environment',()=>{
   writeFileSync(join(dir,'package.json'),'{}');
   expect(()=>startCommand(dir)).toThrow();
 });
+it('checks the auto-start policy inside the lock and lets explicit summons ignore it',async()=>{
+  const dir=setup();
+  const policy=vi.fn(()=>false);
+  const start=vi.fn(()=>{
+    setImmediate(()=>writeFileSync(join(dir,'server.json'),'{}'));
+    return child();
+  });
+  const request=async()=>({service:'agy-mascot',version:1,state:'running'});
+  expect(await launcher(dir,{start,request,allowAutoStart:policy})('summon')).toEqual({state:'off'});
+  expect(policy).toHaveBeenCalledOnce();
+  expect(start).not.toHaveBeenCalled();
+  expect(await launcher(dir,{start,request})('summon')).toEqual({state:'running'});
+  expect(start).toHaveBeenCalledOnce();
+});
+
 it('two launchers share a single start and ignore fields from the server',async()=>{
   const dir=setup();
   const start=vi.fn(()=>{

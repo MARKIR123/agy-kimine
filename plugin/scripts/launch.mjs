@@ -1,5 +1,5 @@
 import {spawn} from 'node:child_process';
-import {existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, unlinkSync} from 'node:fs';
+import {existsSync, mkdirSync, statSync, watch, writeFileSync, unlinkSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {isAbsolute, join, resolve} from 'node:path';
 import {post,readData} from './local.mjs';
@@ -9,6 +9,11 @@ const offline={state:'off'};
 const failure=reason=>({state:'error',reason});
 const invalid=failure('请先手动打开一次新版氖猫，或检查安装。');
 
+export function launchEnv(env=process.env){
+  const keep=/^(SystemRoot|windir|USERPROFILE|HOMEDRIVE|HOMEPATH|TEMP|TMP|APPDATA|LOCALAPPDATA|ProgramData|HOME|LANG|DISPLAY|XDG_RUNTIME_DIR)$/i;
+  return Object.fromEntries(Object.entries(env).filter(([key])=>keep.test(key)));
+}
+
 export function startCommand(dir,env=process.env){
   const {exe,appDir}=readData('launch.json',dir)??{};
   if(!isAbsolute(exe) || !isAbsolute(appDir) || resolve(exe)!==join(appDir,'node_modules/electron/dist/electron.exe') ||
@@ -16,28 +21,23 @@ export function startCommand(dir,env=process.env){
   const manifest=readData('package.json',appDir);
   if(manifest?.name!=='agy-mascot-app' || manifest.main!=='./out/main/index.js' ||
     !statSync(join(appDir,manifest.main)).isFile())throw Error();
-  const keep=/^(SystemRoot|windir|USERPROFILE|HOMEDRIVE|HOMEPATH|TEMP|TMP|APPDATA|LOCALAPPDATA|ProgramData|HOME|LANG|DISPLAY|XDG_RUNTIME_DIR)$/i;
-  return [exe,[appDir],{cwd:appDir,shell:false,detached:true,windowsHide:true,stdio:'ignore',
-    env:Object.fromEntries(Object.entries(env).filter(([key])=>keep.test(key)))}];
+  return [exe,[appDir],{cwd:appDir,shell:false,detached:true,windowsHide:true,stdio:'ignore',env:launchEnv(env)}];
 }
 
-/** @param {string} [dir] @param {{request?:Function,start?:Function,now?:()=>number}} [options] */
-export function launcher(dir=join(homedir(),'.agy-mascot'),{request=post,start=spawn,now=Date.now}={}){
+/** @param {string} [dir] @param {{request?:Function,start?:Function,now?:()=>number,allowAutoStart?:()=>boolean}} [options] */
+export function launcher(dir=join(homedir(),'.agy-mascot'),{request=post,start=spawn,now=Date.now,allowAutoStart}={}){
   const lock=join(dir,'start.lock');
   const record=join(dir,'start-failures.json');
   async function call(action){
     const status=action==='status';
     try{
-      if(status){
-        try {readFileSync(join(dir,'server.json'));}
-        catch(e){if(e.code==='ENOENT')return offline;throw e;}
-      }
+      if(status)statSync(join(dir,'server.json'));
       const data=await request(status?'/pet/status':'/pet/control',status?{}:{action},action==='dismiss'?25000:500,dir);
       if(data?.service!=='agy-mascot' || data.version!==1 ||
         !['starting','running','hidden','returning',...(action==='dismiss'?['off']:[])].includes(data.state))return invalid;
       return {state:data.state};
     }catch(e){
-      if(status && e.cause?.code==='ECONNREFUSED')return offline;
+      if(status && (e.code==='ENOENT' || e.cause?.code==='ECONNREFUSED'))return offline;
       return e.status===404 ? failure('请更新桌面上的氖猫。') : failure('桌宠没有回应，请检查连接后重试。');
     }
   }
@@ -94,6 +94,7 @@ export function launcher(dir=join(homedir(),'.agy-mascot'),{request=post,start=s
     try{
       const check=await call('status');
       if(check.state!=='off')return check;
+      if(allowAutoStart && !allowAutoStart())return offline;
       const last=readData('start-failures.json',dir);
       if(last?.until>now())return failure('请过 '+Math.ceil((last.until-now())/1000)+' 秒再试。'+(last.count>=3?'请检查安装。':''));
       const command=startCommand(dir);
@@ -115,7 +116,7 @@ export function launcher(dir=join(homedir(),'.agy-mascot'),{request=post,start=s
         if(action!=='summon')return current;
         current=await launch();
       }
-      if(!['hidden','running'].includes(current.state))return current;
+      if(allowAutoStart || !['hidden','running'].includes(current.state))return current;
       return call(action);
     }catch{return invalid;}
   };

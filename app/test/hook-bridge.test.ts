@@ -36,12 +36,13 @@ function runBridge(
   eventName: string,
   stdinText: string,
   homeDir: string,
+  preload?:string,
 ): Promise<{ stdout: string; stderr: string; code: number | null; elapsedMs: number }> {
   return new Promise((resolve, reject) => {
     const start = performance.now();
     const child = spawn(
       process.execPath,
-      ['plugin/scripts/hook-bridge.mjs', eventName],
+      [...(preload?['--require',preload]:[]),'plugin/scripts/hook-bridge.mjs', eventName],
       {
         cwd: REPO_ROOT,
         env: {
@@ -249,6 +250,54 @@ describe('hook-bridge.mjs', () => {
   }, TEST_TIMEOUT_MS);
 
 });
+
+it('submits a detached wake only on a missing or refused bound desktop bridge',async()=>{
+  const home=makeTempHome();
+  const dir=path.join(home,MASCOT_DATA_DIR);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir,'main-session.json'),JSON.stringify({conversationId:'a'}));
+  const transcriptPath=path.join(home,'t.jsonl');
+  fs.writeFileSync(transcriptPath,JSON.stringify({type:'USER_INPUT',content:'private text',step_index:1}));
+  // Record a handoff instead of launching a real desktop in a unit test.
+  const preload=path.join(home,'capture.cjs');
+  const flag=path.join(home,'detached');
+  fs.writeFileSync(preload,`
+    require('node:child_process').spawn=(exe,args,opts)=>{
+      if(opts.detached&&opts.windowsHide&&opts.stdio==='ignore')
+        require('node:fs').writeFileSync(require('node:path').join(__dirname,'detached'),JSON.stringify(args));
+      return {on(){},unref(){}};
+    };
+    require('node:module').syncBuiltinESMExports();
+  `);
+  async function check(wake:boolean,fields={},ev='PreInvocation'){
+    const data={conversationId:'a',artifactDirectoryPath:'/user/.gemini/antigravity/brain/a',transcriptPath,...fields};
+    const result=await runBridge(ev,JSON.stringify(data),home,preload);
+    expect(result.stderr).toBe('');
+    expect(JSON.parse(result.stdout)).toEqual({});
+    expect(fs.existsSync(flag)).toBe(wake);
+    if(wake){
+      expect(fs.readFileSync(flag,'utf8')).not.toMatch(/private text|t\.jsonl/);
+      fs.unlinkSync(flag);
+    }
+  }
+  await check(true);
+  await check(false,{conversationId:'child',rootConversationId:'a'});
+  await check(false,{rootConversationId:'other'});
+  await check(false,{artifactDirectoryPath:'/user/.gemini/antigravity-cli/brain/a'});
+  await check(false,{artifactDirectoryPath:''});
+  await check(false,{},'PostInvocation');
+  await check(false,{transcriptPath:''});
+  fs.writeFileSync(path.join(dir,'server.json'),'{');
+  await check(false);
+  writeServerJson(home,{port:await getUnusedPort(),pid:1,token:'x'});
+  await check(true);
+  const server=http.createServer((req,res)=>{req.resume();res.writeHead(401).end();});
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try{
+    writeServerJson(home,{port:(server.address() as import('node:net').AddressInfo).port,pid:1,token:'x'});
+    await check(false);
+  }finally{server.closeAllConnections();server.close();}
+},15000);
 
 it('keeps all six replies offline and limits a stalled main hook', async () => {
   const home = makeTempHome();
