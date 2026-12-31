@@ -22,7 +22,7 @@
   - 主会话派生的子代理会以身旁小猫的形式出现（最多同时显示 6 只，超出部分显示 `+N` 徽标），可查看进度、汇报结果并自动离场。
 - **召唤卡与斜杠召唤**
   - 通过 Antigravity 侧面板的插件入口打开「氖猫」召唤卡（`aux_pane`），支持查看状态、叫她出来、招手和送她回窝。
-  - 在主会话中输入 `/gemini` 也可显式召唤（当前基线代码仍为 `/gemini`，计划更名为 `/kimine` /「基米奈」，不再绑定模型名；若与其他命令重名，以 Antigravity 命令菜单实际显示为准）。
+  - 在主会话中输入 `/kimine`（基米奈）也可显式召唤。若与其他命令重名，以 Antigravity 命令菜单实际显示为准。
   - 右键菜单提供「聊天时自动出来」（默认开启）：绑定主会话有新用户输入时自动唤醒她；送她回窝或正常退出后进入 10 分钟冷却。
 - **置顶、隐藏与快捷键**
   - 无边框透明置顶、默认点击穿透；悬停在脚下出现像素快捷栏（说话 / 对话托盘 / 隐藏）。
@@ -100,6 +100,6 @@
 
 **Agy Mascot** is a companion 3D/pixel desktop pet for **Antigravity Desktop** on **Windows 10 / 11**. Instead of running a separate chat brain, it binds to a single desktop main session: messages sent from the pet are injected into that session via Antigravity hooks, sub-agents appear alongside the pet as mini cats, and replies, inner thoughts, and optional on-demand screen peeks stay strictly tied to your local session.
 
-Key features include real-time WebGL2 3D animation and physics (with automatic graceful fallback to the built-in 2D placeholder sprite and a one-time notice if `app/src/renderer/actor/actor.json` is missing), an auxiliary summon pane (`aux_pane`) and `/gemini` slash command (planned rename to `/kimine` / "基米奈"), configurable global hide/show shortcuts (`Ctrl+Alt+N` by default), four-mode screen watching (`peek` / `watch` / `summon` / `off`) with a default privacy blacklist, persistent local memory tools, chatter frequency controls, and Web Audio SFX including a public-domain real cat purr loop (`app/src/renderer/audio/purr.ogg`).
+Key features include real-time WebGL2 3D animation and physics (with automatic graceful fallback to the built-in 2D placeholder sprite and a one-time notice if `app/src/renderer/actor/actor.json` is missing), an auxiliary summon pane (`aux_pane`) and `/kimine` ("基米奈") slash command, configurable global hide/show shortcuts (`Ctrl+Alt+N` by default), four-mode screen watching (`peek` / `watch` / `summon` / `off`) with a default privacy blacklist, persistent local memory tools, chatter frequency controls, and Web Audio SFX including a public-domain real cat purr loop (`app/src/renderer/audio/purr.ogg`).
 
 All local IPC stays on `127.0.0.1` with per-instance token authentication. Public installers and marketplace listings are not yet published. Source code and character artwork are licensed **separately** — see [LICENSE](LICENSE) (draft): source code is proposed under MIT, while character artwork, 3D models, textures, and sprites are **NOT** MIT-licensed (`[Authorization details pending]`).
