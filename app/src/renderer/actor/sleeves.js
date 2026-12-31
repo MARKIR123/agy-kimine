@@ -110,21 +110,24 @@ void main(){
   oA=vec4(float(color+1)/255.,float(part)/255.,0.,1.);
   oN=vec4(normal,depth*${px});
 }`);
-  return (worldAt,angle,folds,uEyes,support,stretch,folded)=>{
+  const names=['foreL','foreR'],heads=names.map(name=>L.heads[L.names.indexOf(name)]);
+  const elbow=[],uElbow=[],uWrist=[],uFall=[];
+  function project(point,out,c,s){
+    const x=point[0]/px,y=point[1]/px;
+    out[0]=y*c-x*s;
+    out[1]=-point[2]/px;
+    out[2]=x*c+y*s;
+  }
+  return (worldAt,pivots,uH,folds,uEyes,support,stretch,folded)=>{
     const uFloor=support?.floor??-1000;
-    const c=Math.cos(angle),s=Math.sin(angle);
-    for(const uSide of [1,-1]){
-      const i=uSide===1?0:1;
+    for(let i=0;i<2;i++){
       const {coverage,rise,travel}=folds[i];
       if(!coverage)continue;
-      const bone=i?'foreR':'foreL';
-      const project=p=>{
-        const [x,y,z]=worldAt(bone,p).map(v=>v/px);
-        return [y*c-x*s,-z,x*c+y*s];
-      };
-      const uElbow=project(L.heads[L.names.indexOf(bone)]);
-      const uWrist=project([7.45*px,uSide*40.6*px,31*px]);
-      program.use({uFolded:folded?1:0,uStretch:stretch?1:0,uElbow,uWrist,uSide,uFall:[coverage,rise,travel],uFloor},{uEyes});
+      worldAt(names[i],heads[i],elbow);
+      project(elbow,uElbow,uH[0],uH[1]);
+      project(pivots[i],uWrist,uH[0],uH[1]);
+      uFall[0]=coverage;uFall[1]=rise;uFall[2]=travel;
+      program.use({uFolded:folded?1:0,uStretch:stretch?1:0,uElbow,uWrist,uSide:i?-1:1,uFall,uFloor},{uEyes});
       gl.drawArrays(gl.TRIANGLES,0,3);
     }
   };

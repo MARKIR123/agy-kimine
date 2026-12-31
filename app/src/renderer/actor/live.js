@@ -203,7 +203,11 @@ void main(){ivec2 P=ivec2(gl_FragCoord.xy),a=g(P);if(a.x==0){oC=vec4(0,0,0,1);oN
    if(g(P+D4[i]).y==${G.hand})c=a.x-1;
  vec3 n=vec3(0);for(int y=-2;y<3;y++)for(int x=-2;x<3;x++){ivec2 q=P+ivec2(x,y);if(g(q).y==p&&g(q).x>0)n+=texelFetch(uN,q,0).xyz*exp(-float(x*x+y*y)/2.42);}n=normalize(n+vec3(0,0,1e-4));if(face)n=normalize(n*.62+vec3(0,.05,.55));
  int m=${isin('p',HAIR.filter(k=>k!==G.ear))}?1:p==${G.ear}?2:(face||p==${G.hand})?3:${isin('p',[G.pin,G.gem,G.star])}?4:p==${G.tail}?7:0;if(eye&&${isin('c',N_.iris.map(ci))})m=5;if(eye&&uOver>.5&&${isin('c',N_.skin.map(ci))})m=3;if(${isin('p',[G.top,G.skirt,G.cuff])}&&${isin('c',N_.gold.map(ci))})m=6;if(c==${ci(N_.ink)}&&!face)m=0;
- oC=vec4(vec3(float(c+1)/255.),1);oN=vec4(n*.5+.5,1);oM=vec4(float(255-m)/255.,out_||e||eh?0.:texelFetch(uA,P,0).b,clamp((d/${PX}*2.+128.)/255.,.004,1.),float(p)/255.);}`)};
+ oC=vec4(vec3(float(c+1)/255.),1);oN=vec4(n*.5+.5,1);oM=vec4(float(255-m)/255.,out_||e||eh?0.:texelFetch(uA,P,0).b,clamp((d/${PX}*2.+128.)/255.,.004,1.),float(p)/255.);
+ // ActorFrame only needs the red palette index. Pack the picking and
+ // shading bytes alongside it so a moving grip needs no extra readback.
+ ${O.packPicking?'oC.gba=oM.bar;':''}
+}`)};
 const drawPhone=phoneRenderer(gl,prog,H,L,CW,CH,SS);
 const drawSleeves=sleeveRenderer(gl,prog,H,L,CW,CH,SS);
 let grip,drawWrist;
@@ -257,6 +261,7 @@ const WR=window.WR||{arm:[['armL',Z,-38],['armR',Z,38],['foreL',Z,-52],['foreR',
 const M = [];
 const collision = Collision.fit(L,raw);
 collision.onReset=()=>cuffSprings.reset();
+const skinOrder=[...order,NB,NB+1];
 let folds;
 let calibrating=true;
 const finish = s => {
@@ -291,16 +296,17 @@ const finish = s => {
   // Solve may reset the springs on a seek. Keep the original cuff hinge
   // driven by the pre-contact pose, and drape over the corrected forearm.
   const angles=probe?.cuffs??cuffSprings.step(forearms,s.collision?.now,s.noPhysics);
-  folds=cuffSprings.drape(cuffs.joints.map(j=>M[j.parent]),s.collision?.now,s.noPhysics);
+  for(let i=0;i<2;i++)forearms[i]=M[cuffs.joints[i].parent];
+  folds=cuffSprings.drape(forearms,s.collision?.now,s.noPhysics);
   // Keep the knuckles until the fists actually open. Use the
   // same subpixel samples for the sleeve swap and the hand underneath.
-  if(s.stretch)folds=folds.map((fold,i)=>({...fold,coverage:s.fists[i]}));
+  if(s.stretch)for(let i=0;i<2;i++)folds[i].coverage=s.fists[i];
   if(probe?.measure){probe.cuffs=angles;probe.drape=folds;}
   if(probe?.dry)return;
   for(const [k,j] of cuffs.joints.entries()){
     M[NB+k]=composeBone(M[j.parent],j.head,axis(0,angles[k]),[0,(k?-1:1)*folds[k].travel*PX,0]);
   }
-  for(const i of [...order,NB,NB+1]){
+  for(const i of skinOrder){
     const name=L.names[i],h=L.heads[i],joint=M[i];
     let skinMatrix = joint;
     if (s.tailWidth && /^tail[0-9]+$/.test(name)) {
@@ -320,7 +326,11 @@ const finish = s => {
 };
 pose({t:0});
 calibrating=false;
-const worldAt=(b,p)=>{const m=M[id[b]];return[0,1,2].map(k=>m.r[k*3]*p[0]+m.r[k*3+1]*p[1]+m.r[k*3+2]*p[2]+m.t[k])};
+const worldAt=(b,p,out=[])=>{
+  const {r,t}=M[id[b]];
+  for(let k=0;k<3;k++)out[k]=r[k*3]*p[0]+r[k*3+1]*p[1]+r[k*3+2]*p[2]+t[k];
+  return out;
+};
 // ---- her eyes are always the artist's own dots; turning away takes columns out one at a time
 // Eyes and blush are pixel art mapped onto the curved head. During a
 // grab, rasterize in the head's upright YZ plane, then sample the mask
@@ -424,6 +434,9 @@ const stamps=(h,sideStars)=>{stB.fill(0);const cs=Math.cos(h),sn=Math.sin(h);for
 const empty=gl.createVertexArray(),full=(p,t,u,x)=>{p.use(u,x);gl.bindFramebuffer(gl.FRAMEBUFFER,t.f);gl.viewport(0,0,t.w,t.h);gl.bindVertexArray(empty);gl.drawArrays(gl.TRIANGLES,0,3)};
 const pbo=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.bufferData(gl.PIXEL_PACK_BUFFER,CW*CH*4,gl.STREAM_READ);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);let fence=null;const seen=new Uint8Array(CW*CH*4);
 /* s: the pose above, plus yaw (which way she faces in the room, radians) and eye 0 open, 1 shut, 2 smile; mood: which open face (3 and up: face.moods, only with face.surface). deg: from which side the viewer sees her */
+// The sleeve, grip and replacement hand share the solved wrist pivot.
+const armNames=['foreL','foreR'],bindWrists=[1,-1].map(side=>[7.45*PX,side*40.6*PX,31*PX]);
+const pivots=[[],[]],zero=[0,0],uH=[0,0],uDrape=[0,0],uMesh=[0,0],noWrist=[0,0,0,0];
 const render=(s,view,frameOnly=false)=>{pose(s);
  faceRoll = null;
  sideGaze=s.sideGaze>=.5;
@@ -436,16 +449,19 @@ const render=(s,view,frameOnly=false)=>{pose(s);
    faceRoll = { c: Math.cos(angle), s: Math.sin(angle), origin: worldAt('head', L.heads[id.head]) };
  }
  const h=view-s.yaw,deg=h/RAD;gl.disable(gl.BLEND);if(stT)stamps(h,s.sideStars);const md=s.eye===1&&(s.mood===2||(FC.still||[]).includes(MOODS[s.mood]))?s.mood:s.eye||s.mood||0;if(BLU)blush(md===1?s.mood||0:md,deg);eyes(md,deg,deg-(s.look||0));
- const uBristle=[s.bristle||0,s.tailBristle??s.bristle??0], uFists=s.fists||[0,0], uAnkles=s.ankles?s.ankles.map(d=>d*RAD):[0,0];
- const uFold=s.chinRest?uFists:[0,0];
- const uDrape=folds.map(f=>f.coverage);
- const raised=uDrape.some(v=>v>0);
- const wrists=s.wrists;
- const uMesh=wrists ? wrists.map(w=>w?1:0) : [0,0];
- const palms=[],cuffs=[];
- const uCenters=uFold[0]||uFold[1]?['foreL','foreR'].flatMap((name,i)=>{
+ const uBristle=[s.bristle||0,s.tailBristle??s.bristle??0],uFists=s.fists||zero,uAnkles=s.ankles?s.ankles.map(d=>d*RAD):zero;
+ const uFold=s.chinRest?uFists:zero,wrists=s.wrists;
+ uH[0]=Math.cos(h);uH[1]=Math.sin(h);
+ for(let i=0;i<2;i++){
+   uDrape[i]=folds[i].coverage;
+   uMesh[i]=wrists?.[i]?1:0;
+   if(uDrape[i] || uMesh[i] || uFold[0] || uFold[1])worldAt(armNames[i],bindWrists[i],pivots[i]);
+ }
+ const raised=uDrape[0]>0 || uDrape[1]>0;
+ const palms=s.phone?[]:null,cuffs=s.phone?[]:null;
+ const uCenters=uFold[0]||uFold[1]?armNames.flatMap((name,i)=>{
    const r=M[id[name]].r,sign=i?-1:1;
-   const point=worldAt(name,[7.45,sign*40.6,31].map(v=>v*PX));
+   const point=pivots[i];
    const reach=sign*(s.phone || s.yawn!==undefined ?3.4:i?3.75:5.8)*PX/Math.hypot(r[1],r[4],r[7]);
    const [x,y,z]=point.map((v,j)=>v+reach*r[3*j+1]);
    if(s.phone){
@@ -456,23 +472,20 @@ const render=(s,view,frameOnly=false)=>{pose(s);
    const cx=CW/2+((y+.95*roll)*Math.cos(h)-(x+.7*roll)*Math.sin(h))/PX,cy=(TOP-z-.9*roll)/PX+11;
    return [cx,cy];
  }):[0,0,0,0];
- (s.chinRest?P.chin:P.geo).use({uTidy:s.tidying?1:0,uWrist:[0,0,0,0],uMesh,uDrape,uB:bone,uBristle,uFists,uFold,uAnkles,uPhone:s.phone?1:s.yawn!==undefined?-1:0,uH:[Math.cos(h),Math.sin(h)]},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
+ (s.chinRest?P.chin:P.geo).use({uTidy:s.tidying?1:0,uWrist:noWrist,uMesh,uDrape,uB:bone,uBristle,uFists,uFold,uAnkles,uPhone:s.phone?1:s.yawn!==undefined?-1:0,uH},{uT:skin});gl.bindFramebuffer(gl.FRAMEBUFFER,B.g.f);gl.viewport(0,0,B.g.w,B.g.h);gl.clearBufferfv(gl.COLOR,0,[0,0,0,0]);gl.clearBufferfv(gl.COLOR,1,[0,0,0,-9]);gl.clearBufferfv(gl.DEPTH,0,[1]);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.bindVertexArray(vao);gl.drawElements(gl.TRIANGLES,L.nf*3,gl.UNSIGNED_INT,0);
  if(raised){
    gl.bindVertexArray(empty);
-   drawSleeves(worldAt,h,folds,eyeT,collision.support,stretch,s.chinRest && s.yawn===undefined);
+   drawSleeves(worldAt,pivots,uH,folds,eyeT,collision.support,stretch,s.chinRest && s.yawn===undefined);
  }
- if(wrists){
+ if(uMesh[0] || uMesh[1]){
    drawWrist??=wristRenderer(gl,L,P.geo,skin);
-   wrists.forEach((pose,i)=>{
-     if(!pose)return;
-     const side=i?-1:1,name=i?'foreR':'foreL';
-     const wrist=worldAt(name,[7.45*PX,side*40.6*PX,31*PX]);
-     drawWrist(pose,side,M[id[name]].r,wrist,[Math.cos(h),Math.sin(h)]);
-   });
+   for(let i=0;i<2;i++)if(wrists[i]){
+     drawWrist(wrists[i],i?-1:1,M[id[armNames[i]]].r,pivots[i],uH);
+   }
  }
  const hands=s.phone && palms.length===2 ? phoneGrip(palms,s.phone) : undefined;
  grip=hands?.reveal>0 ? hands : undefined;
- if(hands){gl.bindVertexArray(empty);drawPhone(hands,[Math.cos(h),Math.sin(h)],uFold,cuffs,uDrape)}
+ if(hands){gl.bindVertexArray(empty);drawPhone(hands,uH,uFold,cuffs,uDrape)}
  gl.disable(gl.DEPTH_TEST);
  full(P.vote,B.a,{},{uA:B.g.t[0],uN:B.g.t[1]});
  const keepHand=wrists || s.phone || (raised && !s.chinRest) ? 1 : 0;
@@ -480,7 +493,7 @@ const render=(s,view,frameOnly=false)=>{pose(s);
  full(P.tidy,B.a,{uFirst:0,uPhone:keepHand},{uA:B.b.t[0],uN:B.b.t[1]});
  full(P.tidy,B.b,{uFirst:0,uPhone:keepHand},{uA:B.a.t[0],uN:B.a.t[1]});
  full(P.ink,B.o,{uFold,uCenters,uSimple:Math.max(...uMesh),uRaised:raised?1:0,uRound:s.phone?-1:Math.max(...uFists),uTol:FC.surface?FC.surface.hair[0]+(FC.surface.hair[1]-FC.surface.hair[0])*Math.max(0,Math.min(1,(Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)-45)/35)):0,uOver:FC.over&&Math.abs(((deg-(s.look||0)+180)%360+360)%360-180)>FC.over?1:0},{uA:B.b.t[0],uN:B.b.t[1],uE:eyeT,...(stT?{uK:stT}:{}),...(BLU?{uB:bluT}:{})});
- // ActorFrame reads this frame's colour and picking mask directly. The
+ // ActorFrame reads this frame's packed colour and picking data directly. The
  // delayed hit buffer and 16 room-light silhouettes are for scene users.
  if(frameOnly){gl.bindVertexArray(null);return}
  if(!fence){gl.bindFramebuffer(gl.FRAMEBUFFER,B.o.f);gl.readBuffer(gl.COLOR_ATTACHMENT2);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.readPixels(0,0,CW,CH,gl.RGBA,gl.UNSIGNED_BYTE,0);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);gl.readBuffer(gl.COLOR_ATTACHMENT0);fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)}

@@ -35,6 +35,10 @@ async function verify(){
   const glove=canvas(wide.W,wide.H).getContext('2d',{willReadFrequently:true});
   const stats={frames:0,maxLength:0,maxDistance:0,minOverlap:999,minAngle:90,maxAngle:0,worstRise:100,minHand:100};
 
+  // Picking the moving fist must reuse the colour readback.
+  const proto=WebGL2RenderingContext.prototype,read=proto.readPixels;
+  let reads=0;
+  proto.readPixels=function(...args){reads++;return read.apply(this,args)};
   her.draw({t:0});
   for(const kind of ['handL','handR','earL','earR','ahoge','waist']){
     const anchor=findGrab(data,her,kind),player=new GrabPlayer(data,anchor,0,zero,.5);
@@ -45,7 +49,9 @@ async function verify(){
       const ms=i*1000/60,shake=Math.max(0,ms/1000-1);
       const point={x:sign*65*Math.sin(shake*4*Math.PI),y:-80*Math.min(1,ms/500)+12*Math.sin(shake*6*Math.PI)};
       hands.update(ms,kind,false);
+      reads=0;
       const r=player.render(wide,ms,point);
+      if(reads>1)throw Error(`${kind} frame ${i} used ${reads} readbacks`);
       const stamps=hands.layout(r.contacts);
       stats.frames++;
       stats.maxLength=Math.max(stats.maxLength,armLength('L'),armLength('R'));
@@ -89,6 +95,7 @@ async function verify(){
       }
     }
   }
+  proto.readPixels=read;
   wide.queue=undefined;
   stats.minFist=Infinity;
   for(const pose of ['curl','side','prone']){
