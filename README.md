@@ -98,9 +98,9 @@
 
 ## 开源协议与素材来源声明
 
-本项目采用**代码与美术素材分离**的许可方式（草稿详见 [LICENSE](LICENSE)，待最终确认定稿）：
+本项目采用**代码与美术素材分离**的许可方式（详见 [LICENSE](LICENSE)）：
 
-- **源代码与文档**：拟采用 **MIT License**（不含下方角色美术、3D 模型与视觉素材）。
+- **源代码与文档**：采用 **MIT License**（不含下方角色美术、3D 模型与视觉素材）。
 - **角色原画、衍生 3D 模型与精灵素材**：**不适用 MIT 协议**，保留所有权利，禁止未经授权的再分发或商用。
   - 角色原画致谢与授权状态：`[待补充：原作者授权说明与署名方式]`
 - **音频素材（`app/src/renderer/audio/purr.ogg`）**：公有领域（`PD-self`），原录音作者 `Adam Cuerden`（2009-07-22），由 Wikimedia Commons 用户 `X!` 编辑，来源与处理参数见 [app/src/renderer/audio/SOURCES.md](app/src/renderer/audio/SOURCES.md)。
@@ -115,4 +115,4 @@
 
 Key features include real-time WebGL2 3D animation and physics (with automatic graceful fallback to the built-in 2D placeholder sprite and a one-time notice if `app/src/renderer/actor/actor.json` is missing), an auxiliary summon pane (`aux_pane`) and `/kimine` ("基米奈") slash command, configurable global hide/show shortcuts (`Ctrl+Alt+N` by default), four-mode screen watching (`peek` / `watch` / `summon` / `off`) with a default privacy blacklist, persistent local memory tools, chatter frequency controls, and Web Audio SFX including a public-domain real cat purr loop (`app/src/renderer/audio/purr.ogg`).
 
-All local IPC stays on `127.0.0.1` with per-instance token authentication. Public installers and marketplace listings are not yet published. Source code and character artwork are licensed **separately** — see [LICENSE](LICENSE) (draft): source code is proposed under MIT, while character artwork, 3D models, textures, and sprites are **NOT** MIT-licensed (`[Authorization details pending]`).
+All local IPC stays on `127.0.0.1` with per-instance token authentication. Public installers and marketplace listings are not yet published. Source code and character artwork are licensed **separately** — see [LICENSE](LICENSE): source code is under MIT, while character artwork, 3D models, textures, and sprites are **NOT** MIT-licensed (`[Authorization details pending]`).
