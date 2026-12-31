@@ -35,7 +35,7 @@ export function launcher(dir=join(homedir(),'.agy-mascot'),{request=post,start=s
       const data=await request(status?'/pet/status':'/pet/control',status?{}:{action},action==='dismiss'?25000:500,dir);
       if(data?.service!=='agy-mascot' || data.version!==1 ||
         !['starting','running','hidden','returning',...(action==='dismiss'?['off']:[])].includes(data.state))return invalid;
-      return {state:data.state};
+      return {state:data.state,...(data.already===true && {already:true})};
     }catch(e){
       if(status && (e.code==='ENOENT' || e.cause?.code==='ECONNREFUSED'))return offline;
       return e.status===404 ? failure('请更新桌面上的氖猫。') : failure('桌宠没有回应，请检查连接后重试。');
@@ -115,6 +115,8 @@ export function launcher(dir=join(homedir(),'.agy-mascot'),{request=post,start=s
       if(current.state==='off'){
         if(action!=='summon')return current;
         current=await launch();
+        // She has only just arrived, so a second summon would greet her twice.
+        if(current.state!=='hidden')return current;
       }
       if(allowAutoStart || !['hidden','running'].includes(current.state))return current;
       return call(action);

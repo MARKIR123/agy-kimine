@@ -18,19 +18,38 @@ it('bridges rapid thinking/work changes and keeps at least 2.2 seconds of operat
   }
   phone.change('thinking',2010);
   expect(at(3100)?.ms).toBe(3100);
-  expect(at(3350)?.ms).toBeCloseTo(PHONE_RELEASE);
-  expect(at(4800)).toBeUndefined();
+  // A long thought between two tools keeps the middle section looping.
+  for(let now=4000;now<20_000;now+=500){
+    const ms=at(now)!.ms;
+    expect(ms).toBeGreaterThanOrEqual(PHONE_HOLD);
+    expect(ms).toBeLessThan(PHONE_RELEASE);
+  }
+  expect(at(20_050)?.ms).toBeCloseTo(PHONE_RELEASE);
+  expect(at(21_500)).toBeUndefined();
 });
 
 it('pauses on the current fingertip position while waiting, then resumes without another entry',()=>{
   const {phone,at}=setup();
   at(2200);
-  phone.change('maybe-waiting',2201);
+  phone.change('waiting',2201);
   expect(at(2450)).toEqual({ms:2200,lookUp:1});
-  phone.change('waiting',2500);
   expect(at(10000)).toEqual({ms:2200,lookUp:1});
   phone.change('working',10005);
   expect(at(10300)).toEqual({ms:2500,lookUp:0});
+});
+
+it('keeps tapping through a long tool and only glances up now and then',()=>{
+  const {phone,at}=setup();
+  at(3000);
+  phone.change('maybe-waiting',3000);
+  const poses=Array.from({length:600},(_,i)=>at(3000+(i+1)*50)!);
+  expect(new Set(poses.slice(-40).map(p=>p.ms)).size).toBeGreaterThan(30);
+  expect(poses.every(p=>p.ms>=PHONE_HOLD && p.ms<PHONE_RELEASE)).toBe(true);
+  const up=poses.filter(p=>p.lookUp>.5).length/poses.length;
+  expect(up).toBeGreaterThan(.1);
+  expect(up).toBeLessThan(.3);
+  phone.change('done',33_010);
+  expect(at(33_020)?.ms).toBeCloseTo(PHONE_RELEASE);
 });
 
 it('uses the full pocket sequence for idle and accelerates it when a reply arrives',()=>{

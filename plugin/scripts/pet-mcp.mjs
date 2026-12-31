@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs';
 import { control } from './launch.mjs';
 
 const resource={uri:'ui://agy-mascot/summon.html',name:'氖猫',mimeType:'text/html;profile=mcp-app'};
+// Same line as the bubble in app/src/main/pet-controls.ts.
+export const alreadyHere='本喵已经在桌面了，主人有什么吩咐吗喵';
 const actions=['status','summon','ping','dismiss'];
 export function page(image=name=>readFileSync(new URL('../ui/'+name,import.meta.url),'base64')){
   const read=(name,encoding='utf8')=>readFileSync(new URL('../ui/'+name,import.meta.url),encoding);
@@ -88,7 +90,7 @@ export async function respond({ id, method, params = {} }, request = privateRequ
       return {...response,error:{code:-32602,message:'操作无效'}};
     const result=await operate(action);
     const label={running:'氖猫在桌面上。',hidden:'氖猫已隐藏。',off:'氖猫在窝里。',starting:'正在启动。',returning:'正在回窝。'};
-    return {...response,result:{structuredContent:result,content:[text(result.reason??label[result.state])],
+    return {...response,result:{structuredContent:result,content:[text(result.reason??(result.already?alreadyHere:label[result.state]))],
       ...(result.state==='error'?{isError:true}:{})}};
   }
   let content;

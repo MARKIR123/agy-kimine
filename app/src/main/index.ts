@@ -438,6 +438,7 @@ if (!gotSingleInstanceLock) {
         show:()=>petWindow?.show(),
         hide:()=>petWindow?.hide(),
         send:action=>petWindow?.send('pet:summon',action),
+        say:text=>petWindow?.send('pet:main-bubble',{kind:'say',text}),
         quit:()=>app.quit(),
       });
       // The boss key pauses rendering. Finish a return instead of waiting for its timeout.

@@ -1,7 +1,11 @@
+// The plugin repeats this line in the chat, see pet-mcp.mjs.
+export const ALREADY_HERE='本喵已经在桌面了，主人有什么吩咐吗喵';
+
 type Port = {
   state(): 'starting' | 'hidden' | 'running';
   show(): void;
   send(action:'ping'|'dismiss'): void;
+  say(text:string): void;
   hide(): void;
   quit(): void;
 };
@@ -18,8 +22,13 @@ export class PetControls {
     if(action!=='summon' && action!=='ping' && action!=='dismiss')throw Error('无效操作');
     if(action!=='dismiss'){
       if(!this.returning){
+        const already=action==='summon' && this.port.state()==='running';
         this.port.show();
-        if(action==='ping')this.port.send(action);
+        if(action==='ping' || already)this.port.send('ping');
+        if(already){
+          this.port.say(ALREADY_HERE);
+          return {...this.status(),already};
+        }
       }
       return this.status();
     }
