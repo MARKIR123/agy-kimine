@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 if(!process.versions.electron){
   const profile=fs.mkdtempDisposableSync(path.join(os.tmpdir(),'neon-panel-'));
   try{
-    require('node:child_process').execFileSync(require('electron'),[__filename,'--user-data-dir='+profile.path],
+    require('node:child_process').execFileSync(require('electron'),[__filename,'--user-data-dir='+profile.path,...process.argv.slice(2)],
       {stdio:'inherit',windowsHide:true,timeout:60000});
   }finally{profile.remove();}
   return;
@@ -119,9 +119,11 @@ async function host(html,theme){
 app.on('window-all-closed',()=>{});
 async function main(){
   const {prepareCard}=await import('../plugin-local.mjs');
-  prepareCard();
+  const artwork=process.argv.includes('--art');
+  if(artwork)prepareCard();
   const {page}=await import('../../../plugin/scripts/pet-mcp.mjs');
-  const html=page();
+  const pixel=require('electron').nativeImage.createFromBitmap(Buffer.alloc(4),{width:1,height:1}).toPNG().toString('base64');
+  const html=artwork?page():page(()=>pixel);
   console.log('HTML bytes',Buffer.byteLength(html));
   for(const theme of ['light','dark']){
     const win=new BrowserWindow({width:1400,height:384,useContentSize:true,show:false,webPreferences:{backgroundThrottling:false}});
@@ -133,7 +135,7 @@ async function main(){
     await js('window.test');
     const dir='../art/source/actor-live/';
     fs.mkdirSync(dir,{recursive:true});
-    fs.writeFileSync(dir+'summon-'+theme+'.png',(await win.webContents.capturePage()).toPNG());
+    if(artwork)fs.writeFileSync(dir+'summon-'+theme+'.png',(await win.webContents.capturePage()).toPNG());
     // Enable a focused host in the hidden test window. Chromium routes the
     // actual mouse press through the iframe and focuses it before the click.
     const input=win.webContents.debugger;
@@ -150,4 +152,4 @@ async function main(){
     win.destroy();
   }
 }
-app.whenReady().then(main).then(()=>app.exit(0),e=>{console.error(e);app.exit(1)});
+app.whenReady().then(main).then(()=>app.exit(0),e=>{console.error(e.message);app.exit(1)});

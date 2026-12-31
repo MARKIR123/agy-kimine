@@ -7,10 +7,10 @@ import { control } from './launch.mjs';
 
 const resource={uri:'ui://agy-mascot/summon.html',name:'氖猫',mimeType:'text/html;profile=mcp-app'};
 const actions=['status','summon','ping','dismiss'];
-export function page(){
+export function page(image=name=>readFileSync(new URL('../ui/'+name,import.meta.url),'base64')){
   const read=(name,encoding='utf8')=>readFileSync(new URL('../ui/'+name,import.meta.url),encoding);
   return read('panel.html').replace('/*STYLE*/',()=>read('style.css')).replace('/*SCRIPT*/',()=>read('view.js'))
-    .replace('RISE_PNG',()=>read('rise.png','base64')).replace('SLEEP_PNG',()=>read('sleep.png','base64'));
+    .replace('RISE_PNG',()=>image('rise.png')).replace('SLEEP_PNG',()=>image('sleep.png'));
 }
 
 // Older pets do not enforce one-use grants for speech and screenshots.
@@ -61,7 +61,7 @@ const tools = [
 ];
 
 const text = value => ({ type: 'text', text: value });
-export async function respond({ id, method, params = {} }, request = privateRequest, operate = control) {
+export async function respond({ id, method, params = {} }, request = privateRequest, operate = control, render = page) {
   if (id === undefined) return;
   const response = { jsonrpc: '2.0', id };
   if (method === 'initialize') {
@@ -74,7 +74,7 @@ export async function respond({ id, method, params = {} }, request = privateRequ
   if(method==='resources/templates/list')return {...response,result:{resourceTemplates:[]}};
   if(method==='resources/read'){
     if(params?.uri!==resource.uri)return {...response,error:{code:-32002,message:'没有这个资源'}};
-    try{return {...response,result:{contents:[{...resource,text:page()}]}};}
+    try{return {...response,result:{contents:[{...resource,text:render()}]}};}
     catch{return {...response,error:{code:-32603,message:'缺少卡片资源，请重新安装插件。'}};}
   }
   if (method !== 'tools/call' || !tools.some(t => t.name === params?.name)) {
