@@ -1,3 +1,4 @@
+import { copyFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -6,6 +7,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const name = 'agy-mascot';
 const plugin = fileURLToPath(new URL('../../plugin', import.meta.url));
 const run = promisify(execFile);
+
+// Same two approved frames as the local demo. Keep generated plugin copies out of git.
+export function prepareCard(){
+  for(const image of ['sleep.png','rise.png']){
+    copyFileSync(new URL('../../plugin-probe/ui/'+image,import.meta.url),new URL('../../plugin/ui/'+image,import.meta.url));
+  }
+}
 
 async function agy(args) {
   const { stdout } = await run('agy', args, { windowsHide: true, encoding: 'utf8' });
@@ -22,6 +30,7 @@ export async function pluginLocal(action, { execute = agy, wait = delay, warn = 
     await wait(4000);
   };
   if (action === 'install') {
+    prepareCard();
     const installed = JSON.parse(await execute(['plugin', 'list', '--json']));
     if (!Array.isArray(installed)) throw Error('插件列表格式无效');
     if (installed.some(entry => entry?.name === name)) await disable();
