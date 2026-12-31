@@ -1,3 +1,4 @@
+import type { VoiceSettings } from './voice.js';
 export type HookEventName =
   | 'SessionStart'
   | 'PreToolUse'
@@ -143,7 +144,7 @@ export interface PerformRequest {
 
 import type { ShortcutState, ToggleShortcut } from './toggle-shortcut.js';
 
-export interface Settings extends ShortcutState {
+export interface Settings extends ShortcutState, VoiceSettings {
   scale: 1 | 2 | 3 | 4;
   chatter: ChatterMode;
   reducedMotion: boolean;

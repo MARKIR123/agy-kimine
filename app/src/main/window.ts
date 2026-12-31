@@ -47,6 +47,7 @@ import type {
   WindowPosition,
 } from '../shared/types.js';
 import { MiniWindows } from './mini-windows.js';
+import { DEFAULT_VOICE, voiceSettings, type VoiceSettings } from '../shared/voice.js';
 import type { ProgressView, SessionView } from '../shared/types.js';
 import {
   dispatchMenuAction,
@@ -93,7 +94,7 @@ const DEFAULT_BIG_NATIVE_W = 77;
 const DEFAULT_BIG_NATIVE_H = 122;
 const SETTINGS_FILENAME = 'settings.json';
 
-interface StoredSettings {
+interface StoredSettings extends Partial<VoiceSettings> {
   toggleShortcut?:Settings['toggleShortcut'];
   watchConfirmed?: boolean;
   scale?: 1 | 2 | 3 | 4;
@@ -166,6 +167,7 @@ export function parseStoredSettings(raw: string): StoredSettings {
     if (typeof obj.soundMuted === 'boolean') {
       out.soundMuted = obj.soundMuted;
     }
+    Object.assign(out, voiceSettings(obj));
     const blacklist = sanitizeStringList(obj.screenBlacklist);
     if (blacklist !== undefined) {
       out.screenBlacklist = blacklist;
@@ -466,6 +468,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     screenWatch: stored.screenWatch ?? DEFAULT_SCREEN_WATCH,
     soundVolume: stored.soundVolume ?? 0.5,
     soundMuted: stored.soundMuted ?? false,
+    ...DEFAULT_VOICE,
+    ...voiceSettings(stored),
     screenBlacklist: stored.screenBlacklist
       ? [...stored.screenBlacklist]
       : [...DEFAULT_SCREEN_BLACKLIST],
@@ -963,6 +967,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     if (typeof partial.soundMuted === 'boolean') {
       stored.soundMuted = partial.soundMuted;
     }
+    Object.assign(stored, voiceSettings(partial));
     if (partial.screenBlacklist !== undefined) {
       const list = sanitizeStringList(partial.screenBlacklist);
       if (list !== undefined) {

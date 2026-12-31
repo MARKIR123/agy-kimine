@@ -15,6 +15,7 @@ import type {
   Settings,
   WalkState,
 } from '../shared/types.js';
+import { DEFAULT_VOICE } from '../shared/voice.js';
 import {
   computeActorAlignment,
   computeActorStagePad,
@@ -407,6 +408,7 @@ async function boot(): Promise<void> {
     screenWatch: 'peek',
     soundVolume: 0.5,
     soundMuted: false,
+    ...DEFAULT_VOICE,
     screenBlacklist: [],
     meetingApps: [],
   };

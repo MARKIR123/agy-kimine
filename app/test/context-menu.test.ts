@@ -1,3 +1,4 @@
+import { DEFAULT_VOICE } from '../src/shared/voice.js';
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import {trayTemplate} from '../src/main/tray-menu.js';
@@ -358,6 +359,7 @@ describe('main menu-actions dispatcher', () => {
       screenWatch: 'peek',
       soundVolume: 0.5,
       soundMuted: false,
+      ...DEFAULT_VOICE,
       screenBlacklist: [],
       meetingApps: [],
     };

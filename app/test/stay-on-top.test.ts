@@ -1,3 +1,4 @@
+import { DEFAULT_VOICE } from '../src/shared/voice.js';
 import {describe,it,expect,vi} from 'vitest';
 import {OrderGuard} from '../src/main/z-order.js';
 import {ToggleBinding} from '../src/main/toggle-shortcut.js';
@@ -58,7 +59,7 @@ describe('hide shortcut',()=>{
   it('rejects screen looks even on direct request while hidden or when hidden mid-request',async()=>{
     let hidden=true;
     const screen={foreground:vi.fn(async()=>{hidden=true;return {app:'test'}}),captureForLook:vi.fn()};
-    const look=createLook({screen:screen as unknown as ScreenContext,getSettings:()=>({...state,screenWatch:'watch',reducedMotion:false,screenBlacklist:[],meetingApps:[]} satisfies Settings),
+    const look=createLook({screen:screen as unknown as ScreenContext,getSettings:()=>({...state,...DEFAULT_VOICE,screenWatch:'watch',reducedMotion:false,screenBlacklist:[],meetingApps:[]} satisfies Settings),
       hidden:()=>hidden,askedByUser:()=>true,onLook:vi.fn()});
     expect((await look()).ok).toBe(false);
     expect(screen.foreground).not.toHaveBeenCalled();
