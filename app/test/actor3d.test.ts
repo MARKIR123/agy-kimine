@@ -163,11 +163,13 @@ describe('actor3d support and fallback behavior', () => {
     expect(runtime.has(44, 100, align)).toBeNull();
   });
 
-  it('logs an error and falls back to 2D atlas when actor.json is missing', async () => {
+  it('warns once and gracefully falls back to 2D atlas when actor.json is missing', async () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const runtime = new Actor3dRuntime(undefined, {
         loadActorData: async () => null,
+        loadScripts: async () => {},
       });
       const fakeCtx = {} as CanvasRenderingContext2D;
       const align = computeActorAlignment(NEON_SIZE, NEON_BASELINE);
@@ -193,11 +195,14 @@ describe('actor3d support and fallback behavior', () => {
       const ready = await runtime.whenReady();
       expect(ready).toBe(false);
       expect(runtime.state).toBe('failed');
-      expect(runtime.errorMessage).toContain('actor.json');
-      expect(errSpy).toHaveBeenCalledTimes(1);
-      expect(String(errSpy.mock.calls[0]?.[0] ?? '')).toContain('falling back to 2D atlas');
+      expect(runtime.isMissingAsset).toBe(true);
+      expect(runtime.errorMessage).toContain('app/src/renderer/actor/actor.json');
+      expect(runtime.errorMessage).toContain('2D');
+      expect(errSpy).toHaveBeenCalledTimes(0);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(String(warnSpy.mock.calls[0]?.[0] ?? '')).toContain('app/src/renderer/actor/actor.json');
 
-      // Subsequent draws keep falling back cleanly without throwing or re-logging
+      // Subsequent draws keep falling back cleanly without throwing or re-warning
       const secondDrawn = runtime.draw({
         ctx: fakeCtx,
         x: 0,
@@ -215,7 +220,30 @@ describe('actor3d support and fallback behavior', () => {
       });
       expect(secondDrawn).toBe(false);
       expect(runtime.has(44, 100, align)).toBeNull();
+      expect(errSpy).toHaveBeenCalledTimes(0);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      errSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('logs an error and falls back to 2D atlas on unexpected actor load errors', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const runtime = new Actor3dRuntime(undefined, {
+        loadActorData: async () => {
+          throw new Error('corrupt bundle');
+        },
+        loadScripts: async () => {},
+      });
+      runtime.ensureLoaded();
+      expect(await runtime.whenReady()).toBe(false);
+      expect(runtime.state).toBe('failed');
+      expect(runtime.isMissingAsset).toBe(false);
+      expect(runtime.errorMessage).toContain('corrupt bundle');
       expect(errSpy).toHaveBeenCalledTimes(1);
+      expect(String(errSpy.mock.calls[0]?.[0] ?? '')).toContain('falling back to 2D atlas');
     } finally {
       errSpy.mockRestore();
     }

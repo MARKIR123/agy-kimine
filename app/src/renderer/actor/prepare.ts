@@ -1,8 +1,9 @@
 import type { ActorData, ActorMesh } from './types.js';
 
-interface PreparedActor {
-  actor: ActorData;
+export interface PreparedActor {
+  actor: ActorData | null;
   mesh?: ActorMesh;
+  missingAsset?: string;
 }
 
 // Each enable owns its own worker. No late message may revive a cancelled load.

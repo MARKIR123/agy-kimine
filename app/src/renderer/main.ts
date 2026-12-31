@@ -1070,6 +1070,7 @@ async function boot(): Promise<void> {
   let lastWalkDeltaNative = 0;
   let pendingActor3dRestart = false;
   let bigRenderedWithActor3d = false;
+  let missingAssetNotified = false;
 
   const drawBigCat = (x: number, y: number, scale: number, light: LightState): void => {
     if (actor3d.isReady) {
@@ -1128,6 +1129,18 @@ async function boot(): Promise<void> {
       pendingActor3dRestart = false;
     }
     if (actor3d.state !== 'failed') return;
+    if (
+      !missingAssetNotified &&
+      actor3d.isMissingAsset &&
+      actor3d.errorMessage &&
+      !document.hidden &&
+      !speechBubble.isVisible &&
+      !inputBubble.isOpen &&
+      !quitPlea.isVisible
+    ) {
+      missingAssetNotified = true;
+      speechBubble.showMain('notice', actor3d.errorMessage);
+    }
     bigRenderedWithActor3d = false;
     canvas.dataset.bigMode = activeBigMode;
 
