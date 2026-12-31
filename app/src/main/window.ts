@@ -1068,7 +1068,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   shortcutTaken=!shortcut.bind(stored.toggleShortcut??TOGGLE_SHORTCUT);
   try {
     tray = new Tray(opts.trayIcon ?? createTrayIcon());
-    tray.setToolTip('氖猫桌宠 (agy-mascot)');
+    tray.setToolTip('基米奈桌宠');
     tray.setContextMenu(buildPetMenu());
     tray.on('click', () => toggleVisible());
   } catch (err) {
