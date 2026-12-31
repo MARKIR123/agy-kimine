@@ -156,6 +156,7 @@ export class InputBubble {
     this.callbacks.onLayoutChange();
 
     requestAnimationFrame(() => {
+      if(!this._open || document.hidden)return;
       this.inputEl.focus();
       const len = this.inputEl.value.length;
       this.inputEl.setSelectionRange(len, len);

@@ -113,6 +113,8 @@ export class Actor3dRuntime {
     return this.controller.currentQuantized?.shadowHeightDots ?? 0;
   }
 
+  // The outgoing nest keeps drawing briefly after a wake-up.
+  get drawingNest(){return !!this.sleeping;}
   get canNest(){return this.isReady && !!this.wide && !!this.nest;}
   get grabbing() { return !!this.player; }
   get released() { return this.player?.released ?? false; }

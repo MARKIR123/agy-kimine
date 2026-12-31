@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+import { copyFileSync, statSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -7,6 +9,16 @@ const name = 'agy-mascot';
 const plugin = fileURLToPath(new URL('../../plugin', import.meta.url));
 const run = promisify(execFile);
 
+const art=fileURLToPath(new URL('../../art/source/summon/',import.meta.url));
+export function prepareCard(source=art,destination=join(plugin,'ui')){
+  const images=['sleep.png','rise.png'];
+  for(const image of images){
+    if(!statSync(join(source,image),{throwIfNoEntry:false})?.isFile())
+      throw Error('缺少召唤卡图片 '+image+'，请把 sleep.png 和 rise.png 放到 '+source+' 后再安装。');
+  }
+  for(const image of images)copyFileSync(join(source,image),join(destination,image));
+}
+
 async function agy(args) {
   const { stdout } = await run('agy', args, { windowsHide: true, encoding: 'utf8' });
   return stdout;
@@ -14,14 +26,15 @@ async function agy(args) {
 
 /** @param {string} action
  * @param {{ execute?: (args: string[]) => Promise<string>, wait?: (ms: number) => Promise<void>,
- *   warn?: (message: string) => void }} [options]
+ *   prepare?: () => void, warn?: (message: string) => void }} [options]
  */
-export async function pluginLocal(action, { execute = agy, wait = delay, warn = console.warn } = {}) {
+export async function pluginLocal(action, { execute = agy, wait = delay, warn = console.warn, prepare = prepareCard } = {}) {
   const disable = async () => {
     await execute(['plugin', 'disable', name]);
     await wait(4000);
   };
   if (action === 'install') {
+    prepare();
     const installed = JSON.parse(await execute(['plugin', 'list', '--json']));
     if (!Array.isArray(installed)) throw Error('插件列表格式无效');
     if (installed.some(entry => entry?.name === name)) await disable();
@@ -47,8 +60,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     await pluginLocal(action);
     console.log(action === 'install' ? '氖猫插件已安装' : '氖猫插件已卸载');
-  } catch {
-    console.error('氖猫插件操作失败，请稍等再试');
+  } catch (error) {
+    console.error(error.message?.startsWith('缺少召唤卡图片') ? error.message : '氖猫插件操作失败，请稍等再试');
     process.exitCode = 1;
   }
 }

@@ -57,6 +57,14 @@ describe('buildContextMenuModel', () => {
     expect((menu.find(t=>t.id==='scale') as ContextMenuSubmenuItem).children.find(t=>t.checked)?.action).toBe('setScale:2');
   });
 
+  it('exposes the saved chat wake switch as a checkable action',()=>{
+    const item=buildContextMenuModel(baseMenuState({autoStart:false})).find(i=>i.id==='autoStart');
+    expect(item).toMatchObject({label:'聊天时自动出来',checked:false,action:'toggleAutoStart'});
+    const toggleAutoStart=vi.fn();
+    dispatchMenuAction('toggleAutoStart',{toggleAutoStart,hide:vi.fn(),toggleVisible:vi.fn(),updateSettings:vi.fn(),quit:vi.fn()});
+    expect(toggleAutoStart).toHaveBeenCalledOnce();
+  });
+
   it('screen watch submenu shows four modes with current checked', () => {
     const modes = ['peek', 'watch', 'summon', 'off'] as const;
     for (const mode of modes) {
@@ -526,7 +534,8 @@ describe('PixelContextMenu DOM interactions', () => {
 
     expect(menu.isOpen).toBe(true);
     expect(openChanges).toEqual([true]);
-    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(10);
+    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(12);
+    expect(menu.menuEl.querySelector('[data-menu-id="autoStart"]')?.getAttribute('aria-checked')).toBe('true');
     expect(menu.menuEl.querySelectorAll('.px-menu-sep').length).toBe(1);
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));

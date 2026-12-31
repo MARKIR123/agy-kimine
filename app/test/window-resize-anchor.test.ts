@@ -18,6 +18,7 @@ const { mockState, FakeWindow } = vi.hoisted(() => {
     visible = false;
     webContents = {
       ipc: Object.assign(new EE(), { handle: vi.fn() }),
+      setAudioMuted:vi.fn(),
       send: vi.fn(),
       isDestroyed: () => false,
     };
@@ -40,6 +41,7 @@ const { mockState, FakeWindow } = vi.hoisted(() => {
       this.visible = false;
       this.emit('hide');
     };
+    getNativeWindowHandle=()=>Buffer.alloc(8);
     getBounds = () => ({ ...this.bounds });
     setBounds = (b: { x: number; y: number; width: number; height: number }) => {
       this.bounds = { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) };
@@ -108,14 +110,19 @@ vi.mock('electron', async () => {
     app: { getPath: () => '/tmp/agy-mascot-test' },
     clipboard: { writeText: vi.fn() },
     dialog: { showMessageBoxSync: vi.fn(() => 1) },
-    globalShortcut: { register: vi.fn(() => true), unregister: vi.fn() },
+    globalShortcut: { isRegistered:vi.fn(()=>false), register: vi.fn(() => true), unregister: vi.fn() },
     nativeImage: { createFromBitmap: () => ({}) },
+    powerMonitor:new EE(),
     nativeTheme: Object.assign(new EE(), { shouldUseDarkColors: false }),
     screen: screenEmitter,
     shell: { openExternal: vi.fn(async () => {}) },
     systemPreferences: { getAnimationSettings: () => ({ prefersReducedMotion: true }) },
   };
 });
+
+vi.mock('../src/main/foreground-probe-process.js',()=>({
+  ForegroundProbeProcess:class {async order(){return 'clear'}}
+}));
 
 import { createPetWindow } from '../src/main/window.js';
 
@@ -145,6 +152,25 @@ afterEach(() => {
 });
 
 describe('window resize anchor invariance (Req 1A, 1B, 2, 3)', () => {
+  it('keeps the anchor on show and clamps to a remaining display when unplugged',async()=>{
+    const ctrl=createAt({x:-1140,y:480,displayId:2});
+    const before=ctrl.getWorkArea();
+    ctrl.hide();
+    ctrl.moveBy(500,30);
+    await expect(ctrl.walkTo(90,80)).resolves.toBe('cancelled');
+    ctrl.show();
+    expect(ctrl.getWorkArea()).toEqual(before);
+    ctrl.hide();
+    const removed=mockState.displays.pop()!;
+    try{
+      ctrl.show();
+      const {x,y,workArea,width,footOffsetY}=ctrl.getWorkArea();
+      expect(x).toBeGreaterThanOrEqual(workArea.x);
+      expect(x+width).toBeLessThanOrEqual(workArea.x+workArea.width);
+      expect(y+footOffsetY).toBeLessThanOrEqual(workArea.y+workArea.height);
+      expect(ctrl.window.focus).not.toHaveBeenCalled();
+    }finally{mockState.displays.push(removed)}
+  });
   const cases: Array<{ name: string; display: DisplayWorkArea; winX: number; winY: number }> = [
     {
       name: 'primary right edge',

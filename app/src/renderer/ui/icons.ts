@@ -22,6 +22,7 @@ export type PixelIconName =
   | 'chevronUp'
   | 'chevronRight'
   | 'check'
+  | 'keyboard'
   | 'eyeClosed'
   | 'magnifier'
   | 'chat'
@@ -31,6 +32,11 @@ export type PixelIconName =
   | 'door';
 
 const ICON_SVG: Record<PixelIconName, string> = {
+  keyboard: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true">
+    <path fill="#2a2238" d="M1 2h10v1h1v6h-1v1H1V9H0V3h1z"/>
+    <path fill="#ede6ff" d="M1 3h10v6H1z"/>
+    <path fill="#5a479a" d="M2 4h1v1H2zm2 0h1v1H4zm2 0h1v1H6zm2 0h2v1H8zM2 6h2v1H2zm3 0h1v1H5zm2 0h1v1H7zm2 0h1v1H9zM4 8h4v1H4z"/>
+  </svg>`,
   // 12x12 green pixel circle + white pixel checkmark (BV1241 style)
   done: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true">
     <path fill="#2a2238" d="M4 0h4v1h2v1h1v2h1v4h-1v2h-1v1H8v1H4v-1H2v-1H1V8H0V4h1V2h1V1h2z"/>

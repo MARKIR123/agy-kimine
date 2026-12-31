@@ -1,7 +1,41 @@
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { post } from './local.mjs';
+import { readServer, postTo } from './local.mjs';
 
+import { readFileSync } from 'node:fs';
+import { control } from './launch.mjs';
+
+const resource={uri:'ui://agy-mascot/summon.html',name:'氖猫',mimeType:'text/html;profile=mcp-app'};
+const actions=['status','summon','ping','dismiss'];
+export function page(image=name=>readFileSync(new URL('../ui/'+name,import.meta.url),'base64')){
+  const read=(name,encoding='utf8')=>readFileSync(new URL('../ui/'+name,import.meta.url),encoding);
+  return read('panel.html').replace('/*STYLE*/',()=>read('style.css')).replace('/*SCRIPT*/',()=>read('view.js'))
+    .replace('RISE_PNG',()=>image('rise.png')).replace('SLEEP_PNG',()=>image('sleep.png'));
+}
+
+// Older pets do not enforce one-use grants for speech and screenshots.
+// Pin each call to the endpoint we verified, even if server.json changes
+// during the handshake. Share only the version check, never a tool grant.
+export function privateBridge(discover=readServer,send=postTo){
+  let cached;
+  return async (route,data)=>{
+    const info=discover();
+    if(cached?.token!==info.token || cached.port!==info.port){
+      const check=send(info,'/pet/status',{},500).then(status=>{
+        if(status?.service!=='agy-mascot' || status.version!==1)throw Error();
+      });
+      cached={port:info.port,token:info.token,check};
+    }
+    const {check}=cached;
+    try{await check;}
+    catch(error){
+      if(cached?.check===check)cached=undefined;
+      throw error;
+    }
+    return send(info,route,data);
+  };
+}
+const privateRequest=privateBridge();
 const string={type:'string'};
 function memory(name,description,properties,required=[]) {
   return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}};
@@ -19,20 +53,43 @@ const tools = [
     {kind:{type:'string',enum:['about_you','diary','self']},text:string},['kind','text']),
   memory('neon_update_memory','根据编号修正单条记忆，不能写入敏感信息',{id:string,text:string},['id','text']),
   memory('neon_forget','用户要求忘记时按编号删除一条记忆',{id:string},['id']),
+  {...memory('neon_summon_panel','打开氖猫侧面板，仅查询状态',{}),_meta:{
+    ui:{resourceUri:resource.uri},
+    'com.google.antigravity/ui':{entrypoints:[{type:'aux_pane',title:'氖猫'}]},
+  }},
+  memory('neon_pet_control','查看状态、叫出氖猫、招手或送她回窝',{action:{type:'string',enum:actions}},['action']),
 ];
 
 const text = value => ({ type: 'text', text: value });
-export async function respond({ id, method, params = {} }, request = post) {
+export async function respond({ id, method, params = {} }, request = privateRequest, operate = control, render = page) {
   if (id === undefined) return;
   const response = { jsonrpc: '2.0', id };
   if (method === 'initialize') {
     return { ...response, result: { protocolVersion: params?.protocolVersion ?? '2025-06-18',
-      capabilities: { tools: {} }, serverInfo: { name: 'pet', version: '0.3.0' } } };
+      capabilities: { tools: {}, resources:{} }, serverInfo: { name: 'pet', version: '0.3.0' } } };
   }
   if (method === 'ping') return { ...response, result: {} };
   if (method === 'tools/list') return { ...response, result: { tools } };
+  if(method==='resources/list')return {...response,result:{resources:[resource]}};
+  if(method==='resources/templates/list')return {...response,result:{resourceTemplates:[]}};
+  if(method==='resources/read'){
+    if(params?.uri!==resource.uri)return {...response,error:{code:-32002,message:'没有这个资源'}};
+    try{return {...response,result:{contents:[{...resource,text:render()}]}};}
+    catch{return {...response,error:{code:-32603,message:'缺少卡片资源，请重新安装插件。'}};}
+  }
   if (method !== 'tools/call' || !tools.some(t => t.name === params?.name)) {
     return { ...response, error: { code: -32601, message: '未知工具或请求' } };
+  }
+  if(params.name==='neon_summon_panel' || params.name==='neon_pet_control'){
+    const panel=params.name==='neon_summon_panel';
+    const args=params.arguments??{};
+    const action=panel?'status':args.action;
+    if(typeof args!=='object' || Array.isArray(args) || Object.keys(args).length!==(panel?0:1) || !actions.includes(action))
+      return {...response,error:{code:-32602,message:'操作无效'}};
+    const result=await operate(action);
+    const label={running:'氖猫在桌面上。',hidden:'氖猫已隐藏。',off:'氖猫在窝里。',starting:'正在启动。',returning:'正在回窝。'};
+    return {...response,result:{structuredContent:result,content:[text(result.reason??label[result.state])],
+      ...(result.state==='error'?{isError:true}:{})}};
   }
   let content;
   try {
@@ -47,7 +104,7 @@ export async function respond({ id, method, params = {} }, request = post) {
       content = result.ok ? [text(result.app + ' · ' + result.title),
         { type: 'image', mimeType: 'image/png', data: result.png }] : [text(result.reason)];
     }
-  } catch { content = [text('氖猫不在桌面上')]; }
+  } catch(e) { content = [text(e.status===403?'请在已绑定的主会话中调用':'氖猫不在桌面上')]; }
   return { ...response, result: { content } };
 }
 

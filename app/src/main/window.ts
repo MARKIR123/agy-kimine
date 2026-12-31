@@ -1,3 +1,7 @@
+import { ToggleBinding } from './toggle-shortcut.js';
+import { isShortcut } from '../shared/toggle-shortcut.js';
+import { OrderGuard } from './z-order.js';
+import { foregroundProbe } from './screen-context.js';
 import {trayTemplate} from './tray-menu.js';
 import { anchorGrabResize } from './window-geometry.js';
 import { walkDistance } from '../shared/walk.js';
@@ -15,6 +19,7 @@ import {
   globalShortcut,
   nativeImage,
   nativeTheme,
+  powerMonitor,
   screen,
   shell,
   systemPreferences,
@@ -89,6 +94,7 @@ const DEFAULT_BIG_NATIVE_H = 122;
 const SETTINGS_FILENAME = 'settings.json';
 
 interface StoredSettings {
+  toggleShortcut?:Settings['toggleShortcut'];
   watchConfirmed?: boolean;
   scale?: 1 | 2 | 3 | 4;
   chatter?: Settings['chatter'];
@@ -144,6 +150,7 @@ export function parseStoredSettings(raw: string): StoredSettings {
     if (!parsed || typeof parsed !== 'object') return {};
     const obj = parsed as Record<string, unknown>;
     const out: StoredSettings = {};
+    if (isShortcut(obj.toggleShortcut)) out.toggleShortcut=obj.toggleShortcut;
     if (obj.watchConfirmed === true) out.watchConfirmed = true;
     if (isValidScale(obj.scale)) out.scale = obj.scale;
     if (isChatter(obj.chatter)) out.chatter=obj.chatter;
@@ -401,7 +408,8 @@ export async function goLookSession(
 export interface PetWindowOptions {
   readProgress(id:string):Promise<ProgressView|null>;
   markRead(id:string):void;
-  mainMenu?(): Pick<MenuState, 'mainId' | 'mainCandidates'>;
+  mainMenu?(): Pick<MenuState, 'mainId' | 'mainCandidates' | 'autoStart'>;
+  toggleAutoStart?():void;
   bindMain?(id: string | null): void;
   onQuit(): void;
 }
@@ -427,6 +435,7 @@ export interface PetWindowController {
   openContextMenu(): void;
   getMenuState(): MenuState;
   menuAction(action: MenuAction): void;
+  isHidden(): boolean;
   toggleVisible(): void;
   show(): void;
   hide(): void;
@@ -446,7 +455,10 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   const stored = readStoredSettings();
   if (stored.screenWatch === 'watch' && !stored.watchConfirmed) stored.screenWatch = 'peek';
 
+  const shortcut=new ToggleBinding(globalShortcut,()=>toggleVisible());
+  let shortcutTaken=false;
   const currentSettings = (): Settings => ({
+    toggleShortcut:stored.toggleShortcut??TOGGLE_SHORTCUT,shortcutTaken,
     scale: stored.scale ?? 2,
     chatter: stored.chatter ?? 'low',
     reducedMotion: Boolean(stored.reducedMotion) || getSystemReducedMotion(),
@@ -547,8 +559,21 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   };
 
   let bigCatGeometry: BigCatStageGeometry | undefined;
+  const guard=new OrderGuard(repair=>{
+    const group=[win,...minis.visibleWindows()];
+    return foregroundProbe.order(group.map(w=>w.getNativeWindowHandle().readUInt32LE().toString()),repair);
+  });
+  let nextCheck=0;
+  const checkOrder=()=>{
+    if(process.platform!=='win32' || !visible || win.isDestroyed() || !win.isVisible())return;
+    const now=Date.now();
+    nextCheck=now+700;
+    void guard.check(now);
+  };
   const cursorTimer = setInterval(() => {
-    if (!bigCatGeometry || !visible || win.isDestroyed() || !win.isVisible()) return;
+    if (!visible || win.isDestroyed() || !win.isVisible()) return;
+    if(Date.now()>=nextCheck)checkOrder();
+    if(!bigCatGeometry)return;
     send('pet:cursor', cursorToBigNative(
       screen.getCursorScreenPoint(),
       win.getBounds(),
@@ -666,7 +691,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     cancelWalk();
     if (
       win.isDestroyed() ||
-      !Number.isFinite(x) ||
+      !visible || !Number.isFinite(x) ||
       !Number.isFinite(speedPxPerSec) ||
       speedPxPerSec <= 0
     ) {
@@ -889,6 +914,10 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   const updateSettings = (partial: Partial<Settings>): Settings => {
     let scaleChanged = false;
+    if(isShortcut(partial.toggleShortcut)){
+      stored.toggleShortcut=partial.toggleShortcut;
+      shortcutTaken=!shortcut.bind(partial.toggleShortcut);
+    }
     if (partial.scale !== undefined && isValidScale(partial.scale)) {
       if (stored.scale !== partial.scale) {
         stored.scale = partial.scale;
@@ -949,33 +978,38 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   };
 
   const show = (): void => {
-    visible = true;
-    if (!win.isDestroyed()) {
-      win.showInactive();
-      win.setAlwaysOnTop(true, 'screen-saver');
+    if(win.isDestroyed())return;
+    const wasHidden=!visible;
+    visible=true;
+    guard.reset();
+    if(wasHidden)reclampToVisibleDisplays();
+    win.showInactive();
+    if(wasHidden){
+      win.webContents.setAudioMuted(false);
+      send('pet:visibility',true);
     }
+    checkOrder();
     refreshTrayMenu();
   };
 
   const hide = (): void => {
+    if(!visible || win.isDestroyed())return;
+    visible=false;
+    win.webContents.setAudioMuted(true);
+    win.hide();
     cancelWalk();
-    visible = false;
-    if (!win.isDestroyed()) {
-      win.hide();
-    }
+    win.setFocusable(false);
+    interactive=false;
+    win.setIgnoreMouseEvents(true,{forward:true});
+    send('pet:visibility',false);
     refreshTrayMenu();
   };
 
-  const toggleVisible = (): void => {
-    if (visible && !win.isDestroyed() && win.isVisible()) {
-      hide();
-    } else {
-      show();
-    }
-  };
+  const toggleVisible = (): void => visible ? hide() : show();
 
   const menuActionHandlers: MenuActionHandlers = {
     bindMain: opts.bindMain,
+    toggleAutoStart: opts.toggleAutoStart,
     hide,
     toggleVisible,
     updateSettings,
@@ -996,6 +1030,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     return {
       ...opts.mainMenu?.(),
       visible,
+      toggleShortcut:cfg.toggleShortcut,shortcutTaken,
       scale: cfg.scale,
       chatter: cfg.chatter,
       screenWatch: cfg.screenWatch,
@@ -1016,6 +1051,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     }
   };
 
+  shortcutTaken=!shortcut.bind(stored.toggleShortcut??TOGGLE_SHORTCUT);
   try {
     tray = new Tray(createTrayIcon());
     tray.setToolTip('氖猫桌宠 (agy-mascot)');
@@ -1023,18 +1059,6 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     tray.on('click', () => toggleVisible());
   } catch (err) {
     console.warn('[window] Failed to create system tray:', err);
-  }
-
-  let shortcutRegistered = false;
-  try {
-    shortcutRegistered = globalShortcut.register(TOGGLE_SHORTCUT, () => {
-      toggleVisible();
-    });
-    if (!shortcutRegistered) {
-      console.warn(`[window] Global shortcut ${TOGGLE_SHORTCUT} could not be registered`);
-    }
-  } catch (err) {
-    console.warn(`[window] Failed to register global shortcut ${TOGGLE_SHORTCUT}:`, err);
   }
 
   const devPreviewShortcut = 'Ctrl+Alt+P';
@@ -1056,7 +1080,11 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   const onDisplayChanged = (): void => {
     reclampToVisibleDisplays();
+    checkOrder();
   };
+  powerMonitor.on('resume',checkOrder);
+  powerMonitor.on('unlock-screen',checkOrder);
+  win.on('always-on-top-changed',(_,on)=>{if(!on)checkOrder()});
   screen.on('display-added', onDisplayChanged);
   screen.on('display-removed', onDisplayChanged);
   screen.on('display-metrics-changed', onDisplayChanged);
@@ -1072,7 +1100,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     updateSettings,
     setInteractive(on: boolean): void {
       if (win.isDestroyed()) return;
-      if (on === interactive) return;
+      if (!visible || on === interactive) return;
       interactive = on;
       if (on) {
         win.setIgnoreMouseEvents(false);
@@ -1082,6 +1110,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     },
     setFocusable(on: boolean): void {
       if (win.isDestroyed()) return;
+      if(!visible)return;
       win.setFocusable(on);
       if (on) {
         win.focus();
@@ -1129,14 +1158,14 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     },
     syncMinis:views=>minis.sync(views),
     moveBy(dx: number, dy: number): void {
-      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      if (!visible || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
       cancelWalk();
       const displayId = getCurrentDisplay().id;
       applyBounds(posX + dx, posY + dy, stageSize.width, stageSize.height);
       if (displayId !== getCurrentDisplay().id) emitWorkArea();
     },
     moveWindowTo(x: number, y: number): void {
-      if (win.isDestroyed() || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (!visible || win.isDestroyed() || !Number.isFinite(x) || !Number.isFinite(y)) return;
       cancelWalk();
       const inset = bigCatGeometry?.grabInset ?? { x:0, y:0 };
       const next = clampPhysicsPosition({ x, y }, {
@@ -1149,6 +1178,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       }
     },
     dragEnd(): void {
+      if(!visible)return;
       cancelWalk();
       setHome();
       minis.carry(false);
@@ -1169,6 +1199,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     menuAction(action: MenuAction): void {
       handleMenuAction(action);
     },
+    isHidden:()=>!visible,
     toggleVisible,
     show,
     hide,
@@ -1181,14 +1212,9 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       screen.removeListener('display-removed', onDisplayChanged);
       screen.removeListener('display-metrics-changed', onDisplayChanged);
       nativeTheme.removeListener('updated', onNativeThemeUpdated);
-      if (shortcutRegistered) {
-        try {
-          globalShortcut.unregister(TOGGLE_SHORTCUT);
-        } catch {
-          // Ignore unregister errors on shutdown
-        }
-        shortcutRegistered = false;
-      }
+      powerMonitor.off('resume',checkOrder);
+      powerMonitor.off('unlock-screen',checkOrder);
+      shortcut.dispose();
       if (devPreviewShortcutRegistered) {
         try {
           globalShortcut.unregister(devPreviewShortcut);

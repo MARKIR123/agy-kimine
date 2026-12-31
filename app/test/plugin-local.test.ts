@@ -11,7 +11,7 @@ function fake(installed: boolean, failures = 0) {
     return JSON.stringify([{ name: installed ? 'agy-mascot' : 'agy-mascot-other' }]);
   };
   const wait = async (ms: number) => { calls.push(ms); };
-  return { calls, warn, options: { execute, wait, warn } };
+  return { calls, warn, options: { execute, wait, warn, prepare:vi.fn() } };
 }
 
 const list = ['plugin', 'list', '--json'];

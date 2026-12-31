@@ -1,3 +1,4 @@
+import {shortcutOptions,toggleLabel} from '../../shared/toggle-shortcut.js';
 import {chatterOptions} from '../../shared/chatter.js';
 import type { MenuAction, MenuState, ScreenWatch } from '../../shared/types.js';
 import { createPixelIcon, type PixelIconName } from './icons.js';
@@ -132,12 +133,12 @@ export function buildContextMenuModel(
     {
       kind: 'action',
       id: 'hide',
-      label: '隐藏氖猫',
+      label: toggleLabel(state),
       icon: 'eyeClosed',
       action: 'hide',
     },
     {
-      kind: 'submenu',
+      kind:'submenu',
       id: 'scale',
       label: '缩放倍数',
       icon: 'magnifier',
@@ -147,6 +148,13 @@ export function buildContextMenuModel(
         label: `${s}×`,
         action: `setScale:${s}` as MenuAction,
         checked: state.scale === s,
+      })),
+    },
+    {
+      kind: 'submenu',
+      id:'shortcut',icon:'keyboard',label:state.shortcutTaken?'快捷键（被占用）':'快捷键',
+      children:shortcutOptions(state).map(({key,label,checked,action})=>({
+        kind:'action',id:'shortcut-'+key,label,checked,action,
       })),
     },
     {
@@ -200,6 +208,10 @@ export function buildContextMenuModel(
           checked: Math.abs(state.soundVolume - value) < 0.01,
         })),
       ],
+    },
+    {
+      kind:'action',id:'autoStart',label:'聊天时自动出来',
+      icon:state.autoStart!==false?'check':'chat',checked:state.autoStart!==false,action:'toggleAutoStart',
     },
     {
       kind: 'action',
@@ -803,6 +815,10 @@ export class PixelContextMenu {
       btn.dataset.menuId = entry.id;
       btn.setAttribute('role', 'menuitem');
 
+      if(entry.kind==='action' && entry.action==='toggleAutoStart'){
+        btn.setAttribute('role','menuitemcheckbox');
+        btn.setAttribute('aria-checked',String(entry.checked));
+      }
       if (entry.kind === 'action' && entry.danger) {
         btn.classList.add('px-menu-item--danger');
       }

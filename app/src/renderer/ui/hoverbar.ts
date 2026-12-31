@@ -16,6 +16,7 @@ export class HoverBar {
 
   private readonly trayBtn: HTMLButtonElement;
   private readonly unreadDot: HTMLSpanElement;
+  private readonly hideBtn=document.createElement('button');
   private readonly chatBtn: HTMLButtonElement;
   private _visible = false;
 
@@ -59,7 +60,7 @@ export class HoverBar {
       callbacks.onTrayClick();
     });
 
-    const hideBtn = document.createElement('button');
+    const hideBtn = this.hideBtn;
     hideBtn.type = 'button';
     hideBtn.className = 'px-hoverbar-btn';
     hideBtn.title = '隐藏氖猫';
@@ -71,6 +72,11 @@ export class HoverBar {
     });
 
     this.element.append(this.chatBtn, this.trayBtn, hideBtn);
+  }
+
+  setHideLabel(label:string){
+    this.hideBtn.title=label;
+    this.hideBtn.setAttribute('aria-label',label);
   }
 
   get visible(): boolean {

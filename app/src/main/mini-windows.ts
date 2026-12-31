@@ -38,6 +38,7 @@ export class MiniWindows {
   private timer?:NodeJS.Timeout;
   private lastTick=0;
   private quiet=true;
+  private suspended=false;
   private anchor?:ReturnType<Options['anchor']>;
   private readonly cursor:()=>Point;
 
@@ -57,15 +58,23 @@ export class MiniWindows {
     screen.on('display-metrics-changed',this.reflow);
   }
 
+  visibleWindows(){
+    return [...this.children.values()].map(c=>c.win).filter(w=>!w.isDestroyed() && w.isVisible());
+  }
+
   private show=()=>{
+    this.suspended=false;
     this.reflow();
     for(const c of this.children.values()) if(c.ready)c.win.showInactive();
   };
   private hide=()=>{
+    this.suspended=true;
     this.carried=false;
+    clearInterval(this.timer);
+    this.timer=undefined;
     for(const c of this.children.values()){
       c.pressed=c.card=false;
-      c.offset=undefined;
+      c.drop=c.offset=undefined;
       clearTimeout(c.autoClose);
       c.win.hide();
       this.ignore(c,true);
@@ -74,6 +83,7 @@ export class MiniWindows {
   };
 
   carry(active:boolean) {
+    if(this.suspended)return;
     this.carried=active;
     if(active){
       for(const c of this.children.values()) this.card(c,false);
@@ -103,7 +113,7 @@ export class MiniWindows {
   }
 
   reflow=()=>{
-    if(this.opts.owner.isDestroyed() || (!this.shown.length && !this.children.size))return;
+    if(this.suspended || this.opts.owner.isDestroyed() || (!this.shown.length && !this.children.size))return;
     if(!this.carried || !this.anchor)this.anchor=this.opts.anchor();
     const a=this.anchor;
     const area=screen.getDisplayNearestPoint({x:Math.round(a.x),y:Math.round(a.y-1)}).workArea;
@@ -171,7 +181,7 @@ export class MiniWindows {
   }
 
   private card(c:Child,open:boolean,automatic=false) {
-    if(c.retiring)return;
+    if(this.suspended || c.retiring)return;
     clearTimeout(c.autoClose);
     if(c.card===open)return;
     if(open){
@@ -193,6 +203,7 @@ export class MiniWindows {
       if(this.opts.owner.isVisible())c.win.showInactive();
       return;
     }
+    if(this.suspended)return;
     if(c.retiring){
       if(action==='left')this.remove(c);
       return;
@@ -305,7 +316,7 @@ export class MiniWindows {
     for(const c of this.children.values())this.paint(c);
   }
   private start(){
-    if(this.timer || ![...this.children.values()].some(c=>this.moving(c)))return;
+    if(this.suspended || this.timer || ![...this.children.values()].some(c=>this.moving(c)))return;
     this.lastTick=performance.now();
     this.timer=setInterval(()=>{
       const now=performance.now(),dt=Math.min(80,now-this.lastTick)/1000;

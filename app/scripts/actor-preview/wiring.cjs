@@ -214,6 +214,15 @@ async function run(){
   assert.equal(rows.every(row=>row[2]==='actor3d'),true);
   assert.ok(rows.every(row=>row.slice(3).every(d=>d>0)));
   assert.ok(states.some(([q,s])=>q&&s) && save.grudge>0);
+  let homeReady=0;
+  ipcMain.on('pet:home-ready',()=>homeReady++);
+  wc.send('pet:summon','ping');
+  assert.equal(await tick(150,6),'awake');
+  assert.equal(await js("document.getElementById('stage').dataset.bigAnim"),'wave_oh');
+  wc.send('pet:settings',{...settings,reducedMotion:true});
+  wc.send('pet:summon','dismiss');
+  assert.equal(await tick(100,3),'asleep');
+  assert.equal(homeReady,1);
   assert.deepEqual(errors,[]);
   win.destroy();
 }

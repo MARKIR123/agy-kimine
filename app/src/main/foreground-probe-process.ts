@@ -1,3 +1,4 @@
+import { orderProbe } from './z-order.js';
 import { spawn } from 'node:child_process';
 import { createInterface, type Interface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
@@ -37,6 +38,7 @@ public static class AgyFgProbe {
   [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint dwFlags);
   [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO info);
 
+  ${orderProbe}
   public static object Query() {
     IntPtr hWnd = GetForegroundWindow();
     if (hWnd == IntPtr.Zero) return null;
@@ -76,7 +78,11 @@ public static class AgyFgProbe {
 }
 '@
 while ($null -ne ($command = [Console]::ReadLine())) {
-  if ($command -ne 'q') { continue }
+  if ($command -ne 'q') {
+    try { [Console]::WriteLine([AgyFgProbe]::Stack($command)) }
+    catch { [Console]::WriteLine('failed') }
+    continue
+  }
   $reply = 'null'
   try {
     $result = [AgyFgProbe]::Query()
@@ -92,7 +98,10 @@ interface ProbeResult extends ForegroundInfo {
   hasCenter?: unknown;
 }
 
-type ResolveProbe = (result: ProbeResult | null) => void;
+interface Query {
+  command: string;
+  resolve: (line: string | null) => void;
+}
 
 interface ProbeChild {
   stdin: Writable;
@@ -102,8 +111,7 @@ interface ProbeChild {
   kill(): void;
 }
 
-interface Request {
-  resolve: ResolveProbe;
+interface Request extends Query {
   timer: NodeJS.Timeout;
 }
 
@@ -144,7 +152,7 @@ function parseReply(line: string): ProbeResult | null {
 
 export class ForegroundProbeProcess {
   private connection?: Connection;
-  private readonly queue: ResolveProbe[] = [];
+  private readonly queue: Query[] = [];
   private active?: Request;
   private consecutiveTimeouts = 0;
   private restartDelayMs = INITIAL_RESTART_DELAY_MS;
@@ -153,13 +161,23 @@ export class ForegroundProbeProcess {
 
   constructor(private readonly spawnProbe: () => ProbeChild = spawnForegroundProbe) {}
 
-  probe(): Promise<ProbeResult | null> {
+  async probe(): Promise<ProbeResult | null> {
+    const line=await this.request('q');
+    return line ? parseReply(line) : null;
+  }
+
+  order(handles:string[],repair:boolean): Promise<string|null> {
+    if(process.platform!=='win32' || !handles.length)return Promise.resolve(null);
+    return this.request([repair?'raise':'check',process.pid,...handles].join(' '));
+  }
+
+  private request(command:string):Promise<string|null> {
     if (this.disposed || this.restartTimer) return Promise.resolve(null);
     const connection = this.connection ?? this.start();
     if (!connection) return Promise.resolve(null);
 
     return new Promise((resolve) => {
-      this.queue.push(resolve);
+      this.queue.push({command,resolve});
       this.runNext(connection);
     });
   }
@@ -202,7 +220,7 @@ export class ForegroundProbeProcess {
       if (this.active === pending) {
         this.consecutiveTimeouts = 0;
         this.restartDelayMs = INITIAL_RESTART_DELAY_MS;
-        this.finishActive(parseReply(line));
+        this.finishActive(line);
         this.runNext(connection);
       } else {
         // A timed-out query still owns this reply. Only now can the next query be sent.
@@ -214,8 +232,8 @@ export class ForegroundProbeProcess {
 
   private runNext(connection: Connection): void {
     if (this.active) return;
-    const resolve = this.queue.shift();
-    if (!resolve) return;
+    const query = this.queue.shift();
+    if (!query) return;
 
     const timer = setTimeout(() => {
       this.finishActive(null);
@@ -227,17 +245,17 @@ export class ForegroundProbeProcess {
         this.runNext(connection);
       }
     }, PROBE_TIMEOUT_MS);
-    this.active = { resolve, timer };
+    this.active = { ...query, timer };
     this.sendActive(connection);
   }
 
   private sendActive(connection: Connection): void {
     if (!this.active || connection.pending) return;
     connection.pending = this.active;
-    connection.child.stdin.write('q\n');
+    connection.child.stdin.write(this.active.command+'\n');
   }
 
-  private finishActive(result: ProbeResult | null): void {
+  private finishActive(result: string | null): void {
     if (!this.active) return;
     const { timer, resolve } = this.active;
     this.active = undefined;
@@ -249,7 +267,7 @@ export class ForegroundProbeProcess {
     const connection = this.connection;
     this.connection = undefined;
     this.finishActive(null);
-    for (const resolve of this.queue.splice(0)) resolve(null);
+    for (const {resolve} of this.queue.splice(0)) resolve(null);
     connection?.lines.close();
     if (!exited) connection?.child.kill();
   }

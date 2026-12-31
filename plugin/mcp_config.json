@@ -9,7 +9,9 @@
         "neon_recall": { "eager": true },
         "neon_remember": { "eager": true },
         "neon_update_memory": { "eager": true },
-        "neon_forget": { "eager": true }
+        "neon_forget": { "eager": true },
+        "neon_summon_panel": { "eager": true },
+        "neon_pet_control": { "eager": true }
       }
     }
   }
