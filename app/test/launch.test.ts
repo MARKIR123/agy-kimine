@@ -15,6 +15,7 @@ function setup(){
   writeFileSync(exe,'');
   writeFileSync(join(dir,'out/main/index.js'),'');
   writeFileSync(join(dir,'package.json'),JSON.stringify({name:'agy-mascot-app',main:'./out/main/index.js'}));
+  writeFileSync(join(dir,'development.json'),JSON.stringify({appDir:dir}));
   writeFileSync(join(dir,'launch.json'),JSON.stringify({exe,appDir:dir}));
   return dir;
 }
