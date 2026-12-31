@@ -344,3 +344,83 @@ it('still delivers the event when stdin arrives late', async () => {
     expect(got).toEqual(['Stop']);
   } finally { server.closeAllConnections(); server.close(); }
 }, TEST_TIMEOUT_MS);
+
+it('uses 850ms timeout only for main PreToolUse with memoryCall and keeps 300ms for others', async () => {
+  const home = makeTempHome();
+  const dir = path.join(home, MASCOT_DATA_DIR);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'main-session.json'), JSON.stringify({ conversationId: 'main' }));
+
+  const results: Array<{ completed: boolean; body: Record<string, unknown> }> = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const record = { completed: false, body: JSON.parse(raw) };
+      results.push(record);
+      const timer = setTimeout(() => {
+        if (!res.destroyed && !res.writableEnded) {
+          record.completed = true;
+          res.writeHead(204).end();
+        }
+      }, 500);
+      res.on('close', () => clearTimeout(timer));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    writeServerJson(home, {
+      port: (server.address() as import('node:net').AddressInfo).port,
+      token: 'fake',
+      pid: process.pid,
+    });
+
+    // 1. Main PreToolUse with direct memoryCall waits past 300ms and completes within 850ms
+    const directRes = await runBridge('PreToolUse', JSON.stringify({
+      conversationId: 'main',
+      rootConversationId: 'main',
+      toolCall: { name: 'mcp_agy-mascot_pet_neon_say', args: { kind: 'say', text: 'hi', toolSummary: 's', hostMeta: 1 } },
+    }), home);
+    expect(directRes.code).toBe(0);
+    expect(JSON.parse(directRes.stdout)).toEqual({ decision: 'allow' });
+    expect(results[0].completed).toBe(true);
+    expect(results[0].body.memoryCall).toEqual({ name: 'neon_say', args: { kind: 'say', text: 'hi' } });
+
+    // 2. Main PreToolUse with wrapped call_mcp_tool memoryCall also uses 850ms
+    const wrappedRes = await runBridge('PreToolUse', JSON.stringify({
+      conversationId: 'main',
+      rootConversationId: 'main',
+      toolCall: { name: 'call_mcp_tool', args: { ServerName: 'agy-mascot_pet', ToolName: 'neon_look', Arguments: { toolSummary: 'l', extra: 2 } } },
+    }), home);
+    expect(wrappedRes.code).toBe(0);
+    expect(JSON.parse(wrappedRes.stdout)).toEqual({ decision: 'allow' });
+    expect(results[1].completed).toBe(true);
+    expect(results[1].body.memoryCall).toEqual({ name: 'neon_look', args: {} });
+
+    // 3. Main PreToolUse WITHOUT memoryCall (normal tool) still times out at 300ms
+    const normalRes = await runBridge('PreToolUse', JSON.stringify({
+      conversationId: 'main',
+      rootConversationId: 'main',
+      toolCall: { name: 'read_file', args: { Path: 'C:\\a.ts' } },
+    }), home);
+    expect(normalRes.code).toBe(0);
+    expect(JSON.parse(normalRes.stdout)).toEqual({ decision: 'allow' });
+    expect(results[2].completed).toBe(false);
+    expect(results[2].body.memoryCall).toBeUndefined();
+
+    // 4. Non-main PreToolUse with pet tool still drops memoryCall and uses 300ms
+    const nonMainRes = await runBridge('PreToolUse', JSON.stringify({
+      conversationId: 'other',
+      rootConversationId: 'other',
+      toolCall: { name: 'mcp_agy-mascot_pet_neon_say', args: { kind: 'say', text: 'hi' } },
+    }), home);
+    expect(nonMainRes.code).toBe(0);
+    expect(JSON.parse(nonMainRes.stdout)).toEqual({ decision: 'deny', reason: '这是氖猫主会话专用的工具' });
+    expect(results[3].completed).toBe(false);
+    expect(results[3].body.memoryCall).toBeUndefined();
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}, TEST_TIMEOUT_MS);

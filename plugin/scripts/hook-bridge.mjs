@@ -59,10 +59,13 @@ async function main() {
   const mainId = readData('main-session.json')?.conversationId;
   let injectSteps;
   if (event) {
-    // 主会话丢了 PreInvocation 就送不进消息，丢了 Stop 就收不到回复，这两个多等一会儿。
+    // 主会话丢了 PreInvocation 就送不进消息，丢了 Stop 就收不到回复，
+    // 带 memoryCall 的 PreToolUse 丢了授权会 403，这些多等一会儿。
     const main = isMain(payload, mainId);
     if (!main) delete event.memoryCall;
-    const timeout = main && (ev === 'PreInvocation' || ev === 'Stop') ? 850 : HTTP_TIMEOUT_MS;
+    const needsLongTimeout = ev === 'PreInvocation' || ev === 'Stop' ||
+      (ev === 'PreToolUse' && Boolean(event.memoryCall));
+    const timeout = main && needsLongTimeout ? 850 : HTTP_TIMEOUT_MS;
     try {
       const response = await post('/hook', event, timeout);
       if (main && ev === 'PreInvocation' && readData('main-session.json')?.conversationId === mainId) {

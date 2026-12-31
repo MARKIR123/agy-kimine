@@ -205,3 +205,101 @@ it('limits injection and both pet tool call formats to the main root', () => {
     }
   }
 });
+
+describe('toBridgeEvent memoryCall whitelist', () => {
+  const cases: Array<{ name: string; raw: Record<string, unknown>; expected: Record<string, unknown> }> = [
+    {
+      name: 'neon_say',
+      raw: { kind: 'say', text: '早上好', face: 'smile', toolSummary: '让氖猫说话', hostMeta: { id: 1 }, extraFlag: true },
+      expected: { kind: 'say', text: '早上好', face: 'smile' },
+    },
+    {
+      name: 'neon_look',
+      raw: { toolSummary: '看一眼屏幕', hostMeta: 'x', extraFlag: 42 },
+      expected: {},
+    },
+    {
+      name: 'neon_recall',
+      raw: { query: '布丁', from: '2026-01-01', to: undefined, toolSummary: '查记忆', hostMeta: true, extraFlag: 'drop' },
+      expected: { query: '布丁', from: '2026-01-01' },
+    },
+    {
+      name: 'neon_remember',
+      raw: { kind: 'about_you', text: '喜欢烤布蕾', face: 'smile', toolSummary: '记下来', hostMeta: 1, extraFlag: 2 },
+      expected: { kind: 'about_you', text: '喜欢烤布蕾' },
+    },
+    {
+      name: 'neon_update_memory',
+      raw: { id: 'm1', text: '喜欢果冻', kind: 'diary', toolSummary: '改记忆', hostMeta: 'a', extraFlag: 'b' },
+      expected: { id: 'm1', text: '喜欢果冻' },
+    },
+    {
+      name: 'neon_forget',
+      raw: { id: 'm1', text: 'extra', toolSummary: '忘掉', hostMeta: {}, extraFlag: [] },
+      expected: { id: 'm1' },
+    },
+  ];
+
+  it('keeps only declared args for all 6 tools in both direct and wrapped formats', () => {
+    for (const c of cases) {
+      const direct = toBridgeEvent('PreToolUse', {
+        conversationId: 'm',
+        rootConversationId: 'm',
+        toolCall: { name: 'mcp_agy-mascot_pet_' + c.name, args: c.raw },
+      }, 100);
+      expect(direct?.memoryCall).toEqual({ name: c.name, args: c.expected });
+
+      const wrappedObj = toBridgeEvent('PreToolUse', {
+        conversationId: 'm',
+        rootConversationId: 'm',
+        toolCall: { name: 'call_mcp_tool', args: { ServerName: 'agy-mascot_pet', ToolName: c.name, Arguments: c.raw } },
+      }, 100);
+      expect(wrappedObj?.memoryCall).toEqual({ name: c.name, args: c.expected });
+
+      const wrappedStr = toBridgeEvent('PreToolUse', {
+        conversationId: 'm',
+        rootConversationId: 'm',
+        toolCall: { name: 'call_mcp_tool', args: { ServerName: 'agy-mascot_pet', ToolName: c.name, Arguments: JSON.stringify(c.raw) } },
+      }, 100);
+      expect(wrappedStr?.memoryCall).toEqual({ name: c.name, args: c.expected });
+    }
+  });
+
+  it('drops non-plain args and ignores unknown tool names', () => {
+    for (const badArgs of [[], 'not-json', '[]', '123', 42, true]) {
+      const direct = toBridgeEvent('PreToolUse', {
+        conversationId: 'm',
+        toolCall: { name: 'mcp_agy-mascot_pet_neon_look', args: badArgs },
+      }, 1);
+      expect(direct?.memoryCall).toBeUndefined();
+
+      const wrapped = toBridgeEvent('PreToolUse', {
+        conversationId: 'm',
+        toolCall: { name: 'call_mcp_tool', args: { ServerName: 'agy-mascot_pet', ToolName: 'neon_look', Arguments: badArgs } },
+      }, 1);
+      expect(wrapped?.memoryCall).toBeUndefined();
+    }
+
+    for (const badName of ['neon_pet_control', 'neon_summon_panel', 'toString', 'constructor', '__proto__', 'unknown']) {
+      const direct = toBridgeEvent('PreToolUse', {
+        conversationId: 'm',
+        toolCall: { name: 'mcp_agy-mascot_pet_' + badName, args: {} },
+      }, 1);
+      expect(direct?.memoryCall).toBeUndefined();
+    }
+  });
+
+  it('defaults omitted args to empty object for direct and wrapped calls', () => {
+    const direct = toBridgeEvent('PreToolUse', {
+      conversationId: 'm',
+      toolCall: { name: 'mcp_agy-mascot_pet_neon_look' },
+    }, 1);
+    expect(direct?.memoryCall).toEqual({ name: 'neon_look', args: {} });
+
+    const wrapped = toBridgeEvent('PreToolUse', {
+      conversationId: 'm',
+      toolCall: { name: 'call_mcp_tool', args: { ServerName: 'agy-mascot_pet', ToolName: 'neon_recall' } },
+    }, 1);
+    expect(wrapped?.memoryCall).toEqual({ name: 'neon_recall', args: {} });
+  });
+});

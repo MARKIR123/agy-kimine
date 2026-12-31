@@ -5,6 +5,29 @@ import type {MemoryStore} from '../memory-store.js';
 type Bound = {conversationId:string};
 type Grant = {owner:Bound; until:number; call:NonNullable<BridgeEvent['memoryCall']>};
 const denied = {ok:false,error:'请在已绑定的主会话中调用记忆工具'};
+const TOOL_ARG_KEYS:Record<string,readonly string[]> = {
+  neon_say:['kind','text','face'],
+  neon_look:[],
+  neon_recall:['query','from','to'],
+  neon_remember:['kind','text'],
+  neon_update_memory:['id','text'],
+  neon_forget:['id'],
+};
+
+function isPlainObject(value:unknown):value is Record<string,unknown>{
+  if(typeof value!=='object' || value===null || Array.isArray(value))return false;
+  const proto=Object.getPrototypeOf(value);
+  return proto===Object.prototype || proto===null;
+}
+
+function pickDeclaredArgs(name:unknown,args:unknown):NonNullable<BridgeEvent['memoryCall']>|null{
+  if(typeof name!=='string' || !Object.hasOwn(TOOL_ARG_KEYS,name) || !isPlainObject(args))return null;
+  const picked:Record<string,unknown>={};
+  for(const key of TOOL_ARG_KEYS[name]){
+    if(Object.hasOwn(args,key) && args[key]!==undefined)picked[key]=args[key];
+  }
+  return {name,args:picked};
+}
 
 // MCP stdio does not identify its caller. Accept only the exact operation
 // observed in the selected root's PreToolUse, for one call and one binding.
@@ -17,10 +40,12 @@ export class MemoryTools {
     if(!owner || owner.conversationId!==event.conversationId || event.store==='cli' ||
       (event.rootConversationId!==undefined && event.rootConversationId!==owner.conversationId))return;
     if(event.ev==='Stop')this.grants=[];
-    if(event.ev!=='PreToolUse' || !event.memoryCall)return;
+    if(event.ev!=='PreToolUse' || !isPlainObject(event.memoryCall))return;
+    const call=pickDeclaredArgs(event.memoryCall.name,event.memoryCall.args);
+    if(!call)return;
     const now=Date.now();
     this.grants=this.grants.filter(g=>g.owner===owner && g.until>now).slice(-15);
-    this.grants.push({owner,until:now+15000,call:event.memoryCall});
+    this.grants.push({owner,until:now+15000,call});
   }
 
   consume(body:Record<string,unknown>){
