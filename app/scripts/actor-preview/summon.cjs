@@ -118,9 +118,9 @@ async function host(html,theme){
 }
 app.on('window-all-closed',()=>{});
 async function main(){
-  const {prepareCard}=await import('../plugin-local.mjs');
+  const {prepareArt}=await import('../plugin-local.mjs');
   const artwork=process.argv.includes('--art');
-  if(artwork)prepareCard();
+  if(artwork)prepareArt();
   const {page}=await import('../../../plugin/scripts/pet-mcp.mjs');
   const pixel=require('electron').nativeImage.createFromBitmap(Buffer.alloc(4),{width:1,height:1}).toPNG().toString('base64');
   const html=artwork?page():page(()=>pixel);

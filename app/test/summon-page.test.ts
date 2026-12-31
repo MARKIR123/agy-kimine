@@ -1,20 +1,21 @@
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {expect,it} from 'vitest';
-import {prepareCard} from '../scripts/plugin-local.mjs';
+import {prepareArt} from '../scripts/plugin-local.mjs';
 import {page,respond} from '../../plugin/scripts/pet-mcp.mjs';
 
 it('packages one self-contained resource before local install',async()=>{
   const root=mkdtempSync(join(tmpdir(),'summon-art-'));
-  const ui=join(root,'ui');
-  mkdirSync(ui);
+  const plugin=join(root,'plugin');
   try{
     writeFileSync(join(root,'sleep.png'),'sleep');
-    expect(()=>prepareCard(root,ui)).toThrow('缺少召唤卡图片 rise.png');
+    expect(()=>prepareArt(root,plugin)).toThrow('缺少插件图片 rise.png');
     writeFileSync(join(root,'rise.png'),'rise');
-    prepareCard(root,ui);
-    for(const pose of ['sleep','rise'])expect(readFileSync(join(ui,pose+'.png'),'utf8')).toBe(pose);
+    writeFileSync(join(root,'logo.png'),'logo');
+    prepareArt(root,plugin);
+    for(const pose of ['sleep','rise'])expect(readFileSync(join(plugin,'ui',pose+'.png'),'utf8')).toBe(pose);
+    expect(readFileSync(join(plugin,'assets/logo.png'),'utf8')).toBe('logo');
   }finally{rmSync(root,{recursive:true,force:true});}
   const list=await respond({id:1,method:'tools/list'});
   if(!list || !('result' in list))throw Error('missing tools');

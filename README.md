@@ -63,7 +63,7 @@
    npm run dev
    ```
 3. 安装或卸载本地 Antigravity 插件：
-   - 安装前请将两张本地召唤卡图片 `sleep.png`、`rise.png` 放到 `art/source/summon/` 目录。
+   - 安装前请将召唤卡图片 `sleep.png`、`rise.png` 和插件图标 `logo.png` 放到 `art/source/summon/` 目录。
    ```powershell
    npm run plugin:install
    # 卸载：

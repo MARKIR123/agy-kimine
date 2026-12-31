@@ -4,6 +4,7 @@
   "displayName": "Agy Mascot (氖猫桌宠)",
   "version": "0.3.0",
   "description": "Antigravity 桌面端伴随式 3D/像素桌宠，绑定单一主会话，同步对话与工具状态。",
+  "logo": "assets/logo.png",
   "license": "SEE LICENSE IN LICENSE",
   "author": {
     "name": "TBD (待填写作者名)",
