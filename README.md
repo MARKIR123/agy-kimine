@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://github.com/MARKIR123/agy-kimine/blob/showcase/hero.gif?raw=true" width="800" alt="基米奈：住在桌面上的像素猫娘，只认你的一个 Antigravity 会话。下面排着七个她，在走路、看手机、伸懒腰、赌气、眼泪汪汪、挥手和弯腰。">
+<img src="https://github.com/MARKIR123/agy-kimine/blob/showcase/hero.gif?raw=true" width="800" alt="基米奈：住在桌面上的像素猫娘，只认你的一个 Antigravity 会话。下面排着七个她，在走路、看手机、伸懒腰、赌气、眼泪汪汪、挥手和发呆。">
 
 # 基米奈 Kimine
 
