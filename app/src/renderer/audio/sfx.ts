@@ -1,113 +1,19 @@
-import purrOggDataUrl from './purr.ogg?inline';
-
-export interface SfxAudioParam {
-  value: number;
-  setValueAtTime(value: number, startTime: number): unknown;
-  linearRampToValueAtTime(value: number, endTime: number): unknown;
-  exponentialRampToValueAtTime(value: number, endTime: number): unknown;
-  cancelScheduledValues(cancelTime: number): unknown;
-}
-
-export interface SfxAudioNode {
-  connect(destination: SfxAudioNode | SfxAudioParam): unknown;
-  disconnect(): void;
-}
-
-export interface SfxGainNode extends SfxAudioNode {
-  readonly gain: SfxAudioParam;
-}
-
-export interface SfxOscillatorNode extends SfxAudioNode {
-  type: OscillatorType;
-  readonly frequency: SfxAudioParam;
-  onended: (() => void) | null;
-  start(when?: number): void;
-  stop(when?: number): void;
-}
-
-export interface SfxBiquadFilterNode extends SfxAudioNode {
-  type: BiquadFilterType;
-  readonly frequency: SfxAudioParam;
-  readonly Q: SfxAudioParam;
-}
-
-export interface SfxAudioBuffer {
-  readonly length: number;
-  readonly sampleRate: number;
-  readonly numberOfChannels: number;
-  getChannelData(channel: number): Float32Array;
-}
-
-export interface SfxBufferSourceNode extends SfxAudioNode {
-  buffer: SfxAudioBuffer | null;
-  loop: boolean;
-  readonly playbackRate?: SfxAudioParam;
-  onended: (() => void) | null;
-  start(when?: number): void;
-  stop(when?: number): void;
-}
-
-export interface SfxAudioContext {
-  readonly state: AudioContextState;
-  readonly currentTime: number;
-  readonly sampleRate: number;
-  readonly destination: SfxAudioNode | unknown;
-  createGain(): SfxGainNode;
-  createOscillator(): SfxOscillatorNode;
-  createBiquadFilter(): SfxBiquadFilterNode;
-  createBufferSource(): SfxBufferSourceNode;
-  createBuffer(
-    numberOfChannels: number,
-    length: number,
-    sampleRate: number,
-  ): SfxAudioBuffer;
-  decodeAudioData?(audioData: ArrayBuffer): Promise<SfxAudioBuffer>;
-  resume(): Promise<void>;
-  close?(): Promise<void>;
-}
+import { DEFAULT_VOICE, type VoiceSettings } from '../../shared/voice.js';
+import { gain, ramp, Sound } from './graph.js';
+import { decodePurr, startBrush, startPurr, type Mode } from './purr.js';
+import { speak } from './voice.js';
 
 export interface SfxOptions {
-  createContext?: () => SfxAudioContext | null;
-  now?: () => number;
+  createContext?: () => AudioContext | null;
   random?: () => number;
   volume?: number;
   muted?: boolean;
-  purrDataUrl?: string;
 }
 
-export interface BlipOptions {
-  baseFreq?: number;
-  durationMs?: number;
-}
-
-const DEFAULT_VOLUME = 0.5;
-
-const BLIP_BASE_FREQ_HZ = 620;
-const BLIP_PITCH_SPREAD = 0.08;
-const BLIP_DURATION_MS = 48;
-const BLIP_ATTACK_SEC = 0.004;
-const BLIP_THROTTLE_MS = 45;
-const BLIP_PEAK_GAIN = 0.14;
-const BLIP_FILTER_HZ = 2100;
-const BLIP_FILTER_Q = 0.85;
-
+const DEFAULT_VOLUME = .5;
 const STEP_DURATION_SEC = 0.046;
 const STEP_TONE_GAIN = 0.075;
 const STEP_NOISE_GAIN = 0.095;
-
-// Real cat purr loop (Wikimedia Commons File:Whiskers' purr edit.ogg, Public Domain)
-const PURR_PEAK_GAIN = 0.44;
-const PURR_GAIN_EXP = 1.25;
-const PURR_CUTOFF_MIN_HZ = 850;
-const PURR_CUTOFF_SPAN_HZ = 4650;
-const PURR_CUTOFF_EXP = 0.85;
-const PURR_FILTER_Q = 0.7;
-const PURR_FADE_IN_SEC = 0.4;
-const PURR_FADE_OUT_SEC = 0.8;
-const PURR_LEVEL_RAMP_SEC = 0.085;
-// Gentle ±3% playback-rate drift with period coprime to the 6.75s loop so long purrs never sound repetitive
-const PURR_RATE_DRIFT_DEPTH = 0.03;
-const PURR_RATE_DRIFT_PERIOD_SEC = 21.3;
 
 const THUD_BASE_START_HZ = 128;
 const THUD_START_SCALE_HZ = 36;
@@ -128,22 +34,6 @@ const DIZZY_FILTER_HZ = 1450;
 const DIZZY_FILTER_Q = 1.05;
 
 const MIN_GAIN = 0.0001;
-
-interface ActivePurr {
-  level: number;
-  src: SfxBufferSourceNode;
-  rateLfo: SfxOscillatorNode | null;
-  lpFilter: SfxBiquadFilterNode;
-  levelGain: SfxGainNode;
-  fadeGain: SfxGainNode;
-  fadeStartAt: number;
-  fadeStartVal: number;
-  fadeTargetVal: number;
-  fadeDurationSec: number;
-  fadingOut: boolean;
-  stopTimer: ReturnType<typeof setTimeout> | null;
-  nodes: SfxAudioNode[];
-}
 
 function clampUnit(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_VOLUME;
@@ -176,179 +66,186 @@ function normalizeBufferRms(data: Float32Array, targetRms: number, maxPeak = 0.9
   }
 }
 
-/**
- * Decode a base64 `data:` URI into a standalone ArrayBuffer without using `fetch()`,
- * ensuring compatibility with `file://` builds and strict CSP `connect-src`.
- */
-export function decodeDataUrlToArrayBuffer(dataUrl: string): ArrayBuffer | null {
-  if (typeof dataUrl !== 'string') return null;
-  const marker = ';base64,';
-  const idx = dataUrl.indexOf(marker);
-  if (idx < 0 || !dataUrl.startsWith('data:')) return null;
-  const base64 = dataUrl.slice(idx + marker.length);
-  if (!base64) return null;
-  try {
-    if (typeof globalThis.atob === 'function') {
-      const binary = globalThis.atob(base64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) {
-        bytes[i] = binary.charCodeAt(i);
-      }
-      return bytes.buffer;
-    }
-    if (typeof Buffer !== 'undefined') {
-      const buf = Buffer.from(base64, 'base64');
-      const copy = new Uint8Array(buf.byteLength);
-      copy.set(buf);
-      return copy.buffer;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function defaultCreateContext(): SfxAudioContext | null {
-  if (typeof window === 'undefined') return null;
-  const ctor =
-    window.AudioContext ??
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!ctor) return null;
-  try {
-    return new ctor() as unknown as SfxAudioContext;
-  } catch {
-    return null;
-  }
-}
 
 export class Sfx {
-  private readonly createContext: () => SfxAudioContext | null;
-  private readonly now: () => number;
   private readonly random: () => number;
-  private readonly purrDataUrl: string;
-
-  private ctx: SfxAudioContext | null = null;
-  private masterGain: SfxGainNode | null = null;
-  private softNoiseBuffer: SfxAudioBuffer | null = null;
-  private decodedPurrBuffer: SfxAudioBuffer | null = null;
-  private purrDecodePromise: Promise<SfxAudioBuffer | null> | null = null;
-  private purrDecodeFailed = false;
-  private activePurr: ActivePurr | null = null;
-  private purrWanted = false;
-  private purrWantedLevel = 0;
-
+  private ctx?: AudioContext;
+  private masterGain?: GainNode;
+  private voiceGain?: GainNode;
+  private petGain?: GainNode;
+  private softNoiseBuffer?: AudioBuffer;
   private volume: number;
   private muted: boolean;
   private dnd = false;
   private hasGesture = false;
-  private lastBlipAt = -Infinity;
+  private sleeping = false;
+  private active = 0;
   private stepParity: 0 | 1 = 0;
+  private settings: VoiceSettings = DEFAULT_VOICE;
+  private speech?: Sound;
+  private readonly petSounds = new Set<Sound>();
+  private purring?: ReturnType<typeof startPurr>;
+  private brush?: ReturnType<typeof startBrush>;
+  private buffers: Partial<Record<Mode,Promise<AudioBuffer | null>>> = {};
+  private wanted?: Mode;
+  private level = 0;
 
-  constructor(opts: SfxOptions = {}) {
-    this.createContext = opts.createContext ?? defaultCreateContext;
-    this.now = opts.now ?? (() => performance.now());
+  constructor(private readonly opts: SfxOptions = {}) {
     this.random = opts.random ?? Math.random;
-    this.purrDataUrl = opts.purrDataUrl ?? purrOggDataUrl;
     this.volume = clampUnit(opts.volume ?? DEFAULT_VOLUME);
     this.muted = Boolean(opts.muted);
   }
 
-  get currentVolume(): number {
-    return this.volume;
-  }
+  unlock() { this.hasGesture = true; }
 
-  get isMuted(): boolean {
-    return this.muted;
-  }
-
-  get isDnd(): boolean {
-    return this.dnd;
-  }
-
-  unlock(): void {
-    this.hasGesture = true;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
-    }
-  }
-
-  setVolume(volume: number): void {
+  setVolume(volume: number) {
     this.volume = clampUnit(volume);
     this.syncMasterGain();
-    if (this.isSilenced()) {
-      this.forceStopPurr();
-    }
   }
-
-  setMuted(muted: boolean): void {
-    this.muted = Boolean(muted);
+  setMuted(muted: boolean) {
+    this.muted = muted;
     this.syncMasterGain();
-    if (this.isSilenced()) {
-      this.forceStopPurr();
-    }
   }
-
-  setDnd(dnd: boolean): void {
-    this.dnd = Boolean(dnd);
+  setDnd(dnd: boolean) {
+    this.dnd = dnd;
     this.syncMasterGain();
-    if (this.dnd) {
-      this.forceStopPurr();
+  }
+  setVoice(next: VoiceSettings) {
+    if (this.settings.voice !== next.voice || !next.voiceVolume) this.stopSpeech();
+    this.settings = next;
+    if (this.ctx) {
+      ramp(this.voiceGain!.gain,next.voiceVolume,this.ctx.currentTime);
+      ramp(this.petGain!.gain,next.purrEnabled ? next.purrVolume : 0,this.ctx.currentTime);
+    }
+    if (!next.purrEnabled || !next.purrVolume) this.stopPet();
+  }
+
+  private isSilenced() { return this.muted || this.dnd || !this.volume; }
+  private syncMasterGain() {
+    if (this.ctx) ramp(this.masterGain!.gain,this.isSilenced() ? 0 : this.volume,this.ctx.currentTime);
+    if (this.isSilenced()) {
+      this.stopSpeech();
+      this.stopPet();
     }
   }
 
-  blip(opts?: BlipOptions): boolean {
-    if (this.isSilenced()) return false;
-    const nowMs = this.now();
-    if (nowMs - this.lastBlipAt < BLIP_THROTTLE_MS) {
-      return false;
+  // A gesture alone never opens an audio device. Suspend on the final ended
+  // event, including the last source in a crossfade. No idle timer.
+  private acquirePlayableContext() {
+    if (!this.ctx) {
+      try {
+        const ctx = this.opts.createContext ? this.opts.createContext() : new AudioContext();
+        if (!ctx) return;
+        this.ctx = ctx;
+        this.masterGain = gain(ctx,this.volume);
+        this.voiceGain = gain(ctx,this.settings.voiceVolume);
+        this.petGain = gain(ctx,this.settings.purrEnabled ? this.settings.purrVolume : 0);
+        this.voiceGain.connect(this.masterGain);
+        this.petGain.connect(this.masterGain);
+        this.masterGain.connect(ctx.destination);
+      } catch { return; }
     }
+    const ctx = this.ctx;
+    if (ctx.state === 'closed') return;
+    if (this.sleeping || ctx.state === 'suspended') {
+      if (!this.sleeping && !this.hasGesture) return;
+      this.sleeping = false;
+      void ctx.resume().catch(() => {});
+    }
+    return { ctx, master: this.masterGain! };
+  }
 
+  private finish() {
+    if (!--this.active && this.ctx && this.ctx.state !== 'closed') {
+      this.sleeping = true;
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  private track(bus: GainNode) {
+    this.active++;
+    const sound = new Sound(this.ctx!,bus,() => {
+      if (sound === this.speech) this.speech = undefined;
+      if (sound === this.brush?.sound) this.brush = undefined;
+      this.petSounds.delete(sound);
+      this.finish();
+    });
+    if (bus === this.petGain) this.petSounds.add(sound);
+    return sound;
+  }
+
+  private nextVoiceAt = 0;
+  stopSpeech() {
+    if (!this.speech) return;
+    this.speech.stop();
+    this.nextVoiceAt = this.speech.ctx.currentTime + .006;
+    this.speech = undefined;
+  }
+  say(text: string, thought = false) {
+    this.stopSpeech();
+    const {voice,voiceVolume} = this.settings;
+    if (this.isSilenced() || !voiceVolume || voice === 'off' || !text.trim()) return;
     const ready = this.acquirePlayableContext();
-    if (!ready) return false;
-    const { ctx, master } = ready;
+    if (!ready) return;
+    const sound = this.track(this.voiceGain!);
+    const notes = speak(sound,text,voice,thought,'kimine',Math.max(ready.ctx.currentTime,this.nextVoiceAt));
+    if (notes) {
+      this.speech = sound;
+      return notes;
+    }
+    sound.output.disconnect();
+    this.finish();
+  }
 
-    this.lastBlipAt = nowMs;
-
-    const baseFreq = opts?.baseFreq ?? BLIP_BASE_FREQ_HZ;
-    const durationSec = Math.max(
-      0.032,
-      Math.min(0.08, (opts?.durationMs ?? BLIP_DURATION_MS) / 1000),
-    );
-    const jitter = 1 + (this.random() * 2 - 1) * BLIP_PITCH_SPREAD;
-    const freq = baseFreq * jitter;
-    const t0 = ctx.currentTime;
-
-    // Warm filtered triangle with a gentle upward bubble pop
-    const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
-
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq * 0.92, t0);
-    osc.frequency.exponentialRampToValueAtTime(freq * 1.07, t0 + durationSec * 0.52);
-    osc.frequency.exponentialRampToValueAtTime(freq * 1.01, t0 + durationSec);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(BLIP_FILTER_HZ, t0);
-    filter.Q.setValueAtTime(BLIP_FILTER_Q, t0);
-
-    env.gain.setValueAtTime(MIN_GAIN, t0);
-    env.gain.linearRampToValueAtTime(BLIP_PEAK_GAIN, t0 + BLIP_ATTACK_SEC);
-    env.gain.exponentialRampToValueAtTime(MIN_GAIN, t0 + durationSec);
-
-    osc.connect(filter);
-    filter.connect(env);
-    env.connect(master);
-    osc.onended = () => {
-      osc.disconnect();
-      filter.disconnect();
-      env.disconnect();
-    };
-    osc.start(t0);
-    osc.stop(t0 + durationSec + 0.008);
-    return true;
+  private stopPet() {
+    this.wanted = this.purring = this.brush = undefined;
+    for (const sound of this.petSounds) sound.stop();
+  }
+  private canPet() {
+    return !this.isSilenced() && this.settings.purrEnabled && this.settings.purrVolume > 0;
+  }
+  rub(velocity: number, asleep = false) {
+    if (!(velocity > 0) || !this.canPet()) return;
+    const ready = this.acquirePlayableContext();
+    if (!ready) return;
+    const now = ready.ctx.currentTime;
+    if (!this.brush || now >= this.brush.until || now >= this.brush.limit) {
+      this.brush = startBrush(this.track(this.petGain!),now);
+    }
+    this.brush.move(velocity,asleep ? 'asleep' : 'awake',now);
+  }
+  purr(on: boolean, level = 1, asleep = false) {
+    if (!on || !this.canPet()) {
+      if (this.wanted) {
+        this.wanted = undefined;
+        this.purring?.release();
+        this.purring = undefined;
+      }
+      return;
+    }
+    const mode = asleep ? 'asleep' : 'awake';
+    this.level = clampUnit(level);
+    if (this.wanted === mode) {
+      if (this.purring?.mode === mode) this.purring.level(this.level);
+      return;
+    }
+    const ready = this.acquirePlayableContext();
+    if (!ready) return;
+    this.wanted = mode;
+    const {ctx} = ready;
+    this.active++;
+    const buffer = this.buffers[mode] ??= decodePurr(ctx,mode);
+    void buffer.then(data => {
+      if (this.wanted === mode && this.purring?.mode !== mode && this.ctx === ctx) {
+        this.purring?.release();
+        this.purring = undefined;
+        if (data) {
+          this.purring = startPurr(this.track(this.petGain!),data,mode);
+          this.purring.level(this.level);
+        }
+      }
+      this.finish();
+    });
   }
 
   step(): boolean {
@@ -382,7 +279,9 @@ export class Sfx {
     noise.connect(filter);
     filter.connect(noiseGain);
     noiseGain.connect(master);
+    this.active++;
     noise.onended = () => {
+      this.finish();
       noise.disconnect();
       filter.disconnect();
       noiseGain.disconnect();
@@ -402,76 +301,15 @@ export class Sfx {
 
     osc.connect(toneGain);
     toneGain.connect(master);
+    this.active++;
     osc.onended = () => {
+      this.finish();
       osc.disconnect();
       toneGain.disconnect();
     };
     osc.start(t0);
     osc.stop(t0 + STEP_DURATION_SEC + 0.008);
     return true;
-  }
-
-  purr(on: boolean, level = 1): void {
-    const clampedLevel = clampUnit(level);
-    if (!on || clampedLevel <= 0 || this.isSilenced()) {
-      this.purrWanted = false;
-      this.purrWantedLevel = 0;
-      if (this.isSilenced()) {
-        this.forceStopPurr();
-      } else {
-        this.fadeOutPurr();
-      }
-      return;
-    }
-
-    this.purrWanted = true;
-    this.purrWantedLevel = clampedLevel;
-
-    // If a purr instance already exists (playing OR fading out), reuse it smoothly so rapid re-petting never stacks
-    if (this.activePurr && this.ctx) {
-      const t0 = this.ctx.currentTime;
-      if (this.activePurr.fadingOut) {
-        this.resumeFadingPurr(this.activePurr, t0);
-      }
-      if (Math.abs(this.activePurr.level - clampedLevel) > 1e-4) {
-        this.activePurr.level = clampedLevel;
-        this.applyPurrLevel(this.activePurr, clampedLevel, t0, PURR_LEVEL_RAMP_SEC);
-      }
-      return;
-    }
-
-    const ready = this.acquirePlayableContext();
-    if (!ready) return;
-    const { ctx, master } = ready;
-
-    if (this.decodedPurrBuffer) {
-      this.startPurrSource(ctx, master, this.decodedPurrBuffer, clampedLevel);
-      return;
-    }
-
-    if (this.purrDecodeFailed || typeof ctx.decodeAudioData !== 'function') {
-      return;
-    }
-
-    if (!this.purrDecodePromise) {
-      this.purrDecodePromise = this.decodePurrAudio(ctx);
-      void this.purrDecodePromise.then((buffer) => {
-        if (!buffer) return;
-        if (!this.purrWanted || this.isSilenced() || this.purrWantedLevel <= 0) return;
-        if (this.ctx !== ctx || !this.masterGain || ctx.state === 'closed') return;
-        if (this.activePurr) {
-          if (this.activePurr.fadingOut) {
-            this.resumeFadingPurr(this.activePurr, ctx.currentTime);
-          }
-          if (Math.abs(this.activePurr.level - this.purrWantedLevel) > 1e-4) {
-            this.activePurr.level = this.purrWantedLevel;
-            this.applyPurrLevel(this.activePurr, this.purrWantedLevel, ctx.currentTime, PURR_LEVEL_RAMP_SEC);
-          }
-          return;
-        }
-        this.startPurrSource(ctx, this.masterGain, buffer, this.purrWantedLevel);
-      });
-    }
   }
 
   thud(strength: number): boolean {
@@ -508,7 +346,9 @@ export class Sfx {
     osc.connect(bodyFilter);
     bodyFilter.connect(toneGain);
     toneGain.connect(master);
+    this.active++;
     osc.onended = () => {
+      this.finish();
       osc.disconnect();
       bodyFilter.disconnect();
       toneGain.disconnect();
@@ -533,7 +373,9 @@ export class Sfx {
     knock.connect(knockFilter);
     knockFilter.connect(knockGain);
     knockGain.connect(master);
+    this.active++;
     knock.onended = () => {
+      this.finish();
       knock.disconnect();
       knockFilter.disconnect();
       knockGain.disconnect();
@@ -557,7 +399,9 @@ export class Sfx {
     noise.connect(noiseFilter);
     noiseFilter.connect(noiseGain);
     noiseGain.connect(master);
+    this.active++;
     noise.onended = () => {
+      this.finish();
       noise.disconnect();
       noiseFilter.disconnect();
       noiseGain.disconnect();
@@ -608,7 +452,9 @@ export class Sfx {
 
       osc.connect(env);
       env.connect(filter);
+      this.active++;
       osc.onended = () => {
+        this.finish();
         osc.disconnect();
         env.disconnect();
         if (idx === DIZZY_NOTES.length - 1) {
@@ -626,255 +472,13 @@ export class Sfx {
     return true;
   }
 
-  dispose(): void {
-    this.purrWanted = false;
-    this.purrWantedLevel = 0;
-    this.forceStopPurr();
-    if (this.ctx?.close) {
-      void this.ctx.close().catch(() => {});
-    }
-    this.ctx = null;
-    this.masterGain = null;
-    this.softNoiseBuffer = null;
-    this.decodedPurrBuffer = null;
-    this.purrDecodePromise = null;
-    this.purrDecodeFailed = false;
+  dispose() {
+    this.wanted = undefined;
+    void this.ctx?.close().catch(() => {});
+    this.ctx = undefined;
   }
 
-  private async decodePurrAudio(ctx: SfxAudioContext): Promise<SfxAudioBuffer | null> {
-    if (typeof ctx.decodeAudioData !== 'function') {
-      this.purrDecodeFailed = true;
-      return null;
-    }
-    const bytes = decodeDataUrlToArrayBuffer(this.purrDataUrl);
-    if (!bytes) {
-      this.purrDecodeFailed = true;
-      return null;
-    }
-    try {
-      const buffer = await ctx.decodeAudioData(bytes);
-      if (this.ctx === ctx) {
-        this.decodedPurrBuffer = buffer;
-      }
-      return buffer;
-    } catch {
-      if (this.ctx === ctx) {
-        this.purrDecodeFailed = true;
-      }
-      return null;
-    } finally {
-      if (this.ctx === ctx) {
-        this.purrDecodePromise = null;
-      }
-    }
-  }
-
-  private startPurrSource(
-    ctx: SfxAudioContext,
-    master: SfxGainNode,
-    buffer: SfxAudioBuffer,
-    level: number,
-  ): void {
-    const t0 = ctx.currentTime;
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.loop = true;
-
-    const nodes: SfxAudioNode[] = [src];
-    let rateLfo: SfxOscillatorNode | null = null;
-    if (src.playbackRate) {
-      src.playbackRate.setValueAtTime(1, t0);
-      rateLfo = ctx.createOscillator();
-      rateLfo.type = 'sine';
-      rateLfo.frequency.setValueAtTime(1 / PURR_RATE_DRIFT_PERIOD_SEC, t0);
-      const rateDepth = ctx.createGain();
-      rateDepth.gain.setValueAtTime(PURR_RATE_DRIFT_DEPTH, t0);
-      rateLfo.connect(rateDepth);
-      rateDepth.connect(src.playbackRate);
-      nodes.push(rateLfo, rateDepth);
-    }
-
-    const lpFilter = ctx.createBiquadFilter();
-    lpFilter.type = 'lowpass';
-    lpFilter.Q.setValueAtTime(PURR_FILTER_Q, t0);
-
-    const levelGain = ctx.createGain();
-    const fadeGain = ctx.createGain();
-    fadeGain.gain.setValueAtTime(MIN_GAIN, t0);
-    fadeGain.gain.linearRampToValueAtTime(1, t0 + PURR_FADE_IN_SEC);
-
-    nodes.push(lpFilter, levelGain, fadeGain);
-
-    src.connect(lpFilter);
-    lpFilter.connect(levelGain);
-    levelGain.connect(fadeGain);
-    fadeGain.connect(master);
-
-    const active: ActivePurr = {
-      level,
-      src,
-      rateLfo,
-      lpFilter,
-      levelGain,
-      fadeGain,
-      fadeStartAt: t0,
-      fadeStartVal: MIN_GAIN,
-      fadeTargetVal: 1,
-      fadeDurationSec: PURR_FADE_IN_SEC,
-      fadingOut: false,
-      stopTimer: null,
-      nodes,
-    };
-
-    this.applyPurrLevel(active, level, t0, 0);
-
-    src.start(t0);
-    rateLfo?.start(t0);
-    this.activePurr = active;
-  }
-
-  private getInterpolatedFade(purr: ActivePurr, nowSec: number): number {
-    if (purr.fadeDurationSec <= 0) return purr.fadeTargetVal;
-    const u = Math.max(0, Math.min(1, (nowSec - purr.fadeStartAt) / purr.fadeDurationSec));
-    const val = purr.fadeStartVal + (purr.fadeTargetVal - purr.fadeStartVal) * u;
-    return Math.max(MIN_GAIN, Math.min(1, val));
-  }
-
-  private applyPurrLevel(
-    purr: ActivePurr,
-    level: number,
-    nowSec: number,
-    rampSec: number,
-  ): void {
-    const targetGain = Math.max(MIN_GAIN, PURR_PEAK_GAIN * Math.pow(level, PURR_GAIN_EXP));
-    const targetCutoff = PURR_CUTOFF_MIN_HZ + PURR_CUTOFF_SPAN_HZ * Math.pow(level, PURR_CUTOFF_EXP);
-
-    if (rampSec <= 0) {
-      purr.levelGain.gain.setValueAtTime(targetGain, nowSec);
-      purr.lpFilter.frequency.setValueAtTime(targetCutoff, nowSec);
-      return;
-    }
-
-    const endAt = nowSec + rampSec;
-    purr.levelGain.gain.linearRampToValueAtTime(targetGain, endAt);
-    purr.lpFilter.frequency.linearRampToValueAtTime(targetCutoff, endAt);
-  }
-
-  private resumeFadingPurr(purr: ActivePurr, nowSec: number): void {
-    if (purr.stopTimer !== null) {
-      clearTimeout(purr.stopTimer);
-      purr.stopTimer = null;
-    }
-    const currentVal = this.getInterpolatedFade(purr, nowSec);
-    const remainingSec = Math.max(0.05, PURR_FADE_IN_SEC * (1 - currentVal));
-    purr.fadeGain.gain.cancelScheduledValues(nowSec);
-    purr.fadeGain.gain.setValueAtTime(currentVal, nowSec);
-    purr.fadeGain.gain.linearRampToValueAtTime(1, nowSec + remainingSec);
-    purr.fadeStartAt = nowSec;
-    purr.fadeStartVal = currentVal;
-    purr.fadeTargetVal = 1;
-    purr.fadeDurationSec = remainingSec;
-    purr.fadingOut = false;
-  }
-
-  private fadeOutPurr(): void {
-    const purr = this.activePurr;
-    if (!purr || !this.ctx || purr.fadingOut) return;
-
-    const t0 = this.ctx.currentTime;
-    const currentVal = this.getInterpolatedFade(purr, t0);
-    const fadeOutSec = Math.max(0.05, PURR_FADE_OUT_SEC * currentVal);
-
-    purr.fadeGain.gain.cancelScheduledValues(t0);
-    purr.fadeGain.gain.setValueAtTime(currentVal, t0);
-    purr.fadeGain.gain.linearRampToValueAtTime(MIN_GAIN, t0 + fadeOutSec);
-    purr.fadeStartAt = t0;
-    purr.fadeStartVal = currentVal;
-    purr.fadeTargetVal = MIN_GAIN;
-    purr.fadeDurationSec = fadeOutSec;
-    purr.fadingOut = true;
-
-    // Defer calling src.stop() until fade-out completes so rapid re-petting can rescue the same source seamlessly
-    purr.stopTimer = setTimeout(() => {
-      purr.stopTimer = null;
-      if (this.activePurr !== purr || !purr.fadingOut) return;
-      this.activePurr = null;
-      this.stopAndDisconnectPurr(purr, this.ctx?.currentTime ?? t0 + fadeOutSec);
-    }, Math.ceil(fadeOutSec * 1000) + 40);
-  }
-
-  private forceStopPurr(): void {
-    const purr = this.activePurr;
-    if (!purr) return;
-    this.activePurr = null;
-    if (purr.stopTimer !== null) {
-      clearTimeout(purr.stopTimer);
-      purr.stopTimer = null;
-    }
-    const nowSec = this.ctx?.currentTime ?? 0;
-    purr.fadeGain.gain.cancelScheduledValues(nowSec);
-    purr.fadeGain.gain.setValueAtTime(MIN_GAIN, nowSec);
-    this.stopAndDisconnectPurr(purr, nowSec + 0.01);
-  }
-
-  private stopAndDisconnectPurr(purr: ActivePurr, stopAt: number): void {
-    purr.src.onended = () => {
-      for (const node of purr.nodes) {
-        node.disconnect();
-      }
-    };
-    try {
-      purr.src.stop(stopAt);
-    } catch {
-      // Source may already be stopped
-    }
-    try {
-      purr.rateLfo?.stop(stopAt);
-    } catch {
-      // Oscillator may already be stopped
-    }
-  }
-
-  private isSilenced(): boolean {
-    return this.muted || this.dnd || this.volume <= 0;
-  }
-
-  private effectiveGain(): number {
-    return this.muted || this.dnd ? 0 : this.volume;
-  }
-
-  private syncMasterGain(): void {
-    if (!this.masterGain) return;
-    this.masterGain.gain.value = this.effectiveGain();
-  }
-
-  private ensureContext(): SfxAudioContext | null {
-    if (this.ctx) return this.ctx;
-    const created = this.createContext();
-    if (!created) return null;
-    this.ctx = created;
-    this.masterGain = created.createGain();
-    this.masterGain.gain.value = this.effectiveGain();
-    this.masterGain.connect(created.destination as SfxAudioNode);
-    return created;
-  }
-
-  private acquirePlayableContext(): { ctx: SfxAudioContext; master: SfxGainNode } | null {
-    const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return null;
-    if (ctx.state === 'suspended') {
-      if (!this.hasGesture) {
-        return null;
-      }
-      void ctx.resume().catch(() => {});
-    }
-    if (ctx.state === 'closed') {
-      return null;
-    }
-    return { ctx, master: this.masterGain };
-  }
-
-  private getSoftNoiseBuffer(ctx: SfxAudioContext): SfxAudioBuffer {
+  private getSoftNoiseBuffer(ctx: AudioContext): AudioBuffer {
     if (this.softNoiseBuffer) return this.softNoiseBuffer;
     const sampleRate = Math.max(8000, ctx.sampleRate || 44100);
     const length = Math.max(1, Math.floor(sampleRate * 1.0));
