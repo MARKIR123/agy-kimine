@@ -39,6 +39,8 @@ export async function pluginLocal(action, { execute = agy, wait = delay, warn = 
     if (!Array.isArray(installed)) throw Error('插件列表格式无效');
     if (installed.some(entry => entry?.name === name)) await disable();
     await execute(['plugin', 'install', plugin]);
+    // Installing over a disabled plugin keeps it disabled.
+    await execute(['plugin', 'enable', name]);
     return;
   }
   if (action !== 'uninstall') throw Error('仅支持安装或卸载氖猫插件');
