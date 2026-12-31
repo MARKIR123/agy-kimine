@@ -43,6 +43,12 @@
 5. **失败不自启。** 启动期间禁用按钮，通过一次性本地通道等就绪，最长 8 秒，断开即撤销等待。连续启动失败或短时崩溃按 5、30、120 秒退避，三次后提示检查安装。只记录失败次数和下次允许时间，下次点击时判断，成功稳定运行后清零。送回窝时先走到窝边，入窝后保存状态、关闭本机桥并正常退出。减少动态效果时直接入窝，动画超时也走正常退出流程。
 6. **离线不空转。** [宿主](https://antigravity.google/docs/mcp-apps/#antigravity-host-limits-and-notes)可保留 5 个隐藏页，关闭时没有释放通知。卡片无定时器、常驻连接或额外进程。[现有 Sidecar](../../../plugin/sidecars/pet/main.mjs)离线每 2 秒重试，且[宿主会自动启动它](https://antigravity.google/docs/build-plugins/#sidecars)。要达到整套插件离线零轮询，需先验证把原有敲门任务移到桌宠运行期间，按出站事件触发，验证通过后移除常驻循环并回归[主会话链路](2026-12-28-main-session-plugin-design.md)。宿主自己管理的 MCP 进程可能仍在等待输入，不能承诺宿主卸载它。
 
+## 新消息自动启动的判断
+
+[公开钩子文档](https://antigravity.google/docs/hooks/#preinvocation)说明，`PreInvocation` 在每次模型调用前触发。`invocationNum` 和 `initialNumSteps` 记录调用序号和已有步骤数。两者都没有标明是谁发起这次调用。`injectSteps.userMessage` 是钩子返回给宿主的内容。仓库的 `app/test/hook-bridge.test.ts` 也只验证了主会话身份与注入结果。
+
+目前无法同时排除工具续接、重试和桌宠敲门。因此本版只接受按钮或 `/gemini` 显式召唤，不增加自动启动开关或冷却计时。以后宿主若提供能区分消息来源的事件，再接入上面的十分钟规则。
+
 ## 实测结果（2026-12-30，Antigravity 桌面 App，临时会话）
 
 | 项 | 看到的 | 对实现的要求 |
