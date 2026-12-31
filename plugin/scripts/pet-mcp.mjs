@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { post } from './local.mjs';
+import { readServer, postTo } from './local.mjs';
 
 import { readFileSync } from 'node:fs';
 import { control } from './launch.mjs';
@@ -14,11 +14,28 @@ export function page(){
 }
 
 // Older pets do not enforce one-use grants for speech and screenshots.
-async function privateRequest(route,data){
-  const status=await post('/pet/status',{},500);
-  if(status?.service!=='agy-mascot' || status.version!==1)throw Error();
-  return post(route,data);
+// Pin each call to the endpoint we verified, even if server.json changes
+// during the handshake. Share only the version check, never a tool grant.
+export function privateBridge(discover=readServer,send=postTo){
+  let cached;
+  return async (route,data)=>{
+    const info=discover();
+    if(cached?.token!==info.token || cached.port!==info.port){
+      const check=send(info,'/pet/status',{},500).then(status=>{
+        if(status?.service!=='agy-mascot' || status.version!==1)throw Error();
+      });
+      cached={port:info.port,token:info.token,check};
+    }
+    const {check}=cached;
+    try{await check;}
+    catch(error){
+      if(cached?.check===check)cached=undefined;
+      throw error;
+    }
+    return send(info,route,data);
+  };
 }
+const privateRequest=privateBridge();
 const string={type:'string'};
 function memory(name,description,properties,required=[]) {
   return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}};
