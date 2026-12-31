@@ -45,6 +45,18 @@ describe('desktop sleep',()=>{
     expect(port.walkTo).not.toHaveBeenCalled();
     expect(port.homeReady).toHaveBeenCalledOnce();
   });
+  it('clears a nesting walk and a held sleeping gesture when the user hides the pet',()=>{
+    const {wire,tick,sleep,asleep}=setup();
+    tick(60000);tick(60000+SLEEP.nod);
+    expect(sleep.phase).toBe('nesting');
+    wire.hide(70000,start+70000);
+    expect(sleep.phase).toBe('awake');
+    asleep();
+    wire.press(1,false);
+    wire.lift(40);
+    wire.hide(100,start+100);
+    expect([wire.pressing,sleep.held,wire.quiet,wire.walking]).toEqual([false,false,false,null]);
+  });
   it('uses Sleep alone to doze, stops roaming, speech and capture even during nods',()=>{
     const {brain,wire,tick,sleep,port}=setup();
     expect(brain.update(0)).not.toBe('doze');

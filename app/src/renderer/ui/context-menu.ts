@@ -1,3 +1,4 @@
+import {shortcutOptions,toggleLabel} from '../../shared/toggle-shortcut.js';
 import {chatterOptions} from '../../shared/chatter.js';
 import type { MenuAction, MenuState, ScreenWatch } from '../../shared/types.js';
 import { createPixelIcon, type PixelIconName } from './icons.js';
@@ -132,12 +133,12 @@ export function buildContextMenuModel(
     {
       kind: 'action',
       id: 'hide',
-      label: '隐藏氖猫',
+      label: toggleLabel(state),
       icon: 'eyeClosed',
       action: 'hide',
     },
     {
-      kind: 'submenu',
+      kind:'submenu',
       id: 'scale',
       label: '缩放倍数',
       icon: 'magnifier',
@@ -147,6 +148,13 @@ export function buildContextMenuModel(
         label: `${s}×`,
         action: `setScale:${s}` as MenuAction,
         checked: state.scale === s,
+      })),
+    },
+    {
+      kind: 'submenu',
+      id:'shortcut',icon:'keyboard',label:state.shortcutTaken?'快捷键（被占用）':'快捷键',
+      children:shortcutOptions(state).map(({key,label,checked,action})=>({
+        kind:'action',id:'shortcut-'+key,label,checked,action,
       })),
     },
     {

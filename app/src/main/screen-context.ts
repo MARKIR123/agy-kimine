@@ -60,7 +60,7 @@ function getElectron(): typeof import('electron') | null {
   return null;
 }
 
-const foregroundProbe = new ForegroundProbeProcess();
+export const foregroundProbe = new ForegroundProbeProcess();
 let lastForegroundCenter: { x: number; y: number } | null = null;
 
 export function disposeForegroundProbe(): void {

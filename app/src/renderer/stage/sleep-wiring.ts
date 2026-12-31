@@ -102,6 +102,13 @@ export class SleepWiring {
     }
   }
 
+  hide(now:number,wall:number){
+    this.gesture=undefined;
+    this.touch(now);
+    this.sleep.interrupt(now);
+    this.sync(now,wall);
+  }
+
   pause(reason:string,on:boolean,now:number,wall:number){
     const before=this.suspended;
     if(on)this.paused.add(reason);else this.paused.delete(reason);
