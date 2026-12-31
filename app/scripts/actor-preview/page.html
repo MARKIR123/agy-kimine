@@ -69,9 +69,9 @@ input[type=range]{width:100%;accent-color:var(--hot)}output{color:var(--dim);tex
 <script>
 const $=id=>document.getElementById(id);
 const GROUPS=[
- ['平时',[['idle','站立呼吸'],['idle_ear_twitch','抖耳'],['idle_tail_flick','甩尾'],['walk_r','往右走'],['walk_l','往左走'],['listen','倾听'],['think','思考'],['phone','拿手机'],['idle_act_think','短思考'],['idle_act_look_up','抬头'],['idle_act_look_back','回头'],['idle_act_yawn','打哈欠'],['idle_act_scratch','挠痒'],['idle_act_sit','坐下'],['doze','打瞌睡']]],
+ ['平时',[['idle','站立呼吸'],['idle_ear_twitch','抖耳'],['idle_tail_flick','甩尾'],['walk_r','往右走'],['walk_l','往左走'],['listen','倾听'],['think','思考'],['phone','拿手机'],['idle_act_think','短思考'],['idle_act_stretch','伸懒腰'],['idle_act_look_up','抬头'],['idle_act_look_back','回头'],['idle_act_yawn','打哈欠'],['yawn-b','忍住哈欠揉眼睛'],['idle_act_scratch','挠痒'],['idle_act_sit','坐下'],['tidy-nest','整理小窝'],['doze','打瞌睡']]],
  ['撸猫',[['pet_enjoy','享受'],['pet_enjoy@smug','得意'],['rub_head_l_0','揉头左'],['rub_head_r_0','揉头右'],['rub_chin_0','揉下巴'],['rub_face_l_0','揉左脸'],['rub_face_r_0','揉右脸'],['rub_ear_twitch_0','揉耳朵'],['rub_ear_shy_0','耳朵害羞'],['rub_belly_shy_0','肚子：害羞'],['rub_belly_guard_0','肚子：防备'],['rub_belly_angry_0','肚子：生气'],['pet_annoyed','不耐烦']]],
- ['情绪',[['wave_oh','招手'],['cheer','欢呼'],['sulk','生闷气'],['shocked','吃惊'],['cry','哭'],['dizzy','头晕'],['hiss','哈气'],['face_scheme','使坏'],['face_moved','感动']]],
+ ['情绪',[['wave_oh','招手'],['cheer','欢呼'],['cheer@big','大欢呼'],['sulk','生闷气'],['shocked','吃惊'],['cry','哭'],['dizzy','头晕'],['hiss','哈气'],['face_scheme','使坏'],['face_moved','感动']]],
  ['拖拽',[['dragged','被拎起'],['float_0','浮空'],['fall_0','下落'],['land_0','落地']]],
 ];
 const NAME=Object.fromEntries(GROUPS.flatMap(g=>g[1]));
@@ -91,7 +91,7 @@ function clearHands(){
   hands?.clear();press?.clear();stamps=[];petDemo=false;
   view.classList.remove('actor-hand');
 }
-function supports(a){return api.supports(a)}
+function supports(a){return api.supports(a==='yawn-b'?'idle_act_yawn':a)}
 for(const [key,name] of [['white','白手套'],['skin','肤色'],['off','不显示']]){
   button($('hand-colors'),name,'color',key,()=>{
     color=key;
@@ -246,8 +246,8 @@ $('burst').onclick=()=>{
   resetGrip();S.mode='look';S.pause=false;S.loop=false;previewFur(null);
   play('hiss');
 };
-function geo(){const r=view.getBoundingClientRect(),z=(napMode||S.mode==='drag')&&wide
-    ? Math.min(S.zoom,Math.max(1,Math.floor(Math.min(r.width/250,r.height/240)))) : S.zoom;return{r,z,x:api.screenPixel(r.width/2-64*z+S.px*z),y:api.screenPixel(r.height*.5-72*z+S.py*z)}}
+function geo(){const r=view.getBoundingClientRect(),tidy=S.anim==='tidy-nest',z=(tidy||napMode||S.mode==='drag')&&wide
+    ? Math.min(S.zoom,Math.max(1,Math.floor(Math.min(r.width/250,r.height/240)))) : S.zoom;return{r,z,x:api.screenPixel(r.width/2-(tidy?24:64)*z+S.px*z),y:api.screenPixel(r.height*.5-72*z+S.py*z)}}
 function track(e){const g=geo();S.mx=(e.clientX-g.r.left-g.x)/g.z;S.my=(e.clientY-g.r.top-g.y)/g.z}
 const over=()=>shown ? wide.has(Math.floor(S.mx-shown.dx),Math.floor(S.my-shown.dy))
   : her?.has(Math.floor(S.mx),Math.floor(S.my));
@@ -377,7 +377,7 @@ function advance(dt){
     if($('grudge').value!==value)$('grudge').value=$('grudge').nextElementSibling.textContent=value;
     paint(0,nap.sleep.sleeping&&!nap.player);return;
   }
-  S.clock+=dt;const spec=api.getSpec(S.anim),dur=spec?.durationMs??(S.anim.startsWith('hiss')?1650:0),age=S.clock-S.start;
+  S.clock+=dt;const spec=api.getSpec(S.anim==='yawn-b'?'idle_act_yawn':S.anim),dur=spec?.durationMs??(S.anim.startsWith('hiss')?1650:0),age=S.clock-S.start;
   if(auto){
     const t=age/1000, u=Math.max(0,t-3.35), a=player.anchor;
     const k=Math.min(1,t/.44);
@@ -396,7 +396,7 @@ function advance(dt){
     if(!stage.pet.rubbing)S.down=false;
   }
   else if(dur&&age>=(S.anim==='cry'?10000:dur)&&!S.down){if(S.mode==='drag'){play(S.after||'idle');S.after=null}else if(!S.loop)play('idle');else if(!spec?.loop)play(S.anim)}
-  let anim=S.anim;if(anim==='idle'&&S.mode==='look'&&S.mx!==null)anim='gaze_l';
+  let anim=S.anim==='yawn-b'?'idle_act_yawn':S.anim;if(anim==='idle'&&S.mode==='look'&&S.mx!==null)anim='gaze_l';
   const walking=anim.startsWith('walk');
   let delta=0;
   if(walking&&!livePet){
@@ -431,11 +431,13 @@ function advance(dt){
     stamps=hands?.layout(shown.contacts)??[];
     paint(0);return;
   }
-  if(cell.width!==her.W){cell.width=her.W;cell.height=her.H;ctl.invalidateCache()}
+  const rig=(anim==='cheer@big'||anim==='tidy-nest')&&!reduced.matches&&wide?wide:her;
+  if(cell.width!==rig.W){cell.width=rig.W;cell.height=rig.H;ctl.invalidateCache()}
   const manual=S.bristle==null?{}:{bristle:S.bristle,tailBristle:S.bristle};
-  const proxy={draw:(p,l)=>her.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180,
+  const proxy={LM:rig.LM,draw:(p,l)=>rig.draw({...p,...manual,yaw:(p.yaw||0)+S.yaw*Math.PI/180,
     loopKey:S.bristle==null&&!S.yaw&&!$('colliders').checked?p.loopKey:undefined},l)};
-  const out=ctl.render(proxy,{now:S.clock,anim,touch,speech,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,...(livePet?S.sample:{}),moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px,S.py],bodyShear:0});
+  const out=ctl.render(proxy,{now:S.clock,anim,yawnVariant:S.anim==='yawn-b'?'b':'a',touch,speech,reducedMotion:reduced.matches,cursor,light:S.light&&cursor?{mode:'mouse',mouse:cursor}:{mode:'off'},bigNativeSize:big,bigLightPad:{x:0,top:0},walkDeltaNative:delta,...(livePet?S.sample:{}),moods:her.moods,px:data.px,restart:S.restart,windowPosition:[S.px,S.py],bodyShear:0});
+  shown=rig===wide?{image:out.image,dx:(her.W-rig.W)/2,dy:(her.H-rig.H)/2,bounds:{x:0,w:her.W}}:null;
   drewActor=out.redrawn;
   if(S.bristle==null && drewActor)$('bristle').value=out.quantized.bristle??0;
   actorImage=out.image;
@@ -459,6 +461,7 @@ function paint(height,quiet=false){
   ctx.fillStyle='#ffffff22';ctx.fillRect(0,ground,w,1);
   const lift=Math.max(height,-S.py),half=Math.max(12,30-lift*.25);ctx.fillStyle='#1d1a3040';
   const cx=shown?shown.bounds.x+shown.bounds.w/2:64;
+  if(!napMode && S.anim==='tidy-nest')bedLayer?.draw(ctx,api.tidyBed(-api.TIDY_OFFSET,reduced.matches?0:S.clock-ctl.fxState.started),g.x,g.y,g.z);
   if(napMode)bedLayer.draw(ctx,nap.output.bed,g.x,g.y,g.z);
   if(!napMode||!nap.output.bed){
   ctx.fillRect(g.x+(cx-half)*g.z,ground-2*g.z,half*2*g.z,g.z);

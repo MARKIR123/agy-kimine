@@ -61,7 +61,40 @@ const prog=(v,f)=>{
  }
  gl.linkProgram(p);
  pending.push([p,u]);
- return{use(o={},t={}){gl.useProgram(p);let k=0;for(const n in t)if(u[n]){gl.activeTexture(gl.TEXTURE0+k);gl.bindTexture(u[n][1]===gl.SAMPLER_2D_ARRAY?gl.TEXTURE_2D_ARRAY:gl.TEXTURE_2D,t[n]);gl.uniform1i(u[n][0],k++)}for(const n in o){const q=u[n];if(!q)continue;const v=o[n];({[gl.FLOAT]:()=>gl.uniform1f(q[0],v),[gl.INT]:()=>gl.uniform1i(q[0],v),[gl.FLOAT_VEC2]:()=>gl.uniform2fv(q[0],v),[gl.FLOAT_VEC3]:()=>gl.uniform3fv(q[0],v),[gl.FLOAT_VEC4]:()=>gl.uniform4fv(q[0],v)})[q[1]]?.()}}}};
+ return {use(values={},textures={}){
+   gl.useProgram(p);
+   let unit=0;
+   for(const name in textures){
+     const q=u[name];
+     if(!q)continue;
+     gl.activeTexture(gl.TEXTURE0+unit);
+     gl.bindTexture(q.type===gl.SAMPLER_2D_ARRAY?gl.TEXTURE_2D_ARRAY:gl.TEXTURE_2D,textures[name]);
+     if(q.last!==unit)gl.uniform1i(q.location,q.last=unit);
+     unit++;
+   }
+   for(const name in values){
+     const q=u[name];
+     if(!q)continue;
+     const value=values[name];
+     // The bone palette changes in place. Small vectors are copied so
+     // callers can also reuse their storage between draws.
+     if(q.size>1){gl.uniform4fv(q.location,value);continue}
+     if(q.type===gl.FLOAT || q.type===gl.INT){
+       if(q.last===value)continue;
+       q.last=value;
+       if(q.type===gl.FLOAT)gl.uniform1f(q.location,value);
+       else gl.uniform1i(q.location,value);
+     }else{
+       const a=q.vector;
+       if(a[0]===value[0] && a[1]===value[1] && a[2]===value[2] && a[3]===value[3])continue;
+       a[0]=value[0];a[1]=value[1];a[2]=value[2];a[3]=value[3];
+       if(q.type===gl.FLOAT_VEC2)gl.uniform2fv(q.location,value);
+       else if(q.type===gl.FLOAT_VEC3)gl.uniform3fv(q.location,value);
+       else gl.uniform4fv(q.location,value);
+     }
+   }
+ }};
+};
 prog.ready=async()=>{
  check();
  if(parallel){
@@ -75,19 +108,20 @@ prog.ready=async()=>{
   const count=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
   for(let i=0;i<count;i++){
    const a=gl.getActiveUniform(p,i);
-   u[a.name.replace('[0]','')]=[gl.getUniformLocation(p,a.name),a.type];
+   u[a.name.replace('[0]','')]={location:gl.getUniformLocation(p,a.name),type:a.type,size:a.size,vector:[]};
   }
  }
 };
 if(signal)await pause();
-const L=actor,LM=await LiveModel(gl,{live:L,mesh,pause:signal && pause},prog,tex),W=LM.CW,H=L.height||144,C=new Uint8Array(W*H*4),N=new Uint8Array(W*H*4),M=new Uint8Array(W*H*4),image=new ImageData(W,H);
+const L=actor,LM=await LiveModel(gl,{live:L,mesh,packPicking:true,pause:signal && pause},prog,tex),W=LM.CW,H=L.height||144,C=new Uint8Array(W*H*4),N=new Uint8Array(W*H*4),image=new ImageData(W,H);
 check();
 if(signal){
   await pause();
   LM.render({t:0,yaw:0},0,true);
   await drain();
 }
-let maskReady = false, yaw = 0;
+// C stores palette index, depth, part and material in one readback.
+let yaw = 0;
 const read=(k,a)=>{gl.readBuffer(gl.COLOR_ATTACHMENT0+k);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,a)};
 // Retain only unlit, settled phases. A cached pixel needs one palette index,
 // one part and one depth byte. Bound storage independently for each canvas.
@@ -96,49 +130,64 @@ const limit=Math.floor(6*1024*1024/(W*H*3+LM.bone.byteLength));
 function draw(s,light){
  check();
  yaw=s.yaw||0;
- const key=!light && s.loopKey;
+ const key=s.loopKey && !s.wrists && !light && !LM.clothMoving && !LM.sleevesRaised ? s.loopKey : undefined;
  const hit=key && loop.get(key);
  if(hit){
    LM.bone.set(hit.bone);
    for(let i=0,j=0;i<C.length;i+=4){
      C[i]=hit.raster[j++];
-     M[i+2]=hit.raster[j++];
-     M[i+3]=hit.raster[j++];
+     rgba[i/4]=palette[C[i]];
+     C[i+1]=hit.raster[j++];
+     C[i+2]=hit.raster[j++];
    }
-   maskReady=true;
-   return colorize();
+   return image;
  }
  LM.render({t:0,yaw:0,...s},0,true);
  gl.bindFramebuffer(gl.FRAMEBUFFER,LM.B.o.f);
  read(0,C);
  if(light)read(1,N);
- maskReady=Boolean(light || key);
- if(maskReady)read(2,M);
  gl.readBuffer(gl.COLOR_ATTACHMENT0);
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
- if(key && limit){
+ if(key && limit && !LM.clothMoving){
    if(loop.size>=limit)loop.delete(loop.keys().next().value);
    const raster=new Uint8Array(W*H*3);
    for(let i=0,j=0;i<C.length;i+=4){
      raster[j++]=C[i];
-     raster[j++]=M[i+2];
-     raster[j++]=M[i+3];
+     raster[j++]=C[i+1];
+     raster[j++]=C[i+2];
    }
    loop.set(key,{bone:LM.bone.slice(),raster});
  }
  return colorize(light);
 };
+// The unlit path is one palette lookup per pixel, including transparent
+// pixels. Build the lookup using the same byte order as ImageData.
+const rgba=new Uint32Array(image.data.buffer);
+const palette=new Uint32Array(256);
+const bytes=new Uint8Array(palette.buffer);
+L.tones[0].forEach(([r,g,b],i)=>bytes.set([r,g,b,255],4*(i+1)));
 function colorize(light){
- const o=image.data,d=light&&light.dir,q=d?Math.hypot(...d):1;for(let i=0;i<o.length;i+=4){const c=C[i];if(!c){o[i]=o[i+1]=o[i+2]=o[i+3]=0;continue}let b=0;
-  if(light){const m=255-M[i],n=[N[i]/127.5-1,N[i+1]/127.5-1,N[i+2]/127.5-1],w=m===3?.30:.08,k=light.key*Math.max((n[0]*d[0]+n[1]*d[1]+n[2]*d[2])/q+w,0)/(1+w),r=.72+.28*n[1]+.12*n[2]+k/light.ambient;b=m===5?0:r<(m===3?.40:.62)?1:r<(m===1||m===7?1.62:1.36)?0:r<4?2:3}
-  const v=L.tones[b][c-1];o[i]=v[0];o[i+1]=v[1];o[i+2]=v[2];o[i+3]=255}
+ if(!light){
+   for(let i=0;i<rgba.length;i++)rgba[i]=palette[C[4*i]];
+   return image;
+ }
+ const o=image.data,d=light.dir,q=Math.hypot(...d);
+ for(let i=0;i<o.length;i+=4){
+   const c=C[i];
+   if(!c){rgba[i/4]=0;continue}
+   const m=255-C[i+3],x=N[i]/127.5-1,y=N[i+1]/127.5-1,z=N[i+2]/127.5-1;
+   const w=m===3?.30:.08,k=light.key*Math.max((x*d[0]+y*d[1]+z*d[2])/q+w,0)/(1+w);
+   const r=.72+.28*y+.12*z+k/light.ambient;
+   const b=m===5?0:r<(m===3?.40:.62)?1:r<(m===1||m===7?1.62:1.36)?0:r<4?2:3;
+   const v=L.tones[b][c-1];
+   o[i]=v[0];o[i+1]=v[1];o[i+2]=v[2];o[i+3]=255;
+ }
  return image;
 }
 
 // Keep the displayed joints and hit mask intact while the GPU writes the next
-// frame. Read both attachments in one transfer on the following animation tick.
+// frame. Transfer the packed pixels on the following animation tick.
 const pack=gl.PIXEL_PACK_BUFFER;
-const pixels=new Uint8Array(C.length+M.length);
 const displayed=LM.bone.slice(), next=LM.bone.slice();
 let buffer, nextYaw;
 function queue(s) {
@@ -147,11 +196,9 @@ function queue(s) {
     buffer=gl.createBuffer();
     if(!buffer)throw Error('Cannot allocate actor readback');
     gl.bindBuffer(pack,buffer);
-    gl.bufferData(pack,pixels.length,gl.STREAM_READ);
+    gl.bufferData(pack,C.length,gl.STREAM_READ);
     gl.bindBuffer(pack,null);
   }
-  // Resolve the first synchronous frame's lazy mask before replacing the FBO.
-  if(!maskReady)readMask();
   displayed.set(LM.bone);
   LM.render({t:0,yaw:0,...s},0,true);
   next.set(LM.bone);
@@ -160,7 +207,6 @@ function queue(s) {
   gl.bindFramebuffer(gl.FRAMEBUFFER,LM.B.o.f);
   gl.bindBuffer(pack,buffer);
   read(0,0);
-  read(2,C.length);
   gl.bindBuffer(pack,null);
   gl.readBuffer(gl.COLOR_ATTACHMENT0);
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
@@ -169,30 +215,18 @@ function queue(s) {
 function present() {
   check();
   gl.bindBuffer(pack,buffer);
-  gl.getBufferSubData(pack,0,pixels);
+  gl.getBufferSubData(pack,0,C);
   gl.bindBuffer(pack,null);
-  C.set(pixels.subarray(0,C.length));
-  M.set(pixels.subarray(C.length));
-  maskReady=true;
   LM.bone.set(next);
   yaw=nextYaw;
   return colorize();
 }
-function readMask(){
-  gl.bindFramebuffer(gl.FRAMEBUFFER,LM.B.o.f);
-  read(2,M);
-  gl.readBuffer(gl.COLOR_ATTACHMENT0);
-  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-  maskReady=true;
-}
-// Picking only needs a readback on pointer down. The mask's A channel
-// is the visible part after voting, B is front depth in half-dot units.
+// Front depth is encoded in half-dot units around 128.
 function sample(x,y) {
   x = Math.floor(x); y = Math.floor(y);
   const i = 4*(y*W+x);
   if (x<0 || y<0 || x>=W || y>=H || !C[i]) return null;
-  if(!maskReady)readMask();
-  return { part:M[i+3], depth:(M[i+2]-128)*.5, yaw };
+  return { part:C[i+2], depth:(C[i+1]-128)*.5, yaw };
 }
 signal?.removeEventListener('abort',dispose);
 return{W,H,draw,queue,present,dispose,LM,get yaw(){return yaw},sample,moods:LM.MOODS,names:L.names,has:(x,y)=>x>=0&&y>=0&&x<W&&y<H&&C[(y*W+x)*4]>0};

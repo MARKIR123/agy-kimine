@@ -50,7 +50,7 @@ export function thinkPose(ctx:ActorMoveContext,px:number,short:boolean):ActorMov
   const support=leg(turns,'L',0,drop*.93,0);
   return {
     moodName:'open', yawDeg:0, lookDeg:0,
-    downGaze,sideGaze:glanceWeight,scales:f.scales,fists:[f.gripL,f.gripR],ankles:[support,ankle],turns,
+    downGaze,sideGaze:glanceWeight,fists:[f.gripL,f.gripR],ankles:[support,ankle],turns,
     wave:null,air:0,crouch:0,shadowHeightDots:0,allowBlink:true,
   };
 }

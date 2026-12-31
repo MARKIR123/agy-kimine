@@ -57,7 +57,7 @@ export function executePerform(action: PerformAction, ctx: PerformContext): Perf
       const anim = findFace(ctx.atlas, action.face);
       if (!anim) return { ok: false, error: `没有这个姿势：${action.face}` };
       if (!ctx.interacting) {
-        ctx.brain.playPerformance(anim, DEFAULT_PERFORMANCE_MS, ctx.now, ctx.waitForSpeech);
+        ctx.brain.playPerformance(anim, ctx.brain.performanceDuration(anim, DEFAULT_PERFORMANCE_MS), ctx.now, ctx.waitForSpeech);
       }
       break;
     }
@@ -68,7 +68,7 @@ export function executePerform(action: PerformAction, ctx: PerformContext): Perf
         return { ok: false, error: `没有这个姿势：${action.name}` };
       }
       if (!ctx.interacting) {
-        ctx.brain.playPerformance(anim, action.ms ?? DEFAULT_PERFORMANCE_MS, ctx.now, ctx.waitForSpeech);
+        ctx.brain.playPerformance(anim, action.ms ?? ctx.brain.performanceDuration(anim, DEFAULT_PERFORMANCE_MS), ctx.now, ctx.waitForSpeech);
       }
       break;
     }

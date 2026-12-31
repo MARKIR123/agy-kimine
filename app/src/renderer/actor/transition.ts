@@ -38,6 +38,7 @@ export class PoseTransition {
   private source?: { a:Sample; b:Sample; before:ReturnType<typeof channels>; from:ReturnType<typeof channels> };
   private key?:string;
   get active() { return !!this.source; }
+  get lastWrists() { return this.last?.frame.pose.wrists; }
 
   step(time:number,key:string,goal:SleepFrame,directFrom?:string) {
     const last = this.last;

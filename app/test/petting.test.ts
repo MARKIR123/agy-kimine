@@ -168,7 +168,7 @@ describe('live petting',()=>{
       if (prev) for(const key of Object.keys(max) as (keyof typeof max)[]) {
         max[key]=Math.max(max[key],Math.abs(prev[key]-q[key]));
       }
-      const guard=q.scales?.[0]?.[2]??0;
+      const guard=(q.extraTurns.find(([b,k])=>b==='foreL' && k===1)?.[2]??0)/-65;
       if(guard>.15 && guard<.85)half=true;
       if(q.mood!==face && DEFAULT_ACTOR_MOODS[q.mood]!=='shut') {
         expect(now-changed).toBeGreaterThanOrEqual(PET.faceHold);

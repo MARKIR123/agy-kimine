@@ -23,15 +23,14 @@ export function moveAccents(
     // Leave a pixel above the cowlick and below the longest kick.
     scales.push(['ahoge', [1, 1, .85], pickedUp]);
     turns.push(['hips', 0, 0, 3 * pickedUp * px]);
-  } else if (anim === 'wave_oh' || anim === 'cheer' || anim === 'shocked') {
+  } else if (anim === 'wave_oh' || anim === 'shocked') {
     const shock = anim === 'shocked';
-    const wave = anim === 'wave_oh';
-    const t = shock ? elapsed : elapsed % (wave ? 1600 : 820);
-    const land = shock ? 200 : wave ? 470 : 490;
+    const t = shock ? elapsed : elapsed % 1600;
+    const land = shock ? 200 : 470;
     // Shock has its own 200ms startle translation, no built-in crouch.
     const pressure = shock
       ? t < 65 ? Math.sin(t / 65 * Math.PI / 2) : t >= land ? Math.max(0, 1 - (t-land)/120) : 0
-      : Math.min(1, crouch / (wave ? .65 : .7));
+      : Math.min(1, crouch / .65);
     if (pressure > 0) {
       vertical -= .1 * pressure;
       // Scaling about hips shortens the legs. Lower the pivot by the change

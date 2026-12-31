@@ -109,7 +109,7 @@ function support(a:Volume,s:Support):Contact|null {
 
 // An arm or tuft may pass in front of the skull without touching it in 3D.
 // Keep the small projected eye/mouth area clear as a separate visual constraint.
-function face(a:Volume,head:Volume,yaw:number):Contact|null {
+function face(a:Volume,head:Volume,yaw:number,stretch:boolean):Contact|null {
   const c=Math.cos(yaw),s=Math.sin(yaw),h=head.axes!,m=head.basis!;
   const centre=plus(head.centre,col(m,2),-h[2]*.23);
   const rel=sub(a.a,centre),v=sub(a.b,a.a);
@@ -118,7 +118,9 @@ function face(a:Volume,head:Volume,yaw:number):Contact|null {
   const p=plus(a.a,v,t);
   if ((p[0]-centre[0])*c-(p[1]-centre[1])*s<h[0]*.42) return null;
   const x=side+du*t,z=p[2]-centre[2],l=Math.sqrt(x*x+z*z);
-  const depth=a.radius+h[1]*(a.group===2?.74:.57)-l;
+  // The stretch tucks the fists against the cheeks. Reserve the centre
+  // of the face for the eyes and mouth while keeping full skull contact.
+  const depth=a.radius+h[1]*(a.group!==2 ? .57 : stretch ? .45 : .74)-l;
   return depth>0?{p,n:l>.001?[s*x/l,c*x/l,z/l]:[0,0,-1],depth}:null;
 }
 
@@ -144,8 +146,11 @@ export class Collision {
   private px:number;
   private yaw=0;
   private fists=0;
+  private coverMouth=false;
+  private stretch=false;
   private binds:Shape[];
   private ground:number;
+  private seated=false;
   private allowedFloor=new Map<string,number>();
   constructor(data:ActorData,shapes:Shape[]) {
     this.px=data.px;
@@ -173,7 +178,11 @@ export class Collision {
 
   static fit(data:ActorData,raw:ArrayBuffer) { return new Collision(data,fitVolumes(data,raw)); }
 
+  get support(){ return this.body; }
+  onReset?:()=>void;
+
   reset() {
+    this.onReset?.();
     this.time=-Infinity;
     this.previous=[];
     this.priorInput=[];
@@ -196,6 +205,9 @@ export class Collision {
       const scale=nest.height/bed.h;
       this.body={floor:nest.z-cushionRow*scale,rim:{y:nest.x,z:nest.z-rimRow*scale,scale}};
     }
+    this.seated=!!pose.seated;
+    this.coverMouth=pose.yawn!==undefined;
+    this.stretch=!!pose.stretch;
     this.fists=Math.max(...(pose.fists??[0,0]));
     this.yaw=pose.yaw??0;
     for(const i of this.joints) this.pivots[i]=transform(matrices[i],this.heads[i],this.px);
@@ -305,11 +317,20 @@ export class Collision {
       if(!a.group)continue;
       if(this.body){
         const nest=this.body.rim;
-        apply(a,nest?'nest':'floor',support(a,this.body),nest?0:this.allowedFloor.get(a.name)??0,
+        // The round hand capsule extends past the planted fingertips.
+        // Use the same support point as the side-sit IK for this contact.
+        const finger=this.seated && !nest && a.name==='handR'
+          ? transform(this.matrices[a.joint],[7.688,-49.573,33.725],this.px) : undefined;
+        const contact:Contact|null=finger
+          ? {p:finger,n:[0,0,1],depth:this.body.floor-finger[2]} : support(a,this.body);
+        apply(a,nest?'nest':'floor',contact,nest?0:this.allowedFloor.get(a.name)??0,
           nest?bed.collision.softness*.65:.55);
       }
       if(this.head && (a.group===4 || (a.group===2 && this.fists>.15))) {
-        apply(a,'gaze',face(a,this.head,this.yaw),0,.15);
+        // Intentional screen overlap at the mouth and gold eye. Keep all
+        // physical contacts with the head, hair and chest above.
+        if(this.coverMouth && a.group===2 && a.name.endsWith('L'))continue;
+        apply(a,'gaze',face(a,this.head,this.yaw,this.stretch),0,.15);
       }
     }
     return worst;

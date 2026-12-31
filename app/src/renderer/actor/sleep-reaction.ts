@@ -24,6 +24,30 @@ function append(turns:ActorTurn[],name:string,q:Quat) {
   turns.push([name,0,x],[name,1,y],[name,2,z]);
 }
 
+// As she sits up, the chest rotates from face down through a quarter turn.
+// Open the arms in world space so both fists clear the cuffs and hair.
+export function wakeReach(frame:Sample,age:number) {
+  const t=age/1000;
+  const spread=ramp(t,2.12,2.55)*(1-ramp(t,4.12,4.78));
+  if(!spread)return;
+  const lift=ramp(t,2.6,3.39)*(1-ramp(t,4,4.66));
+  const pose=rotations(frame.turns);
+  const chest=product(pose.get('root')!,product(pose.get('hips')!,pose.get('chest')!));
+  for(const side of [1,-1]){
+    const suffix=side>0?'L':'R';
+    let original=chest,parent=chest;
+    for(const bone of ['arm','fore']){
+      const name=bone+suffix,local=pose.get(name)!;
+      original=product(original,local);
+      const pitch=bone==='arm' ? -10+48*lift : -1+47*lift;
+      const target=product(axisAngle(2,-side*(24-10*lift)),axisAngle(0,side*pitch));
+      const aimed=slerp(original,target,spread);
+      append(frame.turns,name,product(inverse(parent),product(aimed,inverse(local))));
+      parent=aimed;
+    }
+  }
+}
+
 // Lift the tip in screen space, independent of whether the pelvis is on its
 // side or face down. Only the first tail link inherits the pelvis rotation.
 function flick(base:Sample,lift:number) {
@@ -73,14 +97,13 @@ function paw(base:Sample,t:number,push:boolean,side:boolean,px:number):[number,n
     const arm=name==='armR';
     const local=pose.get(name)!;
     original=product(original,local);
-    const yaw=arm ? (side ? 68 : 70) : 16;
+    // Swing the shoulder farther out to reach the same point at bind length.
+    const yaw=arm ? (side ? 56 : 60) : 4;
     const pitch=arm ? (side ? -5 : 32) : (side ? -15 : -26)+38*tap;
     const target=product(axisAngle(2,yaw),axisAngle(0,pitch));
     const aimed=slerp(original,target,reach);
     append(base.turns,name,product(inverse(parent),product(aimed,inverse(local))));
     parent=aimed;
-    const scale=base.scales.find(([b])=>b===name);
-    if(scale)scale[1][1]+=(arm ? .24 : .11)*k;
   }
   return [0,ramp(t,.14,.27)-ramp(t,1.18,1.36)];
 }

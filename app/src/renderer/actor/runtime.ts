@@ -33,6 +33,7 @@ export interface Actor3dRuntimeDrawParams extends Omit<Actor3dFrameInput,'speech
   scale: number;
   alignment: ActorAlignment;
   bodyDeform: BodyDeform;
+  tidyBed?: SleepImage['bed'];
   grabPoint?: Point;
   rubPoint?: RubPoint;
   interacting?: boolean;
@@ -69,6 +70,7 @@ export class Actor3dRuntime {
   private nest?: NestLayer;
   private sleeping?: SleepImage;
   private placed?: SleepImage;
+  private basket?: SleepImage['bed'];
   private cryFade?: { canvas:HTMLCanvasElement; placed?:SleepImage; start:number };
   private budget = new FrameBudget();
   private actorPx = DEFAULT_ACTOR_PX;
@@ -123,6 +125,12 @@ export class Actor3dRuntime {
     }
   }
 
+  onBasket(point:Point, alignment:ActorAlignment) {
+    const x=point.x-alignment.offsetX,y=point.y-alignment.offsetY;
+    if(this.placed ? visiblePixel(this.placed,x,y) : this.frame?.has(x,y)) return false;
+    return !!this.nest?.bedPixel(this.placed?.bed??this.basket,x,y);
+  }
+
   capture(point: Point, alignment: ActorAlignment): Anchor | null {
     if (!this.active || !this.frame || !this.data || !this.wide) return null;
     const wide = this.placed;
@@ -131,7 +139,7 @@ export class Actor3dRuntime {
     const a = pick(this.data,wide ? this.wide : this.frame,{
       x:point.x-alignment.offsetX-dx, y:point.y-alignment.offsetY-dy,
     });
-    return a && { ...a, x:a.x+dx, y:a.y+dy, origin:{x:dx+(this.sleeping?48:0),y:dy+(this.sleeping?40:0)} };
+    return a && { ...a, x:a.x+dx, y:a.y+dy, origin:{x:dx+(wide && !this.player?48:0),y:dy+(wide && !this.player?40:0)} };
   }
 
   beginGrab(a: Anchor, now: number, cursor: Point) {
@@ -181,7 +189,7 @@ export class Actor3dRuntime {
   draw(params: Actor3dRuntimeDrawParams): boolean {
     // A lift or click can cancel nesting before the next render. Keep the
     // same wide rig alive until the outgoing motion and release have settled.
-    const leaving = this.sleeping && params.sleep && (params.sleep.held || params.now-params.sleep.since<850);
+    const leaving = !params.tidyBed && this.sleeping && params.sleep && (params.sleep.held || params.now-params.sleep.since<850);
     const sleep = params.sleep && (params.sleep.phase !== 'awake' || leaving) && this.nest && this.wide
       ? params.sleep : undefined;
     if (this.sleeping && !sleep) {
@@ -218,7 +226,9 @@ export class Actor3dRuntime {
     const crying=params.anim==='cry' && !sleep;
     const player=crying ? undefined : this.player;
     const touch = this.headPress.update(params.now,this.player || crying ? undefined : params.rubPoint,params.reducedMotion);
-    const target = (sleep || player) && this.wide ? this.wide : this.frame;
+    // Leave room above the jump and to the right of the raised tail.
+    const wideMove=(params.anim==='cheer@big' || params.anim==='tidy-nest' || (params.tidyBed?.opacity??1)<1) && !params.reducedMotion && !!this.wide;
+    const target = (sleep || player || wideMove) && this.wide ? this.wide : this.frame;
     const w = target.W || ACTOR_NATIVE_W;
     const h = target.H || ACTOR_NATIVE_H;
     // Sleeping and lifting use a wider, separately posed rig. Keep the
@@ -230,6 +240,7 @@ export class Actor3dRuntime {
       this.controller.reset();
     }
     if (this.cryFade && (params.reducedMotion || params.now-this.cryFade.start>=180)) this.cryFade=undefined;
+    if (this.offscreenCanvas?.width!==w) this.controller.invalidateCache();
     this.ensureCanvases(w, h);
     if (!this.offscreenCanvas || !this.offscreenCtx) {
       this.fail('Failed to acquire 2D canvas for 3D actor blit', null);
@@ -255,8 +266,8 @@ export class Actor3dRuntime {
           params.reducedMotion,light,undefined,undefined,speech);
         rendered = this.hanging;
       } else {
-        rendered = this.controller.render(this.frame, {
-          ...params, touch:crying ? undefined : touch, speech, moods: this.frame.moods, px: this.actorPx,
+        rendered = this.controller.render(target, {
+          ...params, touch:crying ? undefined : touch, speech, moods: target.moods, px: this.actorPx,
         });
       }
     } catch (err: unknown) {
@@ -270,7 +281,9 @@ export class Actor3dRuntime {
 
     const { ctx, x, y, scale, alignment, bodyDeform, reducedMotion } = params;
     const ox=x+alignment.offsetX*scale, oy=y+alignment.offsetY*scale;
-    const source = this.sleeping ?? (player ? this.hanging : undefined);
+    const source = this.sleeping ?? (player ? this.hanging : wideMove ? {
+      image:rendered.image,dx:(ACTOR_NATIVE_W-w)/2,dy:(ACTOR_NATIVE_H-h)/2,
+    } : undefined);
     const wide = this.placed = source && placeImage(source,ox,oy,scale);
     const dstX = ox+(wide?.dx??0)*scale;
     const dstY = oy+(wide?.dy??0)*scale;
@@ -317,7 +330,8 @@ export class Actor3dRuntime {
       ctx.drawImage(canvas,ox+(placed?.dx??0)*scale,oy+(placed?.dy??0)*scale,canvas.width*scale,canvas.height*scale);
       ctx.globalAlpha=k;
     }
-    this.nest?.draw(ctx,this.sleeping?.bed,ox,oy,scale);
+    this.basket=this.sleeping?.bed??params.tidyBed;
+    this.nest?.draw(ctx,this.basket,ox,oy,scale);
     this.handArt?.drawHands(ctx,stamps,'back',ox,oy,scale);
     ctx.drawImage(sourceCanvas, 0, 0, w, h, dstX, dstY, dstW, dstH);
     this.handArt?.drawHands(ctx,stamps,'front',ox,oy,scale);
@@ -334,13 +348,13 @@ export class Actor3dRuntime {
   has(bigNativeX: number, bigNativeY: number, alignment: ActorAlignment): boolean | null {
     if (this.placed) {
       const x=bigNativeX-alignment.offsetX,y=bigNativeY-alignment.offsetY;
-      return visiblePixel(this.placed,x,y) || !!this.nest?.bedPixel(this.placed.bed,x,y);
+      return visiblePixel(this.placed,x,y) || !!this.nest?.bedPixel(this.placed.bed??this.basket,x,y);
     }
     if (!this.isReady || !this.frame || !this.controller.currentImage) {
       return null;
     }
     const { x, y } = bigNativeToActor(bigNativeX, bigNativeY, alignment);
-    return this.frame.has(x, y);
+    return this.frame.has(x, y) || !!this.nest?.bedPixel(this.basket,x,y);
   }
 
   private async load(signal: AbortSignal): Promise<void> {

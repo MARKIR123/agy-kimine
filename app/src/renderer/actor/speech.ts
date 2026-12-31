@@ -137,8 +137,9 @@ export function speechLayer(layers: Record<string,FaceLayer>, base: FaceLayer, g
   if (hit) return hit;
   const src = mouth ? layers.happy : layers.smile;
   const rows = mouth === 2 ? [8,9,10,11,12] : mouth ? [8,9,11] : [10,11];
-  const width = mouth === 1 ? 6 : mouth ? 8 : 9;
-  const start = mouth === 1 ? 41 : 40;
+  const [left,right] = src.m!;
+  const width = mouth === 1 ? 6 : mouth ? 8 : right-left+1;
+  const start = mouth === 1 ? 41 : mouth ? 40 : left;
   const g = Array.from({length:Math.max(grid.length,13-base.y)},(_,i)=>
     grid[i]?.slice() ?? Array(grid[0].length).fill(-1));
   // Return columns in two stages, from the corners inwards, to avoid
@@ -147,7 +148,6 @@ export function speechLayer(layers: Record<string,FaceLayer>, base: FaceLayer, g
   if (base.m) for (let i=8-base.y;i<g.length;i++) {
     for (let x=base.m[0];x<=base.m[1];x++) if (!keep(x)) g[i][x-origin] = -1;
   }
-  const [left,right] = src.m!;
   rows.forEach((row,i)=>{
     for (let x=0;x<width;x++) {
       if (keep(start+x)) continue;

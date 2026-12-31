@@ -92,7 +92,7 @@ describe('chin rest',()=>{
         expect(direction[0]).toBeLessThan(.8);
         if(ms===850)expect(side==='L'?-direction[1]:direction[2]).toBeGreaterThan(.95);
       }
-      expect(Math.max(...pose.scales!.flatMap(s=>s[1]))).toBeLessThanOrEqual(1.25);
+      expect(pose.scales?.some(([name])=>/^(arm|fore)/.test(name))).toBeFalsy();
     }
   });
 

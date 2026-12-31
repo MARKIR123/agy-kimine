@@ -39,6 +39,33 @@ export function scaleLayers(scales) {
   return byBone;
 }
 
+// The shoulder follows torso squash, but its axes must still be a rotation.
+// Change the basis about the joint itself so the attachment point stays put.
+export function reorient(joint, head, r) {
+  const pivot = transform(joint.r, head, joint.t);
+  return { r, t: transform(r, head.map(x => -x), pivot) };
+}
+
+// The grip track describes the projected elbow-to-wrist reach. Rotate the
+// forearm towards the viewer to achieve it without shortening the bone.
+export function foreshorten(joint, head, palm, reach) {
+  if (reach[1] >= 1) return joint;
+  const delta = palm.map((v,i) => v-head[i]);
+  const length = Math.hypot(...delta);
+  const unit = delta.map(v => v/length);
+  const [x,y,z] = transform(joint.r, unit, [0,0,0]);
+  const [,b,c] = transform(joint.r, unit.map((v,i) => v*reach[i]), [0,0,0]);
+  const a = Math.sqrt(Math.max(0,1-b*b-c*c));
+  // Shortest arc from the original palm direction to the grip, without
+  // introducing a twist about the forearm.
+  const i=y*c-z*b, j=z*a-x*c, k=x*b-y*a, t=1/(1+x*a+y*b+z*c);
+  return reorient(joint,head,mul([
+    1-t*(j*j+k*k), t*i*j-k, t*i*k+j,
+    t*i*j+k, 1-t*(i*i+k*k), t*j*k-i,
+    t*i*k-j, t*j*k+i, 1-t*(i*i+j*j),
+  ],joint.r));
+}
+
 // Only puff the skin transverse to this segment. The centerline and the
 // child's joint transform stay intact, so seven sections never become 1.4^7.
 export function thickenSegment(matrix, head, end, width) {

@@ -37,7 +37,7 @@ void main(){
 uniform vec3 uCenter,uLeft,uRight,uJoint,uPad,uCuffL,uCuffR;
 uniform vec2 uH;
 uniform vec3 uWeights;
-uniform vec2 uFold;
+uniform vec2 uFold,uDrape;
 uniform float uFade;
 layout(location=0)out vec4 oA;
 layout(location=1)out vec4 oN;
@@ -60,7 +60,6 @@ void finger(vec3 a,vec3 b,float r){
   color=normal.y<-.45 ? ${id(L.lines.skin[1])} : ${id(L.lines.skin[0])};
 }
 // Round knuckles and short pads wrapping around the lower corner.
-// Shade the two shallow finger creases in the palm's own coordinates.
 void fist(vec3 hand,vec3 cuff,float side,float hold){
   vec3 center=project(hand);
   // Align the knuckle contour to whole native dots. This keeps the
@@ -74,7 +73,7 @@ void fist(vec3 hand,vec3 cuff,float side,float hold){
   vec2 axis=normalize(project(cuff).xy-project(hand).xy);
   vec2 delta=pixel-center.xy;
   float along=dot(delta,axis),across=dot(delta,vec2(-axis.y,axis.x));
-  if(along>1.4 && along<5.9 && abs(across)<3.8 && center.z+.8>depth){
+  if((side>0.?uDrape.x:uDrape.y)<.5 && along>1.4 && along<5.9 && abs(across)<3.8 && center.z+.8>depth){
     depth=center.z+.8;
     part=${G.cuff};
     normal=vec3(0.,0.,1.);
@@ -99,10 +98,6 @@ void fist(vec3 hand,vec3 cuff,float side,float hold){
       vec3 off=vec3(0.,0.,float(i)*1.5);
       finger(base+off,tip+off+vec3(0.,abs(float(i))*.45*side,0.),.95);
     }
-    float row=floor(v.y);
-    float edge=side*(floor(pixel.x)+.5-project(uCenter).x);
-    if(hold>.45 && part==${G.hand} && edge>=3.5 && edge<5.5 && (row==0. || row==-2.))
-      color=${id(L.lines.skin[3])};
   }
 }
 void main(){
@@ -142,9 +137,9 @@ void main(){
   oA=vec4(float(color+1)/255.,float(part)/255.,0.,1.);
   oN=vec4(normal,depth*${px});
 }`);
-  return (grip,uH,uFold,[uCuffL,uCuffR])=>{
+  return (grip,uH,uFold,[uCuffL,uCuffR],uDrape)=>{
     const {center,left,right,joint,pad,reveal,transfer,point}=grip;
-    program.use({uCenter:center,uH,uFold,uCuffL,uCuffR,uLeft:left,uRight:right,uJoint:joint,uPad:pad,
+    program.use({uDrape,uCenter:center,uH,uFold,uCuffL,uCuffR,uLeft:left,uRight:right,uJoint:joint,uPad:pad,
       uWeights:[reveal,transfer,point],uFade:grip.fade});
     gl.drawArrays(gl.TRIANGLES,0,3);
   };

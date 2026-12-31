@@ -20,6 +20,8 @@ export interface MotionClip {
     step?: number[]; tap?: number[]; gaze?: number[];
     bedX?: number[]; bedVisible?: number[];
     gripL?: number[]; gripR?: number[];
+    /** Shoe pitch relative to the shin in degrees. */
+    ankleL?: number[]; ankleR?: number[];
     side:number[]; prone:number[]; seated:number[]; breath:number[];
   };
   moods:[frame:number,mood:string][];
@@ -55,6 +57,10 @@ export function readClip(input:unknown):MotionClip {
   for(const key of ['events','moods'] as const) {
     check(Array.isArray(c[key]) && c[key].every(t=>Array.isArray(t) && t.length===2 &&
       Number.isInteger(t[0]) && t[0]>=0 && t[0]<count && name(t[1])),key);
+  }
+  for(const key of ['ankleL','ankleR'] as const) {
+    const a=c.tracks[key];
+    if(a!==undefined)check(row(a) && a.every(n=>Math.abs(n)<=180),key);
   }
   return c;
 }
@@ -112,6 +118,7 @@ export function sampleClip(clip:MotionClip,ms:number,{mirror=false,strength=1}={
     return a ? clamp(value(n=>a[n])) : fallback;
   };
   const bed = clip.tracks.bedX;
+  const ankle = (a?:number[])=>a ? value(n=>a[n]) : 0;
   let mood = 'shut', at = -1;
   for (const [n,m] of clip.moods) if (n<=i && n>=at) { mood=m; at=n; }
   return { turns, scales, mood, x:sign*value(n=>rows[n][0]), z:value(n=>rows[n][1]),
@@ -120,5 +127,7 @@ export function sampleClip(clip:MotionClip,ms:number,{mirror=false,strength=1}={
     step:track('step'), tap:track('tap'), gaze:track('gaze'),
     bedX:bed ? sign*value(n=>bed[n]) : 0, bedVisible:track('bedVisible',1),
     gripL:track(mirror?'gripR':'gripL'), gripR:track(mirror?'gripL':'gripR'),
+    ankleL:ankle(mirror?clip.tracks.ankleR:clip.tracks.ankleL),
+    ankleR:ankle(mirror?clip.tracks.ankleL:clip.tracks.ankleR),
     side:track('side'), prone:track('prone'), seated:track('seated'), breath:track('breath') };
 }

@@ -46,6 +46,23 @@ export function liftPoint(data: ActorData, frame: ActorFrameInstance, side = 0) 
   return project(data, frame, { joint:data.names.indexOf('chest'), bind:[.075,side*.233,.272] });
 }
 
+// A click may be on the cuff or fingertip. The closed fist is snapped to
+// native dots in the sleeve pass. Pin the glove to its visible pixels,
+// using the posed knuckle as a fallback while the hand is occluded.
+export function fistPoint(data:ActorData,frame:ActorFrameInstance,anchor:Anchor) {
+  const side=anchor.kind==='handL'?1:-1;
+  const p=project(data,frame,{joint:anchor.joint,bind:[7.45,side*44,31].map(v=>v*data.px)});
+  if(!frame.sample)return p;
+  const hand=(data.G as Record<string,number>).hand;
+  const cx=Math.floor(p.x),cy=Math.floor(p.y);
+  let sx=0,sy=0,n=0;
+  for(let y=cy-6;y<=cy+6;y++)for(let x=cx-6;x<=cx+6;x++){
+    if(frame.sample(x,y)?.part!==hand)continue;
+    sx+=x+.5;sy+=y+.5;n++;
+  }
+  return n>=6 ? {x:sx/n,y:sy/n} : p;
+}
+
 export function pick(data: ActorData, frame: ActorFrameInstance, at: Point): Anchor | null {
   const hit = frame.sample?.(at.x,at.y), b = frame.LM.bone;
   if (!hit || !b) return null;
@@ -83,7 +100,7 @@ export function pick(data: ActorData, frame: ActorFrameInstance, at: Point): Anc
   const name = data.names[joint];
   if (name === 'earL' || name === 'earR') kind = name;
   if (name.startsWith('fore')) kind = name === 'foreL' ? 'handL' : 'handR';
-  const rest = isLift(kind) ? 0 : kind === 'handL' ? 25 : kind === 'handR' ? -25
+  const rest = isLift(kind) ? 0 : kind === 'handL' ? 42 : kind === 'handR' ? -42
     : Math.max(-19, Math.min(19, Math.atan2(p[1],Math.max(.24,p[2]-.24))*180/Math.PI));
   return { ...at, kind, joint, rest, bind: unbind(b,joint,p) };
 }

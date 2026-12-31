@@ -235,29 +235,57 @@ function clampInt(val: number, min: number, max: number): number {
   return Math.round(Math.min(max, Math.max(min, val)));
 }
 
+export interface ContextMenuBounds extends StageBounds {
+  /** Optional left/top origin when clamping to a sub-rect (e.g. screen workArea mapped into stage space). */
+  minX?: number;
+  minY?: number;
+}
+
+export interface ContextMenuPlacementOptions {
+  preferredSide?: 'right' | 'left';
+}
+
 /**
- * Place the root context menu at `pointer`, flipping horizontally or vertically
- * when near the right/bottom edge of `bounds`, and clamping cleanly inside `bounds`.
+ * Place the root context menu at `pointer`, preferring `opts.preferredSide`
+ * (default `'right'`), flipping horizontally or vertically when near an edge
+ * of `bounds`, and clamping cleanly inside `bounds`.
  */
 export function placeContextMenu(
   pointer: Point2D,
   menuSize: BoxSize,
-  bounds: StageBounds,
+  bounds: ContextMenuBounds,
+  opts?: ContextMenuPlacementOptions,
 ): ContextMenuPlacedRect {
-  const minX = bounds.margin;
-  const minY = bounds.margin;
+  const originX = bounds.minX ?? 0;
+  const originY = bounds.minY ?? 0;
+  const minX = originX + bounds.margin;
+  const minY = originY + bounds.margin;
   const maxX = bounds.width - bounds.margin - menuSize.width;
   const maxY = bounds.height - bounds.margin - menuSize.height;
+  const preferredSide = opts?.preferredSide ?? 'right';
 
   let left: number;
   let flippedX = false;
-  if (pointer.x + menuSize.width <= bounds.width - bounds.margin) {
+  if (preferredSide === 'left') {
+    if (pointer.x - menuSize.width >= minX) {
+      left = clampInt(pointer.x - menuSize.width, minX, maxX);
+      flippedX = true;
+    } else if (pointer.x + menuSize.width <= bounds.width - bounds.margin) {
+      left = clampInt(pointer.x, minX, maxX);
+      flippedX = false;
+    } else {
+      const midX = (originX + bounds.width) / 2;
+      flippedX = pointer.x > midX;
+      left = clampInt(flippedX ? pointer.x - menuSize.width : pointer.x, minX, maxX);
+    }
+  } else if (pointer.x + menuSize.width <= bounds.width - bounds.margin) {
     left = clampInt(pointer.x, minX, maxX);
   } else if (pointer.x - menuSize.width >= minX) {
     left = Math.round(pointer.x - menuSize.width);
     flippedX = true;
   } else {
-    flippedX = pointer.x > bounds.width / 2;
+    const midX = (originX + bounds.width) / 2;
+    flippedX = pointer.x > midX;
     left = clampInt(
       flippedX ? pointer.x - menuSize.width : pointer.x,
       minX,
@@ -273,7 +301,8 @@ export function placeContextMenu(
     top = Math.round(pointer.y - menuSize.height);
     flippedY = true;
   } else {
-    flippedY = pointer.y > bounds.height / 2;
+    const midY = (originY + bounds.height) / 2;
+    flippedY = pointer.y > midY;
     top = clampInt(
       flippedY ? pointer.y - menuSize.height : pointer.y,
       minY,
@@ -292,20 +321,25 @@ export function placeContextMenu(
 }
 
 /**
- * Place an expanded submenu beside its parent menu item, preferring the right
- * side and automatically flipping to the left side when space is tight.
+ * Place an expanded submenu beside its parent menu item, preferring
+ * `opts.preferredSide` (default `'right'`) and automatically flipping when
+ * space is tight.
  */
 export function placeContextSubmenu(
   parentItemRect: { left: number; top: number; width: number; height: number },
   submenuSize: BoxSize,
-  bounds: StageBounds,
+  bounds: ContextMenuBounds,
   gapPx = 2,
   topOffsetPx = 0,
+  opts?: ContextMenuPlacementOptions,
 ): SubmenuPlacedRect {
-  const minX = bounds.margin;
-  const minY = bounds.margin;
+  const originX = bounds.minX ?? 0;
+  const originY = bounds.minY ?? 0;
+  const minX = originX + bounds.margin;
+  const minY = originY + bounds.margin;
   const maxX = bounds.width - bounds.margin - submenuSize.width;
   const maxY = bounds.height - bounds.margin - submenuSize.height;
+  const preferredSide = opts?.preferredSide ?? 'right';
 
   const rightLeft = Math.round(
     parentItemRect.left + parentItemRect.width + gapPx,
@@ -317,7 +351,20 @@ export function placeContextSubmenu(
 
   let side: 'right' | 'left';
   let left: number;
-  if (rightFits) {
+  if (preferredSide === 'left') {
+    if (leftFits) {
+      side = 'left';
+      left = clampInt(leftLeft, minX, maxX);
+    } else if (rightFits) {
+      side = 'right';
+      left = clampInt(rightLeft, minX, maxX);
+    } else {
+      const spaceRight = bounds.width - (parentItemRect.left + parentItemRect.width);
+      const spaceLeft = parentItemRect.left - originX;
+      side = spaceLeft >= spaceRight ? 'left' : 'right';
+      left = clampInt(side === 'left' ? leftLeft : rightLeft, minX, maxX);
+    }
+  } else if (rightFits) {
     side = 'right';
     left = clampInt(rightLeft, minX, maxX);
   } else if (leftFits) {
@@ -325,7 +372,7 @@ export function placeContextSubmenu(
     left = clampInt(leftLeft, minX, maxX);
   } else {
     const spaceRight = bounds.width - (parentItemRect.left + parentItemRect.width);
-    const spaceLeft = parentItemRect.left;
+    const spaceLeft = parentItemRect.left - originX;
     side = spaceLeft > spaceRight ? 'left' : 'right';
     left = clampInt(side === 'left' ? leftLeft : rightLeft, minX, maxX);
   }
@@ -526,9 +573,10 @@ export class PixelContextMenu {
   private _open = false;
   private _closing = false;
   private closeTimer: number | null = null;
-  private lastBounds: StageBounds | null = null;
+  private lastBounds: ContextMenuBounds | null = null;
   private lastPointer: Point2D = { x: 0, y: 0 };
   private lastScale = 2;
+  private lastPreferredSide: 'right' | 'left' = 'right';
 
   private readonly devPreview: boolean;
 
@@ -671,21 +719,27 @@ export class PixelContextMenu {
   /**
    * Position the root menu (and any open submenu) inside `bounds` at `pointer`.
    */
-  updateLayout(pointer: Point2D, bounds: StageBounds, scale: number): void {
+  updateLayout(
+    pointer: Point2D,
+    bounds: ContextMenuBounds,
+    scale: number,
+    preferredSide: 'right' | 'left' = 'right',
+  ): void {
     if (!this.isVisible) return;
     this.lastPointer = { x: pointer.x, y: pointer.y };
     this.lastBounds = bounds;
     this.lastScale = scale;
+    this.lastPreferredSide = preferredSide;
 
     const { main } = this.measureSizes(scale);
-    const placedMain = placeContextMenu(pointer, main, bounds);
+    const placedMain = placeContextMenu(pointer, main, bounds, { preferredSide });
     this.menuEl.style.left = `${placedMain.left}px`;
     this.menuEl.style.top = `${placedMain.top}px`;
     this.menuEl.dataset.flippedX = String(placedMain.flippedX);
     this.menuEl.dataset.flippedY = String(placedMain.flippedY);
 
     if (this.nav.openSubmenuIndex !== null && !this.submenuEl.hidden) {
-      this.positionSubmenu(placedMain, bounds, scale);
+      this.positionSubmenu(placedMain, bounds, scale, placedMain.flippedX ? 'left' : 'right');
     }
   }
 
@@ -707,7 +761,7 @@ export class PixelContextMenu {
     this.syncSelectionDom();
     this.renderSubmenu(entry);
     if (this.lastBounds) {
-      this.updateLayout(this.lastPointer, this.lastBounds, this.lastScale);
+      this.updateLayout(this.lastPointer, this.lastBounds, this.lastScale, this.lastPreferredSide);
     }
     return true;
   }
@@ -784,7 +838,7 @@ export class PixelContextMenu {
           if (changedSub) {
             this.renderSubmenu(entry);
             if (this.lastBounds) {
-              this.updateLayout(this.lastPointer, this.lastBounds, this.lastScale);
+              this.updateLayout(this.lastPointer, this.lastBounds, this.lastScale, this.lastPreferredSide);
             }
           }
         } else {
@@ -811,7 +865,7 @@ export class PixelContextMenu {
           this.renderSubmenu(entry);
           this.syncSelectionDom();
           if (this.lastBounds) {
-            this.updateLayout(this.lastPointer, this.lastBounds, this.lastScale);
+            this.updateLayout(this.lastPointer, this.lastBounds, this.lastScale, this.lastPreferredSide);
           }
         } else {
           this.triggerAction(entry.action);
@@ -896,8 +950,9 @@ export class PixelContextMenu {
 
   private positionSubmenu(
     placedMain: ContextMenuPlacedRect,
-    bounds: StageBounds,
+    bounds: ContextMenuBounds,
     scale: number,
+    preferredSide: 'right' | 'left' = 'right',
   ): void {
     const idx = this.nav.openSubmenuIndex;
     if (idx === null) return;
@@ -922,6 +977,7 @@ export class PixelContextMenu {
       bounds,
       3 * scale,
       2 * scale,
+      { preferredSide },
     );
     this.submenuEl.style.left = `${placedSub.left}px`;
     this.submenuEl.style.top = `${placedSub.top}px`;

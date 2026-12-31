@@ -5,7 +5,7 @@ import type { ActorData, ActorPose, ActorScale, ActorTurn } from './types.js';
 import { motion, rollMotion } from './library.js';
 import { sampleClip, durationMs, type MotionClip } from './clip.js';
 import { PoseTransition } from './transition.js';
-import { react, riseFrom } from './sleep-reaction.js';
+import { react, riseFrom, wakeReach } from './sleep-reaction.js';
 
 type Rotation = [axis: 0 | 1 | 2, angle: number];
 const x = (a: number): Rotation => [0, a];
@@ -92,6 +92,14 @@ function choreography(s: Sleep, now: number, reduced: boolean, freeHand: 'L'|'R'
     a.wrap = -a.tuck;
     a.nod = 5 + 8*reach - 5*step(t,2.45,3.4);
     a.mood = t < 2.74 ? 'sleepy' : 'shut';
+  } else if (phase === 'packing' && s.leaveNest) {
+    // Step over the front rim instead of folding it away. The real walk
+    // starts from this same centre and carries her to the right of the bed.
+    a.seat=1-step(t,0,.78);
+    a.outside=t>=.91;
+    a.step=hold(t,.42,.76,.94,1.23);
+    a.dy=-14*hold(t,.58,.84,1.09,1.48);
+    a.mood=t<1.6?'calm':'open';
   } else if (phase === 'packing') {
     a.outside = t >= .91;
     a.seat = 1-step(t,0,.78);
@@ -304,8 +312,6 @@ function rig(data: ActorData, a: Motion, prev?: SleepFrame, frames = Infinity): 
     aim('fore'+k,target,
       x(mix(fore+s*(-70*upright+117*stretch+reach*(29-lean+5*a.tug-18*a.press-15*a.grip)+25*seat)+lean+66*across, s*(43+52*a.lifted),push)+s*18*a.pat),
       z(mix(folded-s*(88*seat-72*stretch-21*brace)+11*across,-s*(a.lifted ? 37 : left ? 26 : 18),push)-s*106*a.pat+(left?0:30*a.rolling)));
-    scale('arm'+k,[1,1+(left ? .18*reach+.13*a.press+.17*a.grip : .25*prone)+.58*stretch+.21*push+.45*across,1]);
-    scale('fore'+k,[1,1+(left ? .2*prone+.14*a.press+.16*a.grip : .458*prone)+.52*stretch+.29*push+.48*across,1]);
   }
 
   // Each target is a world-space tangent. Sweep the base first and let
@@ -397,7 +403,7 @@ function authored(data:ActorData,clip:MotionClip,age:number,wave:number,
   const outside = entering && frame<(entry??step??0);
   const beforeContact = entering && frame<(step??entry??0);
   return {x:f.x,y:-f.z,mood:f.mood,side:f.side,prone:f.prone,seated:f.seated>.35,breath,entering,outside,beforeContact,
-    pose:{turns,scales:f.scales,sideStars:f.side*flat>.58,tailWidth:1+.13*flat*Math.min(1,f.side+f.prone),
+    pose:{turns,scales:f.scales.filter(([bone])=>!/^(arm|fore)/.test(bone)),sideStars:f.side*flat>.58,tailWidth:1+.13*flat*Math.min(1,f.side+f.prone),
       fists:[Math.max(fist,f.gripL),Math.max(fist,f.gripR)],t:0,hanging:true,eye:f.mood==='shut'?1:0},
     nest:f.bedVisible ? {x:f.bedX,y:0,open:1,squash:0,reveal:f.bedVisible,
       grip:Math.max(f.gripL,f.gripR),palm:f.gripR>f.gripL?'R':'L'} : null};
@@ -435,12 +441,11 @@ export function sleepFrame(data:ActorData,s:Sleep,now:number,reduced:boolean,fre
       if(c && age<durationMs(c)) {
         const curl=s.pose==='curl';
         const rest=curl?nest:s.pose==='side'?rollMotion('side','curl'):undefined;
-        if (!rest) play(c,age);
-        else {
-          key=c.name+'-'+s.since;
-          const start=sampleClip(rest,curl?durationMs(rest):0);
-          const f=riseFrom(start,c,age);
-          goal=authored(data,c,age,breathing,f,curl);
+        key=c.name+'-'+s.since;
+        const f=rest ? riseFrom(sampleClip(rest,curl?durationMs(rest):0),c,age) : sampleClip(c,age);
+        if (s.phase==='waking') wakeReach(f,age);
+        goal=authored(data,c,age,breathing,f,curl);
+        if (rest) {
           // The rim and fist have different timing during a sideways rise.
           const k=step(1-f.side,0,.35);
           goal.pose.fists=[k,k];
@@ -486,5 +491,15 @@ export function sleepFrame(data:ActorData,s:Sleep,now:number,reduced:boolean,fre
   if (reduced) { players.delete(s); return goal; }
   let player=players.get(s);
   if (!player) players.set(s,player=new PoseTransition());
+  // The forearms still point at the camera when packing begins. Keep the
+  // waking fists through that turn, tapering down to the resting hands.
+  const lowering=s.phase==='packing' && age<480 && player.lastWrists;
+  if (!s.held && (lowering || (s.phase==='waking' && age>=1800))) {
+    const size=lowering ? 1.08-.28*age/500 : 1.08;
+    const hand={shape:'fist' as const,twist:8,size};
+    // On her side or stomach the far hand starts partly behind the rim.
+    const far=lowering || s.pose==='curl' ? hand : {...hand,size:.91+.17*step(age,1800,2210)};
+    goal.pose.wrists=[hand,far];
+  }
   return player.step(now,key,goal,directFrom);
 }

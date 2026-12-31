@@ -60,6 +60,18 @@ function fixture() {
 }
 
 describe('performance tools', () => {
+  it('uses the full actor clip for a sleepy emote unless an explicit pose time was supplied', () => {
+    const {ctx}=fixture();
+    ctx.brain=new BigCatBrain({atlas:ctx.atlas,getAnimDurationMs:()=>4792});
+    executePerform({kind:'emote',face:'sleepy'},ctx);
+    expect(ctx.brain.update(4801)).toBe('idle_act_yawn');
+    expect(ctx.brain.update(4802)).toBe('idle');
+    ctx.now=5000;
+    executePerform({kind:'pose',name:'yawn',ms:500},ctx);
+    expect(ctx.brain.update(5499)).toBe('idle_act_yawn');
+    expect(ctx.brain.update(5500)).toBe('idle');
+  });
+
   it('unknown pose falls back', () => {
     const { ctx } = fixture();
     expect(executePerform({ kind: 'pose', name: 'cartwheel' }, ctx)).toEqual({

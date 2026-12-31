@@ -9,6 +9,17 @@ export type ActorTurn = [
 /** Local scale factors along X/Y/Z and optional 0..1 layer weight. */
 export type ActorScale = [bone: string, factors: [number, number, number], weight?: number];
 
+export interface WristPose {
+  /** The waving mitten faces the viewer. The covering palm follows the cheek. */
+  shape: 'fist' | 'open' | 'wave';
+  /** Uniform size during the handoff to or from the resting hand. */
+  size?: number;
+  /** Degrees in mirrored wrist space. */
+  twist?: number;
+  bend?: number;
+  side?: number;
+}
+
 export interface ActorPose {
   speech?: import('./speech.js').SpeechFrame;
   /** Logical animation time and support in native dots, before canvas padding. */
@@ -19,6 +30,14 @@ export interface ActorPose {
   loopKey?:string;
   /** Curl left/right palms into fists without stretching them along with the sleeves. */
   fists?: [number, number];
+  /** Keep the lining and compact palms visible when the sleeves turn up. */
+  raisedSleeves?: boolean;
+  stretch?: boolean;
+  tidying?: boolean;
+  /** Posed hands, in foreL / foreR order. */
+  wrists?: [WristPose | null, WristPose | null];
+  /** Source frame for unfolding the planted legs during an interruption. */
+  seated?: {frame:number; px:number};
   /** Shoe pitch relative to each shin, in degrees. */
   ankles?: [number, number];
   /** Turn the skirt ornament axes with a side-lying body. */
@@ -26,6 +45,7 @@ export interface ActorPose {
   hanging?: boolean;
   /** Use the chin-rest hand shape and roll the face with the head. */
   chinRest?: boolean;
+  yawn?: import('./yawn-face.js').YawnFace;
   phone?: import('./phone.js').PhonePose;
   /** Lower the pupils within the thinking expression, 0..1. */
   downGaze?: number;
@@ -91,6 +111,9 @@ export interface ActorData {
 }
 
 export interface LiveModelInstance {
+  readonly clothMoving?:boolean;
+  readonly sleevesRaised?:boolean;
+  resetCuffs?():void;
   collision?: { reset():void };
   CW: number;
   bone?: Float32Array;

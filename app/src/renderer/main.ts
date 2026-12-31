@@ -18,6 +18,9 @@ import {
   computeActorStagePad,
 } from './actor/controller.js';
 import { bindHandRecovery, handCursor } from './actor/hands.js';
+import { getActorMoveSpec } from './actor/moves-ext.js';
+import { canTidy, TIDY_RIGHT, TidyRoutine } from './stage/tidy.js';
+import { TaskCheer } from './stage/task-cheer.js';
 import { Actor3dRuntime } from './actor/runtime.js';
 import { isDrag } from '../main/window-geometry.js';
 import { Sfx } from './audio/sfx.js';
@@ -55,8 +58,14 @@ import {
 import { GazeController, hasGazeAnims, pickGazeDir } from './stage/gaze.js';
 import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad } from './stage/layout.js';
+import {
+  CONTEXT_MENU_GAP_NATIVE,
+  computeStageDimensionsPure,
+  type Size2D,
+} from './stage/stage-layout.js';
 import { PhoneSequence } from './stage/phone-sequence.js';
 import type { PhoneTime } from './actor/phone.js';
+import { STRETCH_MS } from './actor/stretch.js';
 import { BubbleSpeech } from './stage/bubble-speech.js';
 import { MiniJealousy } from './stage/minicat.js';
 import { SleepWiring, extent } from './stage/sleep-wiring.js';
@@ -112,6 +121,7 @@ const REPORT_EVENTS: Record<ReportKind, string> = {
 
 interface DragState {
   anchor?: Anchor | null;
+  basketOffset?: number;
   pointerId: number;
   button: number;
   hit: 'big' | string;
@@ -185,26 +195,37 @@ async function boot(): Promise<void> {
   let activeBigMode: PlaybackMode = 'sprite';
   const savedTemper=await window.pet?.loadTemper?.().catch(()=>null);
   const bootNow = performance.now();
-  const bigCat = new BigCatBrain({ now: bootNow, atlas: bigAtlas });
+  const bigCat = new BigCatBrain({
+    now: bootNow, atlas: bigAtlas,
+    // The stretch is offered before the model loads; the yawn also has atlas frames.
+    getAnimDurationMs: anim => anim==='idle_act_stretch' ? STRETCH_MS :
+      actor3d.isReady && ['idle_act_yawn','idle_act_sit','cheer','cheer@big'].includes(anim)
+        ? getActorMoveSpec(anim)?.durationMs ?? null : null,
+    bubbleOpen: () => speechBubble.isVisible || inputBubble.isOpen,
+  });
   const gaze = hasGazeAnims(bigAtlas) ? new GazeController(bigAtlas) : null;
   let gazeCursor: CursorPosition | null = null;
   const voice = new BubbleSpeech();
   const phone = new PhoneSequence();
+  const taskCheer = new TaskCheer();
   let phoneTime: PhoneTime | undefined;
   const rest=new SleepWiring(bigCat,window.pet??{},savedTemper,bootNow,Date.now());
+  const tidy=new TidyRoutine(window.pet??{});
+  let tidyBed:ReturnType<TidyRoutine['visual']>;
   const mood = rest.mood;
   bigCat.setMood(mood.mood, bootNow);
 
   const rememberEvent = (event:string) => window.pet?.recordInteraction(event);
   const noteUserInteraction = (now: number): void => {
+    tidy.interrupt(now);
     rest.touch(now);
     if(!rest.quiet)speechBubble.hide();
   };
 
-  const reportBigCat = (kind: ReportKind, now: number): void => {
+  const reportBigCat = (kind: ReportKind, now: number, big=false): void => {
     roam.interruptRetreat();
     if(rest.quiet)rest.sleep.notice(now);
-    else bigCat.report(kind, now);
+    else bigCat.report(kind, now, big && actor3d.isReady);
     mood.apply({ kind: 'agent_event' }, now);
     bigCat.setMood(mood.mood, now);
     rememberEvent(REPORT_EVENTS[kind]);
@@ -355,8 +376,8 @@ async function boot(): Promise<void> {
 
   let devPreviewPanel: DevPreviewPanel | null = null;
   let devPreviewAnim: string | null = null;
-  let contextMenuAnchorNativeX = 0;
   let contextMenuAnchorContentY = 0;
+  let contextMenuSide: 'right' | 'left' = 'right';
   let contextMenuOpenSeq = 0;
   let historyOpenSeq = 0;
 
@@ -403,6 +424,12 @@ async function boot(): Promise<void> {
   let lastStagePadX = stagePad.x;
   let lastStagePadTop = stagePad.top;
   let stageOffsetY = 0;
+  let leftExtraNative = 0;
+  let rightExtraNative = 0;
+  let topExtraNative = 0;
+  let leftInsetPx = 0;
+  let rightInsetPx = 0;
+  let topInsetPx = 0;
   const footOffsetY = (): number =>
     stageOffsetY + (stagePad.top + bigAtlas.baseline + 1) * settings.scale;
   let interactive = false;
@@ -960,103 +987,46 @@ async function boot(): Promise<void> {
     }
   };
 
-  const computeRequiredUiSpace = (): {
-    topPadNative: number;
-    minTotalWidthNative: number;
-    rightPadNative: number;
-  } => {
+  const normalStagePad = () =>
+    computeActorStagePad(baseStagePad, bigAtlas.nativeSize, bigAtlas.baseline, true);
+
+  const measureElementBox = (el: HTMLElement): Size2D => ({
+    width: el.offsetWidth,
+    height: el.offsetHeight,
+  });
+
+  const buildStageLayoutInput = () => {
     const scale = settings.scale;
-    let topPadNative = 0;
-    let minTotalWidthNative = 0;
-    let rightPadNative = overflowCount > 0 ? OVERFLOW_BADGE_SPACE : 0;
-
-    const measureTopFromBig = (el: HTMLElement, minNativeH: number, minNativeW: number): number => {
-      const measuredH = el.offsetHeight > 0 ? Math.ceil(el.offsetHeight / scale) : minNativeH;
-      const measuredW = el.offsetWidth > 0 ? Math.ceil(el.offsetWidth / scale) : minNativeW;
-      minTotalWidthNative = Math.max(minTotalWidthNative, measuredW + stagePad.x * 2);
-      return Math.max(minNativeH, measuredH) + 10;
-    };
-
-    // Big Cat's quit plea, chat and speech bubbles share the space above her head.
-    let bigStackTop = 0;
-    if (quitPlea.isVisible) {
-      bigStackTop += measureTopFromBig(quitPlea.element, 42, 136);
-    } else if (inputBubble.isOpen) {
-      bigStackTop += measureTopFromBig(inputBubble.element, 66, 174);
-    } else if (speechBubble.isVisible) {
-      bigStackTop += measureTopFromBig(speechBubble.element, 22, 128);
-    }
-    if (bigStackTop > 0) {
-      bigStackTop += 6; // breathing room at top edge
-    }
-    topPadNative = Math.max(topPadNative, bigStackTop);
-
-    // Session Tray above Big Cat
-    if (sessionTray.isOpen) {
-      topPadNative = Math.max(
-        topPadNative,
-        measureTopFromBig(sessionTray.element, 96, 170) + 4,
-      );
-    }
-
-    // Dev animation preview panel above Big Cat (dev mode only)
-    if (devPreviewPanel?.isOpen) {
-      topPadNative = Math.max(
-        topPadNative,
-        measureTopFromBig(devPreviewPanel.element, 128, 170) + 4,
-      );
-    }
-
-    // Pixel Context Menu (expand stage temporarily so menu + submenu fit cleanly; restores on close)
-    if (contextMenu.isVisible) {
-      const { main, maxSubmenu } = contextMenu.measureSizes(scale);
-      const mainNativeW = Math.ceil(main.width / scale);
-      const mainNativeH = Math.ceil(main.height / scale);
-      const subNativeW = Math.ceil(maxSubmenu.width / scale);
-      const subNativeH = Math.ceil(maxSubmenu.height / scale);
-      const marginNative = 4;
-      const minBothW = mainNativeW + subNativeW + marginNative * 3;
-      const desiredRightW =
-        Math.ceil(contextMenuAnchorNativeX) + mainNativeW + subNativeW + marginNative * 2;
-      const catsSpanNativeW = bigAtlas.nativeSize.w + stagePad.x * 2;
-      // The menu opens beside the clicked cat, so always leave room to its right.
-      const menuTargetW = Math.max(minBothW, desiredRightW, catsSpanNativeW);
-      minTotalWidthNative = Math.max(minTotalWidthNative, menuTargetW);
-
-      const neededMenuH = Math.max(mainNativeH, subNativeH) + marginNative * 2;
-      const baseStageH =
-        bigAtlas.nativeSize.h +
-        stagePad.top +
-        stagePad.bottom +
-        HOVER_BAR_SPACE;
-      if (neededMenuH > baseStageH) {
-        topPadNative = Math.max(topPadNative, neededMenuH - baseStageH);
-      }
-    }
-
+    const normalPad = normalStagePad();
     const rightPanel = getRightSidePanel();
-    if (rightPanel) {
-      const marginNative = 4;
-      const panelNativeW = Math.ceil(rightPanel.element.offsetWidth / scale) || rightPanel.width;
-      const panelNativeH = Math.ceil(rightPanel.element.offsetHeight / scale) || rightPanel.height;
-      const panelAnchorNativeX = stagePad.x + bigAtlas.nativeSize.w + 3;
-      minTotalWidthNative = Math.max(
-        minTotalWidthNative,
-        panelAnchorNativeX + panelNativeW + marginNative,
-      );
-
-      const neededPanelH = panelNativeH + marginNative * 2;
-      const baseStageH =
-        bigAtlas.nativeSize.h +
-        stagePad.top +
-        stagePad.bottom +
-        HOVER_BAR_SPACE;
-      if (neededPanelH > baseStageH) {
-        topPadNative = Math.max(topPadNative, neededPanelH - baseStageH);
-      }
-    }
-
-    return { topPadNative, minTotalWidthNative, rightPadNative };
+    const menuSizes = contextMenu.isVisible ? contextMenu.measureSizes(scale) : null;
+    const catScreenCenterX = workArea
+      ? workArea.x + (normalPad.x + bigAtlas.nativeSize.w / 2) * scale
+      : null;
+    return {
+      scale,
+      bigSize: bigAtlas.nativeSize,
+      baseline: bigAtlas.baseline,
+      normalPad,
+      stagePad,
+      hoverBarSpace: HOVER_BAR_SPACE,
+      overflowCount,
+      overflowBadgeSpace: OVERFLOW_BADGE_SPACE,
+      margin,
+      grabStage,
+      quitPlea: quitPlea.isVisible ? measureElementBox(quitPlea.element) : null,
+      inputBubble: !quitPlea.isVisible && inputBubble.isOpen ? measureElementBox(inputBubble.element) : null,
+      speechBubble:
+        !quitPlea.isVisible && !inputBubble.isOpen && speechBubble.isVisible
+          ? measureElementBox(speechBubble.element)
+          : null,
+      sessionTray: sessionTray.isOpen ? measureElementBox(sessionTray.element) : null,
+      devPreview: devPreviewPanel?.isOpen ? measureElementBox(devPreviewPanel.element) : null,
+      contextMenu: menuSizes,
+      rightPanel: rightPanel ? measureElementBox(rightPanel.element) : null,
+      workArea: workArea?.workArea ?? null,
+      catScreenCenterX,
+    };
   };
 
   const bigBaseW = bigAtlas.puppet
@@ -1099,8 +1069,8 @@ async function boot(): Promise<void> {
     const dx=grab && inNest && nestPin && workArea ? (workArea.x-nestPin.x)/settings.scale : 0;
     const dy=grab && inNest && nestPin && workArea ? (workArea.y-nestPin.y)/settings.scale : 0;
     const reserve=(distance:number,base:number)=>Math.max(base,Math.ceil(distance/64)*64);
-    const x=grab?reserve(dx,144):inNest?Math.max(0,(entering?extent.left:112)-left):0;
-    const extra=grab?reserve(-dx,144):inNest?Math.max(0,basket-right):0;
+    const x=grab?reserve(dx,144):tidy.visible?Math.max(0,144-left):inNest?Math.max(0,(entering?extent.left:112)-left):0;
+    const extra=grab?reserve(-dx,144):inNest?Math.max(0,basket-right):tidy.visible?Math.max(0,TIDY_RIGHT-right):0;
     const y=grab?reserve(Math.abs(dy),128):inNest?40:0;
     if(margin.x===x && margin.right===extra && margin.y===y)return;
     margin={x,y,right:extra};
@@ -1126,6 +1096,7 @@ async function boot(): Promise<void> {
         y,
         scale,
         alignment: actorAlignment,
+        tidyBed,
         sleep:!pleading && devPreviewAnim===null?rest.visual(actor3d.canNest):undefined,
         interacting: isUserInteracting() || !!dragState || speechBubble.isVisible,
         pet: !pleading && devPreviewAnim===null && bigCat.petting.phase!=='idle' ? bigCat.petting : undefined,
@@ -1233,7 +1204,7 @@ async function boot(): Promise<void> {
     if(clip){
       ctx.save();
       ctx.beginPath();
-      ctx.rect(clip.workArea.x-clip.x+margin.x*scale,0,clip.workArea.width,lastStageH);
+      ctx.rect(clip.workArea.x-clip.x+leftInsetPx,0,clip.workArea.width,lastStageH);
       ctx.clip();
     }
     drawBigCat(bigDrawX, bigDrawY, scale, DAYLIGHT);
@@ -1246,21 +1217,25 @@ async function boot(): Promise<void> {
   };
 
   const syncStageDimensions = (): void => {
-    const { topPadNative, minTotalWidthNative, rightPadNative } =
-      computeRequiredUiSpace();
-
-    const baseNativeW = bigAtlas.nativeSize.w + (stagePad.x-margin.x) * 2 + rightPadNative;
-    const nativeW = Math.max(baseNativeW, minTotalWidthNative)+margin.x+margin.right;
-    const stageCatsH = bigAtlas.nativeSize.h;
-    const nativeH =
-      topPadNative +
-      stageCatsH +
-      stagePad.top +
-      stagePad.bottom +
-      HOVER_BAR_SPACE;
-
     const scale = settings.scale;
-    const nextOffsetY = Math.round(topPadNative * scale);
+    const normalPad = normalStagePad();
+    const layout = computeStageDimensionsPure(buildStageLayoutInput());
+
+    contextMenuSide = layout.contextMenuSide;
+    leftExtraNative = layout.leftExtraNative;
+    rightExtraNative = layout.rightExtraNative;
+    topExtraNative = layout.topExtraNative;
+    leftInsetPx = layout.grabInset?.x ?? 0;
+    rightInsetPx = layout.grabInset?.right ?? 0;
+    topInsetPx = layout.grabInset?.y ?? 0;
+
+    stagePad = {
+      x: normalPad.x + leftExtraNative,
+      top: normalPad.top + margin.y,
+      bottom: normalPad.bottom + margin.y,
+    };
+
+    const nextOffsetY = layout.stageOffsetY;
     const geometryChanged =
       nextOffsetY !== stageOffsetY ||
       scale !== lastStageScale ||
@@ -1271,18 +1246,18 @@ async function boot(): Promise<void> {
     lastStagePadX = stagePad.x;
     lastStagePadTop = stagePad.top;
 
-    const pixelW = Math.max(1, Math.ceil(nativeW * scale));
-    const pixelH = Math.max(1, Math.ceil(nativeH * scale));
+    const pixelW = layout.pixelW;
+    const pixelH = layout.pixelH;
 
-    const ratio=window.devicePixelRatio||1;
-    const sizeChanged = pixelW !== lastStageW || pixelH !== lastStageH || ratio!==stageRatio;
+    const ratio = window.devicePixelRatio || 1;
+    const sizeChanged = pixelW !== lastStageW || pixelH !== lastStageH || ratio !== stageRatio;
     if (sizeChanged) {
       lastStageW = pixelW;
       lastStageH = pixelH;
       stageRatio = ratio;
-      canvas.width = Math.round(pixelW*ratio);
-      canvas.height = Math.round(pixelH*ratio);
-      ctx.setTransform(ratio,0,0,ratio,0,0);
+      canvas.width = Math.round(pixelW * ratio);
+      canvas.height = Math.round(pixelH * ratio);
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       canvas.style.width = `${pixelW}px`;
       canvas.style.height = `${pixelH}px`;
       uiRoot.style.width = `${pixelW}px`;
@@ -1292,10 +1267,10 @@ async function boot(): Promise<void> {
     if (sizeChanged || geometryChanged) {
       window.pet?.setStageSize(pixelW, pixelH, {
         scale,
-        grabInset: grabStage ? { x:margin.x*scale,right:margin.right*scale,y:margin.y*scale } : undefined,
+        grabInset: layout.grabInset,
         pad: { x: stagePad.x, top: stagePad.top + stageOffsetY / scale },
-        centerOffsetX: (stagePad.x + bigAtlas.nativeSize.w / 2) * scale,
-        footOffsetY: footOffsetY(),
+        centerOffsetX: layout.centerOffsetX,
+        footOffsetY: layout.footOffsetY,
       });
     }
   };
@@ -1320,8 +1295,9 @@ async function boot(): Promise<void> {
   };
 
   const applyWorkArea = (state: PetWorkArea): void => {
-    if(state.width!==lastStageW-(margin.x+margin.right)*settings.scale ||
-      state.footOffsetY!==footOffsetY()-margin.y*settings.scale)return;
+    const expectedWidth = lastStageW - leftInsetPx - rightInsetPx;
+    const expectedFoot = footOffsetY() - topInsetPx;
+    if (Math.abs(state.width - expectedWidth) > 1 || Math.abs(state.footOffsetY - expectedFoot) > 1) return;
     workArea = state;
     if (dragState?.dragging || pendingDrop || walkState?.walking) return;
     if (bodyRun?.movesWindow) {
@@ -1408,7 +1384,7 @@ async function boot(): Promise<void> {
     const centerX = (stagePad.x + bigAtlas.nativeSize.w / 2) * scale;
     const footY = footOffsetY();
     const availableBottom = workArea
-      ? workArea.workArea.y + workArea.workArea.height - workArea.y
+      ? workArea.workArea.y + workArea.workArea.height - (workArea.y - topInsetPx)
       : lastStageH;
     const belowFeet = footY + scale;
     const y = belowFeet + barH <= availableBottom ? belowFeet : footY - barH - scale;
@@ -1454,6 +1430,47 @@ async function boot(): Promise<void> {
       overflowBadge.element.style.top = `${Math.round(badgeY)}px`;
     }
 
+    const visibleBounds = (edgeMargin: number): { minX: number; minY: number; width: number; height: number; margin: number } => {
+      if (!workArea) {
+        return { minX: 0, minY: 0, width: lastStageW, height: lastStageH, margin: edgeMargin };
+      }
+      const winX = workArea.x - leftInsetPx;
+      const winY = workArea.y - topInsetPx;
+      const wa = workArea.workArea;
+      const minX = Math.max(0, wa.x - winX);
+      const minY = Math.max(0, wa.y - winY);
+      const maxX = Math.min(lastStageW, wa.x + wa.width - winX);
+      const maxY = Math.min(lastStageH, wa.y + wa.height - winY);
+      return {
+        minX,
+        minY,
+        width: maxX > minX ? maxX : lastStageW,
+        height: maxY > minY ? maxY : lastStageH,
+        margin: edgeMargin,
+      };
+    };
+
+    const placeInVisible = (anchor: AnchorRect, size: { width: number; height: number }): PlacedRect => {
+      const vb = visibleBounds(margin);
+      const localAnchor: AnchorRect = {
+        x: anchor.x - vb.minX,
+        y: anchor.y - vb.minY,
+        width: anchor.width,
+        height: anchor.height,
+      };
+      const localBounds: StageBounds = {
+        width: vb.width - vb.minX,
+        height: vb.height - vb.minY,
+        margin: vb.margin,
+      };
+      const placed = placeFloatingRect(localAnchor, size, localBounds, gap, 'top');
+      return {
+        ...placed,
+        left: placed.left + vb.minX,
+        top: placed.top + vb.minY,
+      };
+    };
+
     const primaryBubble = quitPlea.isVisible ? quitPlea.element
       : inputBubble.isOpen ? inputBubble.element
       : speechBubble.isVisible ? speechBubble.element : null;
@@ -1462,10 +1479,7 @@ async function boot(): Promise<void> {
       height: primaryBubble.offsetHeight || (quitPlea.isVisible ? 42 : inputBubble.isOpen ? 66 : 22) * scale,
     } : null;
     if (primaryBubble && primarySize) {
-      applyPlacedRect(
-        primaryBubble,
-        placeFloatingRect(bigAnchor, primarySize, bounds, gap, 'top'),
-      );
+      applyPlacedRect(primaryBubble, placeInVisible(bigAnchor, primarySize));
     }
 
     // 4. Session Tray above Big Cat (auto-flips/shifts if constrained)
@@ -1474,10 +1488,7 @@ async function boot(): Promise<void> {
         width: sessionTray.element.offsetWidth || 164 * scale,
         height: sessionTray.element.offsetHeight || 96 * scale,
       };
-      applyPlacedRect(
-        sessionTray.element,
-        placeFloatingRect(bigAnchor, traySize, bounds, gap, 'top'),
-      );
+      applyPlacedRect(sessionTray.element, placeInVisible(bigAnchor, traySize));
     }
 
     // 4b. Dev animation preview panel above Big Cat (dev mode only)
@@ -1486,24 +1497,22 @@ async function boot(): Promise<void> {
         width: devPreviewPanel.element.offsetWidth || 166 * scale,
         height: devPreviewPanel.element.offsetHeight || 128 * scale,
       };
-      applyPlacedRect(
-        devPreviewPanel.element,
-        placeFloatingRect(bigAnchor, previewSize, bounds, gap, 'top'),
-      );
+      applyPlacedRect(devPreviewPanel.element, placeInVisible(bigAnchor, previewSize));
     }
 
-    // 7. Pixel Context Menu anchored at right-click pointer (with edge flip/clamp)
+    // 7. Pixel Context Menu anchored beside the cat on the roomier screen side (never pushes the cat)
     if (contextMenu.isVisible) {
+      const menuGapPx = Math.round(CONTEXT_MENU_GAP_NATIVE * scale);
+      const anchorX =
+        contextMenuSide === 'left'
+          ? Math.round(stagePad.x * scale - menuGapPx)
+          : Math.round((stagePad.x + bigAtlas.nativeSize.w) * scale + menuGapPx);
       const pointer = {
-        x: Math.round(contextMenuAnchorNativeX * scale),
+        x: anchorX,
         y: Math.round(stageOffsetY + contextMenuAnchorContentY * scale),
       };
-      const menuBounds: StageBounds = {
-        width: lastStageW,
-        height: lastStageH,
-        margin: 4 * scale,
-      };
-      contextMenu.updateLayout(pointer, menuBounds, scale);
+      const menuBounds = visibleBounds(Math.round(4 * scale));
+      contextMenu.updateLayout(pointer, menuBounds, scale, contextMenuSide);
     }
 
     const rightPanel = getRightSidePanel();
@@ -1524,9 +1533,11 @@ async function boot(): Promise<void> {
 
   const applySettings = (next: Settings): void => {
     settings = next;
-    stagePad = computeActorStagePad(baseStagePad,bigAtlas.nativeSize,bigAtlas.baseline,true);
-    if (grabStage) stagePad = { x:stagePad.x+margin.x, top:stagePad.top+margin.y,
-      bottom:stagePad.bottom+margin.y };
+    stagePad = {
+      x: normalStagePad().x + leftExtraNative,
+      top: normalStagePad().top + margin.y,
+      bottom: normalStagePad().bottom + margin.y,
+    };
     sfx.setVolume(next.soundVolume);
     sfx.setMuted(next.soundMuted);
     const rm = isReducedMotion();
@@ -1557,6 +1568,7 @@ async function boot(): Promise<void> {
       phone.reset();
       phoneTime = undefined;
       mainStatus = undefined;
+      taskCheer.change(undefined,now);
       speechBubble.hide();
       closeAllStatusCards();
       bigCat.setThinking(false, now);
@@ -1569,10 +1581,11 @@ async function boot(): Promise<void> {
     if (mainId && payload.aggregate !== mainStatus) {
       mainStatus = payload.aggregate;
       phone.change(mainStatus,now);
+      taskCheer.change(mainStatus,now);
       bigCat.setThinking(mainStatus === 'thinking' || mainStatus === 'working', now);
       if(rest.quiet)rest.sleep.notice(now);
       if (!phone.active && (mainStatus === 'waiting' || mainStatus === 'maybe-waiting')) reportBigCat('waiting', now);
-      if ((!phone.active && mainStatus === 'done') || mainStatus === 'error') reportBigCat(mainStatus, now);
+      if (mainStatus === 'error') reportBigCat(mainStatus, now);
     }
     if (!miniBusy && !rest.quiet && !dndActive && !speechIsObstructed()) {
       const report = payload.shown.find(view =>
@@ -1594,7 +1607,7 @@ async function boot(): Promise<void> {
   const isOverBigCat = (x: number, y: number): boolean => {
     if (bigRenderedWithActor3d) {
       if(rest.sleep.inNest && workArea && !rest.sleep.held){
-        const screenX=workArea.x+(stagePad.x-margin.x+x)*settings.scale;
+        const screenX=workArea.x+(stagePad.x-leftExtraNative+x)*settings.scale;
         const area=workArea.workArea;
         if(screenX<area.x || screenX>=area.x+area.width)return false;
       }
@@ -1677,6 +1690,8 @@ async function boot(): Promise<void> {
     releaseCaptureSafe(state.pointerId);
 
     if (state.dragging) {
+      if(state.basketOffset!==undefined && allowThrow)
+        tidy.dropped(now,rest.quiet,state.basketOffset);
       bodyRun?.physics.reset();
       bodyRun = null;
       bodyDeform = { ...ZERO_DEFORM };
@@ -1869,6 +1884,7 @@ async function boot(): Promise<void> {
     }
   });
 
+  window.addEventListener('pointerdown',()=>tidy.interrupt(performance.now()),true);
   canvas.addEventListener('pointerdown', (e: PointerEvent) => {
     const hit = hitTest(e.clientX, e.clientY);
     if (hit) roam.stopStroll();
@@ -1896,6 +1912,8 @@ async function boot(): Promise<void> {
         pointerId: e.pointerId,
         button: e.button,
         hit,
+        basketOffset:hit==='big' && bigRenderedWithActor3d && actor3d.onBasket(toBigNative(e.clientX,e.clientY),actorAlignment)
+          ? tidyBed?.x??0 : undefined,
         anchor: hit === 'big' && bigRenderedWithActor3d
           ? actor3d.capture(toBigNative(e.clientX,e.clientY),actorAlignment) : null,
         pivot: dragPivot(hit, e.clientX, e.clientY),
@@ -1911,6 +1929,7 @@ async function boot(): Promise<void> {
 
     if (action === 'rub') {
       phone.interrupt(now);
+      bigCat.markWakeEvent(now);
       resetBodyDeform(now, true);
       const { x, y } = toBigNative(e.clientX, e.clientY);
       rest.touch(now);
@@ -2043,26 +2062,28 @@ async function boot(): Promise<void> {
     }
     resetBodyDeform(performance.now(), true);
 
-    contextMenuAnchorNativeX = stagePad.x + bigAtlas.nativeSize.w + 3;
     openMenu(e.clientY);
   });
 
   let restoreDraft = false;
   function chooseMain(restore=false) {
     restoreDraft=restore;
-    contextMenuAnchorNativeX=stagePad.x+bigAtlas.nativeSize.w+3;
     openMenu(stageOffsetY+stagePad.top*settings.scale,true);
   }
   function openMenu(clientY:number,choose=false){
     const scale=settings.scale;
     contextMenuAnchorContentY = (clientY - stageOffsetY) / scale;
     const show=(state:MenuState)=>{
+      const menuGapPx = Math.round(CONTEXT_MENU_GAP_NATIVE * scale);
+      const pointer = {
+        x:
+          contextMenuSide === 'left'
+            ? Math.round(stagePad.x * scale - menuGapPx)
+            : Math.round((stagePad.x + bigAtlas.nativeSize.w) * scale + menuGapPx),
+        y: Math.round(stageOffsetY + contextMenuAnchorContentY * scale),
+      };
       contextMenu.open(state,pointer);
       if(choose)contextMenu.openSubmenuById('mainSession');
-    };
-    const pointer = {
-      x: Math.round(contextMenuAnchorNativeX * scale),
-      y: Math.round(clientY),
     };
     const seq = ++contextMenuOpenSeq;
 
@@ -2075,17 +2096,19 @@ async function boot(): Promise<void> {
       soundMuted: settings.soundMuted,
     };
 
-    if (window.pet?.getMenuState) {
-      void window.pet
-        .getMenuState()
-        .then((state) => {
-          if (seq !== contextMenuOpenSeq) return;
-          show(state ?? fallbackState);
-        })
-        .catch(() => {
-          if (seq !== contextMenuOpenSeq) return;
-          show(fallbackState);
-        });
+    const menuPromise = window.pet?.getMenuState
+      ? window.pet.getMenuState().catch(() => fallbackState)
+      : Promise.resolve(fallbackState);
+    const areaPromise = window.pet?.getWorkArea
+      ? window.pet.getWorkArea().catch(() => null)
+      : Promise.resolve(null);
+
+    if (window.pet) {
+      void Promise.all([menuPromise, areaPromise]).then(([state, freshArea]) => {
+        if (seq !== contextMenuOpenSeq) return;
+        if (freshArea) workArea = freshArea;
+        show(state ?? fallbackState);
+      });
     } else {
       show(fallbackState);
     }
@@ -2111,7 +2134,7 @@ async function boot(): Promise<void> {
 
   window.pet?.onCursor?.((cursor) => {
     if (!document.hidden) gazeCursor = cursor;
-    if(rest.sleep.inNest && !isUserInteracting() && !dragState && cursor){
+    if((rest.sleep.inNest || tidyBed) && !isUserInteracting() && !dragState && cursor){
       const x=(cursor.x+stagePad.x)*settings.scale;
       const y=(cursor.y+stagePad.top)*settings.scale+stageOffsetY;
       const ui=document.elementFromPoint(x,y)?.closest('.px-interactive');
@@ -2122,6 +2145,7 @@ async function boot(): Promise<void> {
     rest.pause('hidden',document.hidden,performance.now(),Date.now());
     if (document.hidden) {
       const now = performance.now();
+      tidy.interrupt(now);
       cancelActiveRub(now);
       resetBodyDeform(now,true);
       updateGrabStage();
@@ -2151,6 +2175,7 @@ async function boot(): Promise<void> {
     window.pet.onTurnComplete?.((id,valid)=>rest.completed(id,valid,performance.now(),Date.now()));
     window.pet.onRestPause?.((reason,on)=>rest.pause(reason,on,performance.now(),Date.now()));
     window.pet.onMainBubble(message=>rest.bubble(message,performance.now(),({ kind: source, text: raw, retryId, choose }) => {
+      tidy.interrupt(performance.now());
       // The initial choose-main prompt also arrives as a "say".
       const kind = choose || retryId ? 'notice' : source;
       const text = plainText(raw);
@@ -2274,12 +2299,17 @@ async function boot(): Promise<void> {
     const scale=settings.scale;
     const room=workArea && actor3d.canNest && !reduced ? {
       ...workArea.workArea,windowX:workArea.x,scale,
-      center:workArea.x+(stagePad.x-margin.x+actorAlignment.offsetX+64)*scale,
+      center:workArea.x+(stagePad.x-leftExtraNative+actorAlignment.offsetX+64)*scale,
     }:undefined;
+    const previousPhase=rest.sleep.phase;
     rest.step(now,wall,{room,shaken:actor3d.shaken,interacting:isUserInteracting(),
       blocked:isUserInteracting() || roam.isRoaming || (!rest.walking && !!walkState?.walking) ||
         devPreviewAnim!==null || mainStatus==='working' || mainStatus==='thinking'});
-    updateGrabStage();
+    const free=canTidy(mainStatus,phone.active,reduced,speechIsObstructed() || !!dragState || !!devPreviewAnim || !!roam.restSide ||
+      dndActive || miniBusy || roam.isRoaming || (!!walkState?.walking && !tidy.walking));
+    if(rest.sleep.phase==='packing' && previousPhase!=='packing'){
+      rest.sleep.leaveNest=tidy.prepare(now,room,previousPhase==='waking',!free);
+    }
     roam.updatePet(now,pet,dndActive || reduced);
     rest.petProgress(wall);
     if (!pet.rubbing && rubSession.isActive) cancelActiveRub(now);
@@ -2296,9 +2326,12 @@ async function boot(): Promise<void> {
       rubSession.isActive || pet.phase!=='idle' || quitPlea.isVisible ||
       (!!miniLook && now<miniLook.until),reduced);
 
+    const completion=taskCheer.take(phone.active);
+    if (completion) reportBigCat('done',now,completion==='big');
+
     // Advance roaming state before big cat updates its animation
     roam.update(now, {
-      wantsRoam: !rest.quiet && bigCat.wantsRoam,
+      wantsRoam: !rest.quiet && !tidy.active && bigCat.wantsRoam,
       dnd: dndActive || reduced || rest.quiet || mainStatus === 'working' ||
         mainStatus === 'thinking' || mainStatus === 'waiting' || mainStatus === 'maybe-waiting',
       busy: userBusy,
@@ -2314,8 +2347,16 @@ async function boot(): Promise<void> {
       busyWithOtherAnim: document.hidden || devPreviewAnim !== null || bigCat.busyWithOtherAnim,
       overCat: gazeCursor !== null && isOverBigCat(gazeCursor.x, gazeCursor.y),
     }) ?? null;
-    bigCat.setGaze(gazeAnim);
-    const rawBigAnim = devPreviewAnim ?? (roam.restSide && pet.phase==='idle' ? 'sulk' : bigCat.update(now));
+    bigCat.setGaze(tidy.active ? null : gazeAnim);
+    const blockIdle = tidy.active || !!phoneTime || speechBubble.isVisible || inputBubble.isOpen || quitPlea.isVisible || !!rubPress;
+    const requested = devPreviewAnim ?? (roam.restSide && pet.phase==='idle' ? 'sulk' : bigCat.update(now,blockIdle));
+    const exiting=rest.sleep.phase==='packing' && rest.sleep.leaveNest;
+    const idle=free && !phoneTime && requested==='idle';
+    if(tidy.pendingDrop && !rest.quiet && idle)tidy.prepare(now,room,false,false);
+    tidy.step(now,room,!rest.quiet,idle || (free && exiting));
+    tidyBed=room && !rest.quiet ? tidy.visual(now,room.center) : undefined;
+    updateGrabStage();
+    const rawBigAnim = tidy.walkAnim ?? requested;
     const dragPhase = bigCat.dragPhase;
     if (devPreviewAnim === null) {
       if (dragPhase === 'dizzy' && !wasDizzy) {
@@ -2337,7 +2378,7 @@ async function boot(): Promise<void> {
       bigCat.setMood(mood.mood, now);
     }
     wasLooking = looking;
-    const sel = selectBigPlayback(bigAtlas, rawBigAnim);
+    const sel = selectBigPlayback(bigAtlas, rawBigAnim==='cheer@big' ? 'cheer' : rawBigAnim);
     const restart = lastPerformanceSequence !== bigCat.performanceSequence;
     lastPerformanceSequence = bigCat.performanceSequence;
     if (restart) pendingActor3dRestart = true;
@@ -2368,9 +2409,9 @@ async function boot(): Promise<void> {
     lastWalkSample = walkSample;
     syncPurr();
     canvas.dataset.sleepPhase = rest.sleep.phase;
-    canvas.dataset.bigAnim = phoneTime ? 'phone' : sel.anim;
+    canvas.dataset.bigAnim = tidy.playing ? 'tidy-nest' : phoneTime ? 'phone' : (rawBigAnim==='idle_act_stretch' || rawBigAnim==='cheer@big') && actor3d.isReady ? rawBigAnim : sel.anim;
     // Keep the atlas player primed with its own fallback if the 3D draw fails.
-    lastBigAnimName = phoneTime ? 'phone'
+    lastBigAnimName = tidy.playing ? 'tidy-nest' : phoneTime ? 'phone'
       : phone.replying && rawBigAnim==='think' ? 'idle'
       : devPreviewAnim === null ? bigCat.preferredRubPose ?? rawBigAnim : rawBigAnim;
     lastRenderNow = now;

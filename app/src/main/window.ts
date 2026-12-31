@@ -674,12 +674,14 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     }
 
     const { workArea } = getCurrentDisplay();
+    const inset = bigCatGeometry?.grabInset ?? { x: 0, y: 0 };
+    const logicalWidth = stageSize.width - inset.x - (inset.right ?? inset.x);
     // The nest route is constrained by visible geometry, not the transparent
     // margins or the normal roaming radius.
     const targetX = nest && bigCatGeometry
       ? Math.round(Math.max(workArea.x,Math.min(x+bigCatGeometry.centerOffsetX,
           workArea.x+workArea.width))-bigCatGeometry.centerOffsetX)
-      : clampRoamTarget(homePos.x, x, workArea, stageSize.width);
+      : clampRoamTarget(homePos.x, x, workArea, logicalWidth) - inset.x;
     const walkY = Math.round(getGroundY(workArea));
 
     if (Math.abs(targetX - posX) < 0.5) {
@@ -828,8 +830,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
         homePos.x,
         activeWalk.requestedTargetX,
         workArea,
-        stageSize.width,
-      );
+        base.width,
+      ) - inset.x;
       activeWalk.walkY = Math.round(getGroundY(workArea));
     }
     emitWalkState();
@@ -1089,15 +1091,35 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     },
     setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void {
       const oldFoot = getFootOffset();
+      const oldCenter = bigCatGeometry?.centerOffsetX ?? stageSize.width / 2;
       const display = getCurrentDisplay();
-      const oldInset = bigCatGeometry?.grabInset;
       bigCatGeometry = bigCat;
-      if (oldInset || bigCat?.grabInset) {
-        // The transparent margin may extend beyond the display. Clamping
-        // the expanded window here would pull the grab away from the mouse.
-        const p = anchorGrabResize({ x:posX, y:posY },oldFoot,getFootOffset(),
-          oldInset?.x,bigCat?.grabInset?.x);
-        applyBounds(p.x,p.y,width,height);
+      if (bigCat) {
+        // Keep the cat's screen-space horizontal center and foot fixed across
+        // all renderer layout resizes (UI panels, context menus, bubbles, grab,
+        // nest, tidy). Never clamp the expanded transparent window, which would
+        // push the cat (and nest/minis) away from the screen edge.
+        const nextW = Math.max(1, Math.ceil(width));
+        const nextH = Math.max(1, Math.ceil(height));
+        const newCenter = bigCat.centerOffsetX;
+        const newFoot = getFootOffset();
+        const nextX = posX + oldCenter - newCenter;
+        const nextY = posY + oldFoot - newFoot;
+        if (nextW !== stageSize.width || nextH !== stageSize.height || nextX !== posX || nextY !== posY) {
+          applyBounds(nextX, nextY, nextW, nextH);
+        }
+        if (activeWalk && !activeWalk.nest) {
+          const { workArea } = getCurrentDisplay();
+          const inset = bigCat.grabInset ?? { x: 0, y: 0 };
+          const logicalWidth = stageSize.width - inset.x - (inset.right ?? inset.x);
+          activeWalk.targetX = clampRoamTarget(
+            homePos.x,
+            activeWalk.requestedTargetX,
+            workArea,
+            logicalWidth,
+          ) - inset.x;
+          activeWalk.walkY = Math.round(getGroundY(workArea));
+        }
         emitWalkState();
       } else {
         setStageSize(width, height, oldFoot, display);

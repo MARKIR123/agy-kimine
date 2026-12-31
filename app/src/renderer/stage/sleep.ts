@@ -38,6 +38,7 @@ export class Sleep {
   constructor(private random = Math.random) {}
 
   compact = false;
+  leaveNest = false;
   // Wall time still earns rest. Keep all animation deadlines on the visible clock.
   delay(ms:number) {
     this.since+=ms;
@@ -57,6 +58,7 @@ export class Sleep {
 
   private enter(phase: SleepPhase, now: number) {
     this.phase = phase;
+    this.leaveNest = false;
     this.since = now;
   }
 

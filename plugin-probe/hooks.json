@@ -1,0 +1,12 @@
+{
+  "agy-mascot-probe": {
+    "PreToolUse": [
+      {
+        "matcher": "^mcp_agy-mascot-probe_probe_probe_(panel|inline|action)$",
+        "hooks": [
+          { "type": "command", "command": "node scripts/hook.mjs", "timeout": 2 }
+        ]
+      }
+    ]
+  }
+}
