@@ -1073,6 +1073,7 @@ async function boot(): Promise<void> {
       contextMenu: menuSizes,
       rightPanel: rightPanel ? measureElementBox(rightPanel.element) : null,
       workArea: workArea?.workArea ?? null,
+      stageScreenY: workArea?.y ?? null,
       catScreenCenterX,
     };
   };

@@ -58,6 +58,8 @@ export interface RequiredUiSpaceInput {
   windowPos?: { x: number; y: number } | null;
   /** Invariant screen-space horizontal center of the big cat in DIPs. */
   catScreenCenterX?: number | null;
+  /** Screen-space top of the stage before any extra height, in DIPs. */
+  stageScreenY?: number | null;
 }
 
 export interface RequiredUiSpace {
@@ -168,7 +170,12 @@ export function computeRequiredUiSpacePure(input: RequiredUiSpaceInput): Require
     topPadNative = Math.max(topPadNative, measureTopFromBig(input.devPreview, 128, 170) + 4);
   }
 
-  const baseStageH = bigSize.h + normalPad.top + normalPad.bottom + hoverBarSpace;
+  const fullStageH = bigSize.h + normalPad.top + normalPad.bottom + hoverBarSpace;
+  // On the taskbar the lower part of the stage hangs below the work area. Panels cannot use it.
+  const area = input.workArea;
+  const hidden = area && typeof input.stageScreenY === 'number'
+    ? Math.ceil((input.stageScreenY - area.y - area.height) / scale) + fullStageH : 0;
+  const baseStageH = fullStageH - Math.min(fullStageH, Math.max(0, hidden));
 
   if (input.contextMenu) {
     const { main, maxSubmenu } = input.contextMenu;

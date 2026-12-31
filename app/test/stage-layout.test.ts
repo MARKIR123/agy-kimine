@@ -264,3 +264,23 @@ describe('nest & bubble screen-space invariance across left/right widening (Req 
     }
   });
 });
+
+describe('panels beside a cat standing on the taskbar', () => {
+  const workArea = { x: 0, y: 0, width: 2048, height: 1104 };
+  // The menu from the bug report: 2x cat, 125% display, feet on the taskbar.
+  it.each(['contextMenu', 'rightPanel'] as const)('grows the stage upwards until %s fits above it', (kind) => {
+    const box = { width: 408, height: 446 };
+    const stageScreenY = 1104 - (NORMAL_PAD.top + BASELINE + 1) * 2;
+    const res = computeStageDimensionsPure(makeInput({
+      workArea, stageScreenY, catScreenCenterX: 1860,
+      [kind]: kind === 'contextMenu' ? { main: box, maxSubmenu: { width: 350, height: 216 } } : box,
+    }));
+    const top = stageScreenY - res.topExtraNative * 2;
+    expect(workArea.height - top).toBeGreaterThanOrEqual(box.height + 2 * 4 * 2);
+  });
+
+  it('adds no height when the whole stage is above the taskbar', () => {
+    const contextMenu = { main: { width: 200, height: 200 }, maxSubmenu: { width: 200, height: 100 } };
+    expect(computeStageDimensionsPure(makeInput({ workArea, stageScreenY: 300, catScreenCenterX: 900, contextMenu })).topExtraNative).toBe(0);
+  });
+});

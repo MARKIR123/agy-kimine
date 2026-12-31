@@ -536,6 +536,8 @@ export class PixelContextMenu {
     this.submenuEl.hidden = true;
 
     this.tip.hidden=true;
+    // Measure the natural height again: the last limit may come from another spot.
+    this.menuEl.style.maxHeight='';
     this.renderMainMenu(state);
     this.restartPopAnimation(this.menuEl);
 
