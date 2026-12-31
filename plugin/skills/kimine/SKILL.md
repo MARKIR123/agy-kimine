@@ -1,6 +1,6 @@
 ---
-name: gemini
-description: 用户使用 /gemini 或明确要求把氖猫叫到桌面时，召唤氖猫。
+name: kimine
+description: 用户使用 /kimine（基米奈）或明确要求把氖猫叫到桌面时，召唤氖猫。
 ---
 
 只调用一次 `agy-mascot_pet` 的 `neon_pet_control` 工具，参数为 `{"action":"summon"}`。

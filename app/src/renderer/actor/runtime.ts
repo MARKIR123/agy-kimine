@@ -25,6 +25,10 @@ import type { ActorData, ActorFrameInstance } from './types.js';
 
 export type Actor3dStatus = 'idle' | 'loading' | 'ready' | 'failed';
 
+export const MISSING_ACTOR_ASSET_PATH = 'app/src/renderer/actor/actor.json';
+export const MISSING_ACTOR_ASSET_MESSAGE =
+  `未找到 3D 角色模型文件 ${MISSING_ACTOR_ASSET_PATH}，已降级为 2D 显示。请将该文件放到对应路径后重启。`;
+
 export interface Actor3dRuntimeDrawParams extends Omit<Actor3dFrameInput,'speech'> {
   ctx: CanvasRenderingContext2D;
   /** Big Cat top-left in stage canvas pixels (same x, y passed to drawBigCat). */
@@ -37,6 +41,8 @@ export interface Actor3dRuntimeDrawParams extends Omit<Actor3dFrameInput,'speech
   grabPoint?: Point;
   rubPoint?: RubPoint;
   interacting?: boolean;
+  /** Return false when both the stage and the actor still match the last paint. */
+  beginPaint?: (sameActor:boolean)=>boolean;
 }
 
 export interface Actor3dRuntimeDeps {
@@ -70,12 +76,14 @@ export class Actor3dRuntime {
   private nest?: NestLayer;
   private sleeping?: SleepImage;
   private placed?: SleepImage;
+  private previousLayer?: string;
   private basket?: SleepImage['bed'];
   private cryFade?: { canvas:HTMLCanvasElement; placed?:SleepImage; start:number };
   private budget = new FrameBudget();
   private actorPx = DEFAULT_ACTOR_PX;
   private loadPromise: Promise<void> | null = null;
   private lastError: string | null = null;
+  private missingAssetPath: string | null = null;
 
   private offscreenCanvas: HTMLCanvasElement | null = null;
   private offscreenCtx: CanvasRenderingContext2D | null = null;
@@ -99,6 +107,10 @@ export class Actor3dRuntime {
 
   get errorMessage(): string | null {
     return this.lastError;
+  }
+
+  get isMissingAsset(): boolean {
+    return this.missingAssetPath !== null;
   }
 
   get isReady(): boolean {
@@ -321,8 +333,20 @@ export class Actor3dRuntime {
       sourceCanvas = this.deformCanvas;
     }
 
-    ctx.imageSmoothingEnabled = false;
     const stamps=this.hands.layout(wide?.contacts);
+    const paintFx=this.data && this.fx && this.fxInput && this.fx.prepare(this.data,target,
+      shiftedDeform ? this.deformImageData! : rendered.image,{
+        ...this.fxInput(params.now,this.controller,this.player),reduced:reducedMotion,sleep,
+        rubbing:params.pet?.rubbing ?? params.impatience!==undefined,impatience:params.impatience,
+      },stamps,wide?.dx,wide?.dy,shiftedDeform);
+    // A cached sleeping frame includes the bed. Hands, crossfades, deformations
+    // and the moving basket can change independently of the cached body.
+    const layer=params.beginPaint && !hasDeform && !player && !this.cryFade && !stamps.length && !params.tidyBed
+      ? JSON.stringify([dstX,dstY,dstW,dstH,this.sleeping?.bed,this.fx?.marks]) : undefined;
+    const sameActor=!rendered.redrawn && layer!==undefined && layer===this.previousLayer;
+    this.previousLayer=layer;
+    if(params.beginPaint && !params.beginPaint(sameActor))return true;
+    ctx.imageSmoothingEnabled = false;
     if(this.cryFade){
       const {canvas,placed,start}=this.cryFade;
       const k=Math.max(0,(params.now-start)/180);
@@ -338,10 +362,7 @@ export class Actor3dRuntime {
     ctx.drawImage(sourceCanvas, 0, 0, w, h, dstX, dstY, dstW, dstH);
     this.handArt?.drawHands(ctx,stamps,'front',ox,oy,scale);
     if(this.cryFade)ctx.restore();
-    if(this.data && this.fx && this.fxInput)this.fx.draw(ctx,this.data,target,shiftedDeform ? this.deformImageData! : rendered.image,{
-      ...this.fxInput(params.now,this.controller,this.player),reduced:reducedMotion,sleep,
-      rubbing:params.pet?.rubbing ?? params.impatience!==undefined,impatience:params.impatience,
-    },stamps,ox,oy,scale,wide?.dx,wide?.dy,shiftedDeform);
+    paintFx?.(ctx,ox,oy,scale);
     if (rendered.redrawn) this.budget.record(params.now,performance.now()-started);
     return true;
   }
@@ -361,17 +382,25 @@ export class Actor3dRuntime {
 
   private async load(signal: AbortSignal): Promise<void> {
     const prepared = this.deps.loadActorData
-      ? this.deps.loadActorData().then(actor => ({ actor, mesh: undefined }))
+      ? this.deps.loadActorData().then(actor => ({
+          actor,
+          mesh: undefined,
+          missingAsset: actor === null ? MISSING_ACTOR_ASSET_PATH : undefined,
+        }))
       : prepareActor(signal);
-    const [{ actor, mesh }] = await Promise.all([
+    const [{ actor, mesh, missingAsset }] = await Promise.all([
       prepared,
       this.deps.loadScripts ? this.deps.loadScripts() : Promise.all([
         import('./live.js'), import('./frame.js'), import('./moves.js'),
       ]),
     ]);
     signal.throwIfAborted();
+    if (missingAsset) {
+      this.degradeMissingAsset(missingAsset);
+      return;
+    }
     if (!actor || typeof actor !== 'object') {
-      throw new Error('Actor asset missing: app/src/renderer/actor/actor.json');
+      throw new Error(`Invalid actor asset: ${MISSING_ACTOR_ASSET_PATH}`);
     }
     if (!window.ActorFrame) throw new Error('window.ActorFrame was not registered by frame.js');
 
@@ -428,7 +457,9 @@ export class Actor3dRuntime {
     this.budget = new FrameBudget();
     this.status = 'idle';
     this.lastError = null;
+    this.missingAssetPath = null;
     this.active = false;
+    this.previousLayer=undefined;
     this.frame?.dispose?.();
     this.wide?.dispose?.();
     this.frame = null;
@@ -478,6 +509,17 @@ export class Actor3dRuntime {
     if (this.outlineScratch.length !== pixels) {
       this.outlineScratch = new Uint8Array(pixels);
     }
+  }
+
+  private degradeMissingAsset(assetPath: string): void {
+    this.dispose();
+    this.missingAssetPath = assetPath;
+    this.lastError =
+      assetPath === MISSING_ACTOR_ASSET_PATH
+        ? MISSING_ACTOR_ASSET_MESSAGE
+        : `未找到 3D 角色模型文件 ${assetPath}，已降级为 2D 显示。请将该文件放到对应路径后重启。`;
+    this.status = 'failed';
+    console.warn(`[actor3d] ${this.lastError}`);
   }
 
   private fail(context: string, err: unknown): void {

@@ -570,16 +570,29 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     nextCheck=now+700;
     void guard.check(now);
   };
+  let lastCursor: ReturnType<typeof cursorToBigNative> | undefined;
+  win.on('show',()=>{lastCursor=undefined});
+  win.webContents.on('did-finish-load',()=>{lastCursor=undefined});
   const cursorTimer = setInterval(() => {
     if (!visible || win.isDestroyed() || !win.isVisible()) return;
     if(Date.now()>=nextCheck)checkOrder();
     if(!bigCatGeometry)return;
-    send('pet:cursor', cursorToBigNative(
-      screen.getCursorScreenPoint(),
-      win.getBounds(),
+    const point = screen.getCursorScreenPoint();
+    const bounds = win.getBounds();
+    const cursor = cursorToBigNative(
+      point,
+      bounds,
       bigCatGeometry.scale,
       bigCatGeometry.pad,
-    ));
+    );
+    // A basket can move under a stationary pointer. Keep those hit tests
+    // live while the temporary stage is expanded around the cat.
+    const overExpandedStage = bigCatGeometry.grabInset &&
+      point.x >= bounds.x && point.x < bounds.x + bounds.width &&
+      point.y >= bounds.y && point.y < bounds.y + bounds.height;
+    if (!overExpandedStage && lastCursor?.x === cursor.x && lastCursor.y === cursor.y) return;
+    lastCursor=cursor;
+    send('pet:cursor',cursor);
   }, 100);
   win.once('closed', () => clearInterval(cursorTimer));
 
@@ -1123,6 +1136,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       const oldCenter = bigCatGeometry?.centerOffsetX ?? stageSize.width / 2;
       const display = getCurrentDisplay();
       bigCatGeometry = bigCat;
+      lastCursor = undefined;
       if (bigCat) {
         // Keep the cat's screen-space horizontal center and foot fixed across
         // all renderer layout resizes (UI panels, context menus, bubbles, grab,

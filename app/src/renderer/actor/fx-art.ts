@@ -67,6 +67,12 @@ export class FxLayer {
 
   draw(ctx:CanvasRenderingContext2D, data:ActorData,frame:ActorFrameInstance,image:ImageData,
     input:FxInput,hands:HandStamp[],ox:number,oy:number,scale:number,dx=0,dy=0,deform?:BodyDeform){
+    this.prepare(data,frame,image,input,hands,dx,dy,deform)?.(ctx,ox,oy,scale);
+  }
+
+  // The timeline advances even when the stage can keep its previous pixels.
+  prepare(data:ActorData,frame:ActorFrameInstance,image:ImageData,
+    input:FxInput,hands:HandStamp[],dx=0,dy=0,deform?:BodyDeform){
     this.marks=[];
     if(this.mode==='off' || !frames.size)return;
     const cues=this.mode==='auto'?this.timeline.step(input)
@@ -79,24 +85,26 @@ export class FxLayer {
       return {...rect,x:rect.x-dx,y:rect.y-dy};
     });
     this.marks=layoutFx(cues,atlas,surface,blocked,!!input.reduced,opaque,input.bristle);
-    for(const mark of this.marks){
-      const {x,y,w,h,mirror}=mark;
-      const art=frames.get(mark.file), sprite=atlas[mark.name];
-      if(!art || !sprite)continue;
-      ctx.save();
-      ctx.imageSmoothingEnabled=false;
-      ctx.translate(ox+(x+dx)*scale,oy+(y+dy)*scale);
-      ctx.scale(scale,scale);
-      if(mark.behind || sprite.clip){
-        ctx.beginPath();
-        for(let v=0;v<h;v++)for(let u=0;u<w;u++){
-          if(visibleDot(mark,surface,x+u,y+v,sprite))ctx.rect(u,v,1,1);
+    return (ctx:CanvasRenderingContext2D,ox:number,oy:number,scale:number)=>{
+      for(const mark of this.marks){
+        const {x,y,w,h,mirror}=mark;
+        const art=frames.get(mark.file), sprite=atlas[mark.name];
+        if(!art || !sprite)continue;
+        ctx.save();
+        ctx.imageSmoothingEnabled=false;
+        ctx.translate(ox+(x+dx)*scale,oy+(y+dy)*scale);
+        ctx.scale(scale,scale);
+        if(mark.behind || sprite.clip){
+          ctx.beginPath();
+          for(let v=0;v<h;v++)for(let u=0;u<w;u++){
+            if(visibleDot(mark,surface,x+u,y+v,sprite))ctx.rect(u,v,1,1);
+          }
+          ctx.clip();
         }
-        ctx.clip();
+        if(mirror){ctx.translate(w,0);ctx.scale(-1,1);}
+        ctx.drawImage(art.image,0,0);
+        ctx.restore();
       }
-      if(mirror){ctx.translate(w,0);ctx.scale(-1,1);}
-      ctx.drawImage(art.image,0,0);
-      ctx.restore();
-    }
+    };
   }
 }

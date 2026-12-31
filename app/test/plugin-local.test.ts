@@ -18,14 +18,15 @@ const list = ['plugin', 'list', '--json'];
 const disable = ['plugin', 'disable', 'agy-mascot'];
 const install = ['plugin', 'install', resolve(import.meta.dirname, '../../plugin')];
 const uninstall = ['plugin', 'uninstall', 'agy-mascot'];
+const enable = ['plugin', 'enable', 'agy-mascot'];
 
 it('installs only the repository plugin and waits after disabling an existing copy', async () => {
   const fresh = fake(false);
   await pluginLocal('install', fresh.options);
-  expect(fresh.calls).toEqual([list, install]);
+  expect(fresh.calls).toEqual([list, install, enable]);
   const upgrade = fake(true);
   await pluginLocal('install', upgrade.options);
-  expect(upgrade.calls).toEqual([list, disable, 4000, install]);
+  expect(upgrade.calls).toEqual([list, disable, 4000, install, enable]);
 });
 
 it('disables before uninstall and waits between retries', async () => {

@@ -1,5 +1,43 @@
 const MAX_USER_INPUT_LEN = 200;
 const MAX_TOOL_LABEL_LEN = 60;
+const MEMORY_TOOL_ARG_KEYS = Object.freeze({
+  neon_say: Object.freeze(['kind', 'text', 'face']),
+  neon_look: Object.freeze([]),
+  neon_recall: Object.freeze(['query', 'from', 'to']),
+  neon_remember: Object.freeze(['kind', 'text']),
+  neon_update_memory: Object.freeze(['id', 'text']),
+  neon_forget: Object.freeze(['id']),
+});
+
+/**
+ * Checks whether a value is a plain object (Object.prototype or null prototype).
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isPlainObject(value) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Picks only declared argument keys (excluding undefined) for a known pet tool.
+ * @param {unknown} name
+ * @param {unknown} args
+ * @returns {Record<string, unknown> | null}
+ */
+function pickToolArgs(name, args) {
+  if (typeof name !== 'string' || !Object.hasOwn(MEMORY_TOOL_ARG_KEYS, name) || !isPlainObject(args)) {
+    return null;
+  }
+  const picked = {};
+  for (const key of MEMORY_TOOL_ARG_KEYS[name]) {
+    if (Object.hasOwn(args, key) && args[key] !== undefined) {
+      picked[key] = args[key];
+    }
+  }
+  return picked;
+}
 
 /**
  * Truncates text to at most `maxLen` characters.
@@ -244,12 +282,15 @@ export function toBridgeEvent(ev, payload, now = Date.now()) {
     const {name,args}=payload.toolCall;
     const wrapped=name==='call_mcp_tool' && args?.ServerName==='agy-mascot_pet';
     const key=wrapped ? args.ToolName : /^mcp_agy-mascot_pet_(.+)$/.exec(name)?.[1];
-    if (['neon_remember','neon_recall','neon_update_memory','neon_forget','neon_say','neon_look'].includes(key)) {
+    if (typeof key==='string' && Object.hasOwn(MEMORY_TOOL_ARG_KEYS,key)) {
       let data=wrapped ? args.Arguments : args;
       if(typeof data==='string'){
         try {data=JSON.parse(data)} catch {return event}
       }
-      event.memoryCall={name:key,args:data??{}};
+      const picked=pickToolArgs(key,data??{});
+      if(picked){
+        event.memoryCall={name:key,args:picked};
+      }
     }
   }
   return event;

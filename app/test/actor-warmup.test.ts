@@ -75,6 +75,48 @@ describe('3D cold start', () => {
     expect(runtime.has(40, 40, alignment)).toBeNull();
   });
 
+  it('keeps the stage untouched on a cache hit, but repaints after a move or a stage reset', async () => {
+    const small = frame();
+    const { runtime, draw, ctx } = setup(async () => small);
+    expect(await runtime.whenReady()).toBe(true);
+    const beginPaint = vi.fn((same: boolean) => !same);
+    expect(draw({ beginPaint })).toBe(true);
+    expect(draw({ beginPaint, now: 101 })).toBe(true);
+    expect(ctx.drawImage).toHaveBeenCalledOnce();
+    expect(draw({ beginPaint, x: 43, now: 102 })).toBe(true);
+    expect(draw({ beginPaint, x: 43, now: 103 })).toBe(true);
+    expect(beginPaint.mock.calls.flat()).toEqual([false, true, false, true]);
+    expect(ctx.drawImage).toHaveBeenCalledTimes(2);
+    expect(draw({ beginPaint: () => true, x: 43, now: 104 })).toBe(true);
+    expect(ctx.drawImage).toHaveBeenCalledTimes(3);
+    expect(ctx.putImageData).toHaveBeenCalledOnce();
+    expect(runtime.has(40, 40, alignment)).toBe(true);
+    runtime.dispose();
+  });
+
+  it('repaints the entry and exit of independent effects and keeps advancing the controller', async () => {
+    const { runtime, draw, ctx } = setup(async () => frame());
+    expect(await runtime.whenReady()).toBe(true);
+    const step = vi.spyOn(runtime.controller, 'render');
+    const beginPaint = (same: boolean) => !same;
+    const marks = [{ name: 'zzz' as const, file: 'z', x: 1, y: 1, w: 5, h: 5, mirror: false, behind: false }];
+    runtime.fx = { marks: [], clear() {} } as unknown as NonNullable<typeof runtime.fx>;
+    draw({ beginPaint });
+    runtime.fx.marks = marks;
+    draw({ beginPaint, now: 101 });
+    draw({ beginPaint, now: 102 });
+    marks[0].y++;
+    draw({ beginPaint, now: 103 });
+    runtime.fx.marks = [];
+    draw({ beginPaint, now: 104 });
+    draw({ beginPaint, now: 105 });
+    expect(step).toHaveBeenCalledTimes(6);
+    expect(ctx.drawImage).toHaveBeenCalledTimes(4);
+    draw({ beginPaint, now: 200, light: { mode: 'time', hour: 22 } });
+    expect(ctx.drawImage).toHaveBeenCalledTimes(5);
+    runtime.dispose();
+  });
+
   it('drops a stale wide frame without affecting a new session', async () => {
     const small = { ...frame(), sample: () => null };
     const late = frame(), next = frame();

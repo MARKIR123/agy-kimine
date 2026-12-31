@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { copyFileSync, statSync } from 'node:fs';
+import { copyFileSync, mkdirSync, statSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -10,13 +10,16 @@ const plugin = fileURLToPath(new URL('../../plugin', import.meta.url));
 const run = promisify(execFile);
 
 const art=fileURLToPath(new URL('../../art/source/summon/',import.meta.url));
-export function prepareCard(source=art,destination=join(plugin,'ui')){
-  const images=['sleep.png','rise.png'];
-  for(const image of images){
+const images={'sleep.png':'ui','rise.png':'ui','logo.png':'assets'};
+export function prepareArt(source=art,destination=plugin){
+  for(const image in images){
     if(!statSync(join(source,image),{throwIfNoEntry:false})?.isFile())
-      throw Error('缺少召唤卡图片 '+image+'，请把 sleep.png 和 rise.png 放到 '+source+' 后再安装。');
+      throw Error('缺少插件图片 '+image+'，请把 '+Object.keys(images).join('、')+' 放到 '+source+' 后再安装。');
   }
-  for(const image of images)copyFileSync(join(source,image),join(destination,image));
+  for(const [image,folder] of Object.entries(images)){
+    mkdirSync(join(destination,folder),{recursive:true});
+    copyFileSync(join(source,image),join(destination,folder,image));
+  }
 }
 
 async function agy(args) {
@@ -28,7 +31,7 @@ async function agy(args) {
  * @param {{ execute?: (args: string[]) => Promise<string>, wait?: (ms: number) => Promise<void>,
  *   prepare?: () => void, warn?: (message: string) => void }} [options]
  */
-export async function pluginLocal(action, { execute = agy, wait = delay, warn = console.warn, prepare = prepareCard } = {}) {
+export async function pluginLocal(action, { execute = agy, wait = delay, warn = console.warn, prepare = prepareArt } = {}) {
   const disable = async () => {
     await execute(['plugin', 'disable', name]);
     await wait(4000);
@@ -39,6 +42,8 @@ export async function pluginLocal(action, { execute = agy, wait = delay, warn = 
     if (!Array.isArray(installed)) throw Error('插件列表格式无效');
     if (installed.some(entry => entry?.name === name)) await disable();
     await execute(['plugin', 'install', plugin]);
+    // Installing over a disabled plugin keeps it disabled.
+    await execute(['plugin', 'enable', name]);
     return;
   }
   if (action !== 'uninstall') throw Error('仅支持安装或卸载氖猫插件');
@@ -61,7 +66,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     await pluginLocal(action);
     console.log(action === 'install' ? '氖猫插件已安装' : '氖猫插件已卸载');
   } catch (error) {
-    console.error(error.message?.startsWith('缺少召唤卡图片') ? error.message : '氖猫插件操作失败，请稍等再试');
+    console.error(error.message?.startsWith('缺少插件图片') ? error.message : '氖猫插件操作失败，请稍等再试');
     process.exitCode = 1;
   }
 }

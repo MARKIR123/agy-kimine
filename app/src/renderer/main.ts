@@ -1040,6 +1040,14 @@ async function boot(): Promise<void> {
   // Reserve the expanded locks and brush tip at maximum swing.
   let margin = { x:0, right:0, y:0 };
   let grabStage = false;
+  function grabPoint() {
+    const scale=settings.scale;
+    if (dragState) return { x:dragState.lastScreenX/scale, y:dragState.lastScreenY/scale };
+    if (nestPin && workArea && rest.sleep.inNest) return {
+      x:(nestPin.startX+workArea.x-nestPin.x)/scale,
+      y:(nestPin.startY+workArea.y-nestPin.y)/scale,
+    };
+  }
   function updateGrabStage() {
     const normal=computeActorStagePad(baseStagePad,bigAtlas.nativeSize,bigAtlas.baseline,true);
     const grab=(actor3d.grabbing || actor3d.hands.visible);
@@ -1052,8 +1060,11 @@ async function boot(): Promise<void> {
     const basket=entering?Math.min(extent.edge,Math.ceil(available)):112;
     // Leave enough room for the old bed during a long drag. Grow in blocks
     // so that a one-pixel mouse move doesn't reallocate the canvas.
-    const dx=grab && inNest && nestPin && workArea ? (workArea.x-nestPin.x)/settings.scale : 0;
-    const dy=grab && inNest && nestPin && workArea ? (workArea.y-nestPin.y)/settings.scale : 0;
+    // Match the point used by NestLayer. A resize acknowledgement can still
+    // contain the old window origin after the pointer has moved a long way.
+    const point=grab && inNest && nestPin ? grabPoint() : undefined;
+    const dx=point && nestPin ? point.x-nestPin.startX/settings.scale : 0;
+    const dy=point && nestPin ? point.y-nestPin.startY/settings.scale : 0;
     const reserve=(distance:number,base:number)=>Math.max(base,Math.ceil(distance/64)*64);
     const x=grab?reserve(dx,144):tidy.visible?Math.max(0,144-left):inNest?Math.max(0,(entering?extent.left:112)-left):0;
     const extra=grab?reserve(-dx,144):inNest?Math.max(0,basket-right):tidy.visible?Math.max(0,TIDY_RIGHT-right):0;
@@ -1070,8 +1081,9 @@ async function boot(): Promise<void> {
   let lastWalkDeltaNative = 0;
   let pendingActor3dRestart = false;
   let bigRenderedWithActor3d = false;
+  let missingAssetNotified = false;
 
-  const drawBigCat = (x: number, y: number, scale: number, light: LightState): void => {
+  const drawBigCat = (x: number, y: number, scale: number, light: LightState, beginPaint:(sameActor:boolean)=>boolean): void => {
     if (actor3d.isReady) {
       // The dialog owns the 3D pose even when the atlas skips animations
       // for reduced motion. The 2D fallback keeps its original selection.
@@ -1082,17 +1094,13 @@ async function boot(): Promise<void> {
         y,
         scale,
         alignment: actorAlignment,
+        beginPaint,
         tidyBed,
         sleep:!pleading && devPreviewAnim===null?rest.visual(actor3d.canNest):undefined,
         interacting: isUserInteracting() || !!dragState || speechBubble.isVisible,
         pet: !pleading && devPreviewAnim===null && bigCat.petting.phase!=='idle' ? bigCat.petting : undefined,
         restSide: !pleading && devPreviewAnim===null ? roam.restSide : 0,
-        grabPoint: dragState ? {
-          x:dragState.lastScreenX/scale,y:dragState.lastScreenY/scale,
-        } : nestPin && workArea && rest.sleep.inNest ? {
-          x:(nestPin.startX+workArea.x-nestPin.x)/scale,
-          y:(nestPin.startY+workArea.y-nestPin.y)/scale,
-        } : undefined,
+        grabPoint: grabPoint(),
         bodyDeform,
         now: lastRenderNow,
         phoneTime,
@@ -1121,15 +1129,28 @@ async function boot(): Promise<void> {
       handCursor(canvas,drawn3d && actor3d.hands.hidesPointer);
       if (drawn3d) {
         bigRenderedWithActor3d = true;
-        canvas.dataset.bigMode = 'actor3d';
+        if (canvas.dataset.bigMode !== 'actor3d') canvas.dataset.bigMode = 'actor3d';
         return;
       }
     } else {
       pendingActor3dRestart = false;
     }
     if (actor3d.state !== 'failed') return;
+    if (
+      !missingAssetNotified &&
+      actor3d.isMissingAsset &&
+      actor3d.errorMessage &&
+      !document.hidden &&
+      !speechBubble.isVisible &&
+      !inputBubble.isOpen &&
+      !quitPlea.isVisible
+    ) {
+      missingAssetNotified = true;
+      speechBubble.showMain('notice', actor3d.errorMessage);
+    }
+    beginPaint(false);
     bigRenderedWithActor3d = false;
-    canvas.dataset.bigMode = activeBigMode;
+    if (canvas.dataset.bigMode !== activeBigMode) canvas.dataset.bigMode = activeBigMode;
 
     bigPipeline.setBodyDeform(bodyDeform);
     bigPipeline.setLight(light);
@@ -1164,12 +1185,12 @@ async function boot(): Promise<void> {
     );
   };
 
-  const drawStage = (heightAboveGround = 0): void => {
+  let paintedStage: string | undefined;
+  // A GPU reset wipes the canvas; unchanged frames must be painted again.
+  canvas.addEventListener('contextrestored',()=>{paintedStage=undefined});
+  const drawStage = (heightAboveGround = 0) => {
     if (document.hidden || (!actor3d.isReady && actor3d.state !== 'failed')) return;
     const scale = settings.scale;
-
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.imageSmoothingEnabled = false;
 
     const bigDrawX = Math.round(stagePad.x * scale);
     const bigDrawY = Math.round(stageOffsetY + stagePad.top * scale);
@@ -1178,28 +1199,36 @@ async function boot(): Promise<void> {
       heightAboveGround >= 0 && bigRenderedWithActor3d
         ? heightAboveGround + actor3d.shadowHeightDots
         : heightAboveGround;
-    if (!(actor3d.canNest && rest.sleep.inNest) && !actor3d.grabbing && effectiveShadowHeight >= 0) drawShadow(
-      ctx,
-      bigDrawX + (bigAtlas.nativeSize.w * scale) / 2,
-      Math.round(stageOffsetY + groundY * scale),
-      scale,
-      shadowRect(bigAtlas.nativeSize.w, effectiveShadowHeight),
-    );
-    // A partly visible basket must not spill into the neighbouring display.
+    const shadow=!(actor3d.canNest && rest.sleep.inNest) && !actor3d.grabbing && effectiveShadowHeight >= 0
+      ? effectiveShadowHeight : -1;
     const clip=rest.sleep.inNest && workArea && !rest.sleep.held ? workArea : null;
-    if(clip){
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(clip.workArea.x-clip.x+leftInsetPx,0,clip.workArea.width,lastStageH);
-      ctx.clip();
-    }
-    drawBigCat(bigDrawX, bigDrawY, scale, DAYLIGHT);
-    if(clip)ctx.restore();
+    const clipX=clip && clip.workArea.x-clip.x+leftInsetPx;
+    const ground=Math.round(stageOffsetY + groundY * scale);
+    const stageKey=[bigDrawX,bigDrawY,scale,ground,shadow,clipX,clip?.workArea.width].join(',');
+    let painted=false;
+    drawBigCat(bigDrawX, bigDrawY, scale, DAYLIGHT, sameActor=>{
+      if(sameActor && paintedStage===stageKey)return false;
+      painted=true;
+      paintedStage=stageKey;
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.imageSmoothingEnabled=false;
+      if(shadow>=0)drawShadow(ctx,bigDrawX+bigAtlas.nativeSize.w*scale/2,ground,scale,
+        shadowRect(bigAtlas.nativeSize.w,shadow));
+      // A partly visible basket must not spill into the neighbouring display.
+      if(clip && clipX!==null){
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(clipX,0,clip.workArea.width,lastStageH);
+        ctx.clip();
+      }
+      return true;
+    });
+    if(painted && clip)ctx.restore();
     if (entering && (bigRenderedWithActor3d || actor3d.state === 'failed')) {
       entering = false;
       if (!isReducedMotion()) canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
     }
-
+    return painted;
   };
 
   const syncStageDimensions = (): void => {
@@ -1241,6 +1270,7 @@ async function boot(): Promise<void> {
       lastStageW = pixelW;
       lastStageH = pixelH;
       stageRatio = ratio;
+      paintedStage=undefined;
       canvas.width = Math.round(pixelW * ratio);
       canvas.height = Math.round(pixelH * ratio);
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -2485,8 +2515,9 @@ async function boot(): Promise<void> {
     }
     lastWalkSample = walkSample;
     syncPurr();
-    canvas.dataset.sleepPhase = rest.sleep.phase;
-    canvas.dataset.bigAnim = tidy.playing ? 'tidy-nest' : phoneTime ? 'phone' : (rawBigAnim==='idle_act_stretch' || rawBigAnim==='cheer@big') && actor3d.isReady ? rawBigAnim : sel.anim;
+    if (canvas.dataset.sleepPhase !== rest.sleep.phase) canvas.dataset.sleepPhase = rest.sleep.phase;
+    const stageAnim = tidy.playing ? 'tidy-nest' : phoneTime ? 'phone' : (rawBigAnim==='idle_act_stretch' || rawBigAnim==='cheer@big') && actor3d.isReady ? rawBigAnim : sel.anim;
+    if (canvas.dataset.bigAnim !== stageAnim) canvas.dataset.bigAnim = stageAnim;
     // Keep the atlas player primed with its own fallback if the 3D draw fails.
     lastBigAnimName = tidy.playing ? 'tidy-nest' : phoneTime ? 'phone'
       : phone.replying && rawBigAnim==='think' ? 'idle'
@@ -2519,9 +2550,9 @@ async function boot(): Promise<void> {
       dragPhase === 'float' ||
       dragPhase === 'fall' ||
       dragPhase === 'land';
-    drawStage(hideShadow ? -1 : 0);
+    const painted=drawStage(hideShadow ? -1 : 0);
     updateGrabStage();
-    if (actor3d.grabBounds || actor3d.sleepOffset) positionUiElements();
+    if (painted && (actor3d.grabBounds || actor3d.sleepOffset)) positionUiElements();
     lastWalkDeltaNative = 0;
 
     requestAnimationFrame(renderLoop);
