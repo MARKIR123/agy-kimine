@@ -35,8 +35,8 @@
 - **长期记忆与碎碎念**
   - 提供「她的记忆」与「聊天记录」面板，并向已绑定主会话开放 `kimine_recall`、`kimine_remember`、`kimine_update_memory`、`kimine_forget` 按需记忆工具。
   - 「碎碎念」频率可选：**关** / **少 · 45 分钟 / 每天 8 次**（默认）/ **多 · 15 分钟 / 每天 30 次**；主会话干活时顺路发出的心声每轮最多 2 条。
-- **声音与真实呼噜声**
-  - 基于 Web Audio 的气泡打字音、脚步声与落地音效，以及真实猫呼噜声循环（连续撸猫约 700 ms 后渐起）。
+- **声音与呼噜声**
+  - 气泡可选轻响、喵声、电子音或关闭。摸毛声跟着手速变化，醒着和睡着时有不同的呼噜声。
   - 右键菜单「声音」支持静音开关与音量档位（`0%` / `25%` / `50%` / `75%` / `100%`）；托盘菜单支持快速静音。
 
 ## 安装与运行
@@ -99,7 +99,7 @@
 - **源代码与文档**：拟采用 **MIT License**（不含下方角色美术、3D 模型与视觉素材）。
 - **角色原画、衍生 3D 模型与精灵素材**：**不适用 MIT 协议**，保留所有权利，禁止未经授权的再分发或商用。
   - 角色原画致谢与授权状态：`[待补充：原作者授权说明与署名方式]`
-- **音频素材（`app/src/renderer/audio/purr.ogg`）**：公有领域（`PD-self`），原录音作者 `Adam Cuerden`（2009-07-22），由 Wikimedia Commons 用户 `X!` 编辑，来源与处理参数见 [app/src/renderer/audio/SOURCES.md](app/src/renderer/audio/SOURCES.md)。
+- **音频素材**。两段呼噜均由 Google Flow（Omni 1.2 Flash）按项目参考画面生成，不属于公有领域。其余声音由代码合成。详见 [app/src/renderer/audio/SOURCES.md](app/src/renderer/audio/SOURCES.md)。
 - **内置字体**：遵循 `app/src/renderer/fonts/OFL.txt`（SIL Open Font License）。
 
 ---
@@ -109,6 +109,6 @@
 
 **Kimine** is a companion 3D/pixel desktop pet for **Antigravity Desktop** on **Windows 10 / 11**. Instead of running a separate chat brain, it binds to a single desktop main session: messages sent from the pet are injected into that session via Antigravity hooks, sub-agents appear alongside the pet as mini cats, and replies, inner thoughts, and optional on-demand screen peeks stay strictly tied to your local session.
 
-Key features include real-time WebGL2 3D animation and physics (with automatic graceful fallback to the built-in 2D placeholder sprite and a one-time notice if `app/src/renderer/actor/actor.json` is missing), an auxiliary summon pane (`aux_pane`) and `/kimine` ("基米奈") slash command, configurable global hide/show shortcuts (`Ctrl+Alt+N` by default), four-mode screen watching (`peek` / `watch` / `summon` / `off`) with a default privacy blacklist, persistent local memory tools, chatter frequency controls, and Web Audio SFX including a public-domain real cat purr loop (`app/src/renderer/audio/purr.ogg`).
+Key features include real-time WebGL2 3D animation and physics (with automatic graceful fallback to the built-in 2D placeholder sprite and a one-time notice if `app/src/renderer/actor/actor.json` is missing), an auxiliary summon pane (`aux_pane`) and `/kimine` ("基米奈") slash command, configurable global hide/show shortcuts (`Ctrl+Alt+N` by default), four-mode screen watching (`peek` / `watch` / `summon` / `off`) with a default privacy blacklist, persistent local memory tools, chatter frequency controls, and Web Audio SFX including separate awake and sleeping purr loops (see `app/src/renderer/audio/SOURCES.md`).
 
 All local IPC stays on `127.0.0.1` with per-instance token authentication. Public installers and marketplace listings are not yet published. Source code and character artwork are licensed **separately** — see [LICENSE](LICENSE) (draft): source code is proposed under MIT, while character artwork, 3D models, textures, and sprites are **NOT** MIT-licensed (`[Authorization details pending]`).

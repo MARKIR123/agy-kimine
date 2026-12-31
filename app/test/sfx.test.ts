@@ -1,23 +1,16 @@
 import { Petting } from '../src/renderer/stage/petting.js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  Sfx,
-  decodeDataUrlToArrayBuffer,
-  type SfxAudioBuffer,
-  type SfxAudioContext,
-  type SfxAudioParam,
-  type SfxBiquadFilterNode,
-  type SfxBufferSourceNode,
-  type SfxGainNode,
-  type SfxOscillatorNode,
-} from '../src/renderer/audio/sfx.js';
+import { describe, expect, it, vi } from 'vitest';
+import { Sfx } from '../src/renderer/audio/sfx.js';
+import { phrase } from '../src/renderer/audio/voice.js';
+import { decodePurr, decodeDataUrlToArrayBuffer } from '../src/renderer/audio/purr.js';
+import { preview } from '../src/renderer/audio/preview.js';
+import { DEFAULT_VOICE } from '../src/shared/voice.js';
 import {
   PURR_START_MS,
   normalizeLandingStrength,
   purrLevel,
   shouldPlayWalkStep,
   shouldPurr,
-  triggerSpeechBlips,
   walkFrameFromStride,
 } from '../src/renderer/audio/triggers.js';
 
@@ -27,7 +20,7 @@ interface ParamEvent {
   time: number;
 }
 
-class FakeAudioParam implements SfxAudioParam {
+class FakeAudioParam {
   value: number;
   readonly events: ParamEvent[] = [];
 
@@ -50,7 +43,8 @@ class FakeAudioParam implements SfxAudioParam {
     this.events.push({ op: 'exp', value, time: endTime });
   }
 
-  cancelScheduledValues(cancelTime: number): void {
+  setTargetAtTime(value: number, time: number) { this.setValueAtTime(value,time); }
+  cancelAndHoldAtTime(cancelTime: number): void {
     this.events.push({ op: 'cancel', time: cancelTime });
   }
 }
@@ -69,11 +63,11 @@ class FakeNode {
   }
 }
 
-class FakeGainNode extends FakeNode implements SfxGainNode {
+class FakeGainNode extends FakeNode {
   readonly gain = new FakeAudioParam(1);
 }
 
-class FakeOscillatorNode extends FakeNode implements SfxOscillatorNode {
+class FakeOscillatorNode extends FakeNode {
   type: OscillatorType = 'sine';
   readonly frequency = new FakeAudioParam(440);
   startedAt: number | null = null;
@@ -89,14 +83,15 @@ class FakeOscillatorNode extends FakeNode implements SfxOscillatorNode {
   }
 }
 
-class FakeBiquadFilterNode extends FakeNode implements SfxBiquadFilterNode {
+class FakeBiquadFilterNode extends FakeNode {
+  readonly gain = new FakeAudioParam(0);
   type: BiquadFilterType = 'lowpass';
   readonly frequency = new FakeAudioParam(350);
   readonly Q = new FakeAudioParam(1);
 }
 
-class FakeBufferSourceNode extends FakeNode implements SfxBufferSourceNode {
-  buffer: SfxAudioBuffer | null = null;
+class FakeBufferSourceNode extends FakeNode {
+  buffer: FakeAudioBuffer | null = null;
   loop = false;
   readonly playbackRate = new FakeAudioParam(1);
   startedAt: number | null = null;
@@ -112,7 +107,8 @@ class FakeBufferSourceNode extends FakeNode implements SfxBufferSourceNode {
   }
 }
 
-class FakeAudioBuffer implements SfxAudioBuffer {
+class FakeAudioBuffer {
+  get duration() { return this.length / this.sampleRate; }
   readonly length: number;
   readonly sampleRate: number;
   readonly numberOfChannels: number;
@@ -130,7 +126,8 @@ class FakeAudioBuffer implements SfxAudioBuffer {
   }
 }
 
-class FakeAudioContext implements SfxAudioContext {
+class FakeAudioContext {
+  get native() { return this as unknown as AudioContext; }
   state: AudioContextState;
   currentTime = 1.0;
   readonly sampleRate = 44100;
@@ -142,11 +139,12 @@ class FakeAudioContext implements SfxAudioContext {
   readonly sources: FakeBufferSourceNode[] = [];
   readonly decodeCalls: ArrayBuffer[] = [];
 
-  decodeImpl: (data: ArrayBuffer) => Promise<SfxAudioBuffer>;
+  decodeImpl: (data: ArrayBuffer) => Promise<FakeAudioBuffer>;
   readonly decodeAudioData = vi.fn(async (data: ArrayBuffer) => {
     this.decodeCalls.push(data);
     return this.decodeImpl(data);
   });
+  readonly suspend = vi.fn(async () => { this.state='suspended'; });
   readonly resume = vi.fn(async () => {
     this.state = 'running';
   });
@@ -159,25 +157,25 @@ class FakeAudioContext implements SfxAudioContext {
     this.decodeImpl = async () => new FakeAudioBuffer(1, 24000, 24000);
   }
 
-  createGain(): SfxGainNode {
+  createGain(): FakeGainNode {
     const node = new FakeGainNode();
     this.gains.push(node);
     return node;
   }
 
-  createOscillator(): SfxOscillatorNode {
+  createOscillator(): FakeOscillatorNode {
     const node = new FakeOscillatorNode();
     this.oscillators.push(node);
     return node;
   }
 
-  createBiquadFilter(): SfxBiquadFilterNode {
+  createBiquadFilter(): FakeBiquadFilterNode {
     const node = new FakeBiquadFilterNode();
     this.filters.push(node);
     return node;
   }
 
-  createBufferSource(): SfxBufferSourceNode {
+  createBufferSource(): FakeBufferSourceNode {
     const node = new FakeBufferSourceNode();
     this.sources.push(node);
     return node;
@@ -187,21 +185,17 @@ class FakeAudioContext implements SfxAudioContext {
     numberOfChannels: number,
     length: number,
     sampleRate: number,
-  ): SfxAudioBuffer {
+  ): FakeAudioBuffer {
     return new FakeAudioBuffer(numberOfChannels, length, sampleRate);
   }
 }
 
-async function flushMicrotasks(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+// Let the whole decode and seam-correction chain settle before checking nodes.
+function flushMicrotasks(): Promise<void> {
+  return new Promise(resolve => setImmediate(resolve));
 }
 
 describe('Sfx', () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
 
   it('decodes base64 data URL to an ArrayBuffer without fetch', () => {
     const ab = decodeDataUrlToArrayBuffer('data:audio/ogg;base64,T2dnUw==');
@@ -209,68 +203,110 @@ describe('Sfx', () => {
     const bytes = new Uint8Array(ab!);
     expect(String.fromCharCode(...bytes)).toBe('OggS');
 
-    expect(decodeDataUrlToArrayBuffer('https://example.com/purr.ogg')).toBeNull();
+    expect(decodeDataUrlToArrayBuffer('https://example.com/sample.ogg')).toBeNull();
     expect(decodeDataUrlToArrayBuffer('data:audio/ogg;base64,')).toBeNull();
   });
 
-  it('blip uses warm filtered triangle and varies pitch within ±8%', () => {
-    const ctx = new FakeAudioContext('running');
-    let now = 0;
-    const samples = [0, 0.25, 0.5, 0.75, 1];
-    let idx = 0;
-    const sfx = new Sfx({
-      createContext: () => ctx,
-      now: () => now,
-      random: () => samples[idx++ % samples.length],
-    });
-
-    const freqs: number[] = [];
-    for (let i = 0; i < samples.length; i++) {
-      now += 100;
-      sfx.blip();
-      const osc = ctx.oscillators[ctx.oscillators.length - 1];
-      const filter = ctx.filters[ctx.filters.length - 1];
-      expect(osc.type).toBe('triangle');
-      expect(filter.type).toBe('lowpass');
-      const startFreq = osc.frequency.events[0]?.value ?? osc.frequency.value;
-      const baseEstimate = startFreq / 0.92;
-      freqs.push(baseEstimate);
-      expect(baseEstimate).toBeGreaterThanOrEqual(620 * 0.92 - 1e-6);
-      expect(baseEstimate).toBeLessThanOrEqual(620 * 1.08 + 1e-6);
-    }
-
-    expect(Math.min(...freqs)).toBeCloseTo(620 * 0.92, 3);
-    expect(Math.max(...freqs)).toBeCloseTo(620 * 1.08, 3);
-    expect(new Set(freqs.map((f) => Math.round(f * 100))).size).toBe(samples.length);
+  it('tapers decoded purr edges without changing the middle of the loop',async()=>{
+    const ctx = new FakeAudioContext();
+    const buffer = new FakeAudioBuffer(1,1000,48000);
+    const samples = buffer.getChannelData(0);
+    samples[0] = .15;
+    samples[500] = .5;
+    samples[999] = .07;
+    ctx.decodeImpl = async () => buffer;
+    await decodePurr(ctx.native,'asleep');
+    expect(samples[0]).toBeCloseTo(samples[999],6);
+    expect(samples[500]).toBe(.5);
   });
 
-  it('blips are throttled to one per 45ms', () => {
-    const ctx = new FakeAudioContext('running');
-    let now = 1000;
-    const sfx = new Sfx({
-      createContext: () => ctx,
-      now: () => now,
-      random: () => 0.5,
-    });
+  it('preview is isolated, respects mute and returns a stop handle',()=>{
+    const ctx = new FakeAudioContext();
+    const make = vi.fn(function() { return ctx; });
+    vi.stubGlobal('AudioContext',make);
+    try {
+      const settings = {...DEFAULT_VOICE,soundMuted:true,soundVolume:.4};
+      preview('say',settings)();
+      expect(make).not.toHaveBeenCalled();
+      const stop = preview('thought',{...settings,soundMuted:false},'喵');
+      expect(ctx.gains[0].gain.value).toBeCloseTo(.32);
+      stop();
+      for(const node of [...ctx.oscillators,...ctx.sources]){
+        expect(node.stoppedAt).toBeCloseTo(ctx.currentTime+.006);
+        node.onended?.();
+      }
+      expect(ctx.close).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllGlobals(); }
+  });
 
-    sfx.blip();
-    expect(ctx.oscillators).toHaveLength(1);
+  it('off is lazy, chime plays once per bubble and interruption releases old notes', () => {
+    const ctx = new FakeAudioContext();
+    const createContext = vi.fn(() => ctx.native);
+    const sfx = new Sfx({createContext});
+    sfx.setVoice({...DEFAULT_VOICE,voice:'off'});
+    sfx.unlock();
+    sfx.say('喵，喵');
+    expect(createContext).not.toHaveBeenCalled();
+    sfx.setVoice({...DEFAULT_VOICE,voice:'chime'});
+    sfx.say('喵，你好！');
+    expect(ctx.oscillators.map(o=>o.frequency.value)).toEqual([659.3,880]);
+    ctx.currentTime += .03;
+    sfx.say('好',true);
+    expect(ctx.oscillators.map(o=>o.frequency.value)).toEqual([659.3,880,587.3,698.5]);
+    expect(ctx.oscillators[0].stoppedAt).toBeLessThanOrEqual(ctx.oscillators[2].startedAt!);
+    sfx.stopSpeech();
+    expect(ctx.oscillators.at(-1)?.stoppedAt).toBeCloseTo(ctx.currentTime + .006);
+    for (const o of ctx.oscillators) o.onended?.();
+    expect(ctx.suspend).toHaveBeenCalledOnce();
+  });
 
-    now = 1020;
-    sfx.blip();
-    now = 1044;
-    sfx.blip();
-    expect(ctx.oscillators).toHaveLength(1);
+  it('meow uses two formants and quieter thoughts, beep switches waveform and filter',()=>{
+    const ctx = new FakeAudioContext();
+    const sfx = new Sfx({createContext:()=>ctx.native});
+    sfx.say('喵？');
+    const peak = () => Math.max(...ctx.gains.flatMap(g=>g.gain.events.filter(e=>e.op==='linear').map(e=>e.value!)));
+    const loud = peak();
+    expect(ctx.filters.map(f=>f.frequency.value)).toContain(980*1.06);
+    expect(ctx.filters.map(f=>f.frequency.value)).toContain(1620*1.06);
+    for(const g of ctx.gains)g.gain.events.length=0;
+    sfx.say('喵',true);
+    expect(peak()).toBeCloseTo(loud*.52);
+    expect(ctx.filters.at(-1)?.frequency.value).toBe(2100);
+    sfx.setVoice({...DEFAULT_VOICE,voice:'beep'});
+    sfx.say('好');
+    expect(ctx.oscillators.at(-1)?.type).toBe('square');
+    expect(ctx.filters.at(-1)?.frequency.value).toBe(1950);
+    sfx.say('好',true);
+    expect(ctx.oscillators.at(-1)?.type).toBe('triangle');
+    expect(ctx.filters.at(-1)?.frequency.value).toBe(1250);
+  });
 
-    now = 1045;
-    sfx.blip();
-    expect(ctx.oscillators).toHaveLength(2);
+  it('schedules pauses, accelerates to 1.42x, and fades the last syllables of a capped line',()=>{
+    expect(phrase('，。、！？…—,.!?;:()[]~～「」','beep')).toHaveLength(0);
+    expect(phrase('你，喵','meow')[1].at).toBeCloseTo(.076*2.9);
+    expect(phrase('基米','meow','kitten')[1].at).toBeCloseTo(.064);
+    expect(phrase('喵'.repeat(18),'beep')[1].at).toBeCloseTo(.056);
+    const notes = phrase('喵'.repeat(90),'beep');
+    expect(notes).toHaveLength(26);
+    expect(notes[1].at).toBeCloseTo(.056/1.42,6);
+    expect(notes.slice(-4).map(n=>n.tail)).toEqual([1,.84,.58,.31]);
+  });
+
+  it('silencing for hide, mute or pause cancels even future sounds and blocks new audio',()=>{
+    const ctx = new FakeAudioContext();
+    const sfx = new Sfx({createContext:()=>ctx.native});
+    sfx.say('长长长长长长长');
+    const total = ctx.oscillators.length;
+    sfx.setMuted(true);
+    sfx.say('不要出声');
+    expect(ctx.oscillators).toHaveLength(total);
+    for(const node of [...ctx.oscillators,...ctx.sources])expect(node.stoppedAt).toBeCloseTo(ctx.currentTime+.006);
   });
 
   it('step uses alternating plush paw taps with soft bandpass noise and sine thump', () => {
     const ctx = new FakeAudioContext('running');
     const sfx = new Sfx({
-      createContext: () => ctx,
+      createContext: () => ctx.native,
       random: () => 0.5,
     });
 
@@ -285,106 +321,62 @@ describe('Sfx', () => {
     expect(f0).not.toBeCloseTo(f1, 1);
   });
 
-  it('purr decodes inline Ogg once, loops with ±3% playbackRate drift, honors level, and fades 0.4s/0.8s', async () => {
-    vi.useFakeTimers();
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    const ctx = new FakeAudioContext('running');
-    ctx.currentTime = 2.0;
-    const sfx = new Sfx({ createContext: () => ctx });
-
-    // Concurrent calls share a single decodeAudioData invocation
-    sfx.purr(true, 0.35);
-    sfx.purr(true, 0.4);
+  it('decodes each purr once, crossfades sleep changes and applies live volume and disable',async()=>{
+    const ctx = new FakeAudioContext();
+    const sfx = new Sfx({createContext:()=>ctx.native,volume:.5});
+    sfx.purr(true,.35);
+    sfx.purr(true,.4);
     await flushMicrotasks();
-
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(1);
-    const header = new Uint8Array(ctx.decodeCalls[0].slice(0, 4));
-    expect(String.fromCharCode(...header)).toBe('OggS');
-
-    // Pure recorded sample loop + single gentle ±3% rate drift LFO (no 55Hz carrier drone)
     expect(ctx.sources).toHaveLength(1);
-    expect(ctx.sources[0].loop).toBe(true);
-    expect(ctx.oscillators).toHaveLength(1);
-    const rateLfo = ctx.oscillators[0];
-    expect(rateLfo.type).toBe('sine');
-    const lfoFreq = rateLfo.frequency.events[0]?.value ?? 0;
-    expect(lfoFreq).toBeGreaterThan(0);
-    expect(lfoFreq).toBeLessThan(0.1);
-    const rateDepthGain = ctx.gains.find((g) => g.connections.includes(ctx.sources[0].playbackRate));
-    expect(rateDepthGain).toBeDefined();
-    expect(rateDepthGain!.gain.events[0]?.value).toBeCloseTo(0.03, 5);
-
-    // Check 0.4s fade-in envelope connected to masterGain
-    const masterGain = ctx.gains[0];
-    const fadeGain = ctx.gains.find(
-      (g) => g !== masterGain && g.connections.includes(masterGain),
-    );
-    expect(fadeGain).toBeDefined();
-    expect(
-      fadeGain!.gain.events.some(
-        (e) => e.op === 'linear' && Math.abs(e.time - 2.4) < 1e-6 && e.value === 1,
-      ),
-    ).toBe(true);
-
-    // Check startup level=0.4 scaled both gain and lowpass cutoff
-    const lpFilter = ctx.filters[0];
-    expect(lpFilter.type).toBe('lowpass');
-    const levelGain = ctx.gains.find((g) => g.connections.includes(fadeGain!));
-    expect(levelGain).toBeDefined();
-    const startGain = levelGain!.gain.events[0]?.value ?? 0;
-    const startCutoff = lpFilter.frequency.events[0]?.value ?? 0;
-    expect(startGain).toBeCloseTo(0.44 * Math.pow(0.4, 1.25), 4);
-    expect(startCutoff).toBeCloseTo(850 + 4650 * Math.pow(0.4, 0.85), 1);
-
-    // Raising level in real time increases gain and opens lowpass filter warmth
-    ctx.currentTime = 3.0;
-    sfx.purr(true, 1.0);
-    expect(levelGain!.gain.value).toBeGreaterThan(startGain);
-    expect(lpFilter.frequency.value).toBeGreaterThan(startCutoff);
-
-    // Stopping triggers 0.8s smooth fade-out
-    ctx.currentTime = 4.0;
-    sfx.purr(false);
-    expect(
-      fadeGain!.gain.events.some(
-        (e) => e.op === 'linear' && Math.abs(e.time - 4.8) < 1e-6 && e.value! <= 0.001,
-      ),
-    ).toBe(true);
-
-    // Rapid re-petting during fade-out rescues the SAME source (zero stacking!)
-    ctx.currentTime = 4.3;
-    sfx.purr(true, 0.9);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(ctx.sources).toHaveLength(1);
-    expect(ctx.sources[0].stoppedAt).toBeNull();
-    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(1);
-
-    // Stopping for real stops & disconnects after fade-out completes
-    ctx.currentTime = 5.0;
-    sfx.purr(false);
-    await vi.advanceTimersByTimeAsync(900);
-    expect(ctx.sources[0].stoppedAt).not.toBeNull();
-    expect(rateLfo.stoppedAt).not.toBeNull();
-
-    // Restarting reuses the cached AudioBuffer without decoding again
-    ctx.currentTime = 7.0;
-    sfx.purr(true, 0.7);
+    expect(ctx.sources[0].playbackRate.value).toBe(.94);
+    expect(ctx.oscillators[0].frequency.value).toBeCloseTo(1/21.3);
+    expect(ctx.filters[0].gain.value).toBe(2.5);
+    expect(ctx.filters[2].frequency.value).toBeCloseTo(620+1400*.4**.85);
+    ctx.currentTime += 2;
+    sfx.purr(true,1,true);
     await flushMicrotasks();
-    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(1);
-    expect(ctx.sources).toHaveLength(2);
+    expect(ctx.sources[0].stoppedAt).toBeCloseTo(ctx.currentTime+1.30);
+    expect(ctx.sources[1].playbackRate.value).toBe(.88);
+    expect(ctx.filters[5].frequency.value).toBeCloseTo(1320);
+    sfx.purr(true,.8);
+    await flushMicrotasks();
+    expect(ctx.sources[1].stoppedAt).toBeCloseTo(ctx.currentTime+1.55);
+    expect(ctx.decodeCalls).toHaveLength(2);
+    sfx.setVoice({...DEFAULT_VOICE,voiceVolume:.6,purrVolume:.25});
+    expect(ctx.gains[0].gain.value*ctx.gains[1].gain.value).toBeCloseTo(.3);
+    expect(ctx.gains[0].gain.value*ctx.gains[2].gain.value).toBeCloseTo(.125);
+    sfx.setVoice({...DEFAULT_VOICE,purrEnabled:false});
+    sfx.rub(1);
+    sfx.purr(true);
+    expect(ctx.sources).toHaveLength(3);
+    expect(ctx.sources[2].stoppedAt).toBeCloseTo(ctx.currentTime+.006);
+  });
 
-    fetchSpy.mockRestore();
+  it('brush follows motion without looping and stops 55ms after the last movement',()=>{
+    const ctx = new FakeAudioContext();
+    const sfx = new Sfx({createContext:()=>ctx.native});
+    sfx.rub(0);
+    expect(ctx.sources).toHaveLength(0);
+    sfx.rub(.4);
+    expect(ctx.filters[0].frequency.value).toBeCloseTo(680);
+    ctx.currentTime += .016;
+    sfx.rub(.4,true);
+    expect(ctx.filters[0].frequency.value).toBeCloseTo(520);
+    expect(ctx.sources[0].loop).toBe(false);
+    expect(ctx.sources[0].stoppedAt).toBeCloseTo(ctx.currentTime+.055);
+    expect(ctx.gains[3].gain.value).toBe(0);
+    ctx.sources[0].onended?.();
+    expect(ctx.suspend).toHaveBeenCalledOnce();
   });
 
   it('does not start purr if purr(false) happens before async decode finishes', async () => {
     const ctx = new FakeAudioContext('running');
-    let resolveDecode!: (buf: SfxAudioBuffer) => void;
+    let resolveDecode!: (buf: FakeAudioBuffer) => void;
     ctx.decodeImpl = () =>
-      new Promise<SfxAudioBuffer>((resolve) => {
+      new Promise<FakeAudioBuffer>((resolve) => {
         resolveDecode = resolve;
       });
-    const sfx = new Sfx({ createContext: () => ctx });
+    const sfx = new Sfx({ createContext: () => ctx.native });
 
     sfx.purr(true, 0.8);
     sfx.purr(false);
@@ -400,7 +392,7 @@ describe('Sfx', () => {
     ctx.decodeImpl = async () => {
       throw new Error('decode failed');
     };
-    const sfx = new Sfx({ createContext: () => ctx });
+    const sfx = new Sfx({ createContext: () => ctx.native });
 
     expect(() => sfx.purr(true, 1)).not.toThrow();
     await flushMicrotasks();
@@ -416,7 +408,7 @@ describe('Sfx', () => {
   it('thud volume and body scale with strength', () => {
     const ctx = new FakeAudioContext('running');
     const sfx = new Sfx({
-      createContext: () => ctx,
+      createContext: () => ctx.native,
       random: () => 0.5,
     });
 
@@ -457,15 +449,13 @@ describe('Sfx', () => {
 
   it('muted plays nothing', async () => {
     const ctx = new FakeAudioContext('running');
-    const createContext = vi.fn(() => ctx);
-    let now = 0;
+    const createContext = vi.fn(() => ctx.native);
     const sfx = new Sfx({
       createContext,
-      now: () => (now += 100),
       muted: true,
     });
 
-    sfx.blip();
+    sfx.say('喵');
     sfx.step();
     sfx.thud(0.8);
     sfx.purr(true);
@@ -478,11 +468,11 @@ describe('Sfx', () => {
   it('volume setting scales master gain', () => {
     const ctx = new FakeAudioContext('running');
     const sfx = new Sfx({
-      createContext: () => ctx,
+      createContext: () => ctx.native,
       volume: 0.5,
     });
 
-    sfx.blip();
+    sfx.say('喵');
     const masterGain = ctx.gains[0];
     expect(masterGain.gain.value).toBeCloseTo(0.5, 5);
 
@@ -501,34 +491,32 @@ describe('Sfx', () => {
 
   it('context resumes only after first user gesture', () => {
     const ctx = new FakeAudioContext('suspended');
-    const createContext = vi.fn(() => ctx);
-    let now = 0;
+    const createContext = vi.fn(() => ctx.native);
     const sfx = new Sfx({
       createContext,
-      now: () => (now += 100),
     });
 
     expect(createContext).not.toHaveBeenCalled();
 
-    sfx.blip();
+    sfx.say('喵');
     sfx.step();
     sfx.thud(0.5);
     expect(ctx.resume).not.toHaveBeenCalled();
     expect(ctx.oscillators).toHaveLength(0);
 
     sfx.unlock();
+    sfx.say('喵');
     expect(ctx.resume).toHaveBeenCalledTimes(1);
     expect(ctx.state).toBe('running');
 
-    sfx.blip();
-    expect(ctx.oscillators).toHaveLength(1);
+    expect(ctx.oscillators).toHaveLength(3);
   });
 
   it('dizzy sound plays two soft filtered descending notes with gentle vibrato', () => {
     const ctx = new FakeAudioContext('running');
     ctx.currentTime = 2.0;
     const sfx = new Sfx({
-      createContext: () => ctx,
+      createContext: () => ctx.native,
       volume: 0.5,
     });
 
@@ -563,20 +551,6 @@ describe('Sfx', () => {
 });
 
 describe('sfx wiring helpers', () => {
-  it('speech blips skip whitespace and punctuation', () => {
-    const blip = vi.fn();
-    const sink = { blip };
-
-    triggerSpeechBlips('   \t\n', sink);
-    expect(blip).not.toHaveBeenCalled();
-
-    triggerSpeechBlips('，。！？…—,.!?;:()[]~～「」', sink);
-    expect(blip).not.toHaveBeenCalled();
-
-    triggerSpeechBlips('喵，你好！Hi 123.', sink);
-    expect(blip).toHaveBeenCalledTimes(8);
-  });
-
   it('step fires on contact frames only', () => {
     expect(shouldPlayWalkStep(null, { anim: 'idle', frameIndex: 0 })).toBe(false);
     expect(shouldPlayWalkStep(null, { anim: 'walk_l', frameIndex: 0 })).toBe(true);
@@ -610,7 +584,7 @@ describe('sfx wiring helpers', () => {
   });
 
   it.each(['head_m', 'chin', 'ear', 'body'] as const)(
-    'purrs early (~700ms) through the afterglow of %s',
+    'purrs early (~180ms) through the afterglow of %s',
     (zone) => {
       const pet = new Petting(() => 0);
       pet.start(0, zone);
@@ -644,10 +618,8 @@ describe('sfx wiring helpers', () => {
 
   it('dnd silences all sounds', async () => {
     const ctx = new FakeAudioContext('running');
-    let now = 0;
     const sfx = new Sfx({
-      createContext: () => ctx,
-      now: () => (now += 100),
+      createContext: () => ctx.native,
       volume: 0.5,
     });
 
@@ -662,7 +634,7 @@ describe('sfx wiring helpers', () => {
 
     const oscBefore = ctx.oscillators.length;
     const srcBefore = ctx.sources.length;
-    sfx.blip();
+    sfx.say('喵');
     sfx.step();
     sfx.thud(1);
     sfx.purr(true);
@@ -672,8 +644,8 @@ describe('sfx wiring helpers', () => {
 
     sfx.setDnd(false);
     expect(ctx.gains[0].gain.value).toBeCloseTo(0.5, 5);
-    sfx.blip();
-    expect(ctx.oscillators.length).toBe(oscBefore + 1);
+    sfx.say('喵');
+    expect(ctx.oscillators.length).toBe(oscBefore + 3);
   });
 
   it('normalizes landing speed to 0..1 thud strength', () => {
