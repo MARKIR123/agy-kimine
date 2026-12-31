@@ -22,7 +22,7 @@ async function host(html,theme){
     const mode=()=>el('card')?.className;
     const idle=()=>doc().defaultView.timers.size===0;
     const actions=[];
-    let state=initial,fail=false;
+    let state=initial,fail=false,hold=false,release;
     const until=async predicate=>{
       for(let i=0;i<150;i++){
         if(predicate())return;
@@ -47,7 +47,9 @@ async function host(html,theme){
         check(mode()==='on','no duplicate before desktop disappears');
         state='off';
       }
-      post({id,result:{structuredContent:{state,reason:fail?'启动失败，请检查安装。':undefined}}});
+      const answer=()=>post({id,result:{structuredContent:{state,reason:fail?'启动失败，请检查安装。':undefined}}});
+      if(hold && action==='status')release=answer;
+      else answer();
     });
     frame.srcdoc=html.replace('<script>',`<script>
       window.timers=new Set();
@@ -60,6 +62,7 @@ async function host(html,theme){
     check(actions.join()==='status','one initial query');
     check(doc().documentElement.dataset.theme===theme,'theme');
     return {el,actions,mode,until,idle,doc,frame,set:s=>state=s,fail:()=>fail=true,
+      slow:()=>hold=true,release:()=>{hold=false;release();},held:()=>!!release,
       refresh:()=>frame.contentWindow.dispatchEvent(new Event('focus'))};
   }
   const [a,b,c,d]=await Promise.all(['off','off','running','off'].map(mount));
@@ -76,6 +79,26 @@ async function host(html,theme){
   check(!b.actions.includes('summon'),'no early start');
   await next();await next();
   const paints=performance.getEntriesByType('paint').map(p=>[p.name,p.startTime]);
+  window.mouseTarget=()=>{
+    check(!a.doc().hasFocus(),'iframe starts unfocused');
+    a.slow();
+    const rect=a.el('act').getBoundingClientRect();
+    const box=a.frame.getBoundingClientRect();
+    return {x:Math.round(box.x+rect.x+rect.width/2),y:Math.round(box.y+rect.y+rect.height/2)};
+  };
+  window.afterDown=async()=>{await a.until(a.held);return a.el('act').disabled;};
+  window.afterUp=async()=>{
+    a.release();
+    await a.until(()=>a.mode()==='on');
+    check(a.actions.filter(s=>s==='summon').length===1,'first click must summon once');
+    const mutations=[];
+    const observer=new MutationObserver(changes=>mutations.push(...changes));
+    observer.observe(a.el('card'),{childList:true,attributes:true,subtree:true});
+    a.refresh();
+    await a.until(a.idle);
+    observer.disconnect();
+    check(mutations.length===0,'no DOM writes on unchanged status');
+  };
   window.finish=async()=>{
     css.remove();
     await b.until(()=>b.mode()==='on');
@@ -111,6 +134,18 @@ async function main(){
     const dir='../art/source/actor-live/';
     fs.mkdirSync(dir,{recursive:true});
     fs.writeFileSync(dir+'summon-'+theme+'.png',(await win.webContents.capturePage()).toPNG());
+    // Enable a focused host in the hidden test window. Chromium routes the
+    // actual mouse press through the iframe and focuses it before the click.
+    const input=win.webContents.debugger;
+    input.attach();
+    await input.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});
+    const point=await js('mouseTarget()');
+    const mouse=type=>input.sendCommand('Input.dispatchMouseEvent',{...point,type,button:'left',clickCount:1});
+    await mouse('mousePressed');
+    console.log('disabled during slow focus refresh',await js('afterDown()'));
+    await mouse('mouseReleased');
+    await js('afterUp()');
+    input.detach();
     console.log(await js('finish()'));
     win.destroy();
   }

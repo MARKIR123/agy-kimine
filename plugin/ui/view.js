@@ -22,7 +22,7 @@ system.addEventListener('change',()=>context());
 context();
 
 const card=$('card'),act=$('act'),home=$('home');
-let ready=false,pending=false,sequence=0,reply;
+let ready=false,pending=false,refreshing=false,queued,sequence=0,reply;
 function send(method,params,id){
   parent.postMessage({jsonrpc:'2.0',method,params,id},'*');
 }
@@ -47,6 +47,8 @@ window.addEventListener('message',event=>{
   else if(!msg.method)reply?.(msg);
 });
 function show(mode,title,line,label,action='status'){
+  if(card.className===mode && act.dataset.action===action && $('status').textContent===title &&
+     $('line').textContent===line && act.textContent===label)return;
   act.dataset.action=action;
   card.className=mode;
   $('status').textContent=title;
@@ -68,10 +70,15 @@ async function call(action){
   const response=await request('tools/call',{name:'neon_pet_control',arguments:{action}},action==='dismiss'?27000:11000);
   return response.structuredContent;
 }
-async function run(action){
-  if(pending)return;
+async function run(action,background=false,observed){
+  if(pending){
+    if(refreshing && !background)queued??=action;
+    return;
+  }
   pending=true;
-  act.disabled=home.disabled=true;
+  refreshing=background;
+  if(!background)act.disabled=home.disabled=true;
+  let result;
   try{
     if(!ready){
       const init=await request('ui/initialize',{protocolVersion:'2026-01-26',
@@ -81,7 +88,7 @@ async function run(action){
       ready=true;
     }
     if(action==='summon'){
-      const status=await call('status');
+      const status=observed??await call('status');
       if(status?.state==='off'){
         paint(status);
         show('busy','正在启动','等一下，耳朵还没理好。','正在叫她…');
@@ -89,16 +96,23 @@ async function run(action){
       }else if(status?.state!=='hidden')return paint(status);
     }
     if(action==='dismiss')show('on','正在回窝','正在钻进窝里。','等她回窝…');
-    paint(await call(action),action);
+    result=await call(action);
+    paint(result,action);
   }catch{
     paint(null,ready?action:'status');
   }finally{
-    act.disabled=home.disabled=pending=false;
+    pending=refreshing=false;
+    if(!background)act.disabled=home.disabled=false;
+    if(queued){
+      const next=queued;
+      queued=undefined;
+      void run(next,false,result);
+    }
   }
 }
 act.onclick=()=>run(act.dataset.action);
 home.onclick=()=>run('dismiss');
-function refresh(){if(ready && !document.hidden)run('status');}
+function refresh(){if(ready && !document.hidden)run('status',true);}
 window.addEventListener('focus',refresh);
 document.addEventListener('visibilitychange',refresh);
 run('status');
