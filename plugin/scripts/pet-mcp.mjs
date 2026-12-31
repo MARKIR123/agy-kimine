@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { readServer, postTo } from './local.mjs';
 
 import { readFileSync } from 'node:fs';
+import {nodeHelp,supported} from './node-check.mjs';
 import { control } from './launch.mjs';
 
 const resource={uri:'ui://agy-kimine/summon.html',name:'基米奈',mimeType:'text/html;profile=mcp-app'};
@@ -88,7 +89,7 @@ export async function respond({ id, method, params = {} }, request = privateRequ
     const action=panel?'status':args.action;
     if(typeof args!=='object' || Array.isArray(args) || Object.keys(args).length!==(panel?0:1) || !actions.includes(action))
       return {...response,error:{code:-32602,message:'操作无效'}};
-    const result=await operate(action);
+    const result=supported(process.versions.node)?await operate(action):{state:'error',reason:nodeHelp};
     const label={running:'基米奈在桌面上。',hidden:'基米奈已隐藏。',off:'基米奈在窝里。',starting:'正在启动。',returning:'正在回窝。'};
     return {...response,result:{structuredContent:result,content:[text(result.reason??(result.already?alreadyHere:label[result.state]))],
       ...(result.state==='error'?{isError:true}:{})}};

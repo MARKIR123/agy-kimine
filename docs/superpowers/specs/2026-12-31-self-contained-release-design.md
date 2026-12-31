@@ -74,8 +74,9 @@
 
 ## Node
 
-钩子和 MCP 需要系统的 `node`。常驻的 Sidecar 不需要，所以由它检查：找不到时在日志和侧面板说明要安装 Node.js 20 或更高版本。README 写明这个要求。
-实施第一步先查 Antigravity 是否提供有文档支持的自带 Node 调用方式。有就改用它，去掉这个要求；没有就按上面处理，不依赖未写进文档的路径。
+2026-12-31 核对了 [Build plugins](https://antigravity.google/docs/build-plugins/)、[Hooks](https://antigravity.google/docs/hooks/)、[MCP](https://antigravity.google/docs/mcp/) 和 [Sidecars](https://antigravity.google/docs/sidecars/)。文档示例用 `node` 命令运行脚本，未提供供钩子和 MCP 调用宿主内置 Node 的稳定路径、变量或专用命令。本机命令行能找到系统 Node.js 24.21.0。继续使用系统 `node`，不依赖宿主内部目录。
+
+用户先安装 Node.js 20 或更高版本，重启 Antigravity。Sidecar 启动时检查一次系统 Node，缺失或过旧只记录一行日志。侧面板由 MCP 提供，MCP 能运行时可提示版本过低。完全没有 Node 时面板打不开，README 和 `/kimine` 技能会指向 https://nodejs.org 。
 
 ## 打包命令
 
