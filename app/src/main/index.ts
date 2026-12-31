@@ -39,6 +39,7 @@ import { writeRecord } from './server-info.js';
 import { AutoStart } from './auto-start.js';
 import { PetControls } from './pet-controls.js';
 import { startStateServer, type StateServerHandle } from './state-server.js';
+import { characterTrayIcon } from './tray-icon.js';
 import { TemperStore } from './temper-store.js';
 import {
   createPetWindow,
@@ -246,6 +247,7 @@ if (!gotSingleInstanceLock) {
         return {id,title:view.title,status:view.status,recent:file?await readTranscriptTail(file):[]};
       };
       petWindow = createPetWindow({
+        trayIcon:characterTrayIcon(),
         readProgress, markRead:id=>registry.markRead(id),
         toggleAutoStart:()=>{
           try{autoStart.toggle();}catch{console.warn('[main] 无法保存自动启动设置');}

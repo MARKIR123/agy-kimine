@@ -411,6 +411,7 @@ export interface PetWindowOptions {
   mainMenu?(): Pick<MenuState, 'mainId' | 'mainCandidates' | 'autoStart'>;
   toggleAutoStart?():void;
   bindMain?(id: string | null): void;
+  trayIcon?: Electron.NativeImage;
   onQuit(): void;
 }
 
@@ -1066,7 +1067,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
 
   shortcutTaken=!shortcut.bind(stored.toggleShortcut??TOGGLE_SHORTCUT);
   try {
-    tray = new Tray(createTrayIcon());
+    tray = new Tray(opts.trayIcon ?? createTrayIcon());
     tray.setToolTip('氖猫桌宠 (agy-mascot)');
     tray.setContextMenu(buildPetMenu());
     tray.on('click', () => toggleVisible());
