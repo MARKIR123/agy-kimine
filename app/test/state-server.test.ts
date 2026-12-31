@@ -555,3 +555,24 @@ describe('MemoryTools grant whitelist and strict enforcement', () => {
     }
   });
 });
+
+it('pairs the hook with /pet/bind and persists only its desktop conversation',async()=>{
+  const {BindTool}=await import('../src/main/main-session/bind-tool.js');
+  const {MainSessionBinding}=await import('../src/main/main-session/binding.js');
+  const dir=makeTempHome();
+  const file=path.join(dir,'binding.json');
+  const db=new MainSessionBinding(file);
+  const binding=new BindTool((conversationId,title)=>{db.set({conversationId,title});return true});
+  const srv=await startStateServer({port:testPort(),homeDir:dir,onHook:vi.fn(),binding});
+  cleanups.push(()=>srv.close());
+  const post=(route:string,data:unknown)=>fetch('http://127.0.0.1:'+srv.port+route,{
+    method:'POST',headers:{[SERVER_TOKEN_HEADER]:srv.token},body:JSON.stringify(data)});
+  const nickname='项目';
+  await post('/hook',{ev:'PreToolUse',conversationId:'from-hook',store:'desktop',bindCall:{nickname}});
+  const invalid=await post('/pet/bind',{nickname,conversationId:'from-model'});
+  expect(await invalid.json()).toMatchObject({state:'error'});
+  expect(db.get()).toBe(null);
+  const valid=await post('/pet/bind',{nickname});
+  expect(await valid.json()).toMatchObject({state:'running'});
+  expect(new MainSessionBinding(file).get()).toMatchObject({conversationId:'from-hook',title:nickname});
+});

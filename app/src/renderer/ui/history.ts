@@ -84,7 +84,7 @@ export class ChatHistoryPanel {
 
     const titleText = document.createElement('span');
     titleText.className = 'px-titlebar-text';
-    titleText.textContent = '聊天记录';
+    titleText.textContent = '悄悄话本';
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
@@ -128,8 +128,8 @@ export class ChatHistoryPanel {
   open(entries?: readonly ChatEntry[],legacy=false): void {
     this.legacy=legacy;
     this.clearBtn.hidden=legacy;
-    this.archive.textContent=legacy?'主会话记录':'以前的记录';
-    this.element.querySelector('.px-titlebar-text')!.textContent=legacy?'以前的记录 · 只读':'聊天记录';
+    this.archive.textContent=legacy?'悄悄话本':'以前的记录';
+    this.element.querySelector('.px-titlebar-text')!.textContent=legacy?'以前的记录 · 只读':'悄悄话本';
     const wasOpen = this._open;
     if (entries !== undefined) {
       this.entries = [...entries].sort((a, b) => a.ts - b.ts);

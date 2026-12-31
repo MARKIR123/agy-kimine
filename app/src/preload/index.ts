@@ -69,6 +69,9 @@ const petApi: PetApi = {
   setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void {
     ipcRenderer.send('pet:set-stage-size', width, height, bigCat);
   },
+  optionResponse:text=>ipcRenderer.send('pet:option-response',text),
+  onOption(cb){ipcRenderer.on('pet:option',(_event,action,name)=>cb(action,name))},
+  onPanel(cb){ipcRenderer.on('pet:panel',(_event,panel)=>cb(panel))},
   openContextMenu(): void {
     ipcRenderer.send('pet:open-context-menu');
   },

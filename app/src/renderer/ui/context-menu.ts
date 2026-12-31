@@ -1,7 +1,7 @@
-import {shortcutOptions,toggleLabel} from '../../shared/toggle-shortcut.js';
-import {chatterOptions} from '../../shared/chatter.js';
-import type { MenuAction, MenuState, ScreenWatch } from '../../shared/types.js';
-import { createPixelIcon, type PixelIconName } from './icons.js';
+import {menuItems,savedChoices} from '../../shared/menu.js';
+import type { MenuAction, MenuState } from '../../shared/types.js';
+import {icon,pair,type IconName} from './menu-icons.js';
+import './retro.css';
 import type { BoxSize, StageBounds } from './layout.js';
 
 type ContextMenuAction = MenuAction;
@@ -10,17 +10,18 @@ export interface ContextMenuLeafItem {
   kind: 'action';
   id: string;
   label: string;
-  icon?: PixelIconName;
+  icon?: IconName;
+  hint?: string;
   action: ContextMenuAction;
   checked?: boolean;
-  danger?: boolean;
 }
 
 export interface ContextMenuSubmenuItem {
   kind: 'submenu';
   id: string;
   label: string;
-  icon?: PixelIconName;
+  icon?: IconName;
+  hint?: string;
   children: ContextMenuLeafItem[];
 }
 
@@ -70,26 +71,17 @@ export interface ContextMenuNavResult {
 }
 
 export interface PixelContextMenuCallbacks {
+  react?(action:'hover'|'click'|'leave',name:string):void;
   onAction(action: MenuAction): void;
   onOpenChange(open: boolean): void;
   onLayoutChange(): void;
 }
 
-const SCALES: ReadonlyArray<1 | 2 | 3 | 4> = [1, 2, 3, 4];
-const SCREEN_WATCH_OPTIONS: ReadonlyArray<{ mode: ScreenWatch; label: string }> = [
-  { mode: 'peek', label: '偷瞄' },
-  { mode: 'watch', label: '围观' },
-  { mode: 'summon', label: '叫我才看' },
-  { mode: 'off', label: '关闭' },
-];
-const SOUND_VOLUME_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
-  { value: 0, label: '0%' },
-  { value: 0.25, label: '25%' },
-  { value: 0.5, label: '50%' },
-  { value: 0.75, label: '75%' },
-  { value: 1, label: '100%' },
-];
 const POP_OUT_MS = 70;
+export function menuDot(scale:number,ratio:number,area:BoxSize,dev=false){
+  const limit=Math.min((area.width-16*scale)/316,(area.height-10*scale)/(dev?226:190));
+  return Math.max(1,Math.min(Math.round(scale*ratio),Math.floor(limit*ratio)))/ratio;
+}
 
 /**
  * Pure menu model builder matching the native tray menu options and current state.
@@ -104,142 +96,29 @@ export function buildContextMenuModel(
           kind: 'action',
           id: 'devPreview',
           label: '开发预览',
-          icon: 'magnifier',
+          icon:'gear',hint:'打开开发预览。',
           action: 'devPreview',
         },
         {
           kind: 'action',
           id: 'debugRoam',
           label: '调试：立刻出门',
-          icon: 'star',
+          icon:'hide',hint:'立即开始漫游。',
           action: 'debugRoam',
         },
       ]
     : [];
-  return [
-    {
-      kind: 'submenu', id: 'mainSession', label: '主会话', icon: 'chat',
-      children: [
-        ...(state.mainCandidates??[]).map(s => ({
-          kind: 'action' as const, id: 'main-' + s.id, checked: s.id === state.mainId,
-          label: (s.title || s.id).slice(0, 14) + ' · ' + new Date(s.updatedAt).toLocaleString('zh-CN',
-            { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-          action: `bindMain:${s.id}` as const,
-        })),
-        { kind: 'action', id: 'main-off', label: '不绑定', action: 'bindMain:', checked: !state.mainId },
-      ],
-    },
-    ...devEntries,
-    {
-      kind: 'action',
-      id: 'hide',
-      label: toggleLabel(state),
-      icon: 'eyeClosed',
-      action: 'hide',
-    },
-    {
-      kind:'submenu',
-      id: 'scale',
-      label: '缩放倍数',
-      icon: 'magnifier',
-      children: SCALES.map((s) => ({
-        kind: 'action' as const,
-        id: `scale-${s}`,
-        label: `${s}×`,
-        action: `setScale:${s}` as MenuAction,
-        checked: state.scale === s,
-      })),
-    },
-    {
-      kind: 'submenu',
-      id:'shortcut',icon:'keyboard',label:state.shortcutTaken?'快捷键（被占用）':'快捷键',
-      children:shortcutOptions(state).map(({key,label,checked,action})=>({
-        kind:'action',id:'shortcut-'+key,label,checked,action,
-      })),
-    },
-    {
-      kind: 'submenu',
-      id: 'chatter', label: '碎碎念', icon: 'chat',
-      children: chatterOptions.map(({mode,label})=>({
-        kind:'action' as const, id:'chatter-'+mode,checked:state.chatter===mode,
-        label,
-        action:`setChatter:${mode}` as const,
-      })),
-    },
-    {
-      kind: 'submenu',
-      id: 'screenWatch',
-      label: '看屏幕',
-      icon: state.screenWatch === 'off' ? 'eyeClosed' : 'eye',
-      children: SCREEN_WATCH_OPTIONS.map(({ mode, label }) => ({
-        kind: 'action' as const,
-        id: `screenWatch-${mode}`,
-        label,
-        action: `setScreenWatch:${mode}` as MenuAction,
-        checked: state.screenWatch === mode,
-      })),
-    },
-    {
-      kind: 'action',
-      id: 'screenWatchOff',
-      label: '现在别看',
-      icon: 'eyeClosed',
-      action: 'setScreenWatch:off',
-      checked: state.screenWatch === 'off',
-    },
-    {
-      kind: 'submenu',
-      id: 'sound',
-      label: '声音',
-      icon: state.soundMuted || state.soundVolume === 0 ? 'soundMuted' : 'sound',
-      children: [
-        {
-          kind: 'action',
-          id: 'sound-muted',
-          label: '静音',
-          action: state.soundMuted ? 'setSoundMuted:false' : 'setSoundMuted:true',
-          checked: state.soundMuted,
-        },
-        ...SOUND_VOLUME_OPTIONS.map(({ value, label }) => ({
-          kind: 'action' as const,
-          id: `sound-volume-${Math.round(value * 100)}`,
-          label,
-          action: `setSoundVolume:${value}` as MenuAction,
-          checked: Math.abs(state.soundVolume - value) < 0.01,
-        })),
-      ],
-    },
-    {
-      kind:'action',id:'autoStart',label:'聊天时自动出来',
-      icon:state.autoStart!==false?'check':'chat',checked:state.autoStart!==false,action:'toggleAutoStart',
-    },
-    {
-      kind: 'action',
-      id: 'chatHistory',
-      label: '聊天记录',
-      icon: 'chat',
-      action: 'chatHistory',
-    },
-    {
-      kind: 'action',
-      id: 'memoryPanel',
-      label: '她的记忆',
-      icon: 'memory',
-      action: 'memoryPanel',
-    },
-    {
-      kind: 'separator',
-      id: 'sep-quit',
-    },
-    {
-      kind: 'action',
-      id: 'quit',
-      label: '退出',
-      icon: 'door',
-      action: 'quit',
-      danger: true,
-    },
-  ];
+  const result:ContextMenuEntry[]=[];
+  for(const item of menuItems(state)){
+    if(item.id==='chatHistory'||item.id==='mainSession'||item.id==='quit')result.push({kind:'separator',id:'sep-'+item.id});
+    if(item.id==='mainSession'){
+      result.push({...item,kind:'submenu',children:savedChoices(state).map(c=>({...c,kind:'action'}))});
+      result.push(...devEntries);
+    }else{
+      result.push({...item,kind:'action',checked:item.id==='eyes' && state.screenWatch==='off'});
+    }
+  }
+  return result;
 }
 
 function clampInt(val: number, min: number, max: number): number {
@@ -590,6 +469,8 @@ export class PixelContextMenu {
   private lastScale = 2;
   private lastPreferredSide: 'right' | 'left' = 'right';
 
+  private dot=2;
+  private readonly tip=document.createElement('div');
   private readonly devPreview: boolean;
 
   constructor(callbacks: PixelContextMenuCallbacks, opts: { devPreview?: boolean } = {}) {
@@ -597,22 +478,25 @@ export class PixelContextMenu {
     this.devPreview = opts.devPreview ?? false;
 
     this.element = document.createElement('div');
-    this.element.className = 'px-context-menu-layer';
+    this.element.className = 'px-context-menu-layer retro';
     this.element.hidden = true;
 
     this.menuEl = document.createElement('div');
-    this.menuEl.className = 'px-window px-context-menu px-interactive px-pop';
+    this.menuEl.className = 'px-context-menu px-interactive px-pop';
     this.menuEl.setAttribute('role', 'menu');
     this.menuEl.setAttribute('aria-label', '基米奈右键菜单');
     this.menuEl.tabIndex = -1;
 
     this.submenuEl = document.createElement('div');
     this.submenuEl.className =
-      'px-window px-context-menu px-context-submenu px-interactive px-pop';
+      'px-context-menu px-context-submenu px-interactive px-pop';
     this.submenuEl.setAttribute('role', 'menu');
     this.submenuEl.hidden = true;
 
-    this.element.append(this.menuEl, this.submenuEl);
+    this.tip.className='px-menu-tip';
+    this.tip.setAttribute('role','tooltip');
+    this.tip.hidden=true;
+    this.element.append(this.menuEl, this.submenuEl,this.tip);
 
     window.addEventListener('keydown', this.handleWindowKeyDown, true);
   }
@@ -633,7 +517,11 @@ export class PixelContextMenu {
     return this.nav;
   }
 
-  open(state: MenuState, pointer: Point2D): void {
+  open(state: MenuState, pointer: Point2D, area?:BoxSize): void {
+    const ratio=window.devicePixelRatio||1;
+    const room=area??{width:screen.availWidth||1920,height:screen.availHeight||1080};
+    this.dot=menuDot(state.scale,ratio,room,this.devPreview);
+    this.element.style.setProperty('--d',this.dot+'px');
     this.cancelCloseTimer();
     const wasOpen = this._open;
     this._open = true;
@@ -647,7 +535,8 @@ export class PixelContextMenu {
     this.submenuEl.classList.remove('px-pop-out');
     this.submenuEl.hidden = true;
 
-    this.renderMainMenu();
+    this.tip.hidden=true;
+    this.renderMainMenu(state);
     this.restartPopAnimation(this.menuEl);
 
     if (!wasOpen) {
@@ -717,11 +606,11 @@ export class PixelContextMenu {
     const subW =
       !this.submenuEl.hidden && this.submenuEl.offsetWidth > 0
         ? this.submenuEl.offsetWidth
-        : 118 * scale;
+        : Math.ceil(146*this.dot);
     const subH =
       !this.submenuEl.hidden && this.submenuEl.offsetHeight > 0
         ? this.submenuEl.offsetHeight
-        : 72 * scale;
+        : Math.ceil(90*this.dot);
     return {
       main: { width: mainW, height: mainH },
       maxSubmenu: { width: subW, height: subH },
@@ -743,6 +632,12 @@ export class PixelContextMenu {
     this.lastScale = scale;
     this.lastPreferredSide = preferredSide;
 
+    const height=bounds.height-(bounds.minY??0)-2*bounds.margin;
+    const width=bounds.width-(bounds.minX??0)-2*bounds.margin;
+    this.menuEl.style.maxHeight=height+'px';
+    this.menuEl.style.maxWidth=width+'px';
+    this.submenuEl.style.maxHeight=Math.max(1,Math.min(height-58*this.dot,175*this.dot))+'px';
+    this.submenuEl.style.maxWidth=width+'px';
     const { main } = this.measureSizes(scale);
     const placedMain = placeContextMenu(pointer, main, bounds, { preferredSide });
     this.menuEl.style.left = `${placedMain.left}px`;
@@ -753,6 +648,29 @@ export class PixelContextMenu {
     if (this.nav.openSubmenuIndex !== null && !this.submenuEl.hidden) {
       this.positionSubmenu(placedMain, bounds, scale, placedMain.flippedX ? 'left' : 'right');
     }
+    this.placeTip();
+  }
+
+  private placeTip(){
+    if(this.tip.hidden || !this.lastBounds)return;
+    const bounds=this.lastBounds;
+    const btn=this.itemButtons.get(this.nav.activeIndex);
+    const itemY=this.menuEl.clientTop+(btn?.offsetTop??0);
+    this.tip.style.maxWidth=(bounds.width-(bounds.minX??0)-2*bounds.margin)+'px';
+    const rect=placeContextSubmenu({
+      left:this.menuEl.offsetLeft,top:this.menuEl.offsetTop+itemY-this.menuEl.scrollTop,
+      width:this.menuEl.offsetWidth,height:btn?.offsetHeight??0,
+    },{width:this.tip.offsetWidth,height:this.tip.offsetHeight},bounds,8);
+    let top=rect.top;
+    if(!this.submenuEl.hidden){
+      const below=this.submenuEl.offsetTop+this.submenuEl.offsetHeight+8;
+      const above=this.submenuEl.offsetTop-this.tip.offsetHeight-8;
+      if(below+this.tip.offsetHeight<=bounds.height-bounds.margin)top=below;
+      else if(above>=(bounds.minY??0)+bounds.margin)top=above;
+      else {this.tip.hidden=true;return}
+    }
+    this.tip.style.left=rect.left+'px';
+    this.tip.style.top=top+'px';
   }
 
   /**
@@ -796,8 +714,11 @@ export class PixelContextMenu {
     el.classList.add('px-pop');
   }
 
-  private renderMainMenu(): void {
-    this.menuEl.replaceChildren();
+  private renderMainMenu(state:MenuState): void {
+    this.menuEl.innerHTML='<div class="px-menu-shell"><div class="px-menu-title">基米奈<span></span></div><div class="px-menu-list"></div></div>';
+    this.menuEl.querySelector('.px-menu-title span')!.textContent=state.activity??'在发呆';
+    const list=this.menuEl.querySelector('.px-menu-list')!;
+    const current=state.mainCandidates?.find(c=>c.id===state.mainId)?.title;
     this.itemButtons.clear();
 
     this.entries.forEach((entry, idx) => {
@@ -805,7 +726,7 @@ export class PixelContextMenu {
         const sep = document.createElement('div');
         sep.className = 'px-menu-sep';
         sep.setAttribute('role', 'separator');
-        this.menuEl.appendChild(sep);
+        list.appendChild(sep);
         return;
       }
 
@@ -813,36 +734,35 @@ export class PixelContextMenu {
       btn.type = 'button';
       btn.className = 'px-menu-item';
       btn.dataset.menuId = entry.id;
+      if(entry.hint)btn.setAttribute('aria-description',entry.hint);
       btn.setAttribute('role', 'menuitem');
 
-      if(entry.kind==='action' && entry.action==='toggleAutoStart'){
+      if(entry.kind==='action' && entry.action==='toggleEyes'){
         btn.setAttribute('role','menuitemcheckbox');
         btn.setAttribute('aria-checked',String(entry.checked));
-      }
-      if (entry.kind === 'action' && entry.danger) {
-        btn.classList.add('px-menu-item--danger');
       }
       if (entry.kind === 'submenu') {
         btn.setAttribute('aria-haspopup', 'menu');
         btn.setAttribute('aria-expanded', 'false');
       }
 
-      if (entry.icon) {
-        btn.appendChild(createPixelIcon(entry.icon, 'px-icon px-icon--menu'));
-      }
-
-      const label = document.createElement('span');
-      label.className = 'px-menu-label';
-      label.textContent = entry.label;
-      btn.appendChild(label);
-
-      if (entry.kind === 'submenu') {
-        const arrow = createPixelIcon('chevronRight', 'px-icon px-icon--xs px-menu-arrow');
-        btn.appendChild(arrow);
-      }
-
+      if(entry.icon)btn.innerHTML=pair(entry.icon);
+      const [name,key]=entry.label.split('  ');
+      const label=document.createElement('span');
+      label.className='px-menu-label';
+      label.textContent=name;
+      const value=document.createElement('span');
+      value.className='px-menu-value';
+      value.textContent=entry.kind==='submenu'?current??'':key??'';
+      btn.append(label,value);
+      if(entry.kind==='submenu')btn.append('▸');
+      btn.insertAdjacentHTML('beforeend',icon('paw').replace('<svg','<svg class="paw"'));
+      const reaction=entry.id==='eyes' && state.screenWatch==='off'?'open':entry.id;
       btn.addEventListener('pointerenter', () => {
         if (!this._open) return;
+        this.callbacks.react?.('hover',reaction);
+        this.tip.hidden=!entry.hint;
+        this.tip.textContent=entry.hint??'';
         if (entry.kind === 'submenu') {
           const changedSub = this.nav.openSubmenuIndex !== idx;
           this.nav = {
@@ -866,7 +786,9 @@ export class PixelContextMenu {
           this.hideSubmenu();
           this.syncSelectionDom();
         }
+        this.placeTip();
       });
+      btn.addEventListener('pointerleave',()=>{this.tip.hidden=true;this.callbacks.react?.('leave','')});
 
       btn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -884,20 +806,19 @@ export class PixelContextMenu {
             this.updateLayout(this.lastPointer, this.lastBounds, this.lastScale, this.lastPreferredSide);
           }
         } else {
+          this.callbacks.react?.('click',reaction);
           this.triggerAction(entry.action);
         }
       });
 
       this.itemButtons.set(idx, btn);
-      this.menuEl.appendChild(btn);
+      list.appendChild(btn);
     });
 
     this.syncSelectionDom();
   }
 
   private renderSubmenu(parent: ContextMenuSubmenuItem): void {
-    this.submenuEl.style.maxHeight = parent.id === 'mainSession' ? '60vh' : '';
-    this.submenuEl.style.overflowY = parent.id === 'mainSession' ? 'auto' : '';
     this.submenuEl.replaceChildren();
     this.subItemButtons = [];
     this.submenuEl.dataset.parentId = parent.id;
@@ -906,7 +827,7 @@ export class PixelContextMenu {
     if(parent.id==='mainSession' && parent.children.length===1){
       const hint=document.createElement('div');
       hint.className='px-menu-item';
-      hint.textContent='先在桌面端会话里说句话';
+      hint.textContent='输入 /kimine 绑定';
       this.submenuEl.append(hint);
     }
     parent.children.forEach((child, subIdx) => {
@@ -921,7 +842,7 @@ export class PixelContextMenu {
       const checkSlot = document.createElement('span');
       checkSlot.className = 'px-menu-check';
       if (child.checked) {
-        checkSlot.appendChild(createPixelIcon('check', 'px-icon px-icon--xs'));
+        checkSlot.innerHTML=icon('paw');
       }
       btn.appendChild(checkSlot);
 
@@ -973,7 +894,7 @@ export class PixelContextMenu {
     const idx = this.nav.openSubmenuIndex;
     if (idx === null) return;
     const parentBtn = this.itemButtons.get(idx);
-    const itemTopOffset = parentBtn ? parentBtn.offsetTop : 2 * scale;
+    const itemTopOffset = parentBtn ? this.menuEl.clientTop+parentBtn.offsetTop : 2 * scale;
     const itemHeight = parentBtn ? parentBtn.offsetHeight : 16 * scale;
 
     const parentItemRect = {
@@ -1011,6 +932,7 @@ export class PixelContextMenu {
       }
     }
 
+    this.subItemButtons[this.nav.subActiveIndex]?.scrollIntoView?.({block:'nearest'});
     this.subItemButtons.forEach((btn, subIdx) => {
       btn.classList.toggle(
         'px-menu-item--active',
@@ -1020,7 +942,7 @@ export class PixelContextMenu {
   }
 
   private triggerAction(action: ContextMenuAction): void {
-    const immediate = action === 'hide' || action === 'quit';
+    const immediate = action === 'toggleVisible' || action === 'quit' || action==='openSettings';
     this.close({ immediate });
     this.callbacks.onAction(action);
   }
@@ -1036,6 +958,8 @@ export class PixelContextMenu {
     e.stopPropagation();
 
     if (res.triggerAction) {
+      const selected=this.entries[this.nav.activeIndex];
+      if(selected?.kind==='action' && !selected.checked)this.callbacks.react?.('click',selected.id);
       this.triggerAction(res.triggerAction);
       return;
     }
@@ -1045,6 +969,7 @@ export class PixelContextMenu {
     }
 
     this.nav = res.state;
+    this.subItemButtons[this.nav.subActiveIndex]?.scrollIntoView?.({block:'nearest'});
     if (this.nav.openSubmenuIndex !== prevSubIdx) {
       if (this.nav.openSubmenuIndex === null) {
         this.hideSubmenu();

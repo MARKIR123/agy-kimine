@@ -16,11 +16,3 @@ export function toggleLabel(state:ShortcutState,visible=true){
   const key=state.toggleShortcut;
   return key && key!=='off' && !state.shortcutTaken ? action+'  '+key : action;
 }
-
-export function shortcutOptions(state:ShortcutState){
-  return shortcuts.map(key=>{
-    const checked=key===(state.toggleShortcut??TOGGLE_SHORTCUT);
-    const label=key==='off'?'关闭':key+(checked && state.shortcutTaken?'（被占用）':'');
-    return {key,label,checked,action:`setShortcut:${key}` as const};
-  });
-}

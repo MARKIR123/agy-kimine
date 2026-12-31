@@ -131,6 +131,8 @@ export interface Actor3dFrameInput {
   yawnVariant?: 'a' | 'b';
   phoneTime?: import('./phone.js').PhoneTime;
   speech?: SpeechFrame;
+  previewSpeech?: SpeechFrame;
+  menuFace?: 'shut'|'shy'|'sulk'|'happy'|'annoyed';
   sleep?: Sleep;
   pet?: Petting;
   restSide?: number;
@@ -951,7 +953,7 @@ export class Actor3dController {
       stride: this.stride,
       px,
       eye,
-      mood: motion ? resolveMoodIndex(moods,motion.face) : 0,
+      mood: motion ? resolveMoodIndex(moods,motion.face) : input.menuFace ? resolveMoodIndex(moods,input.menuFace) : 0,
       side: 0, back: 0, flare: 0,
       light,
       shadowHeightDots: 0,
@@ -1101,7 +1103,7 @@ export class Actor3dController {
         q.targetFps=FPS.active;
       }
     }
-    const speech = speechFor(input.speech,q,input.moods ?? DEFAULT_ACTOR_MOODS);
+    const speech = speechFor(input.speech??input.previewSpeech,q,input.moods ?? DEFAULT_ACTOR_MOODS);
     if (speech) {
       q.key += speech.key;
       q.urgentKey += speech.key;

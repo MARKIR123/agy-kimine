@@ -42,57 +42,19 @@ describe('buildContextMenuModel', () => {
     ...overrides,
   });
 
-  it.each(['low','high','off'] as const)('keeps the selector first and matches tray chatter (%s)',chatter=>{
-    const state=baseMenuState({chatter});
+  it('shares seven actions with the tray and keeps quick mute in the tray',()=>{
+    const state=baseMenuState();
+    const menu=buildContextMenuModel(state);
+    const labels=['躲一会儿','快闭眼！',undefined,'悄悄话本','猫猫记事本',undefined,'绑定会话','猫猫设置…',undefined,'送她回窝'];
+    expect(menu.map(item=>'label' in item?item.label:undefined)).toEqual(labels);
+    for(const item of menu)if(item.kind!=='separator')expect(item.hint).toBeTruthy();
+    expect(menu.at(-1)).toMatchObject({hint:expect.stringContaining('退出桌宠')});
     const action=vi.fn();
     const tray=trayTemplate(state,action);
-    const menu=buildContextMenuModel(state,{devPreview:true});
-    expect(menu[0].id).toBe('mainSession');
-    expect(tray[0].label).toBe('主会话');
-    expect(menu.map(t=>t.id)).toContain('debugRoam');
-    const pixel=menu.find(t=>t.id==='chatter') as ContextMenuSubmenuItem;
-    expect(pixel.children.find(t=>t.checked)?.action).toBe('setChatter:'+chatter);
-    const items=tray.find(t=>t.label==='碎碎念')!.submenu;
-    if(!Array.isArray(items))throw Error('missing chatter controls');
-    expect(items.map(t=>[t.label,t.checked])).toEqual(pixel.children.map(t=>[t.label,t.checked]));
-    expect((menu.find(t=>t.id==='scale') as ContextMenuSubmenuItem).children.find(t=>t.checked)?.action).toBe('setScale:2');
-  });
-
-  it('exposes the saved chat wake switch as a checkable action',()=>{
-    const item=buildContextMenuModel(baseMenuState({autoStart:false})).find(i=>i.id==='autoStart');
-    expect(item).toMatchObject({label:'聊天时自动出来',checked:false,action:'toggleAutoStart'});
-    const toggleAutoStart=vi.fn();
-    dispatchMenuAction('toggleAutoStart',{toggleAutoStart,hide:vi.fn(),toggleVisible:vi.fn(),updateSettings:vi.fn(),quit:vi.fn()});
-    expect(toggleAutoStart).toHaveBeenCalledOnce();
-  });
-
-  it('screen watch submenu shows four modes with current checked', () => {
-    const modes = ['peek', 'watch', 'summon', 'off'] as const;
-    for (const mode of modes) {
-      const model = buildContextMenuModel(
-        baseMenuState({ chatter: 'low', screenWatch: mode }),
-      );
-
-      const screenItem = model.find((e) => e.id === 'screenWatch') as ContextMenuSubmenuItem;
-      expect(screenItem).toBeDefined();
-      expect(screenItem.kind).toBe('submenu');
-      expect(screenItem.label).toBe('看屏幕');
-      expect(screenItem.icon).toBe(mode === 'off' ? 'eyeClosed' : 'eye');
-      expect(screenItem.children.map((c) => [c.label, c.action, c.checked])).toEqual([
-        ['偷瞄', 'setScreenWatch:peek', mode === 'peek'],
-        ['围观', 'setScreenWatch:watch', mode === 'watch'],
-        ['叫我才看', 'setScreenWatch:summon', mode === 'summon'],
-        ['关闭', 'setScreenWatch:off', mode === 'off'],
-      ]);
-
-      const quickOff = model.find((e) => e.id === 'screenWatchOff');
-      expect(quickOff).toMatchObject({
-        kind: 'action',
-        label: '现在别看',
-        action: 'setScreenWatch:off',
-        checked: mode === 'off',
-      });
-    }
+    expect(tray.map(t=>t.label)).toEqual([...labels.slice(0,8),'快速静音',...labels.slice(8)]);
+    expect(trayTemplate({...state,visible:false},action)[0].label).toBe('出来玩');
+    expect(buildContextMenuModel({...state,screenWatch:'off'})[1]).toMatchObject({label:'已闭眼',checked:true});
+    expect(buildContextMenuModel(state,{devPreview:true}).map(t=>t.id)).toEqual(expect.arrayContaining(['devPreview','debugRoam']));
   });
 
   it('keeps actor and lighting preferences out of both menus', () => {
@@ -101,59 +63,7 @@ describe('buildContextMenuModel', () => {
       expect(JSON.stringify(entries)).not.toMatch(/光照|3D 实时渲染/);
     }
   });
-  it('sound submenu offers mute and five volume levels', () => {
-    const model = buildContextMenuModel({
-      visible: true,
-      scale: 2,
-      chatter: 'low',
-      screenWatch: 'peek',
-      soundVolume: 0.75,
-      soundMuted: false,
-    });
 
-    const soundItem = model.find((e) => e.id === 'sound') as ContextMenuSubmenuItem;
-    expect(soundItem).toBeDefined();
-    expect(soundItem.kind).toBe('submenu');
-    expect(soundItem.label).toBe('声音');
-    expect(soundItem.children.map((c) => [c.label, c.action, c.checked])).toEqual([
-      ['静音', 'setSoundMuted:true', false],
-      ['0%', 'setSoundVolume:0', false],
-      ['25%', 'setSoundVolume:0.25', false],
-      ['50%', 'setSoundVolume:0.5', false],
-      ['75%', 'setSoundVolume:0.75', true],
-      ['100%', 'setSoundVolume:1', false],
-    ]);
-
-    const mutedModel = buildContextMenuModel({
-      visible: true,
-      scale: 2,
-      chatter: 'low',
-      screenWatch: 'peek',
-      soundVolume: 0.5,
-      soundMuted: true,
-    });
-    const mutedSound = mutedModel.find((e) => e.id === 'sound') as ContextMenuSubmenuItem;
-    expect(mutedSound.children[0]).toMatchObject({
-      label: '静音',
-      action: 'setSoundMuted:false',
-      checked: true,
-    });
-  });
-
-  it('context menu offers 她的记忆', () => {
-    const model = buildContextMenuModel(
-      baseMenuState({ chatter: 'low' }),
-    );
-    const chatIdx = model.findIndex((e) => e.id === 'chatHistory');
-    const memIdx = model.findIndex((e) => e.kind === 'action' && e.label === '她的记忆');
-    expect(memIdx).toBeGreaterThanOrEqual(0);
-    expect(Math.abs(memIdx - chatIdx)).toBe(1);
-    expect(model[memIdx]).toMatchObject({
-      kind: 'action',
-      label: '她的记忆',
-      action: 'memoryPanel',
-    });
-  });
 });
 
 describe('placeContextMenu & placeContextSubmenu (positioning & edge flip)', () => {
@@ -288,6 +198,7 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
   const entries = buildContextMenuModel({
     visible: true,
     scale: 3,
+    mainCandidates:[{id:'a',title:'会话',updatedAt:1}],
     chatter: 'low',
     screenWatch: 'peek',
     soundVolume: 0.5,
@@ -296,11 +207,11 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
 
   it('moves up/down skipping separators and wrapping around', () => {
     let nav = createInitialNavState(entries);
-    expect(entries[nav.activeIndex].id).toBe('mainSession');
+    expect(entries[nav.activeIndex].id).toBe('hide');
     nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
     expect(entries[nav.activeIndex].id).toBe('quit');
     nav = reduceContextMenuKey(entries, nav, 'ArrowUp').state;
-    expect(entries[nav.activeIndex].id).toBe('memoryPanel');
+    expect(entries[nav.activeIndex].id).toBe('settings');
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
     expect(entries[nav.activeIndex].id).toBe('quit');
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
@@ -309,30 +220,18 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
 
   it('opens submenu with ArrowRight focusing the checked child, navigates inside, and exits with ArrowLeft', () => {
     let nav = createInitialNavState(entries);
-    nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
-    nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
-    expect(nav.activeIndex).toBe(2);
-
-    // ArrowRight opens scale submenu with checked scale=3 (sub index 2) focused
-    nav = reduceContextMenuKey(entries, nav, 'ArrowRight').state;
-    expect(nav.openSubmenuIndex).toBe(2);
-    expect(nav.subActiveIndex).toBe(2);
-
-    // ArrowDown moves to 4× (sub index 3), then wraps to 1× (sub index 0)
-    nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
-    expect(nav.subActiveIndex).toBe(3);
+    const index=entries.findIndex(e=>e.id==='mainSession');
+    nav = reduceContextMenuKey(entries, {...nav,activeIndex:index}, 'ArrowRight').state;
+    expect(nav.openSubmenuIndex).toBe(index);
+    expect(nav.subActiveIndex).toBe(1);
     nav = reduceContextMenuKey(entries, nav, 'ArrowDown').state;
     expect(nav.subActiveIndex).toBe(0);
-
-    // Enter confirms setScale:1 and closes
     const confirm = reduceContextMenuKey(entries, nav, 'Enter');
-    expect(confirm.triggerAction).toBe('setScale:1');
+    expect(confirm.triggerAction).toBe('bindMain:a');
     expect(confirm.close).toBe(true);
-
-    // ArrowLeft closes submenu and keeps focus on scale parent item
     const back = reduceContextMenuKey(entries, nav, 'ArrowLeft');
     expect(back.state).toEqual({
-      activeIndex: 2,
+      activeIndex: index,
       openSubmenuIndex: null,
       subActiveIndex: -1,
     });
@@ -340,8 +239,8 @@ describe('reduceContextMenuKey (keyboard navigation reducer)', () => {
 
   it('triggers top-level actions on Enter and closes on Escape', () => {
     const initial = createInitialNavState(entries);
-    const hideRes=reduceContextMenuKey(entries,{...initial,activeIndex:1},'Enter');
-    expect(hideRes.triggerAction).toBe('hide');
+    const hideRes=reduceContextMenuKey(entries,initial,'Enter');
+    expect(hideRes.triggerAction).toBe('toggleVisible');
     expect(hideRes.close).toBe(true);
 
     const escRes = reduceContextMenuKey(entries, initial, 'Escape');
@@ -375,7 +274,7 @@ describe('main menu-actions dispatcher', () => {
     return handlers;
   }
 
-  it('dispatches hide, toggleVisible, setScale, setChatter, setScreenWatch, and quit via shared handlers', () => {
+  it('dispatches hide, toggleVisible, quick mute, and quit via shared handlers', () => {
     const h = makeHandlers();
 
     expect(dispatchMenuAction('hide', h)).toBe(true);
@@ -384,19 +283,8 @@ describe('main menu-actions dispatcher', () => {
     expect(dispatchMenuAction('toggleVisible', h)).toBe(true);
     expect(h.toggleVisible).toHaveBeenCalledTimes(1);
 
-    expect(dispatchMenuAction('setScale:4', h)).toBe(true);
-    expect(h.updateSettings).toHaveBeenCalledWith({ scale: 4 });
-
-    expect(dispatchMenuAction('setChatter:high', h)).toBe(true);
-    expect(h.updateSettings).toHaveBeenCalledWith({
-      chatter: 'high',
-    });
-
-    expect(dispatchMenuAction('setScreenWatch:watch', h)).toBe(true);
-    expect(h.updateSettings).toHaveBeenCalledWith({ screenWatch: 'watch' });
-
-    expect(dispatchMenuAction('setScreenWatch:off', h)).toBe(true);
-    expect(h.updateSettings).toHaveBeenCalledWith({ screenWatch: 'off' });
+    for(const old of ['setScale:4','setChatter:high','setScreenWatch:watch','setShortcut:off','setSoundVolume:0.75'])
+      expect(dispatchMenuAction(old,h)).toBe(false);
 
     expect(dispatchMenuAction('setLighting:time', h)).toBe(false);
 
@@ -405,9 +293,6 @@ describe('main menu-actions dispatcher', () => {
 
     expect(dispatchMenuAction('setSoundMuted:false', h)).toBe(true);
     expect(h.updateSettings).toHaveBeenCalledWith({ soundMuted: false });
-
-    expect(dispatchMenuAction('setSoundVolume:0.75', h)).toBe(true);
-    expect(h.updateSettings).toHaveBeenCalledWith({ soundVolume: 0.75 });
 
     expect(dispatchMenuAction('setActor3d:true', h)).toBe(false);
     expect(dispatchMenuAction('setActor3d:false', h)).toBe(false);
@@ -519,6 +404,7 @@ describe('PixelContextMenu DOM interactions', () => {
 
     menu.open(
       {
+        mainCandidates:[{id:'a',title:'测试',updatedAt:1}],
         visible: true,
         scale: 2,
         chatter: 'low',
@@ -536,22 +422,21 @@ describe('PixelContextMenu DOM interactions', () => {
 
     expect(menu.isOpen).toBe(true);
     expect(openChanges).toEqual([true]);
-    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(12);
-    expect(menu.menuEl.querySelector('[data-menu-id="autoStart"]')?.getAttribute('aria-checked')).toBe('true');
-    expect(menu.menuEl.querySelectorAll('.px-menu-sep').length).toBe(1);
+    expect(menu.menuEl.querySelectorAll('.pair').length).toBe(7);
+    expect(menu.menuEl.querySelector('[data-menu-id="eyes"]')?.getAttribute('aria-checked')).toBe('false');
+    expect(menu.menuEl.querySelectorAll('.px-menu-sep').length).toBe(3);
+    for(let i=0;i<4;i++)window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown'}));
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     expect(menu.submenuEl.hidden).toBe(false);
     expect(
-      menu.submenuEl.querySelector('[data-menu-id="scale-2"]')?.getAttribute('aria-checked'),
+      menu.submenuEl.querySelector('[data-menu-id="main-off"]')?.getAttribute('aria-checked'),
     ).toBe('true');
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 
-    expect(actions).toEqual(['setScale:3']);
+    expect(actions).toEqual(['bindMain:a']);
     expect(menu.isOpen).toBe(false);
     expect(menu.element.hidden).toBe(true);
     expect(openChanges).toEqual([true, false]);

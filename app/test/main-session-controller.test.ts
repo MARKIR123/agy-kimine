@@ -80,12 +80,32 @@ it('counts only fresh explicit root input once, including a late interjection',a
   expect(c.state().userInputSeq).toBe(2);
 });
 
+it('migrates a legacy binding, saves plain nicknames, switches offline and removes the current session',()=>{
+  writeFileSync(join(dir,'main-session.json'),JSON.stringify({conversationId:'old',title:'旧会话',boundAt:1}));
+  const c=create();
+  expect(c.candidates()).toEqual([{id:'old',title:'旧会话',updatedAt:1}]);
+  c.bind('a','<b>工作</b>');
+  c.editSaved('a','长'.repeat(25));
+  expect(c.state().bound?.title).toBe('<b>工作</b>');
+  c.editSaved('a','新昵称');
+  c.select(null);
+  const restarted=create();
+  expect(restarted.candidates().map(s=>s.title)).toEqual(['新昵称','旧会话']);
+  restarted.select('old');
+  expect(restarted.state().bound?.conversationId).toBe('old');
+  restarted.editSaved('old');
+  expect(restarted.state().bound).toBeNull();
+  expect(create().candidates().map(s=>s.id)).toEqual(['a']);
+});
+
 it('offers only desktop roots and prompts once per restart, polls for 25 seconds', async () => {
   registry.applyHook(event('SessionStart', { conversationId: 'b', t: Date.now() + 1 }));
   registry.applyHook(event('SessionStart', { conversationId: 'c', rootConversationId: 'a' }));
   registry.applyHook(event('SessionStart', { conversationId: 'cli', store: 'cli' }));
   const c = create();
-  expect(c.candidates().map(s => s.id)).toEqual(['b','a']);
+  expect(c.candidates()).toEqual([]);
+  c.select('b');
+  expect(c.state().bound).toBeNull();
   c.bind('c');
   expect(c.state().bound).toBeNull();
   const p = next(c);
@@ -102,7 +122,7 @@ it('offers only desktop roots and prompts once per restart, polls for 25 seconds
   void next(restarted);
   restarted.prompt(true);
   expect(bubble).toHaveBeenCalledTimes(2);
-  expect(bubble).toHaveBeenCalledWith({kind:'say',text:'选个主会话嘛',choose:true});
+  expect(bubble).toHaveBeenCalledWith({kind:'say',text:'请在桌面端输入 /kimine 绑定',choose:true});
 });
 
 it('delivers three in order only to main, confirms only injected copies and shows full reply', async () => {

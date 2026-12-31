@@ -77,7 +77,7 @@ export class InputBubble {
     this.inputEl = document.createElement('input');
     this.inputEl.type = 'text';
     this.inputEl.className = 'px-text-input';
-    this.inputEl.placeholder = '先选择主会话…';
+    this.inputEl.placeholder = '先用 /kimine 绑定…';
     this.inputEl.autocomplete = 'off';
     this.inputEl.spellcheck = false;
 
@@ -114,11 +114,11 @@ export class InputBubble {
   setMain(state?: MainState) {
     const previous = this.main;
     this.main = state;
-    if (previous?.bound?.conversationId === state?.bound?.conversationId && previous?.online === state?.online &&
+    if (previous?.bound?.conversationId === state?.bound?.conversationId && previous?.bound?.title === state?.bound?.title && previous?.online === state?.online &&
       previous?.delivery === state?.delivery && previous?.failedId === state?.failedId) return;
     if (previous?.bound?.conversationId !== state?.bound?.conversationId) {
       this.setPreviewReply('');
-      this.inputEl.placeholder = state?.bound ? '发给主会话…' : '先选择主会话…';
+      this.inputEl.placeholder = state?.bound ? '发给主会话…' : '先用 /kimine 绑定…';
       this.clearNotice();
     }
     if (this._open) this.showDelivery();
@@ -180,7 +180,7 @@ export class InputBubble {
     this.callbacks.onLayoutChange();
   }
 
-  private showNotice(text: string, kind: 'error' | 'ok', viewStatus?: () => void, action = '选择主会话'): void {
+  private showNotice(text: string, kind: 'error' | 'ok', viewStatus?: () => void, action = '绑定会话'): void {
     this.statusLine.textContent = text;
     if (viewStatus) {
       const button = document.createElement('button');

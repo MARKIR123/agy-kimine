@@ -32,9 +32,9 @@ module.exports=async function batch4({win,wc,js,frame,tick,wait,mgr,errors,windo
   await speech({kind:'reply',text:'你看，这里！'},[60,160,260,480,580,680,780]);
   await speech({kind:'say',text:'好！'},[60]);
   await speech({kind:'os',text:'我就看看。'},[60,260]);
-  await bubble({kind:'say',text:'选个主会话嘛',choose:true});
+  await bubble({kind:'say',text:'请在桌面端输入 /kimine 绑定',choose:true});
   await tick(100,4);
-  assert.equal(await js("document.querySelector('.px-speech-bubble .px-notice-action').textContent"),'选择主会话');
+  assert.equal(await js("document.querySelector('.px-speech-bubble .px-notice-action').textContent"),'绑定会话');
   await bubble({kind:'notice',text:'没送到',retryId:'fake'});
   await tick(200,8);
 

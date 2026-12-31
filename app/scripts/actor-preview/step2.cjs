@@ -9,7 +9,7 @@ if(!process.versions.electron){
   const {build}=require('rolldown');
   build({input:'src/main/tray-menu.ts',platform:'node',output:{file:path.join(dir,'tray.cjs'),format:'cjs'}})
     .then(()=>require('node:child_process').execFileSync(require('electron'),
-      [__filename,dir,'--user-data-dir='+dir],{stdio:'inherit',windowsHide:true}))
+      [__filename,dir,'--user-data-dir='+dir,...process.argv.slice(2)],{stdio:'inherit',windowsHide:true}))
     .finally(()=>temp.remove());
   return;
 }
@@ -17,7 +17,7 @@ const {app,BrowserWindow,Menu,ipcMain}=require('electron');
 const dir=process.argv[2];
 app.setPath('userData',dir);
 const {trayTemplate}=require(path.join(dir,'tray.cjs'));
-const settings={scale:2,actor3d:true,soundMuted:true,soundVolume:0,chatter:'low',lighting:'off',
+const settings={scale:2,toggleShortcut:'Ctrl+Alt+N',actor3d:true,soundMuted:true,soundVolume:0,chatter:'low',lighting:'off',
   screenWatch:'peek',reducedMotion:false,screenBlacklist:[],meetingApps:[]};
 const now=Date.now();
 const roots=[{id:'sample',title:'整理本周笔记',updatedAt:now},{id:'example',title:'窗台的薄荷',updatedAt:now-3600000}];
@@ -32,7 +32,7 @@ const sessions=()=>({main:{bound,online:true,delivery:'idle'},shown:[],overflow:
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const errors=[];
 async function run(){
-  const win=new BrowserWindow({show:false,transparent:true,frame:false,width:840,height:650,
+  const win=new BrowserWindow({show:false,transparent:true,frame:false,width:1080,height:650,
     webPreferences:{preload:path.resolve('out/preload/index.cjs'),contextIsolation:true,
       offscreen:true,backgroundThrottling:false,sandbox:true,nodeIntegration:false}});
   const wc=win.webContents;
@@ -83,10 +83,10 @@ async function run(){
     assert.ok(!frame.isEmpty());
     images.push({label,src:frame.toDataURL()});
   }
-  wc.send('pet:main-bubble',{kind:'say',text:'选个主会话嘛',choose:true});
+  wc.send('pet:main-bubble',{kind:'say',text:'请在桌面端输入 /kimine 绑定',choose:true});
   await shot('未绑定提示','.px-speech-bubble');
   await exec("sel('.px-speech-bubble').click()");
-  await shot('选择主会话','.px-context-submenu');
+  await shot('绑定会话','.px-context-submenu');
   await exec("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
   await wait(240);
   await exec("sel('.px-hoverbar-btn').click();sel('.px-text-input').value='给今天的笔记加个标题';sel('.px-send-btn').click()");
@@ -97,15 +97,19 @@ async function run(){
   assert.ok(bound);
   await exec("sel('.px-input-bubble .px-titlebar-close').click();menu()");
   await shot('右键菜单','.px-context-menu');
-  await exec("press('chatter')");
-  await shot('碎碎念','.px-context-submenu');
+  if(process.argv.includes('--settings')){
+    await require('./check-settings.cjs')(win,state,errors);
+    win.destroy();return;
+  }
+  await exec("press('mainSession')");
+  await shot('已收藏会话','.px-context-submenu');
   await exec("press('chatHistory')");
-  await shot('主会话记录','.px-history-panel');
+  await shot('悄悄话本','.px-history-panel');
   await exec("sel('.px-history-footer button').click()");
   await wait(180);
   assert.equal(await exec("sel('.px-history-clear-btn').hidden && sel('.px-history-list').textContent.includes('旧记录')"),true);
   const native=Menu.buildFromTemplate(trayTemplate(state(),()=>{}));
-  assert.equal(native.items[0].label,'主会话');
+  assert.ok(native.items.some(i=>i.label==='绑定会话'));
   const items=native.items.map(i=>({label:i.label,checked:i.checked && i.type==='checkbox',sub:!!i.submenu}));
   // Native tray windows cannot be opened in a hidden test. Render its actual
   // Electron Menu items in the isolated window without registering a Tray.

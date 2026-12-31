@@ -57,6 +57,7 @@ import {
   type BodyDeform,
   type DragSample,
 } from './stage/body-physics.js';
+import {MenuReaction} from './stage/menu-reaction.js';
 import { GazeController, hasGazeAnims, pickGazeDir } from './stage/gaze.js';
 import { classifyPointerDown, RubSession } from './stage/input.js';
 import { bigStagePad } from './stage/layout.js';
@@ -795,7 +796,13 @@ async function boot(): Promise<void> {
     refreshHoverBarState();
   });
 
+  const reaction=new MenuReaction(text=>window.pet?.optionResponse?.(text));
+  window.pet?.onOption?.((action,name)=>{
+    reaction.event(action,name,performance.now());
+    if(action==='open'||action==='close')bigCat.setMenuOpen(contextMenu.isOpen||reaction.settings,performance.now());
+  });
   const contextMenu = new PixelContextMenu({
+    react:(action,name)=>reaction.event(action,name,performance.now()),
     onAction: (action) => {
       if (action === 'devPreview') {
         devPreviewPanel?.toggle();
@@ -826,14 +833,15 @@ async function boot(): Promise<void> {
         quitPlea.requestQuit();
         return;
       }
-      if (action === 'hide') {
+      if (action === 'hide' || action==='toggleVisible') {
         quitPlea.cancel();
       }
       window.pet?.menuAction(action);
     },
     onOpenChange: (open) => {
       const now = performance.now();
-      bigCat.setMenuOpen(open, now);
+      bigCat.setMenuOpen(open || reaction.settings, now);
+      if(!open)reaction.event('leave','',now);
       if (open) {
         resetBodyDeform(now, true);
         speechBubble.hide();
@@ -869,6 +877,10 @@ async function boot(): Promise<void> {
     },
     onLayoutChange: () => scheduleLayoutSync(),
   }, { devPreview: import.meta.env.DEV });
+  window.pet?.onPanel?.(panel=>{
+    if(panel==='chatHistory')openChatHistory();
+    if(panel==='memoryPanel')void memoryPanel.open();
+  });
   contextMenu.element.addEventListener('contextmenu', (e) => {
     e.preventDefault();
   });
@@ -1024,8 +1036,7 @@ async function boot(): Promise<void> {
     }
   };
 
-  const normalStagePad = () =>
-    computeActorStagePad(baseStagePad, bigAtlas.nativeSize, bigAtlas.baseline, true);
+  const normalStagePad = computeActorStagePad(baseStagePad, bigAtlas.nativeSize, bigAtlas.baseline, true);
 
   const measureElementBox = (el: HTMLElement): Size2D => ({
     width: el.offsetWidth,
@@ -1034,7 +1045,7 @@ async function boot(): Promise<void> {
 
   const buildStageLayoutInput = () => {
     const scale = settings.scale;
-    const normalPad = normalStagePad();
+    const normalPad = normalStagePad;
     const rightPanel = getRightSidePanel();
     const menuSizes = contextMenu.isVisible ? contextMenu.measureSizes(scale) : null;
     const catScreenCenterX = workArea
@@ -1101,7 +1112,7 @@ async function boot(): Promise<void> {
     };
   }
   function updateGrabStage() {
-    const normal=computeActorStagePad(baseStagePad,bigAtlas.nativeSize,bigAtlas.baseline,true);
+    const normal=normalStagePad;
     const grab=(actor3d.grabbing || actor3d.hands.visible);
     const inNest=actor3d.canNest && (rest.sleep.inNest || actor3d.drawingNest);
     const entering=inNest && rest.sleep.phase==='nesting' && !rest.sleep.compact && !isReducedMotion();
@@ -1140,6 +1151,20 @@ async function boot(): Promise<void> {
       // The dialog owns the 3D pose even when the atlas skips animations
       // for reduced motion. The 2D fallback keeps its original selection.
       const pleading=quitPlea.isPleading;
+      const reducedMotion=isReducedMotion();
+      let anim=pleading?'cry':lastBigAnimName;
+      let response:ReturnType<MenuReaction['sample']>;
+      let cursor=miniLook?.cursor??gazeCursor;
+      if(contextMenu.isOpen || reaction.active){
+        const available=!rest.quiet && !userHidden && !document.hidden && !phoneTime && !phone.active &&
+          !pleading && !dragState && !actor3d.grabbing && !bodyRun && !tidy.active && !devPreviewAnim &&
+          bigCat.petting.phase==='idle' && !roam.restSide && !roam.isRoaming;
+        if(available && (contextMenu.isOpen || reaction.settings) && gazeCursor){
+          cursor=gazeCursor;
+          anim='gaze_'+pickGazeDir(cursor.x-bigAtlas.nativeSize.w/2,cursor.y-bigAtlas.nativeSize.h*.4);
+        }
+        response=reaction.sample(lastRenderNow,available,reducedMotion);
+      }
       const params = {
         ctx,
         x,
@@ -1157,9 +1182,11 @@ async function boot(): Promise<void> {
         bodyDeform,
         now: lastRenderNow,
         phoneTime,
-        anim: pleading ? 'cry' : lastBigAnimName,
-        reducedMotion: isReducedMotion(),
-        cursor: miniLook?.cursor ?? gazeCursor,
+        anim,
+        menuFace:response?.face,
+        previewSpeech:response?.speech,
+        reducedMotion,
+        cursor,
         light,
         bigNativeSize: bigAtlas.nativeSize,
         bigLightPad,
@@ -1286,7 +1313,7 @@ async function boot(): Promise<void> {
 
   const syncStageDimensions = (): void => {
     const scale = settings.scale;
-    const normalPad = normalStagePad();
+    const normalPad = normalStagePad;
     const layout = computeStageDimensionsPure(buildStageLayoutInput());
 
     contextMenuSide = layout.contextMenuSide;
@@ -1616,9 +1643,9 @@ async function boot(): Promise<void> {
   const applySettings = (next: Settings): void => {
     settings = next;
     stagePad = {
-      x: normalStagePad().x + leftExtraNative,
-      top: normalStagePad().top + margin.y,
-      bottom: normalStagePad().bottom + margin.y,
+      x: normalStagePad.x + leftExtraNative,
+      top: normalStagePad.top + margin.y,
+      bottom: normalStagePad.bottom + margin.y,
     };
     sfx.setVolume(next.soundVolume);
     sfx.setVoice(next);
@@ -2194,7 +2221,9 @@ async function boot(): Promise<void> {
             : Math.round((stagePad.x + bigAtlas.nativeSize.w) * scale + menuGapPx),
         y: Math.round(stageOffsetY + contextMenuAnchorContentY * scale),
       };
-      contextMenu.open(state,pointer);
+      const activity=rest.sleep.sleeping?'睡着了':phone.active || mainStatus==='working' || mainStatus==='thinking'?'在干活':
+        rest.quiet?'有点困':'在发呆';
+      contextMenu.open({...state,activity},pointer,workArea?.workArea);
       if(choose)contextMenu.openSubmenuById('mainSession');
     };
     const seq = ++contextMenuOpenSeq;
@@ -2238,7 +2267,7 @@ async function boot(): Promise<void> {
     Boolean(bodyRun?.movesWindow) ||
     bigCat.dragPhase !== 'none' ||
     inputBubble.isOpen ||
-    contextMenu.isOpen ||
+    contextMenu.isOpen || reaction.settings ||
     quitPlea.isVisible;
 
   const speechIsObstructed = (): boolean =>
@@ -2256,6 +2285,7 @@ async function boot(): Promise<void> {
   });
   window.pet?.onVisibility?.(visible=>{
     userHidden=!visible;
+    if(userHidden)reaction.sample(performance.now(),false,true);
     const now=performance.now();
     rest.pause('user-hide',userHidden,now,Date.now());
     syncMute();
@@ -2355,7 +2385,7 @@ async function boot(): Promise<void> {
             inputBubble.open();
             inputBubble.setPreviewReply(text);
           } : undefined;
-          speechBubble.showMain(kind,text,action,choose?'选择主会话':undefined);
+          speechBubble.showMain(kind,text,action,choose?'绑定会话':undefined);
           if (kind === 'os') speakBubble(text,true);
         });
       });
@@ -2482,6 +2512,16 @@ async function boot(): Promise<void> {
   const stillStage = new Cadence();
   const renderLoop = (now: number): void => {
     if(rest.suspended || document.hidden){requestAnimationFrame(renderLoop);return;}
+    // On high-refresh displays, a stationary frame has no intermediate
+    // physics to advance. Resume immediately on input or a mode transition.
+    if(!stillStage.due(now,FPS.active) && !unread.length && !dragState && !bodyRun &&
+      !phone.active && !tidy.active && !roam.isRoaming && !walkState?.walking &&
+      !speechIsObstructed() && !pendingActor3dRestart && !actor3d.grabbing &&
+      !rest.sleep.roused && bigCat.petting.phase==='idle' && !devPreviewAnim &&
+      (rest.sleep.sleeping || (!rest.quiet && lastBigAnimName==='idle'))){
+      requestAnimationFrame(renderLoop);
+      return;
+    }
     if(unread.length)showUnread?.();
     if ((window.devicePixelRatio||1)!==stageRatio) syncStageDimensions();
     const reduced = isReducedMotion();
@@ -2581,7 +2621,7 @@ async function boot(): Promise<void> {
       wasDizzy = dragPhase === 'dizzy';
       wasInDizzySequence = inDizzySequence;
     }
-    const looking = gazeAnim !== null && rawBigAnim === gazeAnim;
+    const looking = !contextMenu.isOpen && !reaction.settings && gazeAnim !== null && rawBigAnim === gazeAnim;
     if (looking && !wasLooking && now - lastGazeRewardAt >= 60_000) {
       lastGazeRewardAt = now;
       mood.apply({ kind: 'delta', delta: { curiosity: 5 } }, now);
@@ -2653,8 +2693,7 @@ async function boot(): Promise<void> {
       dragPhase === 'float' ||
       dragPhase === 'fall' ||
       dragPhase === 'land';
-    // On high-refresh displays, avoid rebuilding the same stage between
-    // actor samples. Keep the input, physics and animation clocks above live.
+    // Only arm the stationary frame limit after a settled draw.
     const still=bigRenderedWithActor3d && (rest.sleep.sleeping || (!rest.quiet && lastBigAnimName==='idle'))
       && !dragState && !bodyRun && !actor3d.grabbing && !actor3d.hands.visible && !tidy.active
       && !speechIsObstructed() && !pendingActor3dRestart;
@@ -2662,8 +2701,15 @@ async function boot(): Promise<void> {
       requestAnimationFrame(renderLoop);
       return;
     }
-    if(still)stillStage.mark(now,FPS.active);
-    else stillStage.reset();
+    if(still){
+      stillStage.mark(now,FPS.active);
+      // The nest renderer would return its cached frame until this same
+      // deadline. Keep input, speech and sleep transitions on their own clocks.
+      if(rest.sleep.sleeping && !rest.sleep.roused && paintedStage && actor3d.waitingForNestSample(now)){
+        requestAnimationFrame(renderLoop);
+        return;
+      }
+    }else stillStage.reset();
     const painted=drawStage(hideShadow ? -1 : 0);
     updateGrabStage();
     if (painted && (actor3d.grabBounds || actor3d.sleepOffset)) positionUiElements();

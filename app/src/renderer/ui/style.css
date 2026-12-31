@@ -968,106 +968,40 @@
   z-index: 60;
 }
 
-.px-context-menu {
-  min-width: calc(88 * var(--px));
-  width: max-content;
-  margin: 0;
-  padding: calc(2 * var(--px));
-  display: flex;
-  flex-direction: column;
-  gap: var(--px);
-  outline: none;
-  user-select: none;
-  -webkit-user-select: none;
-  z-index: 61;
-  box-shadow:
-    /* 1px stepped pixel border */
-    0 calc(-1 * var(--px)) 0 0 var(--px-outline),
-    0 var(--px) 0 0 var(--px-outline),
-    calc(-1 * var(--px)) 0 0 0 var(--px-outline),
-    var(--px) 0 0 0 var(--px-outline),
-    /* Outer 1px crisp pixel bevel shadow (bottom-right) */
-    var(--px) calc(2 * var(--px)) 0 0 var(--px-shadow),
-    calc(2 * var(--px)) var(--px) 0 0 var(--px-shadow),
-    /* Crisp lavender top/bottom inner trim */
-    inset 0 var(--px) 0 0 #ffffff,
-    inset 0 calc(-1 * var(--px)) 0 0 var(--px-titlebar);
+.px-context-menu-layer{--d:var(--px);font:calc(12*var(--d))/calc(14*var(--d)) FusionPixel12,sans-serif;color:var(--text);user-select:none}
+.px-context-menu,.px-menu-tip{
+  position:absolute;width:calc(170*var(--d));box-sizing:border-box;margin:0;outline:none;font:inherit;color:inherit;image-rendering:pixelated;
+  background:#f8f0e4;padding:calc(3*var(--d));border:var(--d) solid var(--k);box-shadow:inset 0 calc(-2*var(--d)) 0 #e2d2da,calc(3*var(--d)) calc(3*var(--d)) 0 #1b0f3a55;
+  overflow:auto;scrollbar-width:thin;z-index:61;
 }
+.px-context-menu:not(.px-context-submenu){border-top:calc(14*var(--d)) solid transparent;background:none;box-shadow:none;padding:0;border-right:0;border-left:0;border-bottom:0;overflow:visible}
+.px-menu-shell{background:#f8f0e4;padding:calc(3*var(--d));border:var(--d) solid var(--k);box-shadow:inset 0 calc(-2*var(--d)) 0 #e2d2da,calc(3*var(--d)) calc(3*var(--d)) 0 #1b0f3a55}
+.px-menu-shell:before,.px-menu-shell:after{
+  content:"";position:absolute;top:calc(-13*var(--d));left:calc(8*var(--d));width:calc(16*var(--d));height:calc(14*var(--d));background:url(../actor/nest/nest_back.png) calc(-12*var(--d)) calc(-4*var(--d)) / calc(128*var(--d)) calc(66*var(--d)) no-repeat;
+}
+.px-menu-shell:after{left:auto;right:calc(8*var(--d));background-position:calc(-100*var(--d)) calc(-4*var(--d))}
+.px-menu-title{height:calc(17*var(--d));display:flex;align-items:center;justify-content:space-between;padding:0 calc(3*var(--d));color:#fff;background:var(--cap);border:var(--d) solid var(--k);border-bottom:0}
+.px-menu-list,.px-context-submenu{background:var(--pan);border:var(--d) solid var(--k);padding:calc(2*var(--d)) 0}
+.px-context-submenu{width:calc(146*var(--d));z-index:62;box-shadow:calc(3*var(--d)) calc(3*var(--d)) 0 #1b0f3a55;overscroll-behavior:contain}
+.px-menu-tip{width:calc(146*var(--d));z-index:63;background:var(--pan);padding:calc(3*var(--d)) calc(6*var(--d));pointer-events:none;box-shadow:none}
+.px-menu-item{appearance:none;border:0;width:100%;font:inherit;height:calc(18*var(--d));padding:0 calc(4*var(--d));background:transparent;color:inherit;cursor:pointer;
+  display:flex;align-items:center;gap:calc(4*var(--d));text-align:left;white-space:nowrap;outline:none}
+.px-menu-item:hover,.px-menu-item--active,.px-menu-item--expanded{background:var(--sel)}
+.px-menu-label,.px-menu-value{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.px-menu-item:not(.px-menu-item--sub) .px-menu-label{flex:none}
+.px-menu-value{margin-left:auto;color:var(--sub)}
+.px-menu-check{width:calc(12*var(--d));color:var(--on)}
+.px-menu-sep{height:var(--d);background:var(--line);margin:calc(2*var(--d)) 0}
+.px-menu-item>.paw{visibility:hidden}
+.px-menu-item:is(:hover,.px-menu-item--active,.px-menu-item--expanded)>.paw{visibility:visible}
+.pair{position:relative;width:calc(12*var(--d));height:calc(12*var(--d))}
+.pair svg+svg{position:absolute;inset:0;opacity:0}
+@media(prefers-reduced-motion:no-preference){
+  :root:not([data-reduced-motion=true]) .px-menu-item:hover .pair svg{animation:menu-frame .7s steps(1) infinite}
+  :root:not([data-reduced-motion=true]) .px-menu-item:hover .pair svg+svg{animation-delay:-.35s}
+}
+@keyframes menu-frame{0%{opacity:1}50%{opacity:0}}
 
-.px-context-submenu {
-  min-width: calc(52 * var(--px));
-  z-index: 62;
-}
-
-.px-menu-item {
-  appearance: none;
-  border: none;
-  width: 100%;
-  font-family: inherit;
-  font-size: var(--font-px);
-  line-height: var(--font-px);
-  padding: calc(3 * var(--px)) calc(5 * var(--px));
-  background: transparent;
-  color: var(--px-text);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: calc(4 * var(--px));
-  text-align: left;
-  white-space: nowrap;
-  outline: none;
-}
-
-.px-menu-item--sub {
-  gap: calc(3 * var(--px));
-  padding: calc(3 * var(--px)) calc(5 * var(--px)) calc(3 * var(--px)) calc(4 * var(--px));
-}
-
-.px-menu-item:hover,
-.px-menu-item--active,
-.px-menu-item--expanded {
-  background: #dfd3ff;
-  color: var(--px-outline);
-  box-shadow: inset 0 0 0 var(--px) var(--px-outline-soft);
-}
-
-.px-menu-item--danger:hover,
-.px-menu-item--danger.px-menu-item--active {
-  background: #ffe0e5;
-  color: var(--px-error-dark);
-  box-shadow: inset 0 0 0 var(--px) var(--px-error);
-}
-
-.px-menu-label {
-  flex: 1;
-  min-width: 0;
-}
-
-.px-menu-arrow {
-  margin-left: calc(4 * var(--px));
-  color: var(--px-text-sub);
-}
-
-.px-menu-item--active .px-menu-arrow,
-.px-menu-item--expanded .px-menu-arrow {
-  color: var(--px-outline);
-}
-
-.px-menu-check {
-  width: calc(8 * var(--px));
-  height: calc(8 * var(--px));
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  color: #5b48c8;
-}
-
-.px-menu-sep {
-  height: var(--px);
-  background: #c5b6e8;
-  margin: calc(2 * var(--px)) calc(3 * var(--px));
-}
 
 /* ==========================================================================
    Dev Preview Tabs + Physics / Lighting Spike Sandbox (dev-only)
