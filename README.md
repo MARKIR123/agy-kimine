@@ -4,6 +4,10 @@
 
 面向 **Antigravity 桌面端**的伴随式 3D / 像素桌宠。她绑定单一主会话，不是第二个对话大脑——在桌宠里说话、收到的回复、心声与小猫子代理状态，都直接来自你的主会话。
 
+![基米奈的六个日常动作：挥手、伸懒腰、看手机、被拎起来、睡觉、连窝端走](https://github.com/MARKIR123/agy-kimine/blob/showcase/showcase.png?raw=true)
+
+> **形象来源**：参考 Bilibili UP 主 [Oo肥鱼O](https://search.bilibili.com/all?keyword=Oo%E8%82%A5%E9%B1%BCO) 的氖猫，Gemini 娘原设计为 zipzippipe。立绘、3D 模型和图标主要借助 AI 制作。角色授权还在沟通，仓库里没有角色模型和立绘，请勿转载或另用。
+
 > **状态说明**：当前处于发版准备阶段。公开安装包与插件市场入口尚未发布；角色美术授权条款待补充（见文末声明）。
 
 ## 平台支持
@@ -97,9 +101,9 @@
 
 ## 开源协议与素材来源声明
 
-本项目采用**代码与美术素材分离**的许可方式（草稿详见 [LICENSE](LICENSE)，待最终确认定稿）：
+本项目采用**代码与美术素材分离**的许可方式（详见 [LICENSE](LICENSE)）：
 
-- **源代码与文档**：拟采用 **MIT License**（不含下方角色美术、3D 模型与视觉素材）。
+- **源代码与文档**：采用 **MIT License**（不含下方角色美术、3D 模型与视觉素材）。
 - **角色原画、衍生 3D 模型与精灵素材**：**不适用 MIT 协议**，保留所有权利，禁止未经授权的再分发或商用。
   - 角色原画致谢与授权状态：`[待补充：原作者授权说明与署名方式]`
 - **音频素材**。两段呼噜均由 Google Flow（Omni 1.2 Flash）按项目参考画面生成，不属于公有领域。其余声音由代码合成。详见 [app/src/renderer/audio/SOURCES.md](app/src/renderer/audio/SOURCES.md)。
@@ -114,4 +118,4 @@
 
 Key features include real-time WebGL2 3D animation and physics (with automatic graceful fallback to the built-in 2D placeholder sprite and a one-time notice if `app/src/renderer/actor/actor.json` is missing), an auxiliary summon pane (`aux_pane`) and `/kimine` ("基米奈") slash command, configurable global hide/show shortcuts (`Ctrl+Alt+N` by default), four-mode screen watching (`peek` / `watch` / `summon` / `off`) with a default privacy blacklist, persistent local memory tools, chatter frequency controls, and Web Audio SFX including separate awake and sleeping purr loops (see `app/src/renderer/audio/SOURCES.md`).
 
-All local IPC stays on `127.0.0.1` with per-instance token authentication. Public installers and marketplace listings are not yet published. Source code and character artwork are licensed **separately** — see [LICENSE](LICENSE) (draft): source code is proposed under MIT, while character artwork, 3D models, textures, and sprites are **NOT** MIT-licensed (`[Authorization details pending]`).
+All local IPC stays on `127.0.0.1` with per-instance token authentication. Public installers and marketplace listings are not yet published. Source code and character artwork are licensed **separately** — see [LICENSE](LICENSE): source code is under MIT, while character artwork, 3D models, textures, and sprites are **NOT** MIT-licensed (`[Authorization details pending]`).
