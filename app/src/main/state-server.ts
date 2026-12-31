@@ -43,6 +43,7 @@ export interface StateServerOptions {
   port?: number;
   onHook(e: BridgeEvent): void;
   memory?: MemoryTools;
+  binding?: import('./main-session/bind-tool.js').BindTool;
   homeDir?: string;
 }
 
@@ -173,11 +174,12 @@ export async function startStateServer(
 
     const urlPath = (req.url ?? '/').split('?')[0];
     const isHook = urlPath === '/hook';
+    const isBind = opts.binding && urlPath==='/pet/bind';
     const isMemory = opts.memory && urlPath === '/pet/memory';
 
     const isMain = opts.main && ['/sidecar/next', '/sidecar/result', '/pet/say', '/pet/look'].includes(urlPath);
     const isControl = opts.controls && (urlPath==='/pet/status' || urlPath==='/pet/control');
-    if (!isControl && !isHook && !isMemory && !isMain) {
+    if (!isBind && !isControl && !isHook && !isMemory && !isMain) {
       req.resume();
       sendJson(res, 404, { error: 'Not found' });
       return;
@@ -214,6 +216,7 @@ export async function startStateServer(
         const event = body as unknown as BridgeEvent;
         opts.onHook(event);
         opts.memory?.authorize(event);
+        opts.binding?.authorize(event);
         if (event.ev === 'PreInvocation' && event.conversationId &&
           (event.rootConversationId === undefined || event.rootConversationId === event.conversationId)) {
           const injectSteps = opts.main?.takeInjection(event);
@@ -222,6 +225,7 @@ export async function startStateServer(
         res.writeHead(204).end();
         return;
       }
+      if (isBind && opts.binding)return sendJson(res,200,await opts.binding.call(body));
       if (isMemory && opts.memory) {
         return sendJson(res,200,await opts.memory.call(body));
       }

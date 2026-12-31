@@ -4,12 +4,13 @@ import { readServer, postTo } from './local.mjs';
 
 import { readFileSync } from 'node:fs';
 import {nodeHelp,supported} from './node-check.mjs';
+import { validBind } from './bridge-core.mjs';
 import { manage } from './install.mjs';
 
 const resource={uri:'ui://agy-kimine/summon.html',name:'基米奈',mimeType:'text/html;profile=mcp-app'};
 // Same line as the bubble in app/src/main/pet-controls.ts.
 export const alreadyHere='本喵已经在桌面了，主人有什么吩咐吗喵';
-const actions=['status','summon','ping','dismiss','install','wait','cancel','cleanup','shortcut'];
+const actions=['bind','status','summon','ping','dismiss','install','wait','cancel','cleanup','shortcut'];
 export function page(image=name=>readFileSync(new URL('../ui/'+name,import.meta.url),'base64')){
   const read=(name,encoding='utf8')=>readFileSync(new URL('../ui/'+name,import.meta.url),encoding);
   return read('panel.html').replace('/*STYLE*/',()=>read('style.css')).replace('/*SCRIPT*/',()=>read('view.js'))
@@ -60,7 +61,7 @@ const tools = [
     ui:{resourceUri:resource.uri},
     'com.google.antigravity/ui':{entrypoints:[{type:'aux_pane',title:'基米奈'}]},
   }},
-  memory('kimine_pet_control','召唤基米奈。仅用户明确同意下载后才可传 install 和 confirmed:true。清理前也须用户确认。',{action:{type:'string',enum:actions},confirmed:{type:'boolean'},revision:string},['action']),
+  memory('kimine_pet_control','召唤、送回窝或绑定当前桌面主会话（bind，可选 nickname，不接受会话 ID）。仅用户明确同意下载后才可传 install 和 confirmed:true。清理前也须用户确认。',{action:{type:'string',enum:actions},nickname:{type:'string',maxLength:24},confirmed:{type:'boolean'},revision:string},['action']),
 ];
 
 const text = value => ({ type: 'text', text: value });
@@ -87,6 +88,21 @@ export async function respond({ id, method, params = {} }, request = privateRequ
     const panel=params.name==='kimine_summon_panel';
     const args=params.arguments??{};
     const action=panel?'status':args.action;
+    if(action==='bind'){
+      if(!validBind(args))return {...response,error:{code:-32602,message:'只可提供昵称，限 24 个字符，不能传会话 ID。'}};
+      let result;
+      try{
+        result=await operate('status',{});
+        if(result.state==='off'||result.state==='hidden')result=await operate('summon',{});
+        if(result.state==='running'){
+          const reply=await request('/pet/bind',args.nickname===undefined?{}:{nickname:args.nickname});
+          if(!reply?.reason || !['running','error'].includes(reply.state))throw Error();
+          result=reply;
+        }
+      }catch{result={state:'error',reason:'未能确认绑定，请在桌面端主会话重新输入 /kimine 绑定。'}}
+      const reason=result.reason??'基米奈还没准备好，请稍后再绑定。';
+      return {...response,result:{structuredContent:result,content:[text(reason)],...(result.state==='error'?{isError:true}:{})}};
+    }
     const confirm=action==='install'||action==='cleanup';
     const waiting=action==='wait';
     if(typeof args!=='object' || Array.isArray(args) || Object.keys(args).length!==(panel?0:confirm||waiting?2:1) ||

@@ -258,7 +258,7 @@ describe('ChatHistoryPanel DOM & context menu entry', () => {
     expect(model).toContainEqual(
       expect.objectContaining({
         kind: 'action',
-        label: '聊天记录',
+        label: '悄悄话本',
         action: 'chatHistory',
       }),
     );

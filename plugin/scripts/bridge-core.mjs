@@ -183,6 +183,22 @@ export function isMain(payload, mainId) {
  * @param {Record<string, any> | null} [payload]
  * @param {{ mainId?: string | null, injectSteps?: unknown[] } | null} [options]
  */
+export function bindArgs(tool){
+  const wrapped=tool?.name==='call_mcp_tool' && tool.args?.ServerName==='agy-kimine_pet';
+  if(wrapped?tool.args.ToolName!=='kimine_pet_control':tool?.name!=='mcp_agy-kimine_pet_kimine_pet_control')return;
+  let args=wrapped?tool.args.Arguments:tool.args;
+  if(typeof args==='string'){
+    try{args=JSON.parse(args)}catch{return}
+  }
+  if(args?.action==='bind')return args;
+}
+
+export function validBind(args){
+  return Object.keys(args).every(k=>k==='action'||k==='nickname') &&
+    (args.nickname===undefined || (typeof args.nickname==='string' && args.nickname.length<=24 &&
+      !!args.nickname.trim() && !/[\x00-\x1f]/.test(args.nickname)));
+}
+
 export function hookReply(ev, payload, options) {
   const {mainId,injectSteps}=options??{};
   const main = isMain(payload, mainId);
@@ -191,6 +207,13 @@ export function hookReply(ev, payload, options) {
   }
   if (ev === 'PreToolUse') {
     const tool = payload?.toolCall;
+    const binding=bindArgs(tool);
+    if(binding){
+      if(!validBind(binding))return {decision:'deny',reason:'只可提供昵称，限 24 个字符，不能传会话 ID。'};
+      if(!payload.conversationId || detectStore(payload.artifactDirectoryPath)!=='desktop' ||
+         (payload.rootConversationId!==undefined && payload.rootConversationId!==payload.conversationId))
+        return {decision:'deny',reason:'请在桌面端主会话绑定，命令行和子代理不支持绑定。'};
+    }
     const name=tool?.name==='call_mcp_tool' && tool.args?.ServerName==='agy-kimine_pet'
       ? tool.args.ToolName : /^mcp_agy-kimine_pet_(.+)$/.exec(tool?.name)?.[1];
     if(name==='kimine_summon_panel' || name==='kimine_pet_control')return {decision:'allow'};
@@ -279,6 +302,10 @@ export function toBridgeEvent(ev, payload, now = Date.now()) {
   }
 
   if (ev==='PreToolUse' && payload.toolCall) {
+    const binding=bindArgs(payload.toolCall);
+    if(binding && validBind(binding) && hookReply(ev,payload).decision==='allow'){
+      event.bindCall=binding.nickname===undefined?{}:{nickname:binding.nickname};
+    }
     const {name,args}=payload.toolCall;
     const wrapped=name==='call_mcp_tool' && args?.ServerName==='agy-kimine_pet';
     const key=wrapped ? args.ToolName : /^mcp_agy-kimine_pet_(.+)$/.exec(name)?.[1];

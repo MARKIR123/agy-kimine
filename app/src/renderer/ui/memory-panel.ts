@@ -65,7 +65,7 @@ export function groupDiaryByDate(items: readonly MemoryItem[]): DiaryDateGroup[]
 }
 
 /**
- * Pixel-art "她的记忆" panel positioned beside Big Cat's right edge.
+ * Pixel-art "猫猫记事本" panel positioned beside Big Cat's right edge.
  * Shows three tabs (关于你 / 我们的事 / 她自己), supports inline editing
  * (Enter to save, Esc to cancel), 3-second two-click confirmation for
  * per-item delete and top "一键清空", and live refresh on memory-changed.
@@ -101,7 +101,7 @@ export class MemoryPanel {
     this.element.className = 'px-window px-memory-panel px-interactive px-pop';
     this.element.hidden = true;
     this.element.setAttribute('role', 'dialog');
-    this.element.setAttribute('aria-label', '她的记忆');
+    this.element.setAttribute('aria-label', '猫猫记事本');
 
     // Titlebar (3 dots + title + close)
     const titlebar = document.createElement('div');
@@ -117,7 +117,7 @@ export class MemoryPanel {
 
     const titleText = document.createElement('span');
     titleText.className = 'px-titlebar-text';
-    titleText.textContent = '她的记忆';
+    titleText.textContent = '猫猫记事本';
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
