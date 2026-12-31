@@ -12,7 +12,7 @@
 
 </div>
 
-> **美术**：[Oo肥鱼O](https://search.bilibili.com/all?keyword=Oo%E8%82%A5%E9%B1%BCO)（Bilibili）。基米奈参考老师视频里的哈基米，已获老师同意，作为免费插件发布。谢谢肥鱼老师！
+> **美术**：[Oo肥鱼O](https://space.bilibili.com/3690980471474960)（Bilibili）。基米奈参考老师视频里的哈基米，已获老师同意，作为免费插件发布。谢谢肥鱼老师！
 >
 > Gemini 娘原设计：ZipZipPipe。立绘、3D 模型和图标由本项目借助 AI 制作。请勿商用，也不要把角色素材拆出来另用。
 
