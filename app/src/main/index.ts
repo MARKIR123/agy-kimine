@@ -37,6 +37,7 @@ import { disposeForegroundProbe, ScreenContext } from './screen-context.js';
 import { rmSync, mkdirSync } from 'node:fs';
 import { writeRecord } from './server-info.js';
 import { AutoStart } from './auto-start.js';
+import { Companion } from './companion.js';
 import { SettingsWindow } from './settings-window.js';
 import { BindTool } from './main-session/bind-tool.js';
 import { PetControls } from './pet-controls.js';
@@ -55,6 +56,8 @@ if (!gotSingleInstanceLock) {
 } else {
   const dir = path.join(os.homedir(), MASCOT_DATA_DIR);
   const autoStart=new AutoStart(dir);
+  let goHome=()=>{app.quit();};
+  const companion=new Companion(()=>goHome());
   const clearFailures=()=>{
     try {rmSync(path.join(dir,'start-failures.json'),{force:true});} catch { /* best effort */ }
   };
@@ -95,7 +98,8 @@ if (!gotSingleInstanceLock) {
   };
 
   app.on('before-quit', (event) => {
-    try{autoStart.quit();}catch{console.warn('[main] 无法保存回窝时间');}
+    // Leaving with Antigravity is not a dismissal: she returns when it does.
+    if(!companion.left)try{autoStart.quit();}catch{console.warn('[main] 无法保存回窝时间');}
     clearFailures();
     if (!cleanedUp) {
       event.preventDefault();
@@ -193,6 +197,7 @@ if (!gotSingleInstanceLock) {
       });
       const main: MainSessionController = new MainSessionController({
         dir, registry,
+        connection:up=>companion.connection(up),
         look,
         completed: (id,valid) => petWindow?.send('pet:turn-complete',{id,valid}),
         faces: () => performCatalog.faces,
@@ -466,6 +471,7 @@ if (!gotSingleInstanceLock) {
         say:text=>petWindow?.send('pet:main-bubble',{kind:'say',text}),
         quit:()=>app.quit(),
       });
+      goHome=()=>{void controls.control('dismiss');};
       // The boss key pauses rendering. Finish a return instead of waiting for its timeout.
       petWindow.window.on('hide',()=>controls.homeReady());
       ipcMain.on('pet:home-ready',event=>{

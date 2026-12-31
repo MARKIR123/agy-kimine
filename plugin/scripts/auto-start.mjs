@@ -70,7 +70,31 @@ export function submit(event,dir=dataDir,start=spawn){
   child.unref();
 }
 
-if(process.argv[1]===script && process.argv[2]){
+// The sidecar starts with Antigravity and runs on its built-in Node, so use the
+// system one here. The short-lived process keeps her out of the sidecar's tree.
+export function arrive(dir=dataDir,start=spawn){
+  if(!allowed(dir))return;
+  const child=start('node',[script,'--with-host'],{
+    env:{...launchEnv(),PATH:process.env.PATH},detached:true,windowsHide:true,stdio:'ignore',shell:false,
+  });
+  child.on('error',()=>{});
+  child.unref();
+}
+
+// Antigravity may reopen while she is still walking home. Let her finish first.
+export async function meet(summon,wait=()=>new Promise(resolve=>setTimeout(resolve,5000))){
+  let result=await summon();
+  for(let i=0;i<6 && result.state==='returning';i++){
+    await wait();
+    result=await summon();
+  }
+  return result;
+}
+
+if(process.argv[1]===script && process.argv[2]==='--with-host'){
+  const summon=launcher(dataDir,{allowAutoStart:()=>allowed(dataDir)});
+  await meet(()=>summon('summon'));
+}else if(process.argv[1]===script && process.argv[2]){
   const allowAutoStart=()=>allowed(dataDir) &&
     readData('main-session.json',dataDir)?.conversationId===process.argv[2];
   await launcher(dataDir,{allowAutoStart})('summon');

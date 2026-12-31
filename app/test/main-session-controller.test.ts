@@ -8,10 +8,10 @@ import { SessionRegistry } from '../src/main/registry.js';
 import type { BridgeEvent } from '../src/shared/types.js';
 
 let dir: string, file: string, registry: SessionRegistry;
-const bubble = vi.fn(), chat = vi.fn(), completed = vi.fn();
+const bubble = vi.fn(), chat = vi.fn(), completed = vi.fn(), connection = vi.fn();
 let foreground = false;
 const petState = vi.fn<() => string | null>(() => null);
-const create = () => new MainSessionController({ dir, registry, bubble, chat, completed, petState, changed: vi.fn(),
+const create = () => new MainSessionController({ dir, registry, bubble, chat, completed, connection, petState, changed: vi.fn(),
   faces: () => ['happy'], foreground: async () => foreground, look: async () => ({ ok: false, reason: '拒绝' }) });
 const event = (ev: BridgeEvent['ev'], overrides: Partial<BridgeEvent> = {}): BridgeEvent =>
   ({ ev, store: 'desktop', conversationId: 'a', t: Date.now(), transcriptPath: file, ...overrides });
@@ -466,4 +466,21 @@ it('skips suppressed opportunities and respects the minimum interval',async()=>{
   poll=next(c);
   c.pulse(pulse);
   expect(await poll).toMatchObject({conversationId:'a'});
+});
+
+it('reports the sidecar leaving only when its connection drops or goes silent',async()=>{
+  const c=create(),first=new AbortController();
+  const poll=c.nextKnock(first.signal);
+  expect(connection.mock.calls).toEqual([[true]]);
+  vi.advanceTimersByTime(25000);
+  expect(await poll).toBeNull();
+  first.abort();
+  expect(connection.mock.calls).toEqual([[true]]);
+  const second=new AbortController();
+  void c.nextKnock(second.signal);
+  second.abort();
+  expect(connection.mock.calls).toEqual([[true],[true],[false]]);
+  void next(c);
+  vi.advanceTimersByTime(35000);
+  expect(connection.mock.lastCall).toEqual([false]);
 });

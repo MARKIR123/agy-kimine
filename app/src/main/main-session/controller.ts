@@ -13,6 +13,8 @@ interface Dependencies {
   dir: string;
   registry: SessionRegistry;
   changed(): void;
+  /** The plugin's sidecar connected, or its connection went away. */
+  connection?(up: boolean): void;
   savedChanged?():void;
   bubble(message: MainBubble): void;
   chat(role: 'user' | 'cat', text: string, kind?: 'say' | 'os'): void;
@@ -206,8 +208,10 @@ export class MainSessionController implements MainHandlers {
   nextKnock(signal: AbortSignal): Promise<Knock | null> {
     if (signal.aborted) return Promise.resolve(null);
     this.onlineUntil = Date.now() + 35000;
+    this.deps.connection?.(true);
     clearTimeout(this.expires);
     this.expires = setTimeout(() => {
+      this.deps.connection?.(false);
       if (this.knock) this.failQueued(OFFLINE);
       if (this.turn?.items.length) {
         const ids = this.turn.items.map(i => i.id);
@@ -221,15 +225,19 @@ export class MainSessionController implements MainHandlers {
     this.poll?.(null);
     return new Promise(resolve => {
       const close = () => finish(null);
+      const dropped = () => {
+        close();
+        this.deps.connection?.(false);
+      };
       const timer = setTimeout(close, 25000);
       timer.unref();
       const finish = (result: Knock | null) => {
-        signal.removeEventListener('abort', close);
+        signal.removeEventListener('abort', dropped);
         clearTimeout(timer);
         this.poll = undefined;
         resolve(result);
       };
-      signal.addEventListener('abort', close, { once: true });
+      signal.addEventListener('abort', dropped, { once: true });
       this.poll = finish;
       this.dispatch();
     });

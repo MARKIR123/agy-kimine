@@ -3,7 +3,7 @@ import {join} from 'node:path';
 import {mkdtempSync,writeFileSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {AutoStart} from '../src/main/auto-start.js';
-import {allowed,newInput,submit} from '../../plugin/scripts/auto-start.mjs';
+import {allowed,arrive,meet,newInput,submit} from '../../plugin/scripts/auto-start.mjs';
 
 const roots:string[]=[];
 function temp(){
@@ -66,4 +66,36 @@ it('hands off a detached request with no message text, file path or host secrets
   new AutoStart(dir).quit();
   submit(event,dir,start);
   expect(start).toHaveBeenCalledOnce();
+});
+
+it('comes out with Antigravity unless switched off or just sent home',()=>{
+  const dir=temp(),child={on:vi.fn(),unref:vi.fn()};
+  const start=vi.fn().mockReturnValue(child);
+  arrive(dir,start);
+  expect(start).toHaveBeenCalledOnce();
+  const [exe,args,options]=start.mock.calls[0];
+  // The sidecar's own execPath may be Antigravity itself.
+  expect(exe).toBe('node');
+  expect(args[1]).toBe('--with-host');
+  expect(options).toMatchObject({shell:false,stdio:'ignore',windowsHide:true,detached:true});
+  expect(options.env.PATH).toBe(process.env.PATH);
+  expect(Object.keys(options.env).join()).not.toMatch(/NODE_OPTIONS|ANTIGRAVITY_|ELECTRON_/);
+  const settings=new AutoStart(dir);
+  settings.quit();
+  arrive(dir,start);
+  rmSync(join(dir,'last-quit.json'));
+  settings.toggle();
+  arrive(dir,start);
+  expect(start).toHaveBeenCalledOnce();
+});
+
+it('waits for her to finish walking home before calling her again',async()=>{
+  const wait=vi.fn().mockResolvedValue(undefined);
+  const summon=vi.fn().mockResolvedValueOnce({state:'returning'}).mockResolvedValueOnce({state:'returning'})
+    .mockResolvedValue({state:'running'});
+  expect(await meet(summon,wait)).toEqual({state:'running'});
+  expect(wait).toHaveBeenCalledTimes(2);
+  summon.mockReset().mockResolvedValue({state:'off'});
+  await meet(summon,wait);
+  expect(summon).toHaveBeenCalledOnce();
 });

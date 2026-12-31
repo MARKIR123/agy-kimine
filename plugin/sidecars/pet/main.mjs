@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import {checkNode} from '../../scripts/node-check.mjs';
 import { post } from '../../scripts/local.mjs';
+import { arrive } from '../../scripts/auto-start.mjs';
 
 const run = promisify(execFile);
 const knock = '[pet] knock. If no new content follows, reply only with 。';
@@ -73,5 +74,6 @@ export async function serve(dir=join(homedir(),'.agy-mascot'),stop=new AbortCont
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href){
   void checkNode();
+  arrive();
   await serve();
 }

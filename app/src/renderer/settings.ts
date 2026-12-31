@@ -37,7 +37,7 @@ const pages=[
    <section><h2>召唤暗号</h2><div class="seg row" role="radiogroup" aria-label="召唤暗号">${shortcuts.map(k=>segment('toggleShortcut',k,k==='off'?'关':k)).join('')}</div>
     <small>在哪都能叫她出来，或者让她躲起来。</small>
     <small class="warning" hidden>快捷键被占用，请换一个暗号。</small></section>
-   <section><h2>自己出来</h2>${toggle('autoStart','你在绑定的会话里说话，她就出来')}</section>`,
+   <section><h2>自己出来</h2>${toggle('autoStart','打开 Antigravity，她就跟着出来')}</section>`,
   `<section><h2>音量</h2>${toggle('soundMuted','声音')}${volume('soundVolume','总音量')}</section>
    <section role="radiogroup" aria-label="说话声音"><h2>说话声音</h2>${VOICES.map(k=>option('voice',k,voices[k][0],voices[k][1],listen(k))).join('')}
     ${volume('voiceVolume','语音音量')}</section>
