@@ -25,6 +25,10 @@ import type { ActorData, ActorFrameInstance } from './types.js';
 
 export type Actor3dStatus = 'idle' | 'loading' | 'ready' | 'failed';
 
+export const MISSING_ACTOR_ASSET_PATH = 'app/src/renderer/actor/actor.json';
+export const MISSING_ACTOR_ASSET_MESSAGE =
+  `未找到 3D 角色模型文件 ${MISSING_ACTOR_ASSET_PATH}，已降级为 2D 显示。请将该文件放到对应路径后重启。`;
+
 export interface Actor3dRuntimeDrawParams extends Omit<Actor3dFrameInput,'speech'> {
   ctx: CanvasRenderingContext2D;
   /** Big Cat top-left in stage canvas pixels (same x, y passed to drawBigCat). */
@@ -76,6 +80,7 @@ export class Actor3dRuntime {
   private actorPx = DEFAULT_ACTOR_PX;
   private loadPromise: Promise<void> | null = null;
   private lastError: string | null = null;
+  private missingAssetPath: string | null = null;
 
   private offscreenCanvas: HTMLCanvasElement | null = null;
   private offscreenCtx: CanvasRenderingContext2D | null = null;
@@ -99,6 +104,10 @@ export class Actor3dRuntime {
 
   get errorMessage(): string | null {
     return this.lastError;
+  }
+
+  get isMissingAsset(): boolean {
+    return this.missingAssetPath !== null;
   }
 
   get isReady(): boolean {
@@ -361,17 +370,25 @@ export class Actor3dRuntime {
 
   private async load(signal: AbortSignal): Promise<void> {
     const prepared = this.deps.loadActorData
-      ? this.deps.loadActorData().then(actor => ({ actor, mesh: undefined }))
+      ? this.deps.loadActorData().then(actor => ({
+          actor,
+          mesh: undefined,
+          missingAsset: actor === null ? MISSING_ACTOR_ASSET_PATH : undefined,
+        }))
       : prepareActor(signal);
-    const [{ actor, mesh }] = await Promise.all([
+    const [{ actor, mesh, missingAsset }] = await Promise.all([
       prepared,
       this.deps.loadScripts ? this.deps.loadScripts() : Promise.all([
         import('./live.js'), import('./frame.js'), import('./moves.js'),
       ]),
     ]);
     signal.throwIfAborted();
+    if (missingAsset) {
+      this.degradeMissingAsset(missingAsset);
+      return;
+    }
     if (!actor || typeof actor !== 'object') {
-      throw new Error('Actor asset missing: app/src/renderer/actor/actor.json');
+      throw new Error(`Invalid actor asset: ${MISSING_ACTOR_ASSET_PATH}`);
     }
     if (!window.ActorFrame) throw new Error('window.ActorFrame was not registered by frame.js');
 
@@ -428,6 +445,7 @@ export class Actor3dRuntime {
     this.budget = new FrameBudget();
     this.status = 'idle';
     this.lastError = null;
+    this.missingAssetPath = null;
     this.active = false;
     this.frame?.dispose?.();
     this.wide?.dispose?.();
@@ -478,6 +496,17 @@ export class Actor3dRuntime {
     if (this.outlineScratch.length !== pixels) {
       this.outlineScratch = new Uint8Array(pixels);
     }
+  }
+
+  private degradeMissingAsset(assetPath: string): void {
+    this.dispose();
+    this.missingAssetPath = assetPath;
+    this.lastError =
+      assetPath === MISSING_ACTOR_ASSET_PATH
+        ? MISSING_ACTOR_ASSET_MESSAGE
+        : `未找到 3D 角色模型文件 ${assetPath}，已降级为 2D 显示。请将该文件放到对应路径后重启。`;
+    this.status = 'failed';
+    console.warn(`[actor3d] ${this.lastError}`);
   }
 
   private fail(context: string, err: unknown): void {

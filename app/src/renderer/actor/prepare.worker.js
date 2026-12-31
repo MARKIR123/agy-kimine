@@ -5,7 +5,10 @@ const files = import.meta.glob('./actor.json', { eager: true, query: '?raw', imp
 
 async function prepare() {
   const json = files['./actor.json'];
-  if (!json) throw Error('Actor asset missing: app/src/renderer/actor/actor.json');
+  if (!json) {
+    self.postMessage({ missingAsset: 'app/src/renderer/actor/actor.json' });
+    return;
+  }
   const { blob, ...actor } = JSON.parse(json);
 
   // Starting the GPU process on cold launch can itself take hundreds of

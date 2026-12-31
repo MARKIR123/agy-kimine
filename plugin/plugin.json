@@ -3,6 +3,17 @@
   "name": "agy-mascot",
   "displayName": "Agy Mascot (氖猫桌宠)",
   "version": "0.3.0",
-  "description": "Antigravity 氖猫桌宠钩子桥插件，将对话与工具状态实时推送到本机桌宠。",
-  "license": "MIT"
+  "description": "Antigravity 桌面端伴随式 3D/像素桌宠，绑定单一主会话，同步对话与工具状态。",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": {
+    "name": "TBD (待填写作者名)",
+    "url": "https://github.com/OWNER"
+  },
+  "homepage": "https://github.com/OWNER/agy-mascot",
+  "repository": "https://github.com/OWNER/agy-mascot",
+  "suggestedPrompts": [
+    "把氖猫叫出来陪我干活",
+    "让氖猫看看我现在屏幕上是啥",
+    "看看氖猫记住了我哪些事"
+  ]
 }
