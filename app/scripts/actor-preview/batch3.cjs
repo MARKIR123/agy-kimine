@@ -171,6 +171,12 @@ async function run(){
       const data=await tick(420,25);
       assert.equal(await visible(),true);
       assert.equal(data.bigMode,'actor3d');
+      const box=await js(`(()=>{const q=document.querySelector('.px-quit-plea'),r=q.getBoundingClientRect();
+        const b=[...q.querySelectorAll('button')].map(x=>x.getBoundingClientRect());
+        return {tops:b.map(x=>x.top),gap:b[1].left-b[0].right,left:r.left,right:innerWidth-r.right,top:r.top,over:r.right-b[1].right,text:q.innerText}})()`);
+      console.log('farewell',JSON.stringify(box));
+      assert.equal(box.tops[0],box.tops[1],'farewell buttons wrapped');
+      assert.ok(box.gap>0 && box.over>0 && box.left>=0 && box.right>=0 && box.top>=0,'farewell dialog cropped');
       return data;
     };
     const capture=()=>js("stage.toDataURL()");

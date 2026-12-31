@@ -1465,6 +1465,8 @@
    ========================================================================== */
 
 .px-quit-plea {
+  /* Size to the content, not to the space left beside the cat. */
+  width: max-content;
   max-width: calc(144 * var(--px));
   padding: calc(4 * var(--px)) calc(5 * var(--px));
   display: flex;
@@ -1482,7 +1484,7 @@
 
 .px-quit-plea-actions {
   display: flex;
-  flex-wrap: wrap;
+  white-space: nowrap;
   gap: calc(3 * var(--px));
   justify-content: flex-end;
 }
