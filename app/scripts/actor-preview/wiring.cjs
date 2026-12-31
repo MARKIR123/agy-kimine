@@ -161,7 +161,10 @@ async function run(){
   wc.send('pet:cursor',{x:-geo.pad.x+1,y:-geo.pad.top+1});
   await tick(40);
   assert.equal(interactive,false);
+  // The first resize can report the old origin after the drag has already moved.
+  const resizeOrigin=area();
   await js("eventAt('pointerdown',1,true);eventAt('pointermove',1,true,340,-110)");
+  wc.send('pet:work-area',resizeOrigin);
   await tick(680,28);await snap('睡着被拎起','asleep');
   await js("eventAt('pointerup',1,true,340,-110)");
   await tick(1600,96);await snap('轻放回窝','asleep');
