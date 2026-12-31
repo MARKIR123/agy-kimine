@@ -8,7 +8,7 @@ const electron=!!process.versions.electron;
 const [mode,version,runId='1']=process.argv.slice(electron?4:2);
 assert.match(version,/^\w+$/);
 assert.match(runId,/^\d+$/);
-assert(['save','measure','profile','pixels','hidden'].includes(mode));
+assert(['save','measure','sleep','profile','pixels','hidden'].includes(mode));
 const manual=mode==='pixels';
 const snapshot=path.resolve('node_modules/.cache/idle-cost',version);
 const root=electron?path.join(process.argv[2],'fixture'):snapshot;
@@ -177,7 +177,7 @@ async function run(){
       const row={label,ms:Math.round(elapsed),...cpu,cursor,info,bounds:win.getBounds(),...await js('counts')};
       results.push(row);
       console.log(JSON.stringify(row));
-      if(mode==='measure' && label!=='hidden') assert(row.raf>duration*.05 && row.upload>0,'inactive window');
+      if((mode==='measure' || mode==='sleep') && label!=='hidden') assert(row.raf>duration*.05 && row.upload>0,'inactive window');
       if(label==='hidden')assert.equal(row.clear,0);
     };
     if(mode==='profile'){
@@ -190,6 +190,10 @@ async function run(){
       await wait(2500);
       pet.hide();
       for(let i=0;i<3;i++)await measure('hidden',8000);
+    }else if(mode==='sleep'){
+      await measure('idle',6200);
+      await js('bench.sleep();true');
+      await measure('sleep',6200);
     }else if(mode==='measure'){
       await measure('idle',6200);
       await js('window.testAnim="walk_r"');

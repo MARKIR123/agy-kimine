@@ -49,6 +49,37 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }); });
 
+it('counts only fresh explicit root input once, including a late interjection',async()=>{
+  row(0,'USER_INPUT','older','USER_EXPLICIT');
+  const {c}=ready();
+  const pre=event('PreInvocation');
+  row(1,'USER_INPUT','[pet] 心跳');
+  row(2,'USER_INPUT','[pet] knock','USER_EXPLICIT');
+  row(3,'USER_INPUT','来自桌宠输入框');
+  appendFileSync(file,JSON.stringify({type:'USER_INPUT',step_index:4,content:'unknown'})+'\n');
+  c.takeInjection(pre);
+  expect(c.state().userInputSeq).toBe(0);
+  row(5,'USER_INPUT','private message','USER_EXPLICIT');
+  c.takeInjection({...pre,conversationId:'child',rootConversationId:'a'});
+  c.takeInjection({...pre,rootConversationId:'elsewhere'});
+  expect(c.state().userInputSeq).toBe(0);
+  c.takeInjection(pre);
+  c.takeInjection(pre);
+  expect(c.state().userInputSeq).toBe(1);
+  expect(JSON.stringify(c.state())).not.toContain('private message');
+  row(6,'USER_INPUT','next','USER_EXPLICIT');
+  row(7,'PLANNER_RESPONSE','ok');
+  await c.onHook(event('Stop'));
+  expect(c.state().userInputSeq).toBe(2);
+  const restarted=create();
+  restarted.takeInjection(pre);
+  expect(restarted.state().userInputSeq).toBe(0);
+  registry.applyHook(event('SessionStart',{conversationId:'b'}));
+  c.bind('b');
+  c.takeInjection({...pre,conversationId:'b'});
+  expect(c.state().userInputSeq).toBe(2);
+});
+
 it('offers only desktop roots and prompts once per restart, polls for 25 seconds', async () => {
   registry.applyHook(event('SessionStart', { conversationId: 'b', t: Date.now() + 1 }));
   registry.applyHook(event('SessionStart', { conversationId: 'c', rootConversationId: 'a' }));

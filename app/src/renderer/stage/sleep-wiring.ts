@@ -214,15 +214,19 @@ export class SleepWiring {
     if(this.quiet)this.sleep.lift(now);
   }
   land(now:number,hard:boolean,wall:number){
-    if(!this.sleep.held)return;
+    if(!this.sleep.held && !this.sleep.carrying)return;
     this.sleep.putDown(now,hard);
     this.sync(now,wall);
   }
-  async sendMain(id:string,text:string,now:number){
+  request(now:number,reduced=false){
+    if(this.returning || this.suspended)return;
     this.touch(now);
     this.talking=true;
     this.talkingSince=now;
-    this.sleep.talk(now,true);
+    this.sleep.request(now,reduced);
+  }
+  async sendMain(id:string,text:string,now:number,reduced=false){
+    this.request(now,reduced);
     try{await this.port.sendMain?.(id,text)}
     catch(error){this.stopTalking(now);throw error}
   }
