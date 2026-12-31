@@ -2,20 +2,26 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const baseline=process.argv.includes('--baseline');
+// Optional saved snapshot from idle-cost.cjs. Both builds can use the same offscreen compositor.
+const root=path.resolve(baseline?'node_modules/.cache/idle-cost/before':'out');
 if (!process.versions.electron) {
-  require('node:child_process').execFileSync(require('electron'), [__filename], {stdio:'inherit',windowsHide:true});
+  const tmp=fs.mkdtempDisposableSync(path.join(os.tmpdir(),'agy-wiring-'));
+  try {
+    require('node:child_process').execFileSync(require('electron'),
+      [__filename,tmp.path,'--user-data-dir='+tmp.path,...process.argv.slice(2)], {stdio:'inherit',windowsHide:true,timeout:60000});
+  } finally { tmp.remove(); }
   return;
 }
 const {app, BrowserWindow, ipcMain} = require('electron');
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-wiring-'));
-app.setPath('userData', dir);
+app.setPath('userData', process.argv[2]);
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 const assert = require('node:assert/strict');
 const started = Date.now();
 const errors = [], sizes = [], states = [];
 async function run(){
   const win = new BrowserWindow({show:false,frame:false,transparent:true,width:340,height:340,
-    webPreferences:{preload:path.resolve('out/preload/index.cjs'),backgroundThrottling:false,
+    webPreferences:{offscreen:baseline || process.argv.includes('--offscreen'),preload:path.join(root,'preload/index.cjs'),backgroundThrottling:false,
       contextIsolation:true,sandbox:true,nodeIntegration:false}});
   const wc = win.webContents;
   wc.on('console-message',e=>{if(e.level==='error')errors.push(e.message)});
@@ -63,7 +69,8 @@ async function run(){
   ipcMain.on('pet:set-interactive',(_,value)=>{interactive=value});
   let save;
   ipcMain.on('pet:save-temper',(_,s)=>{save=s});
-  await win.loadFile(path.resolve('out/renderer/index.html'));
+  await win.loadFile(path.join(root,'renderer/index.html'));
+  assert.equal(win.isVisible(),false);
   const js=code=>wc.executeJavaScript(code);
   await js(`(async()=>{
     const stage=document.getElementById('stage');
@@ -212,7 +219,7 @@ async function run(){
   await tick(1000,20);
   await snap('旧设置仍为 3D','asleep');
   fs.mkdirSync('../art/source/actor-live',{recursive:true});
-  fs.writeFileSync('../art/source/actor-live/wiring.png',Buffer.from(await js('png()'),'base64'));
+  fs.writeFileSync(baseline?'../art/source/actor-live/wiring-before.png':'../art/source/actor-live/wiring.png',Buffer.from(await js('png()'),'base64'));
   console.log({sizes,states,grudge:save?.grudge,elapsed:Date.now()-started});
   assert.equal(rows.every(row=>row[2]==='actor3d'),true);
   assert.ok(rows.every(row=>row.slice(3).every(d=>d>0)));
