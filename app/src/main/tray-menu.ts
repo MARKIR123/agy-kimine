@@ -1,3 +1,4 @@
+import {shortcutOptions,toggleLabel} from '../shared/toggle-shortcut.js';
 import {chatterOptions} from '../shared/chatter.js';
 import type {MenuItemConstructorOptions} from 'electron';
 import type {MenuState,MenuAction,ScreenWatch} from '../shared/types.js';
@@ -24,8 +25,14 @@ export function trayTemplate(state:MenuState,handleMenuAction:(action:MenuAction
         ],
       },
       {
-        label: state.visible ? '隐藏氖猫' : '显示氖猫',
+        label: toggleLabel(state,state.visible),
         click: () => handleMenuAction('toggleVisible'),
+      },
+      {
+        label:state.shortcutTaken?'快捷键（被占用）':'快捷键',
+        submenu:shortcutOptions(state).map(({label,checked,action})=>({
+          label,checked,type:'radio' as const,click:()=>handleMenuAction(action),
+        })),
       },
       { type: 'separator' },
       {

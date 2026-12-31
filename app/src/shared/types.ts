@@ -141,7 +141,9 @@ export interface PerformRequest {
   waitForSpeech: boolean;
 }
 
-export interface Settings {
+import type { ShortcutState, ToggleShortcut } from './toggle-shortcut.js';
+
+export interface Settings extends ShortcutState {
   scale: 1 | 2 | 3 | 4;
   chatter: ChatterMode;
   reducedMotion: boolean;
@@ -153,7 +155,7 @@ export interface Settings {
   position?: WindowPosition;
 }
 
-export interface MenuState {
+export interface MenuState extends ShortcutState {
   mainCandidates?: Pick<SessionView, 'id' | 'title' | 'updatedAt'>[];
   mainId?: string;
   visible: boolean;
@@ -182,6 +184,7 @@ export type MemoryUpdateResult = MemoryItem | { rejected: MemoryUpdateRejectReas
 export type MenuAction =
   | `bindMain:${string}`
   | 'hide'
+  | `setShortcut:${ToggleShortcut}`
   | `setScale:${1 | 2 | 3 | 4}`
   | `setChatter:${ChatterMode}`
   | `setScreenWatch:${ScreenWatch}`
@@ -202,7 +205,7 @@ export interface MainState {
   failedId?: string;
 }
 
-export type MainBubble = { kind: 'reply' | 'os' | 'say' | 'notice'; text: string; face?: string; choose?: boolean; retryId?: string };
+export type MainBubble = { unread?: boolean; kind: 'reply' | 'os' | 'say' | 'notice'; text: string; face?: string; choose?: boolean; retryId?: string };
 
 export interface SessionsPayload {
   main?: MainState;
@@ -264,6 +267,7 @@ export interface PetApi {
   onMiniAttention?(cb:(event:import('./mini.js').MiniAttention)=>void):void;
   sleepState?(quiet:boolean, asleep:boolean): void;
   onTurnComplete?(cb:(id:string,valid:boolean)=>void):void;
+  onVisibility?(cb:(visible:boolean)=>void):void;
   onRestPause?(cb:(reason:string,on:boolean)=>void):void;
   loadTemper(): Promise<unknown>;
   saveTemper(value: TemperSave): void;

@@ -526,7 +526,7 @@ describe('PixelContextMenu DOM interactions', () => {
 
     expect(menu.isOpen).toBe(true);
     expect(openChanges).toEqual([true]);
-    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(10);
+    expect(menu.menuEl.querySelectorAll('.px-icon--menu').length).toBe(11);
     expect(menu.menuEl.querySelectorAll('.px-menu-sep').length).toBe(1);
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));

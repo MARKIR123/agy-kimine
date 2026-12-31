@@ -123,7 +123,7 @@ if (!gotSingleInstanceLock) {
 
       const perform = (action: PerformAction): Promise<PerformResult> => {
         const pet = petWindow;
-        if (!pet || pet.window.isDestroyed()) return Promise.resolve({ ok: true });
+        if (!pet || pet.isHidden() || pet.window.isDestroyed()) return Promise.resolve({ ok: true });
         const request: PerformRequest = {
           id: ++nextPerformId,
           action,
@@ -149,12 +149,17 @@ if (!gotSingleInstanceLock) {
 
       const legacyHistory = new ChatHistory({ file: path.join(dir, 'chat-history.jsonl') });
       const chatHistory = new ChatHistory({ file: path.join(dir, 'main-chat.jsonl') });
-      const initialBubbles: MainBubble[] = [];
+      const unread: MainBubble[] = [];
       let loaded = false;
+      const flushUnread=()=>{
+        if(!loaded || !petWindow || petWindow.isHidden())return;
+        for(const message of unread.splice(0))petWindow.send('pet:main-bubble',{...message,unread:true});
+      };
       let quiet=false, asleep=false;
       const look = createLook({
         screen: screenContext, getSettings: () => petWindow!.getSettings(),
         askedByUser: (): boolean => main.askedByUser(),
+        hidden: () => !!petWindow?.isHidden(),
         resting: () => quiet,
         onLook: () => { void perform({ kind: 'pose', name: performCatalog.poses.includes('look_up') ? 'look_up' : 'listen' }); },
       });
@@ -168,11 +173,18 @@ if (!gotSingleInstanceLock) {
           return petState(parseTemper(temperStore.load(), now), now, asleep);
         },
         changed: () => pushSessions(),
-        foreground: async () => /antigravity/i.test((await screenContext.foreground())?.app ?? ''),
+        foreground: async () => {
+          if(petWindow?.isHidden())return false;
+          const fg=await screenContext.foreground();
+          return !petWindow?.isHidden() && /antigravity/i.test(fg?.app ?? '');
+        },
         bubble(message) {
+          if (!loaded || !petWindow || petWindow.isHidden()){
+            unread.push(message);
+            return;
+          }
           if (message.face) void perform({ kind: 'emote', face: message.face });
-          if (!loaded) initialBubbles.push(message);
-          else petWindow?.send('pet:main-bubble', message);
+          petWindow.send('pet:main-bubble', message);
         },
         chat(role, text, kind) {
           const entry = { ts: Date.now(), role, text, kind: kind ?? 'chat' as const };
@@ -193,7 +205,7 @@ if (!gotSingleInstanceLock) {
         } catch (err) {
           console.error('[registry] tick error:', err);
         }
-        if (petWindow) {
+        if (petWindow && !petWindow.isHidden()) {
           if (!fgProbeInFlight && now - lastFgProbeAt >= FG_PROBE_INTERVAL_MS) {
             fgProbeInFlight = true;
             lastFgProbeAt = now;
@@ -254,6 +266,7 @@ if (!gotSingleInstanceLock) {
         petWindow?.refreshTrayMenu();
       });
 
+      petWindow.window.on('show',flushUnread);
       petWindow.window.webContents.on('did-finish-load', () => {
         pushSessions();
         petWindow?.send('pet:settings', petWindow.getSettings());
@@ -287,7 +300,8 @@ if (!gotSingleInstanceLock) {
       ipcMain.handle('pet:get-sessions', () => {
         // 渲染进程加载完图集、注册气泡监听之后才请求初始列表。
         loaded = true;
-        for (const message of initialBubbles.splice(0)) petWindow?.send('pet:main-bubble', message);
+        if(petWindow?.isHidden())petWindow.send('pet:visibility',false);
+        flushUnread();
         return buildSessionsPayload();
       });
 

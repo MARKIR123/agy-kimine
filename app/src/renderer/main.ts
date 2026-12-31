@@ -1,3 +1,5 @@
+import { toggleLabel } from '../shared/toggle-shortcut.js';
+import type { MainBubble } from '../shared/types.js';
 import type { Anchor } from './actor/pickup.js';
 import './ui/style.css';
 import {
@@ -392,6 +394,8 @@ async function boot(): Promise<void> {
 
   const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 
+  let userHidden=false;
+  const unread:MainBubble[]=[];
   let settings: Settings = {
     scale: 2,
     chatter: 'low',
@@ -714,25 +718,7 @@ async function boot(): Promise<void> {
       }
       refreshHoverBarState();
     },
-    onHideClick: () => {
-      hoverBar.setVisible(false);
-      quitPlea.cancel();
-      speechBubble.hide();
-      if (contextMenu.isVisible) {
-        contextMenuOpenSeq++;
-        contextMenu.close({ immediate: true });
-      }
-      inputBubble.close();
-      sessionTray.close();
-      historyOpenSeq++;
-      historyPanel.close();
-      memoryPanel.close();
-      if (devPreviewPanel?.isOpen) {
-        devPreviewPanel.close();
-      }
-      closeAllStatusCards();
-      window.pet?.hide?.();
-    },
+    onHideClick: () => window.pet?.hide?.(),
     onHoverChange: (hovered) => {
       hoverOverBar = hovered;
       updateHoverBarVisibility();
@@ -956,7 +942,7 @@ async function boot(): Promise<void> {
   }
 
   const refreshHoverBarState = (): void => {
-    const hasUnread = allSessions.some(s =>
+    const hasUnread = unread.length>0 || allSessions.some(s =>
       mainId && (s.id === mainId || s.parentId === mainId) &&
       (s.unread || s.status === 'waiting' || s.status === 'maybe-waiting' || s.status === 'error'));
     hoverBar.setActiveState({
@@ -1539,7 +1525,8 @@ async function boot(): Promise<void> {
       bottom: normalStagePad().bottom + margin.y,
     };
     sfx.setVolume(next.soundVolume);
-    sfx.setMuted(next.soundMuted);
+    sfx.setMuted(userHidden || next.soundMuted);
+    hoverBar.setHideLabel(toggleLabel(next));
     const rm = isReducedMotion();
     if (rm && !lastReducedMotion) {
       snapAllToFirstFrame();
@@ -1574,7 +1561,7 @@ async function boot(): Promise<void> {
       bigCat.setThinking(false, now);
     }
     inputBubble.setMain(payload.main);
-    if (bound && restoreDraft) {
+    if (!userHidden && bound && restoreDraft) {
       restoreDraft=false;
       inputBubble.open();
     }
@@ -2089,6 +2076,7 @@ async function boot(): Promise<void> {
 
     const fallbackState: MenuState = {
       visible: true,
+      toggleShortcut:settings.toggleShortcut,shortcutTaken:settings.shortcutTaken,
       scale: settings.scale,
       chatter: settings.chatter,
       screenWatch: settings.screenWatch,
@@ -2141,6 +2129,43 @@ async function boot(): Promise<void> {
       setInteractive(!!ui || hitTest(x,y)!==null);
     }
   });
+  window.pet?.onVisibility?.(visible=>{
+    userHidden=!visible;
+    const now=performance.now();
+    rest.pause('user-hide',userHidden,now,Date.now());
+    sfx.setMuted(userHidden || settings.soundMuted);
+    if(visible){
+      rest.touch(now);
+      return;
+    }
+    contextMenuOpenSeq++;
+    historyOpenSeq++;
+    hoverOverBigFeet=hoverOverBar=false;
+    hoverBar.setVisible(false);
+    contextMenu.close({immediate:true});
+    inputBubble.close();
+    historyPanel.close();
+    memoryPanel.close();
+    sessionTray.close();
+    devPreviewPanel?.close();
+    closeAllStatusCards();
+    quitPlea.cancel();
+    speechBubble.hide();
+    cancelActiveRub(now);
+    resetBodyDeform(now,true);
+    bodyRun=null;
+    bodyAirborne=false;
+    roam.stopStroll();
+    tidy.interrupt(now);
+    rest.hide(now,Date.now());
+    bigCat.cancelPerformances();
+    updateGrabStage();
+    voice.change();
+    gazeCursor=null;
+    miniLook=undefined;
+    setInteractive(false);
+  });
+
   document.addEventListener('visibilitychange', () => {
     rest.pause('hidden',document.hidden,performance.now(),Date.now());
     if (document.hidden) {
@@ -2158,6 +2183,8 @@ async function boot(): Promise<void> {
     }
   });
 
+  let showingUnread=false;
+  let showUnread:(()=>void)|undefined;
   if (window.pet) {
     window.pet.onMiniAttention?.(({busy,look,lifted,rubbed})=>{
       miniBusy=busy;
@@ -2174,24 +2201,42 @@ async function boot(): Promise<void> {
     window.pet.onSessions(applySessions);
     window.pet.onTurnComplete?.((id,valid)=>rest.completed(id,valid,performance.now(),Date.now()));
     window.pet.onRestPause?.((reason,on)=>rest.pause(reason,on,performance.now(),Date.now()));
-    window.pet.onMainBubble(message=>rest.bubble(message,performance.now(),({ kind: source, text: raw, retryId, choose }) => {
-      tidy.interrupt(performance.now());
-      // The initial choose-main prompt also arrives as a "say".
-      const kind = choose || retryId ? 'notice' : source;
-      const text = plainText(raw);
-      phone.bubble(kind==='reply' || kind==='say',performance.now(),()=>{
-        if (inputBubble.isOpen && kind !== 'notice') {
-          inputBubble.setPreviewReply(kind === 'os' ? '（心声）' + text : text, kind !== 'os');
-          return;
-        }
-        const action = choose ? () => chooseMain() : retryId ? () => window.pet?.retryMain(retryId) : kind === 'reply' ? () => {
-          inputBubble.open();
-          inputBubble.setPreviewReply(text);
-        } : undefined;
-        speechBubble.showMain(kind,text,action,choose?'选择主会话':undefined);
-        if (kind !== 'notice') triggerSpeechBlips(text, sfx);
+    window.pet.onMainBubble(message=>{
+      if(message.unread || userHidden || document.hidden || unread.length || (showingUnread && speechBubble.isVisible)){
+        unread.push(message);
+        refreshHoverBarState();
+      }else{
+        showingUnread=false;
+        showMainMessage(message);
+      }
+    });
+    function showMainMessage(message:MainBubble){
+      rest.bubble(message,performance.now(),({ kind: source, text: raw, retryId, choose }) => {
+        tidy.interrupt(performance.now());
+        // The initial choose-main prompt also arrives as a "say".
+        const kind = choose || retryId ? 'notice' : source;
+        const text = plainText(raw);
+        phone.bubble(kind==='reply' || kind==='say',performance.now(),()=>{
+          if (inputBubble.isOpen && kind !== 'notice') {
+            inputBubble.setPreviewReply(kind === 'os' ? '（心声）' + text : text, kind !== 'os');
+            return;
+          }
+          const action = choose ? () => chooseMain() : retryId ? () => window.pet?.retryMain(retryId) : kind === 'reply' ? () => {
+            inputBubble.open();
+            inputBubble.setPreviewReply(text);
+          } : undefined;
+          speechBubble.showMain(kind,text,action,choose?'选择主会话':undefined);
+          if (kind !== 'notice') triggerSpeechBlips(text, sfx);
+        });
       });
-    }));
+    }
+    showUnread=()=>{
+      if(!unread.length || speechIsObstructed())return;
+      if(phone.active){phone.interrupt(performance.now());return}
+      showingUnread=true;
+      showMainMessage(unread.shift()!);
+      refreshHoverBarState();
+    };
     window.pet.onChatAppended?.((entry: ChatEntry) => {
       historyPanel.appendEntry(entry);
     });
@@ -2275,6 +2320,7 @@ async function boot(): Promise<void> {
 
   const renderLoop = (now: number): void => {
     if(rest.suspended || document.hidden){requestAnimationFrame(renderLoop);return;}
+    if(unread.length)showUnread?.();
     if ((window.devicePixelRatio||1)!==stageRatio) syncStageDimensions();
     const reduced = isReducedMotion();
     advanceBody(now);

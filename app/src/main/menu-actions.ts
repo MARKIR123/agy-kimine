@@ -1,3 +1,4 @@
+import { isShortcut, type ToggleShortcut } from '../shared/toggle-shortcut.js';
 import type { ChatterMode, MenuAction, ScreenWatch, Settings } from '../shared/types.js';
 
 export function isChatter(value:unknown):value is ChatterMode {
@@ -45,6 +46,7 @@ export interface MenuActionHandlers {
 export type ParsedMenuAction =
   | { kind: 'bindMain'; id: string | null }
   | { kind: 'hide' }
+  | { kind: 'setShortcut'; key: ToggleShortcut }
   | { kind: 'toggleVisible' }
   | { kind: 'setScale'; scale: 1 | 2 | 3 | 4 }
   | { kind: 'setChatter'; mode: ChatterMode }
@@ -55,6 +57,10 @@ export type ParsedMenuAction =
 
 export function parseMenuAction(action: string): ParsedMenuAction | null {
   if (action.startsWith('bindMain:')) return { kind: 'bindMain', id: action.slice('bindMain:'.length) || null };
+  if(action.startsWith('setShortcut:')){
+    const key=action.slice('setShortcut:'.length);
+    return isShortcut(key)?{kind:'setShortcut',key}:null;
+  }
   if (action === 'hide') {
     return { kind: 'hide' };
   }
@@ -116,6 +122,9 @@ export function dispatchMenuAction(
     case 'bindMain':
       handlers.bindMain?.(parsed.id);
       return !!handlers.bindMain;
+    case 'setShortcut':
+      handlers.updateSettings({toggleShortcut:parsed.key});
+      return true;
     case 'hide':
       handlers.hide();
       return true;
