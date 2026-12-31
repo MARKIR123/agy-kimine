@@ -47,9 +47,10 @@ import type {
   WindowPosition,
 } from '../shared/types.js';
 import { MiniWindows } from './mini-windows.js';
+import { DEFAULT_VOICE, voiceSettings, type VoiceSettings } from '../shared/voice.js';
 import type { ProgressView, SessionView } from '../shared/types.js';
 import {
-  dispatchMenuAction,
+  dispatchMenuAction, toggleEyes,
   handleTrayQuit,
   isScreenWatch,
   isChatter,
@@ -93,13 +94,14 @@ const DEFAULT_BIG_NATIVE_W = 77;
 const DEFAULT_BIG_NATIVE_H = 122;
 const SETTINGS_FILENAME = 'settings.json';
 
-interface StoredSettings {
+interface StoredSettings extends Partial<VoiceSettings> {
   toggleShortcut?:Settings['toggleShortcut'];
   watchConfirmed?: boolean;
   scale?: 1 | 2 | 3 | 4;
   chatter?: Settings['chatter'];
   reducedMotion?: boolean;
   screenWatch?: ScreenWatch;
+  previousWatch?: ScreenWatch;
   soundVolume?: number;
   soundMuted?: boolean;
   screenBlacklist?: string[];
@@ -157,6 +159,7 @@ export function parseStoredSettings(raw: string): StoredSettings {
     if (typeof obj.reducedMotion === 'boolean') {
       out.reducedMotion = obj.reducedMotion;
     }
+    if(isScreenWatch(obj.previousWatch) && obj.previousWatch!=='off')out.previousWatch=obj.previousWatch;
     if (isScreenWatch(obj.screenWatch)) {
       out.screenWatch = obj.screenWatch;
     }
@@ -166,6 +169,7 @@ export function parseStoredSettings(raw: string): StoredSettings {
     if (typeof obj.soundMuted === 'boolean') {
       out.soundMuted = obj.soundMuted;
     }
+    Object.assign(out, voiceSettings(obj));
     const blacklist = sanitizeStringList(obj.screenBlacklist);
     if (blacklist !== undefined) {
       out.screenBlacklist = blacklist;
@@ -185,6 +189,17 @@ export function parseStoredSettings(raw: string): StoredSettings {
   } catch {
     return {};
   }
+}
+
+export function applyWatch(stored:StoredSettings,next:ScreenWatch,confirm:()=>boolean){
+  if(next==='watch' && !stored.watchConfirmed){
+    if(!confirm())return false;
+    stored.watchConfirmed=true;
+  }
+  const current=stored.screenWatch??DEFAULT_SCREEN_WATCH;
+  if(next==='off' && current!=='off')stored.previousWatch=current;
+  stored.screenWatch=next;
+  return true;
 }
 
 function writeStoredSettings(stored: StoredSettings): void {
@@ -411,6 +426,8 @@ export interface PetWindowOptions {
   mainMenu?(): Pick<MenuState, 'mainId' | 'mainCandidates' | 'autoStart'>;
   toggleAutoStart?():void;
   bindMain?(id: string | null): void;
+  openSettings?():void;
+  settingsChanged?():void;
   trayIcon?: Electron.NativeImage;
   onQuit(): void;
 }
@@ -427,6 +444,7 @@ export interface PetWindowController {
   moveBy(dx: number, dy: number): void;
   moveWindowTo(x: number, y: number): void;
   dragEnd(): void;
+  anchor():Rect;
   getWorkArea(): PetWorkArea;
   walkTo(x: number, speedPxPerSec: number, nest?:boolean): Promise<WalkResult>;
   cancelWalk(): void;
@@ -466,6 +484,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     screenWatch: stored.screenWatch ?? DEFAULT_SCREEN_WATCH,
     soundVolume: stored.soundVolume ?? 0.5,
     soundMuted: stored.soundMuted ?? false,
+    ...DEFAULT_VOICE,
+    ...voiceSettings(stored),
     screenBlacklist: stored.screenBlacklist
       ? [...stored.screenBlacklist]
       : [...DEFAULT_SCREEN_BLACKLIST],
@@ -922,6 +942,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   const notifySettings = (): void => {
     const snapshot = currentSettings();
     send('pet:settings', snapshot);
+    opts.settingsChanged?.();
     minis.reflow();
     refreshTrayMenu();
   };
@@ -943,19 +964,16 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
       stored.reducedMotion = partial.reducedMotion;
     }
     if (partial.screenWatch !== undefined && isScreenWatch(partial.screenWatch)) {
-      if (partial.screenWatch === 'watch' && !stored.watchConfirmed) {
-        const choice = dialog.showMessageBoxSync(win, {
-          type: 'question', title: '允许基米奈看屏幕？',
-          message: '开启围观后，基米奈可以主动截图。截图会保存在主会话记录里，并占用会话上下文。',
-          buttons: ['允许', '取消'], defaultId: 1, cancelId: 1,
-        });
-        if (choice !== 0) {
-          refreshTrayMenu();
-          return currentSettings();
-        }
-        stored.watchConfirmed = true;
+      const accepted=applyWatch(stored,partial.screenWatch,()=>dialog.showMessageBoxSync(BrowserWindow.getFocusedWindow() ?? win, {
+        type: 'question', title: '允许基米奈看屏幕？',
+        message: '开启围观后，基米奈可以主动截图。截图会保存在主会话记录里，并占用会话上下文。',
+        buttons: ['允许', '取消'], defaultId: 1, cancelId: 1,
+      })===0);
+      if(!accepted){
+        refreshTrayMenu();
+        opts.settingsChanged?.();
+        return currentSettings();
       }
-      stored.screenWatch = partial.screenWatch;
     }
     if (typeof partial.soundVolume === 'number' && Number.isFinite(partial.soundVolume)) {
       stored.soundVolume = Math.min(1, Math.max(0, partial.soundVolume));
@@ -963,6 +981,7 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     if (typeof partial.soundMuted === 'boolean') {
       stored.soundMuted = partial.soundMuted;
     }
+    Object.assign(stored, voiceSettings(partial));
     if (partial.screenBlacklist !== undefined) {
       const list = sanitizeStringList(partial.screenBlacklist);
       if (list !== undefined) {
@@ -1043,6 +1062,8 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     const cfg = currentSettings();
     return {
       ...opts.mainMenu?.(),
+      ...voiceSettings(cfg),
+      reducedMotion:cfg.reducedMotion,
       visible,
       toggleShortcut:cfg.toggleShortcut,shortcutTaken,
       scale: cfg.scale,
@@ -1054,6 +1075,16 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
   };
 
   const handleMenuAction = (action: MenuAction | 'toggleVisible'): void => {
+    if(action==='openSettings')return opts.openSettings?.();
+    if(action==='toggleEyes'){
+      updateSettings({screenWatch:toggleEyes(currentSettings().screenWatch,stored.previousWatch)});
+      return;
+    }
+    if(action==='chatHistory'||action==='memoryPanel'){
+      if(!visible)show();
+      send('pet:panel',action);
+      return;
+    }
     dispatchMenuAction(action, menuActionHandlers);
   };
 
@@ -1203,6 +1234,11 @@ export function createPetWindow(opts: PetWindowOptions): PetWindowController {
     getHome,
     setHome,
     getWalkState,
+    anchor:()=>{
+      const scale=stored.scale??2;
+      const x=Math.round(posX+(bigCatGeometry?.centerOffsetX??stageSize.width/2));
+      return {x:x-58*scale,y:posY+getFootOffset()-120*scale,width:116*scale,height:120*scale};
+    },
     getWorkArea,
     openContextMenu(): void {
       if (win.isDestroyed()) return;

@@ -1,8 +1,8 @@
+import { DEFAULT_VOICE } from '../src/shared/voice.js';
 import {describe,it,expect,vi} from 'vitest';
 import {OrderGuard} from '../src/main/z-order.js';
 import {ToggleBinding} from '../src/main/toggle-shortcut.js';
-import {toggleLabel,shortcutOptions} from '../src/shared/toggle-shortcut.js';
-import {parseMenuAction} from '../src/main/menu-actions.js';
+import {toggleLabel,shortcuts,isShortcut} from '../src/shared/toggle-shortcut.js';
 import {trayTemplate} from '../src/main/tray-menu.js';
 import {buildContextMenuModel} from '../src/renderer/ui/context-menu.js';
 import {createLook} from '../src/main/main-session/look.js';
@@ -45,20 +45,19 @@ describe('hide shortcut',()=>{
     expect(api.register).toHaveBeenCalledTimes(3);
   });
   it('only offers supported keys and shows a conflict without advertising a dead binding',()=>{
-    for(const option of shortcutOptions(state))expect(parseMenuAction(option.action)).toEqual({kind:'setShortcut',key:option.key});
-    expect(parseMenuAction('setShortcut:Ctrl+C')).toBeNull();
+    expect(shortcuts).toEqual(['Ctrl+Alt+N','Ctrl+Alt+H','Alt+`','off']);
+    expect(isShortcut('Ctrl+C')).toBe(false);
     expect(toggleLabel(state)).toBe('隐藏基米奈  Ctrl+Alt+N');
     expect(toggleLabel({...state,toggleShortcut:'off'})).toBe('隐藏基米奈');
     const busy={...state,shortcutTaken:true};
-    expect(buildContextMenuModel(busy).find(e=>e.id==='hide')).toMatchObject({label:'隐藏基米奈'});
-    expect(shortcutOptions(busy)[0].label).toContain('被占用');
-    expect(trayTemplate({...busy,visible:false},vi.fn())[1].label).toBe('显示基米奈');
-    expect(trayTemplate({...state,visible:false},vi.fn())[1].label).toBe('显示基米奈  Ctrl+Alt+N');
+    expect(buildContextMenuModel(busy).find(e=>e.id==='hide')).toMatchObject({label:'躲一会儿'});
+    expect(trayTemplate({...busy,visible:false},vi.fn())[0].label).toBe('出来玩');
+    expect(trayTemplate({...state,visible:false},vi.fn())[0].label).toBe('出来玩  Ctrl+Alt+N');
   });
   it('rejects screen looks even on direct request while hidden or when hidden mid-request',async()=>{
     let hidden=true;
     const screen={foreground:vi.fn(async()=>{hidden=true;return {app:'test'}}),captureForLook:vi.fn()};
-    const look=createLook({screen:screen as unknown as ScreenContext,getSettings:()=>({...state,screenWatch:'watch',reducedMotion:false,screenBlacklist:[],meetingApps:[]} satisfies Settings),
+    const look=createLook({screen:screen as unknown as ScreenContext,getSettings:()=>({...state,...DEFAULT_VOICE,screenWatch:'watch',reducedMotion:false,screenBlacklist:[],meetingApps:[]} satisfies Settings),
       hidden:()=>hidden,askedByUser:()=>true,onLook:vi.fn()});
     expect((await look()).ok).toBe(false);
     expect(screen.foreground).not.toHaveBeenCalled();

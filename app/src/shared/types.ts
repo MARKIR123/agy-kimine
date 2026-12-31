@@ -1,3 +1,4 @@
+import type { VoiceSettings } from './voice.js';
 export type HookEventName =
   | 'SessionStart'
   | 'PreToolUse'
@@ -7,6 +8,7 @@ export type HookEventName =
   | 'Stop';
 
 export interface BridgeEvent {
+  bindCall?: { nickname?: string };
   memoryCall?: {name:string;args:Record<string,unknown>};
   rootConversationId?: string;
   invocationNum?: number;
@@ -141,9 +143,9 @@ export interface PerformRequest {
   waitForSpeech: boolean;
 }
 
-import type { ShortcutState, ToggleShortcut } from './toggle-shortcut.js';
+import type { ShortcutState } from './toggle-shortcut.js';
 
-export interface Settings extends ShortcutState {
+export interface Settings extends ShortcutState, VoiceSettings {
   scale: 1 | 2 | 3 | 4;
   chatter: ChatterMode;
   reducedMotion: boolean;
@@ -155,7 +157,10 @@ export interface Settings extends ShortcutState {
   position?: WindowPosition;
 }
 
-export interface MenuState extends ShortcutState {
+export const NICKNAME_MAX = 24;
+export interface MenuState extends ShortcutState, Partial<VoiceSettings> {
+  reducedMotion?:boolean;
+  activity?:string;
   autoStart?: boolean;
   mainCandidates?: Pick<SessionView, 'id' | 'title' | 'updatedAt'>[];
   mainId?: string;
@@ -184,16 +189,14 @@ export type MemoryUpdateResult = MemoryItem | { rejected: MemoryUpdateRejectReas
 
 export type MenuAction =
   | `bindMain:${string}`
+  | 'openSettings'
+  | 'toggleEyes'
+  | 'toggleVisible'
   | 'toggleAutoStart'
   | 'hide'
-  | `setShortcut:${ToggleShortcut}`
-  | `setScale:${1 | 2 | 3 | 4}`
-  | `setChatter:${ChatterMode}`
-  | `setScreenWatch:${ScreenWatch}`
   | `setSoundMuted:${'true' | 'false'}`
-  | `setSoundVolume:${number}`
   | 'quit'
-  /** Renderer-only panel actions. */
+  /** Panel actions from the renderer or tray. */
   | 'chatHistory'
   | 'memoryPanel'
   /** Dev-only: handled in the renderer, never sent to main. */
@@ -291,6 +294,9 @@ export interface PetApi {
   setInteractive(on: boolean): void;
   setFocusable(on: boolean): void;
   setStageSize(width: number, height: number, bigCat?: BigCatStageGeometry): void;
+  optionResponse?(text:string):void;
+  onOption?(cb:import('./preferences.js').Reaction):void;
+  onPanel?(cb:(panel:'chatHistory'|'memoryPanel')=>void):void;
   openContextMenu(): void;
   getMenuState(): Promise<MenuState>;
   menuAction(action: MenuAction): void;

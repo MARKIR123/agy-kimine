@@ -19,6 +19,7 @@ export default defineConfig({
         input: {
           index: path.resolve(__dirname, 'src/preload/index.ts'),
           mini: path.resolve(__dirname, 'src/preload/mini.ts'),
+          settings: path.resolve(__dirname, 'src/preload/settings.ts'),
         },
         output: {
           format: 'cjs',
@@ -34,6 +35,7 @@ export default defineConfig({
         input: {
           index: path.resolve(__dirname, 'src/renderer/index.html'),
           mini: path.resolve(__dirname, 'src/renderer/mini.html'),
+          settings: path.resolve(__dirname, 'src/renderer/settings.html'),
         },
       },
     },

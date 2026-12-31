@@ -1,4 +1,3 @@
-import { isShortcut, type ToggleShortcut } from '../shared/toggle-shortcut.js';
 import type { ChatterMode, MenuAction, ScreenWatch, Settings } from '../shared/types.js';
 
 export function isChatter(value:unknown):value is ChatterMode {
@@ -16,6 +15,10 @@ export function isScreenWatch(value: unknown): value is ScreenWatch {
 
 export function isValidSoundVolume(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+export function toggleEyes(current:ScreenWatch,previous?:ScreenWatch):ScreenWatch {
+  return current!=='off' ? 'off' : previous && previous!=='off' ? previous : 'peek';
 }
 
 export const CONFIRM_QUIT_CHANNEL = 'pet:confirm-quit';
@@ -48,22 +51,13 @@ export type ParsedMenuAction =
   | { kind: 'toggleAutoStart' }
   | { kind: 'bindMain'; id: string | null }
   | { kind: 'hide' }
-  | { kind: 'setShortcut'; key: ToggleShortcut }
   | { kind: 'toggleVisible' }
-  | { kind: 'setScale'; scale: 1 | 2 | 3 | 4 }
-  | { kind: 'setChatter'; mode: ChatterMode }
-  | { kind: 'setScreenWatch'; mode: ScreenWatch }
   | { kind: 'setSoundMuted'; muted: boolean }
-  | { kind: 'setSoundVolume'; volume: number }
   | { kind: 'quit' };
 
 export function parseMenuAction(action: string): ParsedMenuAction | null {
   if(action==='toggleAutoStart')return {kind:'toggleAutoStart'};
   if (action.startsWith('bindMain:')) return { kind: 'bindMain', id: action.slice('bindMain:'.length) || null };
-  if(action.startsWith('setShortcut:')){
-    const key=action.slice('setShortcut:'.length);
-    return isShortcut(key)?{kind:'setShortcut',key}:null;
-  }
   if (action === 'hide') {
     return { kind: 'hide' };
   }
@@ -73,37 +67,10 @@ export function parseMenuAction(action: string): ParsedMenuAction | null {
   if (action === 'quit') {
     return { kind: 'quit' };
   }
-  if (action.startsWith('setScale:')) {
-    const raw = Number(action.slice('setScale:'.length));
-    if (raw === 1 || raw === 2 || raw === 3 || raw === 4) {
-      return { kind: 'setScale', scale: raw };
-    }
-    return null;
-  }
-  if (action.startsWith('setChatter:')) {
-    const mode=action.slice('setChatter:'.length);
-    return isChatter(mode)?{kind:'setChatter',mode}:null;
-  }
-  if (action.startsWith('setScreenWatch:')) {
-    const mode = action.slice('setScreenWatch:'.length);
-    if (isScreenWatch(mode)) {
-      return { kind: 'setScreenWatch', mode };
-    }
-    return null;
-  }
   if (action.startsWith('setSoundMuted:')) {
     const raw = action.slice('setSoundMuted:'.length);
     if (raw === 'true' || raw === 'false') {
       return { kind: 'setSoundMuted', muted: raw === 'true' };
-    }
-    return null;
-  }
-  if (action.startsWith('setSoundVolume:')) {
-    const rawStr = action.slice('setSoundVolume:'.length).trim();
-    if (rawStr.length === 0) return null;
-    const raw = Number(rawStr);
-    if (isValidSoundVolume(raw)) {
-      return { kind: 'setSoundVolume', volume: raw };
     }
     return null;
   }
@@ -128,29 +95,14 @@ export function dispatchMenuAction(
     case 'bindMain':
       handlers.bindMain?.(parsed.id);
       return !!handlers.bindMain;
-    case 'setShortcut':
-      handlers.updateSettings({toggleShortcut:parsed.key});
-      return true;
     case 'hide':
       handlers.hide();
       return true;
     case 'toggleVisible':
       handlers.toggleVisible();
       return true;
-    case 'setScale':
-      handlers.updateSettings({ scale: parsed.scale });
-      return true;
-    case 'setChatter':
-      handlers.updateSettings({ chatter: parsed.mode });
-      return true;
-    case 'setScreenWatch':
-      handlers.updateSettings({ screenWatch: parsed.mode });
-      return true;
     case 'setSoundMuted':
       handlers.updateSettings({ soundMuted: parsed.muted });
-      return true;
-    case 'setSoundVolume':
-      handlers.updateSettings({ soundVolume: parsed.volume });
       return true;
     case 'quit':
       handlers.quit();

@@ -42,7 +42,8 @@ const textFiles=new Set([
   ...['auto-start','bridge-core','download','hook-bridge','install','launch',
     'layout','local','node-check','pet-mcp'].map(name=>'scripts/'+name+'.mjs'),
   'app/package.json','app/out/main/index.js','app/out/preload/index.cjs',
-  'app/out/preload/mini.cjs','app/out/renderer/index.html','app/out/renderer/mini.html',
+  'app/out/preload/mini.cjs','app/out/preload/settings.cjs',
+  'app/out/renderer/index.html','app/out/renderer/mini.html','app/out/renderer/settings.html',
 ]);
 
 export function inspect(file,data){

@@ -37,6 +37,8 @@ import { disposeForegroundProbe, ScreenContext } from './screen-context.js';
 import { rmSync, mkdirSync } from 'node:fs';
 import { writeRecord } from './server-info.js';
 import { AutoStart } from './auto-start.js';
+import { SettingsWindow } from './settings-window.js';
+import { BindTool } from './main-session/bind-tool.js';
 import { PetControls } from './pet-controls.js';
 import { startStateServer, type StateServerHandle } from './state-server.js';
 import { characterTrayIcon } from './tray-icon.js';
@@ -177,6 +179,18 @@ if (!gotSingleInstanceLock) {
         resting: () => quiet,
         onLook: () => { void perform({ kind: 'pose', name: performCatalog.poses.includes('look_up') ? 'look_up' : 'listen' }); },
       });
+      ipcMain.on('pet:option-response',(event,text)=>{
+        if(event.sender===petWindow?.window.webContents && typeof text==='string')prefs.response(text);
+      });
+      const prefs=new SettingsWindow({
+        pet:()=>petWindow!.anchor(),
+        react:(action,name)=>petWindow?.send('pet:option',action,name),
+        read:()=>petWindow!.getMenuState(),
+        save:change=>petWindow!.updateSettings(change),
+        auto:()=>petWindow!.menuAction('toggleAutoStart'),
+        select:id=>main.select(id),
+        edit:(id,title)=>main.editSaved(id,title),
+      });
       const main: MainSessionController = new MainSessionController({
         dir, registry,
         look,
@@ -187,6 +201,7 @@ if (!gotSingleInstanceLock) {
           return petState(parseTemper(temperStore.load(), now), now, asleep);
         },
         changed: () => pushSessions(),
+        savedChanged:()=>{prefs.refresh();petWindow?.refreshTrayMenu()},
         foreground: async () => {
           if(petWindow?.isHidden())return false;
           const fg=await screenContext.foreground();
@@ -251,12 +266,14 @@ if (!gotSingleInstanceLock) {
       };
       petWindow = createPetWindow({
         trayIcon:characterTrayIcon(),
+        openSettings:()=>prefs.open(),
+        settingsChanged:()=>prefs.refresh(),
         readProgress, markRead:id=>registry.markRead(id),
         toggleAutoStart:()=>{
           try{autoStart.toggle();}catch{console.warn('[main] 无法保存自动启动设置');}
         },
         mainMenu: () => ({ autoStart:autoStart.enabled, mainId: main.state().bound?.conversationId, mainCandidates: main.candidates() }),
-        bindMain: id => main.bind(id),
+        bindMain: id => main.select(id),
         onQuit: () => {
           app.quit();
         },
@@ -456,6 +473,12 @@ if (!gotSingleInstanceLock) {
       });
       stateServer = await startStateServer({
         controls,
+        binding:new BindTool((id,nickname)=>{
+          const view=registry.get(id);
+          if(!view || view.parentId || view.source!=='desktop')return false;
+          main.bind(id,nickname);
+          return main.state().bound?.conversationId===id;
+        }),
         main, memory:new MemoryTools(memoryStore,()=>main.state().bound,()=>petWindow?.send(MEMORY_IPC_CHANNELS.changed)),
         onHook(event) {
           registry.applyHook(event);

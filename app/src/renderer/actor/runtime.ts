@@ -1,4 +1,4 @@
-import { FrameBudget } from './cadence.js';
+import { FPS, FrameBudget } from './cadence.js';
 import { Speech } from './speech.js';
 export type { SpeechBeat } from './speech.js';
 import { placeImage, visiblePixel } from './placement.js';
@@ -128,6 +128,9 @@ export class Actor3dRuntime {
 
   // The outgoing nest keeps drawing briefly after a wake-up.
   get drawingNest(){return !!this.sleeping;}
+  waitingForNestSample(now:number){
+    return this.sleeping && this.nest?.cadenceRate===FPS.quiet && !this.nest.cadence.due(now,FPS.quiet);
+  }
   get canNest(){return this.isReady && !!this.wide && !!this.nest;}
   get grabbing() { return !!this.player; }
   get released() { return this.player?.released ?? false; }

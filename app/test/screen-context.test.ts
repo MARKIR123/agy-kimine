@@ -1,3 +1,4 @@
+import { DEFAULT_VOICE } from '../src/shared/voice.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createLook } from '../src/main/main-session/look.js';
 import type { Settings } from '../src/shared/types.js';
@@ -18,6 +19,7 @@ function makeSettings(overrides: Partial<Settings> = {}): Settings {
     screenWatch: DEFAULT_SCREEN_WATCH,
     soundVolume: 0.5,
     soundMuted: false,
+    ...DEFAULT_VOICE,
     screenBlacklist: [...DEFAULT_SCREEN_BLACKLIST],
     meetingApps: [...DEFAULT_MEETING_APPS],
     ...overrides,

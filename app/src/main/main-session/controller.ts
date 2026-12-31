@@ -1,7 +1,7 @@
 import { Chatter, type Pulse } from './chatter.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { BridgeEvent, MainBubble, MainState, SessionView } from '../../shared/types.js';
+import { NICKNAME_MAX, type BridgeEvent, type MainBubble, type MainState } from '../../shared/types.js';
 import type { SessionRegistry } from '../registry.js';
 import type { Knock, MainHandlers, PetSpeech } from '../state-server.js';
 import { readTurnDetails, turnBoundary } from '../transcript.js';
@@ -13,6 +13,7 @@ interface Dependencies {
   dir: string;
   registry: SessionRegistry;
   changed(): void;
+  savedChanged?():void;
   bubble(message: MainBubble): void;
   chat(role: 'user' | 'cat', text: string, kind?: 'say' | 'os'): void;
   foreground(): Promise<boolean>;
@@ -98,39 +99,51 @@ export class MainSessionController implements MainHandlers {
       delivery: failedId ? 'failed' : this.knock?.busy ? 'waiting-busy' : items.length ? 'sending' : 'idle' };
   }
 
-  candidates(): SessionView[] {
-    const roots = this.deps.registry.desktopRoots();
-    const b = this.bound;
-    if (b && !this.deps.registry.get(b.conversationId)) {
-      // 重启后主会话可能还没产生新事件，菜单仍应能看到当前选择。
-      roots.push({ id: b.conversationId, source: 'desktop', title: b.title, status: 'idle', label: '',
-        startedAt: b.boundAt, updatedAt: b.boundAt, unread: false });
-      roots.sort((a, b) => b.updatedAt - a.updatedAt);
-    }
-    return roots;
+  candidates() {
+    return this.binding.list().map(b=>({id:b.conversationId,title:b.title,updatedAt:b.boundAt}));
   }
 
-  bind(id: string | null) {
-    if (id === (this.bound?.conversationId ?? null)) return;
-    const target = this.candidates().find(s => s.id === id);
-    if (id !== null && !target) return;
+  editSaved(id:string,title?:string) {
+    if(title!==undefined && (typeof title!=='string' || !title.trim() || title.length>NICKNAME_MAX || /[\x00-\x1f]/.test(title)))return;
+    if(title===undefined && id===this.bound?.conversationId)return this.bind(null,undefined,id);
+    this.binding.edit(id,title?.trim());
+    if(id===this.bound?.conversationId && title)this.bound.title=title.trim();
+    this.deps.changed();
+    this.deps.savedChanged?.();
+  }
+
+  select(id:string|null) {
+    if(id===null || this.candidates().some(item=>item.id===id))this.bind(id);
+  }
+
+  bind(id:string|null,nickname?:string,remove?:string) {
+    if(id===(this.bound?.conversationId??null)){
+      if(id && nickname)this.editSaved(id,nickname);
+      return;
+    }
+    const saved=this.candidates().find(item=>item.id===id);
+    const live=id && this.deps.registry.get(id);
+    if(live && (live.parentId || live.source!=='desktop'))return;
+    if(id!==null && !live && !saved)return;
+    const title=nickname || saved?.title || (live && live.title) || '未命名会话';
     this.failPending();
     this.turn = this.reading = undefined;
     writeJson(this.personaFile, null);
     this.prompted = true;
     this.events = [];
-    this.binding.set(target ? { conversationId: target.id, title: target.title } : null);
+    this.binding.set(id ? { conversationId:id,title } : null,remove);
     this.bound = this.binding.get();
     this.baseline();
     this.failPending();
     this.deps.registry.setMain(id);
     this.deps.changed();
+    this.deps.savedChanged?.();
   }
 
   prompt(allowed:boolean) {
     if (!allowed || this.bound || this.prompted) return;
     this.prompted = true;
-    this.deps.bubble({kind:'say',text:'选个主会话嘛',choose:true});
+    this.deps.bubble({kind:'say',text:'请在桌面端输入 /kimine 绑定',choose:true});
   }
 
   remember(event:string) {
@@ -228,7 +241,7 @@ export class MainSessionController implements MainHandlers {
     this.clearKnock();
     this.outbox.fail(ids);
     this.deps.changed();
-    this.deps.bubble({kind:'notice',text:'没送到，请重新选择主会话',choose:true,retryId:ids[0]});
+    this.deps.bubble({kind:'notice',text:'没送到，请重新绑定会话',choose:true,retryId:ids[0]});
   }
 
   private clearKnock() {
@@ -332,7 +345,7 @@ export class MainSessionController implements MainHandlers {
   async onHook(e: BridgeEvent) {
     if (e.ev !== 'Stop' || !this.matches(e)) return;
     if (/archiv|delet|归档|删除/i.test(e.terminationReason ?? '')) {
-      this.bind(null);
+      this.editSaved(e.conversationId);
       this.deps.registry.remove(e.conversationId);
       this.deps.bubble({kind:'notice',text:'主会话已归档或删除，请重新选择',choose:true});
       return;
@@ -408,7 +421,7 @@ export class MainSessionController implements MainHandlers {
 
   async look() {
     const target = this.bound;
-    const denied = { ok: false as const, reason: '请先选择主会话' };
+    const denied = { ok: false as const, reason: '请先在桌面端输入 /kimine 绑定' };
     if (!target) return denied;
     const result = await this.deps.look();
     return this.bound === target ? result : denied;

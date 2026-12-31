@@ -1,27 +1,7 @@
 import { type Petting } from '../stage/petting.js';
 
-const SPOKEN_CHAR_RE = /[\p{L}\p{N}]/u;
-
-export const PURR_START_MS = 700;
-const PURR_RAMP_MS = 3200;
-
-export function shouldBlipChar(ch: string): boolean {
-  return SPOKEN_CHAR_RE.test(ch);
-}
-
-export function triggerSpeechBlips(
-  chunk: string,
-  sfx: { blip(): unknown },
-): number {
-  let count = 0;
-  for (const ch of chunk) {
-    if (shouldBlipChar(ch)) {
-      sfx.blip();
-      count += 1;
-    }
-  }
-  return count;
-}
+export const PURR_START_MS = 180;
+const PURR_RAMP_MS = 1150;
 
 export interface WalkAnimSample {
   anim: string;
