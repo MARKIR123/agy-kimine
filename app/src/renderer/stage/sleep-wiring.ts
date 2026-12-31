@@ -45,7 +45,7 @@ export function nestPlacement(current:number,area:Area,scale:number){
   return {center,compact,clipRight:Math.min(end,center+extent.edge*scale)};
 }
 
-type Ports=Partial<Pick<PetApi,'saveTemper'|'sleepState'|'sendMain'|'walkTo'|'cancelWalk'>>;
+type Ports=Partial<Pick<PetApi,'saveTemper'|'sleepState'|'sendMain'|'walkTo'|'cancelWalk'|'homeReady'>>;
 type Input={blocked:boolean;interacting?:boolean;room?:Room;shaken?:boolean};
 type Press={side:-1|1;sensitive:boolean;stroke:boolean};
 const SAVE_MS=30_000;
@@ -112,7 +112,29 @@ export class SleepWiring {
     this.save(wall);
   }
 
+  private returning=false;
+  goHome(now:number,wall:number,skip:boolean){
+    this.touch(now);
+    this.stopTalking(now);
+    this.returning=true;
+    this.gesture=undefined;
+    if(skip || this.sleep.sleeping || this.suspended){
+      if(!this.sleep.sleeping)this.sleep.startAsleep(now);
+      this.sync(now,wall);
+      this.save(wall);
+      this.port.homeReady?.();
+      return;
+    }
+    this.sleep.interrupt(now);
+    this.sleep.phase='drowsy';
+    this.sleep.since=now-SLEEP.nod;
+  }
+
   step(now:number,wall:number,input:Input){
+    if(this.returning){
+      if(this.sleep.sleeping)return;
+      input={room:input.room,blocked:false};
+    }
     if(this.suspended)return;
     const elapsed=now-this.at;
     this.at=now;
@@ -140,13 +162,15 @@ export class SleepWiring {
           }).catch(()=>{if(id===this.walkId)this.touch(this.at)});
         }
       }
-      if(!this.walking)s.update(now,{energy:this.mood.mood.energy,idleMs:now-this.touched,
-        blocked:input.blocked || this.talking,grumpyMs:this.temper.grumpyMs});
+      if(!this.walking)s.update(now,{energy:this.returning?0:this.mood.mood.energy,idleMs:this.returning?Infinity:now-this.touched,
+        blocked:input.blocked || (!this.returning && this.talking),grumpyMs:this.temper.grumpyMs});
     }
     this.sync(now,wall);
+    if(this.returning && s.sleeping)this.port.homeReady?.();
   }
 
   touch(now:number){
+    if(this.returning)return;
     this.touched=now;
     if(this.walking){
       ++this.walkId;
@@ -244,6 +268,7 @@ export class SleepWiring {
     this.save(wall);
   }
   dispose(now:number,wall:number){
+    if(this.returning){this.save(wall);return;}
     this.touch(now);
     this.sleep.interrupt(now);
     this.sync(now,wall);

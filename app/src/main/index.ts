@@ -34,6 +34,7 @@ import { MEMORY_IPC_CHANNELS, registerMemoryIpc } from './memory-ipc.js';
 import { QUIT_CONFIRMED_CHANNEL } from './menu-actions.js';
 import { SessionRegistry } from './registry.js';
 import { disposeForegroundProbe, ScreenContext } from './screen-context.js';
+import { PetControls } from './pet-controls.js';
 import { startStateServer, type StateServerHandle } from './state-server.js';
 import { TemperStore } from './temper-store.js';
 import {
@@ -398,7 +399,18 @@ if (!gotSingleInstanceLock) {
 
       ipcMain.handle('pet:walk-state', () => petWindow?.getWalkState());
 
+      const controls=new PetControls({
+        state:()=>!loaded?'starting':petWindow?.window.isVisible()?'running':'hidden',
+        show:()=>petWindow?.show(),
+        hide:()=>petWindow?.hide(),
+        send:action=>petWindow?.send('pet:summon',action),
+        quit:()=>app.quit(),
+      });
+      ipcMain.on('pet:home-ready',event=>{
+        if(event.sender===petWindow?.window.webContents)controls.homeReady();
+      });
       stateServer = await startStateServer({
+        controls,
         main, memory:new MemoryTools(memoryStore,()=>main.state().bound,()=>petWindow?.send(MEMORY_IPC_CHANNELS.changed)),
         onHook(event) {
           registry.applyHook(event);

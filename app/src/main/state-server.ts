@@ -38,6 +38,7 @@ export interface MainHandlers {
 }
 
 export interface StateServerOptions {
+  controls?: import('./pet-controls.js').PetControls;
   main?: MainHandlers;
   port?: number;
   onHook(e: BridgeEvent): void;
@@ -175,7 +176,8 @@ export async function startStateServer(
     const isMemory = opts.memory && urlPath === '/pet/memory';
 
     const isMain = opts.main && ['/sidecar/next', '/sidecar/result', '/pet/say', '/pet/look'].includes(urlPath);
-    if (!isHook && !isMemory && !isMain) {
+    const isControl = opts.controls && (urlPath==='/pet/status' || urlPath==='/pet/control');
+    if (!isControl && !isHook && !isMemory && !isMain) {
       req.resume();
       sendJson(res, 404, { error: 'Not found' });
       return;
@@ -204,6 +206,10 @@ export async function startStateServer(
     }
 
     try {
+      if(isControl && opts.controls){
+        const status=urlPath==='/pet/status' ? opts.controls.status() : await opts.controls.control(body.action);
+        return sendJson(res,200,status);
+      }
       if (isHook) {
         const event = body as unknown as BridgeEvent;
         opts.onHook(event);

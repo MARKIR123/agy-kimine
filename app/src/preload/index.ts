@@ -25,6 +25,8 @@ const petApi: PetApi = {
   onMiniAttention:cb=>{ipcRenderer.on('pet:mini-attention',(_,event)=>cb(event))},
   sleepState: (quiet,asleep)=>ipcRenderer.send('pet:sleep-state',{quiet,asleep}),
   onTurnComplete(cb){ipcRenderer.on('pet:turn-complete',(_event,{id,valid})=>cb(id,valid));},
+  onSummon(cb){ipcRenderer.on('pet:summon',(_event,action)=>cb(action));},
+  homeReady(){ipcRenderer.send('pet:home-ready');},
   onRestPause(cb){ipcRenderer.on('pet:rest-pause',(_event,{reason,on})=>cb(reason,on));},
   loadTemper: () => ipcRenderer.invoke('pet:load-temper'),
   saveTemper: value => ipcRenderer.send('pet:save-temper', value),

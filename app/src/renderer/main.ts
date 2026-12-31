@@ -1057,7 +1057,7 @@ async function boot(): Promise<void> {
   function updateGrabStage() {
     const normal=computeActorStagePad(baseStagePad,bigAtlas.nativeSize,bigAtlas.baseline,true);
     const grab=(actor3d.grabbing || actor3d.hands.visible);
-    const inNest=actor3d.canNest && rest.sleep.inNest;
+    const inNest=actor3d.canNest && (rest.sleep.inNest || actor3d.drawingNest);
     const entering=inNest && rest.sleep.phase==='nesting' && !rest.sleep.compact && !isReducedMotion();
     const left=normal.x+actorAlignment.offsetX+64;
     const right=normal.x+bigAtlas.nativeSize.w-actorAlignment.offsetX-64;
@@ -2197,6 +2197,37 @@ async function boot(): Promise<void> {
     });
     window.pet.onMemoryChanged?.(() => {
       void memoryPanel.handleMemoryChanged();
+    });
+    window.pet.onSummon?.(async action=>{
+      // The bridge can be ready several seconds before the nest and wave rig.
+      if(!isReducedMotion() && !actor3d.isReady)await actor3d.whenReady();
+      const now=performance.now();
+      if(action==='ping'){
+        rest.touch(now);
+        rest.sleep.interrupt(now);
+        bigCat.setDozing(false);
+        bigCat.playPerformance('wave_oh',2000,now);
+        return;
+      }
+      tidy.interrupt(now);
+      cancelActiveRub(now);
+      resetBodyDeform(now,true);
+      updateGrabStage();
+      roam.stopStroll();
+      roam.interruptRetreat();
+      window.pet?.cancelWalk?.();
+      quitPlea.cancel();
+      contextMenuOpenSeq++;
+      contextMenu.close({immediate:true});
+      speechBubble.hide();
+      inputBubble.close();
+      sessionTray.close();
+      historyOpenSeq++;
+      historyPanel.close();
+      memoryPanel.close();
+      devPreviewPanel?.close();
+      closeAllStatusCards();
+      rest.goHome(now,Date.now(),isReducedMotion() || !actor3d.canNest);
     });
     window.pet.onConfirmQuit(() => {
       quitPlea.requestQuit();

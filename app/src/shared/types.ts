@@ -264,6 +264,8 @@ export interface PetApi {
   onMiniAttention?(cb:(event:import('./mini.js').MiniAttention)=>void):void;
   sleepState?(quiet:boolean, asleep:boolean): void;
   onTurnComplete?(cb:(id:string,valid:boolean)=>void):void;
+  onSummon?(cb:(action:'ping'|'dismiss')=>void):void;
+  homeReady?():void;
   onRestPause?(cb:(reason:string,on:boolean)=>void):void;
   loadTemper(): Promise<unknown>;
   saveTemper(value: TemperSave): void;
